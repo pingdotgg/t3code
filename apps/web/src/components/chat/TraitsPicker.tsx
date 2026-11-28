@@ -42,6 +42,7 @@ import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TraitsMenuOptions } from "./TraitsMenuOptions";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
 
@@ -388,24 +389,13 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TRAIT_MENU_LEAD_IDS = new Set(["contextWindow", "fastMode", "serviceTier"]);
-
-const TRAIT_MENU_CONTEXT_LABEL = msg("Context", { $context: "model option name" });
-const TRAIT_MENU_SPEED_LABEL = msg("Speed", { $context: "model option name" });
-
-function traitMenuLabel(descriptor: ProviderOptionDescriptor, resolve: MessageResolver): string {
-  if (descriptor.id === "contextWindow") return resolve(TRAIT_MENU_CONTEXT_LABEL);
-  if (descriptor.id === "fastMode" || descriptor.id === "serviceTier") {
-    return resolve(TRAIT_MENU_SPEED_LABEL);
-  }
-  return descriptor.label;
-}
-
 const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
   const {
     descriptors,
+    selectDescriptors,
+    booleanDescriptors,
     primarySelectDescriptor,
     ultrathinkInBodyText,
     hasAnyControls,
@@ -438,103 +428,77 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
     );
   }
 
-  const orderedDescriptors = [
-    ...descriptors.filter((descriptor) => TRAIT_MENU_LEAD_IDS.has(descriptor.id)),
-    ...descriptors.filter((descriptor) => !TRAIT_MENU_LEAD_IDS.has(descriptor.id)),
-  ];
-
   return (
     <>
-      {orderedDescriptors.map((descriptor, index) => {
-        if (descriptor.type === "boolean") {
-          const selectedValue = descriptor.currentValue === true ? "on" : "off";
-          const choices =
-            descriptor.id === "fastMode"
-              ? ([
-                  ["off", "Normal"],
-                  ["on", "Fast"],
-                ] as const)
-              : null;
-          return (
-            <div key={descriptor.id}>
-              {index > 0 ? <MenuDivider /> : null}
-              <MenuGroup>
-                <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-                  {traitMenuLabel(descriptor, resolve)}
-                </div>
-                <MenuRadioGroup
-                  value={selectedValue}
-                  onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
-                >
-                  {choices
-                    ? choices.map(([value, label]) => (
-                        <MenuRadioItem key={value} value={value} hideIndicator closeOnClick>
-                          <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                            <span>{label}</span>
-                          </span>
-                        </MenuRadioItem>
-                      ))
-                    : (["on", "off"] as const).map((value) => (
-                        <MenuRadioItem key={value} value={value} hideIndicator closeOnClick>
-                          <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                            <span>
-                              {value === "on" ? (
-                                <T context="toggle state">On</T>
-                              ) : (
-                                <T context="toggle state">Off</T>
-                              )}
-                            </span>
-                          </span>
-                        </MenuRadioItem>
-                      ))}
-                </MenuRadioGroup>
-              </MenuGroup>
+      {selectDescriptors.map((descriptor, index) => (
+        <div key={descriptor.id}>
+          {index > 0 ? <MenuDivider /> : null}
+          <MenuGroup>
+            <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
+              {descriptor.label}
             </div>
-          );
-        }
-
-        return (
-          <div key={descriptor.id}>
-            {index > 0 ? <MenuDivider /> : null}
-            <MenuGroup>
-              <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-                {traitMenuLabel(descriptor, resolve)}
+            {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
+              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+                {resolve(ULTRATHINK_IN_BODY_NOTE)}
               </div>
-              {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
-                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                  {resolve(ULTRATHINK_IN_BODY_NOTE)}
-                </div>
-              ) : null}
-              <MenuRadioGroup
-                value={traits.selectValue(descriptor)}
-                onValueChange={(value) => traits.changeSelect(descriptor, value)}
-              >
-                {selectableProviderOptionChoices(descriptor).map((option) => (
-                  <MenuRadioItem
-                    key={option.id}
-                    value={option.id}
-                    hideIndicator
-                    closeOnClick
-                    disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
-                  >
-                    <span className="flex w-full min-w-0 flex-col">
-                      <span className="flex min-w-0 items-center gap-1">
-                        <span className="min-w-0 truncate">{option.label}</span>
-                        {option.isDefault ? <DefaultBadge /> : null}
-                      </span>
-                      {option.description ? (
-                        <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
-                          {option.description}
-                        </span>
-                      ) : null}
+            ) : null}
+            <MenuRadioGroup
+              value={traits.selectValue(descriptor)}
+              onValueChange={(value) => traits.changeSelect(descriptor, value)}
+            >
+              {selectableProviderOptionChoices(descriptor).map((option) => (
+                <MenuRadioItem
+                  key={option.id}
+                  value={option.id}
+                  hideIndicator
+                  closeOnClick
+                  disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
+                >
+                  <span className="flex w-full min-w-0 flex-col">
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span className="min-w-0 truncate">{option.label}</span>
+                      {option.isDefault ? <DefaultBadge /> : null}
                     </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
-          </div>
-        );
-      })}
+                    {option.description ? (
+                      <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
+                        {option.description}
+                      </span>
+                    ) : null}
+                  </span>
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        </div>
+      ))}
+      {booleanDescriptors.map((descriptor, index) => (
+        <div key={descriptor.id}>
+          {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
+          <MenuGroup>
+            <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
+              {descriptor.label}
+            </div>
+            <MenuRadioGroup
+              value={descriptor.currentValue === true ? "on" : "off"}
+              onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
+            >
+              {(["on", "off"] as const).map((value) => (
+                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick>
+                  <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                    <span>
+                      {value === "on" ? (
+                        <T context="toggle state">On</T>
+                      ) : (
+                        <T context="toggle state">Off</T>
+                      )}
+                    </span>
+                  </span>
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        </div>
+      ))}
     </>
   );
 });
@@ -614,7 +578,7 @@ export const TraitsPicker = memo(function TraitsPicker({
         )}
       </SharedTooltipTrigger>
       <MenuPopup align="start">
-        <TraitsMenuContent {...props} />
+        <TraitsMenuOptions {...props} fallback={TraitsMenuContent} />
       </MenuPopup>
     </Menu>
   );
