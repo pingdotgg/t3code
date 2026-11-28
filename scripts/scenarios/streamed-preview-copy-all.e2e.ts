@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-import * as NodeCrypto from "node:crypto";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
