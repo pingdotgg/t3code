@@ -3476,7 +3476,6 @@
   "7eed14b9c7fd7661": "Systemstandard",
   "55a38a5aa88cfa1e": "Juridiskt",
   "b2c0d69e1aba23e5": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
-  "158e33cd4694c0af": "Anpassning av flikar blir tillgänglig när det finns sex avsnitt, inklusive Inställningar.",
   "eb3b9dc8bc17f339": "Flikordning",
   "4c99aa5e3ab08a3c": "Dold",
   "a92553632359ce7a": "Flik {position}",
@@ -5772,5 +5771,8 @@
   "5d9bc70d1cb3b596": "{count} datorer har nästan slut på diskutrymme",
   "7bb6d3c4fe5cea0f": "{count} datorer är överbelastade",
   "b48a4b390016a4f0": "Använder {usage} medan minnet gör agenterna långsamma. Att stoppa den hjälper resten.",
-  "0d23483df1d6fc87": "Använder {usage} medan den här datorn är överbelastad. Att stoppa den hjälper resten."
+  "0d23483df1d6fc87": "Använder {usage} medan den här datorn är överbelastad. Att stoppa den hjälper resten.",
+  "8e9626aa27cb188a": "Ärenden",
+  "047701aa37ac949b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
+  "54249ccba9ceef5f": "Navigeringsposter"
 }

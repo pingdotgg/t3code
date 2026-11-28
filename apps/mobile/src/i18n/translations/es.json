@@ -3470,7 +3470,6 @@
   "7eed14b9c7fd7661": "Del sistema",
   "55a38a5aa88cfa1e": "Legal",
   "b2c0d69e1aba23e5": "Los teléfonos muestran las cuatro primeras secciones activadas; las barras de las tabletas Android muestran todas las activadas. Las secciones restantes aparecen arriba en Ajustes. Las secciones ocultas solo aparecen aquí. Ajustes siempre queda al final. Se guarda en este dispositivo.",
-  "158e33cd4694c0af": "La personalización de pestañas está disponible cuando hay seis secciones, incluida Ajustes.",
   "eb3b9dc8bc17f339": "Orden de las pestañas",
   "4c99aa5e3ab08a3c": "Oculta",
   "a92553632359ce7a": "Pestaña {position}",
@@ -5766,5 +5765,8 @@
   "5d9bc70d1cb3b596": "{count} máquinas casi no tienen espacio en disco",
   "7bb6d3c4fe5cea0f": "{count} máquinas están sobrecargadas",
   "b48a4b390016a4f0": "Usa {usage} mientras la memoria ralentiza los agentes. Detenerlo ayuda al resto.",
-  "0d23483df1d6fc87": "Usa {usage} mientras esta máquina está sobrecargada. Detenerlo ayuda al resto."
+  "0d23483df1d6fc87": "Usa {usage} mientras esta máquina está sobrecargada. Detenerlo ayuda al resto.",
+  "8e9626aa27cb188a": "Incidencias",
+  "047701aa37ac949b": "Elige qué enlaces aparecen en la navegación. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "54249ccba9ceef5f": "Elementos de navegación"
 }

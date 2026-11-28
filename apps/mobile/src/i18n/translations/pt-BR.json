@@ -3470,7 +3470,6 @@
   "7eed14b9c7fd7661": "Padrão do sistema",
   "55a38a5aa88cfa1e": "Jurídico",
   "b2c0d69e1aba23e5": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
-  "158e33cd4694c0af": "A personalização das abas fica disponível quando há seis seções, incluindo Configurações.",
   "eb3b9dc8bc17f339": "Ordem das abas",
   "4c99aa5e3ab08a3c": "Oculta",
   "a92553632359ce7a": "Aba {position}",
@@ -5766,5 +5765,8 @@
   "5d9bc70d1cb3b596": "{count} máquinas estão quase sem espaço em disco",
   "7bb6d3c4fe5cea0f": "{count} máquinas estão sobrecarregadas",
   "b48a4b390016a4f0": "Usando {usage} enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais.",
-  "0d23483df1d6fc87": "Usando {usage} enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais."
+  "0d23483df1d6fc87": "Usando {usage} enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais.",
+  "8e9626aa27cb188a": "Issues",
+  "047701aa37ac949b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "54249ccba9ceef5f": "Itens de navegação"
 }

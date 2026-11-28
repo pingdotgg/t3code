@@ -3477,7 +3477,6 @@
   "7eed14b9c7fd7661": "System default",
   "55a38a5aa88cfa1e": "Legal",
   "b2c0d69e1aba23e5": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
-  "158e33cd4694c0af": "Tab customization becomes available when there are six sections, including Settings.",
   "eb3b9dc8bc17f339": "Tab order",
   "4c99aa5e3ab08a3c": "Hidden",
   "a92553632359ce7a": "Tab {position}",
@@ -5774,5 +5773,8 @@
   "5d9bc70d1cb3b596": "{count} machines are almost out of disk space",
   "7bb6d3c4fe5cea0f": "{count} machines are overloaded",
   "b48a4b390016a4f0": "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
-  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest."
+  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
+  "8e9626aa27cb188a": "Issues",
+  "047701aa37ac949b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
+  "54249ccba9ceef5f": "Navigation entries"
 }

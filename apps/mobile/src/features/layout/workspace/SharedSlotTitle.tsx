@@ -1,5 +1,8 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable } from "react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom } from "../../../state/preferences";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -19,13 +22,19 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const messages = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { scale } = useAndroidControlSizing();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const hidden = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.hiddenNavigationTabs ?? [])
+    : [];
   return (
     <Menu
-      actions={Object.entries(TITLES).map(([id, title]) => ({
-        id,
-        title: messages(title),
-        state: id === props.tab ? ("on" as const) : ("off" as const),
-      }))}
+      actions={Object.entries(TITLES)
+        .filter(([id]) => !hidden.includes(id))
+        .map(([id, title]) => ({
+          id,
+          title: messages(title),
+          state: id === props.tab ? ("on" as const) : ("off" as const),
+        }))}
       onPressAction={({ nativeEvent }) => {
         const id = nativeEvent.event;
         if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);

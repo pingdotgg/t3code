@@ -3475,7 +3475,6 @@
   "7eed14b9c7fd7661": "Systemstandard",
   "55a38a5aa88cfa1e": "Rechtliches",
   "b2c0d69e1aba23e5": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
-  "158e33cd4694c0af": "Die Tab-Anpassung wird verfügbar, wenn es sechs Bereiche gibt, einschließlich Einstellungen.",
   "eb3b9dc8bc17f339": "Tab-Reihenfolge",
   "4c99aa5e3ab08a3c": "Ausgeblendet",
   "a92553632359ce7a": "Tab {position}",
@@ -5772,5 +5771,8 @@
   "5d9bc70d1cb3b596": "{count} Rechnern geht der Speicherplatz aus",
   "7bb6d3c4fe5cea0f": "{count} Rechner sind überlastet",
   "b48a4b390016a4f0": "Belegt {usage}, während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen.",
-  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
+  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen.",
+  "8e9626aa27cb188a": "Issues",
+  "047701aa37ac949b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
+  "54249ccba9ceef5f": "Navigationseinträge"
 }

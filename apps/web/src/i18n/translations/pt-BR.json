@@ -13162,5 +13162,10 @@
   "236911500e5aff7c": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "81aafe06d7fede9a": "Onde o T3 Code guarda seus dados e worktrees",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "O trabalho espera por uma CPU livre ou pelo disco, então os agentes ficam lentos."
+  "79a21371b8db96da": "O trabalho espera por uma CPU livre ou pelo disco, então os agentes ficam lentos.",
+  "19d84d988d27ebce": "Mostrar todos os itens de navegação",
+  "c3da3749dc441102": "Mostrar {entry} na navegação",
+  "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "54249ccba9ceef5f": "Itens de navegação",
+  "d2d5845a736f6a85": "ocultar mostrar barra lateral abas pull requests issues uso"
 }

@@ -12109,7 +12109,7 @@
   "300a948f90c4d75c": "Atrás",
   "2a50e229df85d553": "Adelante",
   "8aa6404c8018ea67": "Inicio de T3 Code",
-  "8e9626aa27cb188a": "Issues",
+  "8e9626aa27cb188a": "Incidencias",
   "9d2fc1003e82feb1": "Uso",
   "20283eb1dd6119f9": "{count, plural, one {{count} adjunto} other {{count} adjuntos}}",
   "ffedb03b620f97a9": "Borrador sin enviar",
@@ -13157,5 +13157,10 @@
   "236911500e5aff7c": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
   "81aafe06d7fede9a": "Donde T3 Code guarda sus datos y worktrees",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos."
+  "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
+  "19d84d988d27ebce": "Mostrar todos los elementos de navegación",
+  "c3da3749dc441102": "Mostrar {entry} en la navegación",
+  "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "54249ccba9ceef5f": "Elementos de navegación",
+  "d2d5845a736f6a85": "ocultar mostrar barra lateral pestañas solicitudes de incorporación incidencias uso"
 }
