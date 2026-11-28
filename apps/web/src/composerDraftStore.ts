@@ -456,10 +456,13 @@ export interface ComposerContextAddOptions {
   allowDuplicateReference?: boolean;
   /** `false` to append synchronously instead of asking a mounted editor for its current caret. */
   insertAtCaret?: boolean;
+  /** `false` to keep focus where it is, as a citation whose comment box takes it does. */
+  focusComposer?: boolean;
 }
 
 export type ComposerContextInsertionHandler = (
   references: ReadonlyArray<ComposerContextReference>,
+  options?: { focus?: boolean },
 ) => boolean;
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
@@ -4153,7 +4156,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const placedAtCaret =
             shouldPlaceReference &&
             options?.insertAtCaret !== false &&
-            (contextInsertionHandlers.get(threadKey)?.([reference]) ?? false);
+            (contextInsertionHandlers.get(threadKey)?.([reference], {
+              focus: options?.focusComposer !== false,
+            }) ??
+              false);
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const reviewComments = existing.reviewComments.filter(

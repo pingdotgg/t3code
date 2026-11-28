@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/co
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -12,6 +12,7 @@ import {
   startWorkspaceFocus,
   workspaceAreaProps,
 } from "~/lib/workspaceFocus";
+import { useComposerDraftStore } from "~/composerDraftStore";
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
@@ -743,5 +744,82 @@ describe("rendered Markdown relative images", () => {
     expect(state.assetResources).toContainEqual(
       expect.objectContaining({ _tag: "media-file", path: expectedPath }),
     );
+  });
+});
+
+describe("rendered Markdown citations", () => {
+  it("cites the source lines behind a selection", async () => {
+    using _settings = setup();
+    const contents =
+      "# Title\n\nFirst paragraph\nwraps here.\n\n```ts\nconst answer = 42;\n```\n\nLast **bold** paragraph.\n\n- wraps here.\n";
+    await using screen = await render(markdownPreview(false, contents, "notes.md"));
+    await expect.element(screen.getByRole("heading", { name: "Title" })).toBeVisible();
+    // Until highlighting loads, the code block is a hidden placeholder.
+    await vi.waitFor(() => expect(screen.container.querySelector("pre[aria-hidden]")).toBeNull());
+    const textNodes = (needle: string) => {
+      const found: Text[] = [];
+      const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.textContent?.includes(needle)) found.push(node as Text);
+      }
+      return found;
+    };
+    const cite = async (from: string, to: string, copy = 0) => {
+      const start = textNodes(from)[copy]!;
+      const end = textNodes(to)[copy]!;
+      const range = document.createRange();
+      range.setStart(start, start.data.indexOf(from));
+      range.setEnd(end, end.data.indexOf(to) + to.length);
+      // Clicking the file closes the last citation's comment box and starts a new selection.
+      await userEvent.click(screen.getByRole("heading", { name: "Title" }));
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+      const comment = useComposerDraftStore
+        .getState()
+        .getComposerDraft(threadRef)
+        ?.reviewComments.at(-1);
+      return comment && { rangeLabel: comment.rangeLabel, diff: comment.diff, text: comment.text };
+    };
+
+    expect(await cite("wraps", "here")).toEqual({
+      rangeLabel: "L4",
+      diff: "wraps here.",
+      text: "",
+    });
+    expect(await cite("wraps", "here", 1)).toEqual({
+      rangeLabel: "L12",
+      diff: "- wraps here.",
+      text: "",
+    });
+    expect(await cite("answer", "42")).toEqual({
+      rangeLabel: "L7",
+      diff: "const answer = 42;",
+      text: "",
+    });
+    expect(await cite("bold", "bold")).toEqual({
+      rangeLabel: "L10",
+      diff: "Last **bold** paragraph.",
+      text: "",
+    });
+    expect(await cite("Title", "paragraph.")).toEqual({
+      rangeLabel: "L1 to L10",
+      diff: contents.split("\n").slice(0, 10).join("\n"),
+      text: "",
+    });
+
+    const draft = () => useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const count = draft()?.reviewComments.length ?? 0;
+    await cite("bold", "bold");
+    await userEvent.keyboard("Keep this wording");
+    await userEvent.keyboard("{Enter}");
+    expect(draft()?.reviewComments.at(-1)).toMatchObject({
+      rangeLabel: "L10",
+      text: "Keep this wording",
+    });
+    await cite("bold", "bold");
+    await userEvent.keyboard("{Escape}");
+    // Escape takes the new citation back out, as it does for a chat citation.
+    expect(draft()?.reviewComments).toHaveLength(count + 1);
   });
 });

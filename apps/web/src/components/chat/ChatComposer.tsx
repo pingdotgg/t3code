@@ -775,6 +775,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
+    saveReviewComment: (comment: ReviewCommentContext) =>
+      useComposerDraftStore.getState().addReviewComment(composerDraftTarget, comment),
     expandImage: (imageId: string) => {
       const preview =
         buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable) ??
@@ -2833,6 +2835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       clipboardData?: DataTransfer;
+      focus?: boolean | undefined;
     },
   ): boolean => {
     if (
@@ -2868,7 +2871,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             },
             focusEditorAfterReplace: false,
           }
-        : undefined,
+        : { focusEditorAfterReplace: options?.focus !== false },
     );
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
@@ -3067,9 +3070,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onComposerPasteStable = useStableCallback(onComposerPaste);
   const insertContextReferencesAtCaret = (
     references: ReadonlyArray<ComposerContextReference>,
+    insertOptions?: { focus?: boolean },
   ): boolean =>
     insertComposerText(`${references.map(formatInlineContextReference).join(" ")} `, "cursor", {
       ensureLeadingBoundary: true,
+      focus: insertOptions?.focus,
     });
   const insertContextReferencesAtCaretStable = useStableCallback(insertContextReferencesAtCaret);
   const setContextInsertionHandler = useComposerDraftStore(

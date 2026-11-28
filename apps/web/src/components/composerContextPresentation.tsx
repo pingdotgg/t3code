@@ -42,7 +42,8 @@ import {
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
-import type { ReviewCommentContext } from "~/reviewCommentContext";
+import { MARKDOWN_QUOTE_SECTION_PREFIX, type ReviewCommentContext } from "~/reviewCommentContext";
+import { MarkdownQuoteChip } from "./chat/MarkdownQuoteChip";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
@@ -350,10 +351,30 @@ function ReviewCommentContextChip(props: {
   kind: ContextChipKind;
 }) {
   const messages = useMessages();
+  const actions = use(ComposerContextActionsContext);
+  const label = reviewCommentContextLabel(props.record, messages);
+  if (
+    props.detailsMode === "popover" &&
+    actions.saveReviewComment &&
+    actions.environmentId !== null &&
+    props.record.sectionId.startsWith(MARKDOWN_QUOTE_SECTION_PREFIX)
+  ) {
+    return (
+      <MarkdownQuoteChip
+        record={props.record}
+        kind={props.kind}
+        label={label}
+        accessibleLabel={`${messages(msg("Review comment"))}, ${label}`}
+        details={<ComposerReviewCommentDetails comment={props.record} />}
+        environmentId={actions.environmentId}
+        onSave={actions.saveReviewComment}
+      />
+    );
+  }
   return (
     <ContextChip
       icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
-      label={reviewCommentContextLabel(props.record, messages)}
+      label={label}
       kindLabel={
         props.isPullRequest
           ? pullRequestContextKindLabel(props.record, messages)

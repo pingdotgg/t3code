@@ -82,7 +82,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  MARKDOWN_QUOTE_SECTION_PREFIX,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
@@ -1164,6 +1168,7 @@ function RenderedMarkdownSurface({
   environmentId,
   cwd,
   relativePath,
+  composerDraftTarget,
   contents,
   threadRef,
   workspaceMutationId,
@@ -1172,7 +1177,6 @@ function RenderedMarkdownSurface({
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
-  | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1183,6 +1187,8 @@ function RenderedMarkdownSurface({
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
+  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const onTaskListChange = readOnly
@@ -1205,6 +1211,28 @@ function RenderedMarkdownSurface({
       workspaceMutationId={workspaceMutationId}
       onKeyDown={selectRenderedContentOnSelectAll}
       onTaskListChange={onTaskListChange}
+      onCite={({ startLine, endLine }) => {
+        const id = nextFileCommentId();
+        const save = (text: string) =>
+          addReviewComment(
+            composerDraftTarget,
+            {
+              ...buildFileReviewComment({
+                id,
+                filePath: relativePath,
+                startLine,
+                endLine,
+                text,
+                contents,
+              }),
+              sectionId: `${MARKDOWN_QUOTE_SECTION_PREFIX}${relativePath}`,
+            },
+            // The comment box at the quote takes focus, as it does for a chat citation.
+            { focusComposer: false },
+          );
+        save("");
+        return { save, remove: () => removeReviewComment(composerDraftTarget, id) };
+      }}
     />
   );
 }
@@ -1856,6 +1884,7 @@ export default function FilePreviewPanel({
                 key={relativePath}
                 environmentId={environmentId}
                 cwd={cwd}
+                composerDraftTarget={composerDraftTarget}
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}

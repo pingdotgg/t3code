@@ -1,9 +1,10 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { LegendList } from "@legendapp/list/react";
-import type { KeyboardEventHandler } from "react";
+import { useState, type KeyboardEventHandler } from "react";
 
 import { Spinner } from "~/components/ui/spinner";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { MarkdownSelectionCite, type MarkdownCitation } from "./MarkdownSelectionCite";
 import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   type MarkdownChunk,
@@ -33,8 +34,13 @@ export function ChunkedMarkdown(props: {
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
+  /** Offers to cite selected text as the file lines it was rendered from, with a comment. */
+  readonly onCite?:
+    | ((lines: { startLine: number; endLine: number }) => MarkdownCitation)
+    | undefined;
 }) {
-  const { chunks, onTaskListChange } = props;
+  const { chunks, onTaskListChange, onCite } = props;
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const items: ChunkItem[] = [];
   let start = 0;
   let lines = 0;
@@ -45,6 +51,7 @@ export function ChunkedMarkdown(props: {
   }
   return (
     <div
+      ref={setContainer}
       // Clicking the text focuses the preview, so Select All stays inside it.
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
@@ -74,7 +81,11 @@ export function ChunkedMarkdown(props: {
           ) : null
         }
         renderItem={({ item }) => (
-          <div className="pb-5">
+          <div
+            className="pb-5"
+            data-chunk-start={item.start}
+            data-chunk-end={item.start + item.chunk.text.length}
+          >
             {item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS ? (
               // One block this long (a huge fence or HTML block) is too slow to parse.
               <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
@@ -101,6 +112,15 @@ export function ChunkedMarkdown(props: {
           </div>
         )}
       />
+      {onCite ? (
+        <MarkdownSelectionCite
+          container={container}
+          text={chunks.map((chunk) => chunk.text).join("\n")}
+          environmentId={props.threadRef.environmentId}
+          ownerKey={`${props.cwd}\u0000${props.relativePath}`}
+          onCite={onCite}
+        />
+      ) : null}
     </div>
   );
 }

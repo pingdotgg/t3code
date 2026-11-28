@@ -58,6 +58,9 @@ export function formatReviewCommentFence(language: string, contents: string): st
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
+/** Marks a file comment cited from rendered Markdown, whose comment stays editable in the composer. */
+export const MARKDOWN_QUOTE_SECTION_PREFIX = "markdown-quote:";
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
