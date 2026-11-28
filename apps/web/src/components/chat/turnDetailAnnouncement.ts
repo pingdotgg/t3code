@@ -44,7 +44,7 @@ function cutText(text: string, maxLength: number): string | null {
   if (characters.length <= maxLength) return null;
   let end = maxLength;
   while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) end -= 1;
-  return characters.slice(0, end).join("").trimEnd();
+  return characters.slice(0, end).join("");
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search

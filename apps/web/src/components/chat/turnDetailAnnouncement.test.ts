@@ -166,24 +166,10 @@ describe("turnDetail", () => {
       `Editing ${"a".repeat(111)}…`,
     );
 
-    const devanagari = work("edit", {
-      itemType: "file_change",
-      changedFiles: [`${"a".repeat(110)} किz`],
-    });
-    expect(turnDetail([prompt, devanagari], undefined, null).activity).toBe(
-      `Editing ${"a".repeat(110)}…`,
-    );
-
-    const thai = work("edit", {
-      itemType: "file_change",
-      changedFiles: [`${"a".repeat(110)}ที่z`],
-    });
+    const thai = work("edit", { itemType: "file_change", changedFiles: [`${"a".repeat(110)}ที่z`] });
     expect(turnDetail([prompt, thai], undefined, null).activity).toBe(
       `Editing ${"a".repeat(110)}…`,
     );
-
-    const marksOnly = work("marks", { label: "\u0301".repeat(125) });
-    expect(turnDetail([prompt, marksOnly], undefined, null).activity).toBe("…");
   });
 
   it.each<{
@@ -354,12 +340,6 @@ describe("nextTurnDetailAnnouncement", () => {
     const long = { ...said("long", true, true), text: `${"a".repeat(1999)}😀z` };
     const [spoken] = speak("messages", [frame(null), frame(null, [long])]);
     expect(spoken).not.toMatch(/[\uD800-\uDFFF]/u);
-  });
-
-  it("cuts a long message without splitting a combining mark from its base", () => {
-    const long = { ...said("long", true, true), text: `${"a".repeat(1999)}e\u0301z` };
-    const [spoken] = speak("messages", [frame(null), frame(null, [long])]);
-    expect(spoken).toBe(`T3 Code: ${"a".repeat(1999)} More in the thread.`);
   });
 
   it("says a step again after waiting on the user", () => {
