@@ -706,15 +706,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   // Like ripgrep and fff, a `.ignore` that re-includes a path overrules Git's ignore rules for it.
+  // Git grep cannot search such a path, so content searches wait for fff while one exists.
+  let hasReincludedPaths = false;
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
+    let reincluded = false;
     for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
+      } else {
+        reincluded = true;
       }
     }
+    hasReincludedPaths = reincluded;
     return ignored;
   });
   let ignoredPaths = yield* loadIgnoredPaths();
@@ -832,6 +838,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    if (hasReincludedPaths) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE,
