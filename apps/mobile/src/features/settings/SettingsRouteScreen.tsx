@@ -273,6 +273,14 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
+        // BEGIN LILBOT-HOOK: bot-settings
+        serverPage(
+          "SettingsMemory",
+          "brain",
+          gt("Memory", { $context: "settings page, what bots remember" }),
+        ),
+        serverPage("SettingsBotServices", "link", gt("Bot services")),
+        // END LILBOT-HOOK
       ],
     },
     {

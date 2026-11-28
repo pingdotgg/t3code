@@ -1,0 +1,100 @@
+import { buildBotConnectionRows } from "@t3tools/client-runtime/state/bot-platform";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { useResolveClassNames } from "uniwind";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import { botPlatformEnvironment } from "../../state/botPlatform";
+import { useEnvironmentQuery } from "../../state/query";
+import { ThreadContextDivider } from "../threads/thread-context-divider";
+import { BotSignInCard } from "./BotSignInCard";
+import { useBotThread } from "./use-bot-platform";
+
+/** Opens a bot session's feed: a "New session" divider that links to the one before it. */
+export function BotSessionBanner(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const iconColor = useResolveClassNames("text-icon-subtle").color ?? "gray";
+  const context = useBotThread(props.environmentId, props.threadId);
+  if (context === null || context.session.kind !== "main") return null;
+  const index = context.mainSessions.findIndex((session) => session.id === context.session.id);
+  const previous = index > 0 ? context.mainSessions[index - 1] : undefined;
+  if (previous === undefined) return null;
+  return (
+    <ThreadContextDivider label={gt("New session")} icon="plus.bubble" iconColor={iconColor}>
+      <Text className="text-xs text-foreground-muted">·</Text>
+      <Pressable
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={() =>
+          navigation.dispatch(
+            StackActions.push("Thread", {
+              environmentId: props.environmentId,
+              threadId: previous.threadId,
+            }),
+          )
+        }
+        className="active:opacity-70"
+      >
+        <Text className="font-t3-medium text-xs text-foreground">{gt("Previous session")}</Text>
+      </Pressable>
+    </ThreadContextDivider>
+  );
+}
+
+/** Closes a bot's feed with a sign-in card for each of its services that needs one. */
+export function BotThreadSignInCards(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+}) {
+  const gt = useGT();
+  const context = useBotThread(props.environmentId, props.threadId);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const list = useEnvironmentQuery(
+    context === null
+      ? null
+      : botPlatformEnvironment.connectionsList({
+          environmentId: props.environmentId,
+          input: { botId: context.bot.id },
+        }),
+  );
+  if (context === null || list.data === null) return null;
+  const pending = buildBotConnectionRows({
+    connections: list.data.connections,
+    switches: list.data.switches,
+    botId: context.bot.id,
+  }).filter(
+    (row) => row.enabled && (row.needsSignIn || row.expired) && !dismissed.has(row.connection.id),
+  );
+  if (pending.length === 0) return null;
+  return (
+    <View className="mb-3 gap-3">
+      {pending.map((row) => (
+        <View key={row.connection.id} className="gap-1.5">
+          <BotSignInCard
+            environmentId={props.environmentId}
+            connection={row.connection}
+            botId={context.bot.id}
+            threadId={ThreadId.make(props.threadId)}
+          />
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setDismissed(new Set([...dismissed, row.connection.id]))}
+            className="self-end px-1 active:opacity-70"
+          >
+            <Text className="text-xs text-foreground-muted">
+              {gt("Not now", { $context: "dismisses a sign-in prompt" })}
+            </Text>
+          </Pressable>
+        </View>
+      ))}
+    </View>
+  );
+}
