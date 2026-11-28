@@ -5,6 +5,69 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import wasmUrl from "occt-import-js/dist/occt-import-js.wasm?url";
 import { observeResize } from "~/lib/observeResize";
 
+const loadModel = async (args: {
+  readonly bytes: Uint8Array;
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly root: THREE.Group;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly controls: OrbitControls;
+  readonly invalidate: () => void;
+}) => {
+  const { bytes, name, mimeType, root, camera, controls, invalidate } = args;
+  if (/\.stl$/i.test(name) || /^(model\/stl|application\/sla)$/i.test(mimeType ?? "")) {
+    const geometry = new STLLoader().parse(bytes.buffer);
+    geometry.computeVertexNormals();
+    root.add(
+      new THREE.Mesh(
+        geometry,
+        new THREE.MeshStandardMaterial({ color: 0x75a9d8, metalness: 0.1, roughness: 0.7 }),
+      ),
+    );
+  } else {
+    const imported = await import("occt-import-js");
+    const factory =
+      typeof imported === "function"
+        ? imported
+        : typeof imported.default === "function"
+          ? imported.default
+          : (imported.default as { readonly default?: typeof imported.default }).default;
+    if (typeof factory !== "function") throw new Error("The STEP parser could not be loaded.");
+    const occt = await factory({ locateFile: () => wasmUrl });
+    const result = occt.ReadStepFile(bytes);
+    if (!result.success) throw new Error("The STEP model could not be parsed.");
+    for (const mesh of result.meshes) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3),
+      );
+      if (mesh.attributes.normal)
+        geometry.setAttribute(
+          "normal",
+          new THREE.Float32BufferAttribute(mesh.attributes.normal.array, 3),
+        );
+      geometry.setIndex(mesh.index.array);
+      root.add(
+        new THREE.Mesh(
+          geometry,
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(...(mesh.color ?? [0.55, 0.65, 0.8])),
+          }),
+        ),
+      );
+    }
+  }
+  const box = new THREE.Box3().setFromObject(root);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  root.position.sub(center);
+  camera.position.set(0, 0, Math.max(size.x, size.y, size.z) * 2.2 || 2);
+  controls.target.set(0, 0, 0);
+  controls.update();
+  invalidate();
+};
+
 export default function Model3dFilePreview(props: {
   readonly src: string;
   readonly name: string;
@@ -60,71 +123,23 @@ export default function Model3dFilePreview(props: {
     controls.addEventListener("change", invalidate);
     render();
     const load = async () => {
-      try {
-        const response = await fetch(props.src);
-        if (!response.ok) throw new Error("The 3D model could not be downloaded.");
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (
-          /\.stl$/i.test(props.name) ||
-          /^(model\/stl|application\/sla)$/i.test(props.mimeType ?? "")
-        ) {
-          const geometry = new STLLoader().parse(bytes.buffer);
-          geometry.computeVertexNormals();
-          root.add(
-            new THREE.Mesh(
-              geometry,
-              new THREE.MeshStandardMaterial({ color: 0x75a9d8, metalness: 0.1, roughness: 0.7 }),
-            ),
-          );
-        } else {
-          const imported = await import("occt-import-js");
-          const factory =
-            typeof imported === "function"
-              ? imported
-              : typeof imported.default === "function"
-                ? imported.default
-                : (imported.default as { readonly default?: typeof imported.default }).default;
-          if (typeof factory !== "function")
-            throw new Error("The STEP parser could not be loaded.");
-          const occt = await factory({ locateFile: () => wasmUrl });
-          const result = occt.ReadStepFile(bytes);
-          if (!result.success) throw new Error("The STEP model could not be parsed.");
-          for (const mesh of result.meshes) {
-            const geometry = new THREE.BufferGeometry();
-            geometry.setAttribute(
-              "position",
-              new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3),
-            );
-            if (mesh.attributes.normal)
-              geometry.setAttribute(
-                "normal",
-                new THREE.Float32BufferAttribute(mesh.attributes.normal.array, 3),
-              );
-            geometry.setIndex(mesh.index.array);
-            root.add(
-              new THREE.Mesh(
-                geometry,
-                new THREE.MeshStandardMaterial({
-                  color: new THREE.Color(...(mesh.color ?? [0.55, 0.65, 0.8])),
-                }),
-              ),
-            );
-          }
-        }
-        const box = new THREE.Box3().setFromObject(root);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        root.position.sub(center);
-        camera.position.set(0, 0, Math.max(size.x, size.y, size.z) * 2.2 || 2);
-        controls.target.set(0, 0, 0);
-        controls.update();
-        invalidate();
-      } catch (cause) {
-        if (!disposed)
-          setError(cause instanceof Error ? cause.message : "The 3D model could not be loaded."); // oxlint-disable-line t3code/no-untranslated-copy -- parser failure detail
-      }
+      const response = await fetch(props.src);
+      if (!response.ok) throw new Error("The 3D model could not be downloaded.");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      await loadModel({
+        bytes,
+        name: props.name,
+        mimeType: props.mimeType,
+        root,
+        camera,
+        controls,
+        invalidate,
+      });
     };
-    void load();
+    void load().catch((cause) => {
+      if (!disposed)
+        setError(cause instanceof Error ? cause.message : "The 3D model could not be loaded."); // oxlint-disable-line t3code/no-untranslated-copy -- parser failure detail
+    });
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
