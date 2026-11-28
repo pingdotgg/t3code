@@ -804,14 +804,18 @@ Third}`;
     expect(result.sheets[0]).toMatchObject({ rows: [["Visible"]], truncated: false });
   });
 
-  it.each(["column declarations", "row cells"])("rejects overflowing ODS %s", async (source) => {
-    const count = Number.MAX_SAFE_INTEGER;
-    const columns =
-      source === "column declarations"
-        ? `<table:table-column table:number-columns-repeated="${count}" table:visibility="collapse"/><table:table-column/>`
-        : "";
-    const cells =
-      source === "row cells" ? `<table:table-cell table:number-columns-repeated="${count}"/>` : "";
+  it.each([
+    {
+      name: "column declarations",
+      columns: `<table:table-column table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}" table:visibility="collapse"/><table:table-column/>`,
+      cells: "",
+    },
+    {
+      name: "row cells",
+      columns: "",
+      cells: `<table:table-cell table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}"/>`,
+    },
+  ])("rejects overflowing ODS $name", async ({ columns, cells }) => {
     const archive = new JSZip().file(
       "content.xml",
       `<office:document><table:table>${columns}<table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
