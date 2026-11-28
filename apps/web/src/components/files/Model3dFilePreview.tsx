@@ -27,6 +27,12 @@ export default function Model3dFilePreview(props: {
     container.replaceChildren(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.minDistance = 0;
+    controls.maxDistance = Infinity;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
     scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 2));
     const key = new THREE.DirectionalLight(0xffffff, 2);
     key.position.set(3, 5, 4);
@@ -71,8 +77,16 @@ export default function Model3dFilePreview(props: {
             ),
           );
         } else {
-          const module = await import("occt-import-js");
-          const occt = await module.default({ locateFile: () => wasmUrl });
+          const imported = await import("occt-import-js");
+          const factory =
+            typeof imported === "function"
+              ? imported
+              : typeof imported.default === "function"
+                ? imported.default
+                : (imported.default as { readonly default?: typeof imported.default }).default;
+          if (typeof factory !== "function")
+            throw new Error("The STEP parser could not be loaded.");
+          const occt = await factory({ locateFile: () => wasmUrl });
           const result = occt.ReadStepFile(bytes);
           if (!result.success) throw new Error("The STEP model could not be parsed.");
           for (const mesh of result.meshes) {
