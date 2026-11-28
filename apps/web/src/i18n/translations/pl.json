@@ -24856,5 +24856,15 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "5f73e41e553c9a44": "Nie udało się zmienić remote do pushowania.",
+  "f1f79cc2176e78cf": "Remote do pushowania: {remote}",
+  "51cedd4eb8107a17": "nie wybrano",
+  "5acc37f1d6e38012": "Wybierz remote",
+  "0a4603a2b21d2f44": "Wypchnij do",
+  "5e8b5f680d43ceb4": "Remote",
+  "471f6cca2b22396e": "Wybierz remote",
+  "1bfda67456c96c4d": "Do którego remote wypchnąć?",
+  "938cb93ed8cc07be": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
+  "e997516a93d245d7": "Push"
 }
