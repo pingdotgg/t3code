@@ -116,16 +116,22 @@ function projectExpansionPreferenceKeys(project: SidebarProjectSnapshot): string
   ];
 }
 
-/** The Sidebar's Active rows and project headers. One project keeps the flat list. */
+/**
+ * The Sidebar's Active rows and project headers. One project, or boring mode's
+ * project folders (`folderGroups`), keeps the flat list.
+ */
 export function useSidebarActiveProjects(
-  projectGroups: readonly SidebarProjectSnapshot[],
+  groups: {
+    readonly projectGroups: readonly SidebarProjectSnapshot[];
+    readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
+  },
   activeThreads: readonly EnvironmentThreadShell[],
   workingThreads: readonly EnvironmentThreadShell[],
 ) {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   return layoutSidebarActiveProjects({
-    projectGroups,
+    projectGroups: groups.folderGroups === null ? groups.projectGroups : [],
     projectExpandedById,
     activeThreads,
     workingThreads,

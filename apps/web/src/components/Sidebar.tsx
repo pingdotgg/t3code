@@ -2,8 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { SidebarProjectHeader } from "./SidebarProjectHeader";
-import { useSidebarActiveProjects, type SidebarActiveProjectBlock } from "./sidebarProjectBlocks";
+import { sidebarProjectHeaderSlots } from "./SidebarProjectHeader";
+import { useSidebarActiveProjects } from "./sidebarProjectBlocks";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -462,7 +462,6 @@ function useSidebarThreads(input: {
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    projectGroups,
     folderGroups,
     keepEmptyFolders: keepEmpty,
   } = input;
@@ -579,12 +578,7 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
-  // Fork: Active rows in their grouped, collapse-filtered order (non-boring mode).
-  const activeProjectLayout = useSidebarActiveProjects(
-    projectGroups,
-    activeThreads,
-    workingThreads,
-  );
+  const activeProjectLayout = useSidebarActiveProjects(input, activeThreads, workingThreads);
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
@@ -2053,10 +2047,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(
-      projectFolders === null ? activeProjectLayout.rows : activeThreads,
-      "active",
-    );
+    const activeRows = rowsOf(activeProjectLayout.rows, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
     if (workingThreads.length > 0) {
@@ -3696,39 +3687,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
-                    let trailingProjectHeadersShown = false;
-                    const pushProjectHeaders = (
-                      blocks: ReadonlyArray<SidebarActiveProjectBlock> = [],
-                    ) => {
-                      for (const block of blocks) {
-                        items.push(
-                          <SidebarProjectHeader
-                            key={`project-${block.projectKey}`}
-                            {...activeProjectLayout.header(block)}
-                          />,
-                        );
-                      }
-                    };
+                    const projectHeaders = sidebarProjectHeaderSlots(activeProjectLayout);
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (projectFolders === null) {
-                          pushProjectHeaders(activeProjectLayout.headersBefore.get(item.key));
-                        }
+                        items.push(...projectHeaders.beforeThread(item.key));
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
-                      if (
-                        projectFolders === null &&
-                        !trailingProjectHeadersShown &&
-                        (item.marker === "working-header" ||
-                          item.marker === "snoozed-header" ||
-                          item.marker === "settled-header")
-                      ) {
-                        trailingProjectHeadersShown = true;
-                        pushProjectHeaders(activeProjectLayout.trailingHeaders);
-                      }
+                      items.push(...projectHeaders.beforeMarker(item.marker));
                       if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
