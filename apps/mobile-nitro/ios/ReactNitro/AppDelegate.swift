@@ -11,6 +11,10 @@ final class AppDelegate: ReactNitroAppDelegate {
   ) -> Bool {
     reactNitroRegisterAppModules()
     registerDevLoader()
+    // apps/mobile's header title: 18 pt heavy (glass-header-options.ts).
+    UINavigationBar.appearance().titleTextAttributes = [
+      .font: UIFont.systemFont(ofSize: 18, weight: .heavy)
+    ]
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }

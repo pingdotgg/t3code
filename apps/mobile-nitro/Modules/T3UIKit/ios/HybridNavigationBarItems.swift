@@ -206,21 +206,23 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     item.rightBarButtonItems = [button] + without
   }
 
-  /// UIKit's own title: a tab root's large title sits inline at the leading edge, like
-  /// apps/mobile's; a pushed screen gets the standard title with a subtitle line (iOS 26). The
-  /// title menu is UIKit's title menu, chevron included.
+  /// UIKit's own title, leading in the editor style like apps/mobile's headers, with the pushed
+  /// screen's subtitle (iOS 26) and UIKit's title menu. The brand title is apps/mobile's
+  /// CompactBrandTitle: the T3 wordmark, "Code" and the stage badge.
   private func applyTitle(_ item: UINavigationItem) {
+    item.largeTitleDisplayMode = .never
     guard let leadingTitle else {
-      item.largeTitleDisplayMode = .never
       item.titleMenuProvider = nil
+      if item.titleView is BrandTitleView { item.titleView = nil }
       return
     }
     item.title = leadingTitle
-    if #available(iOS 26.0, *) {
-      item.subtitle = leadingSubtitle
-      item.attributedTitle = leadingTitleBrand ? brandTitle(leadingTitle) : nil
+    if #available(iOS 26.0, *) { item.subtitle = leadingSubtitle }
+    if leadingTitleBrand {
+      if !(item.titleView is BrandTitleView) { item.titleView = BrandTitleView(accessibilityTitle: leadingTitle) }
+    } else if item.titleView is BrandTitleView {
+      item.titleView = nil
     }
-    item.largeTitleDisplayMode = leadingSubtitle == nil ? .inline : .never
     let choices = titleMenu
     item.titleMenuProvider =
       choices.isEmpty
@@ -233,19 +235,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
             }
           })
       }
-  }
-
-  /// The T3 Code wordmark: the first word heavy, the rest medium and secondary.
-  private func brandTitle(_ title: String) -> AttributedString? {
-    guard let space = title.firstIndex(of: " ") else { return nil }
-    // The size of the other tab roots' large titles.
-    let size = UIFont.preferredFont(forTextStyle: .largeTitle).pointSize
-    var first = AttributedString(String(title[..<space]))
-    first.uiKit.font = UIFont.systemFont(ofSize: size, weight: .heavy)
-    var rest = AttributedString(String(title[space...]))
-    rest.uiKit.font = UIFont.systemFont(ofSize: size, weight: .medium)
-    rest.uiKit.foregroundColor = .secondaryLabel
-    return first + rest
   }
 
   private func makeSearchController() -> UISearchController {
@@ -275,5 +264,73 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   func updateSearchResults(for searchController: UISearchController) {
     onSearchTextChanged?.callAndForget(searchController.searchBar.text ?? "")
+  }
+}
+
+/// apps/mobile's CompactBrandTitle: the T3 wordmark (15 pt tall), "Code" in 21 pt medium, and the
+/// build's stage badge.
+private final class BrandTitleView: UIStackView {
+  init(accessibilityTitle: String) {
+    super.init(frame: .zero)
+    axis = .horizontal
+    alignment = .center
+    spacing = 6
+    isAccessibilityElement = true
+    accessibilityLabel = accessibilityTitle
+    accessibilityTraits = .header
+
+    let mark = UIImageView(image: UIImage(named: "T3Wordmark"))
+    mark.tintColor = .label
+    mark.contentMode = .scaleAspectFit
+    mark.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      mark.heightAnchor.constraint(equalToConstant: 15),
+      mark.widthAnchor.constraint(equalToConstant: 15 * 94.3941 / 56.96),
+    ])
+
+    let suffix = UILabel()
+    suffix.attributedText = NSAttributedString(
+      string: "Code",
+      attributes: [
+        .font: UIFont.systemFont(ofSize: 21, weight: .medium),
+        .foregroundColor: UIColor.secondaryLabel,
+        .kern: -0.5,
+      ])
+
+    let badge = UILabel()
+    badge.attributedText = NSAttributedString(
+      string: Self.stageLabel.uppercased(),
+      attributes: [
+        .font: UIFont.systemFont(ofSize: 9, weight: .bold),
+        .foregroundColor: UIColor.secondaryLabel,
+        .kern: 0.9,
+      ])
+    let pill = UIView()
+    pill.backgroundColor = .tertiarySystemFill
+    pill.layer.cornerCurve = .continuous
+    badge.translatesAutoresizingMaskIntoConstraints = false
+    pill.addSubview(badge)
+    NSLayoutConstraint.activate([
+      badge.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 6),
+      badge.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -6),
+      badge.topAnchor.constraint(equalTo: pill.topAnchor, constant: 2),
+      badge.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -2),
+    ])
+    pill.layer.cornerRadius = 8
+
+    addArrangedSubview(mark)
+    addArrangedSubview(suffix)
+    addArrangedSubview(pill)
+  }
+
+  required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  /// apps/mobile's resolveMobileStageLabel: "Dev" for development builds.
+  private static var stageLabel: String {
+    #if DEBUG
+    return "Dev"
+    #else
+    return "Beta"
+    #endif
   }
 }

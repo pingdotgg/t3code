@@ -1,5 +1,20 @@
+diff --git a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
+index e120d4a89cb24f3080e9713f8b34252a9e0ab304..ae4d58249fa982836fd9b780e509fd682522f455 100644
+--- a/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
++++ b/Sources/ReactNitroNavigation/HybridNavigationScreen.swift
+@@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+     viewController = try HybridViewController()
+     try super.init()
+     view.backgroundColor = .systemBackground
++    // apps/mobile's iOS 26 headers: leading titles and a chevron-only back button.
++    let item = viewController.viewController.navigationItem
++    item.backButtonDisplayMode = .minimal
++    if #available(iOS 26.0, *) { item.style = .editor }
+   }
+ 
+   var headerShown = true {
 diff --git a/Sources/ReactNitroNavigation/HybridNavigationStack.swift b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
-index c2d34a3..0aed0b1 100644
+index c2d34a329e679a2f945e54ac336f2e6be89e7507..0aed0b1056b2f49a874cb4614d22a615ebf72f38 100644
 --- a/Sources/ReactNitroNavigation/HybridNavigationStack.swift
 +++ b/Sources/ReactNitroNavigation/HybridNavigationStack.swift
 @@ -84,11 +84,23 @@ final class HybridNavigationStack: HybridNavigationStackSpec {

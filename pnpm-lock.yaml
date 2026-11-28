@@ -435,8 +435,8 @@ patchedDependencies:
   react-native-svg@15.16.1: 97176e038999aa0812084a77d377c1608f734b186a50529b6b7abec74eff49d8
   react-native-webview@14.0.1: 71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae
   react-nitro-cli@0.0.1-alpha.17: 4344062c58e4687f6203b1ed2165710a247e6ff914221c7c8971e1cced98b535
-  react-nitro-navigation@0.0.1-alpha.17: d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc
-  react-nitro-renderer@0.0.1-alpha.17: 5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425
+  react-nitro-navigation@0.0.1-alpha.17: 930269534aa899e283bebe67dc0c924b8f2710822bb879620307075d69f95330
+  react-nitro-renderer@0.0.1-alpha.17: 86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e
 
 importers:
 
@@ -945,13 +945,13 @@ importers:
         version: 0.0.1-alpha.17(@types/react@19.3.0)
       react-nitro-navigation:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=930269534aa899e283bebe67dc0c924b8f2710822bb879620307075d69f95330)(@types/react@19.3.0)
       react-nitro-networking:
         specifier: 0.0.1-alpha.17
         version: 0.0.1-alpha.17
       react-nitro-renderer:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
       react-nitro-runtime:
         specifier: 0.0.1-alpha.17
         version: 0.0.1-alpha.17
@@ -985,7 +985,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       react-nitro-renderer:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Platform:
     dependencies:
@@ -1000,7 +1000,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       react-nitro-renderer:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3UIKit:
     dependencies:
@@ -1009,7 +1009,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       react-nitro-renderer:
         specifier: 0.0.1-alpha.17
-        version: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+        version: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Voice:
     dependencies:
@@ -23626,7 +23626,7 @@ snapshots:
       react-nitro-dev: 0.0.1-alpha.17
       react-nitro-hermes: 0.0.1-alpha.17
       react-nitro-networking: 0.0.1-alpha.17
-      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
       react-nitro-runtime: 0.0.1-alpha.17
       react-refresh: 0.19.0
       rolldown: 1.2.10
@@ -23647,9 +23647,9 @@ snapshots:
       react-nitro-hermes: 0.0.1-alpha.17
       react-nitro-layout: 0.0.1-alpha.17
       react-nitro-layout-starlight: 0.0.1-alpha.17
-      react-nitro-navigation: 0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0)
+      react-nitro-navigation: 0.0.1-alpha.17(patch_hash=930269534aa899e283bebe67dc0c924b8f2710822bb879620307075d69f95330)(@types/react@19.3.0)
       react-nitro-networking: 0.0.1-alpha.17
-      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
       react-nitro-runtime: 0.0.1-alpha.17
       zod: 4.6.7
     transitivePeerDependencies:
@@ -23669,7 +23669,7 @@ snapshots:
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       react: 19.3.0
-      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
     transitivePeerDependencies:
       - '@types/react'
 
@@ -23680,7 +23680,7 @@ snapshots:
       react-nitro-core: 0.0.1-alpha.17
       react-nitro-dev: 0.0.1-alpha.17
       react-nitro-networking: 0.0.1-alpha.17
-      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
       react-nitro-runtime: 0.0.1-alpha.17
       rolldown: 1.2.9
       zod: 4.6.7
@@ -23697,13 +23697,13 @@ snapshots:
 
   react-nitro-layout@0.0.1-alpha.17: {}
 
-  react-nitro-navigation@0.0.1-alpha.17(patch_hash=d8045eaae5163926469d42f15ac151739bb180f13058e96e0c4f99c23886fecc)(@types/react@19.3.0):
+  react-nitro-navigation@0.0.1-alpha.17(patch_hash=930269534aa899e283bebe67dc0c924b8f2710822bb879620307075d69f95330)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       react: 19.3.0
-      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0)
+      react-nitro-renderer: 0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0)
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
@@ -23714,7 +23714,7 @@ snapshots:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       web-streams-polyfill: 4.2.0
 
-  react-nitro-renderer@0.0.1-alpha.17(patch_hash=5798a53eb0c671ecab1ecbc609d9fccd0fc8b5f05f48a7e15822699e6f79a425)(@types/react@19.3.0):
+  react-nitro-renderer@0.0.1-alpha.17(patch_hash=86455eb22a5c8dffdbd4e76a615949af4f7ec0543031b1eaf4dc6bef090a0b5e)(@types/react@19.3.0):
     dependencies:
       '@types/react-reconciler': 0.34.1(@types/react@19.3.0)
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8

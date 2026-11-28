@@ -8,6 +8,7 @@ import {
   useNavigation,
 } from "react-nitro-navigation";
 
+import pullRequestIcon from "./assets/pull-request.png";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
@@ -152,7 +153,7 @@ function TabsScreen() {
         component={ChatsTab}
         options={{
           title: "Chats",
-          tabBarIcon: { sfSymbol: "bubble.left.and.text.bubble.right" },
+          tabBarIcon: { sfSymbol: "text.bubble" },
         }}
       />
       <Tabs.Screen
@@ -160,7 +161,7 @@ function TabsScreen() {
         component={PullRequestsTab}
         options={{
           title: "PRs",
-          tabBarIcon: { sfSymbol: "arrow.triangle.pull" },
+          tabBarIcon: pullRequestIcon,
         }}
       />
       <Tabs.Screen

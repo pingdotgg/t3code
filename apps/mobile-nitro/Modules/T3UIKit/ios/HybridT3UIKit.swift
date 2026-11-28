@@ -204,6 +204,8 @@ private final class ComposeTab: UIView {
   private let stack = UIStackView()
   private var buttons: [UIButton] = []
   private var observation: NSKeyValueObservation?
+  /// Tab icons that load asynchronously (bundled images) arrive after the buttons are built.
+  private var imageObservations: [NSKeyValueObservation] = []
 
   private init(controller: UITabBarController, title: String, systemImage: String,
                onPress: any Callback<(), Void>) {
@@ -361,18 +363,34 @@ private final class ComposeTab: UIView {
 
   private func rebuildButtons() {
     buttons.forEach { $0.removeFromSuperview() }
+    imageObservations = (controller?.viewControllers ?? []).map { child in
+      child.tabBarItem.observe(\.image) { [weak self] _, _ in
+        DispatchQueue.main.async { self?.rebuildButtons() }
+      }
+    }
     buttons = (controller?.viewControllers ?? []).enumerated().map { index, child in
       let button = UIButton(type: .system)
-      button.setImage(
-        child.tabBarItem.image?.applyingSymbolConfiguration(
-          UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)),
-        for: .normal)
+      button.setImage(Self.tabIcon(child.tabBarItem.image), for: .normal)
       button.accessibilityLabel = child.tabBarItem.title
       button.addAction(UIAction { [weak self] _ in self?.select(index) }, for: .primaryActionTriggered)
       stack.addArrangedSubview(button)
       return button
     }
     updateSelection(animated: false)
+  }
+
+  /// SF Symbols at the bar's weight; bundled images (apps/mobile's pull-request glyph) as 24 pt
+  /// templates, the size apps/mobile's tab bar draws them.
+  private static func tabIcon(_ image: UIImage?) -> UIImage? {
+    guard let image else { return nil }
+    if image.isSymbolImage {
+      return image.applyingSymbolConfiguration(
+        UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
+    }
+    let size = CGSize(width: 24, height: 24)
+    return UIGraphicsImageRenderer(size: size).image { _ in
+      image.draw(in: CGRect(origin: .zero, size: size))
+    }.withRenderingMode(.alwaysTemplate)
   }
 
   private func select(_ index: Int) {
