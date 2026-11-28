@@ -408,12 +408,7 @@ export async function openDocument(
               while (cells.length < TABLE_PREVIEW_MAX_COLUMNS && columnIndexes[cells.length]! < end)
                 cells.push(value);
             }
-            if (
-              !truncated &&
-              value &&
-              end > firstOmittedColumn &&
-              nextVisibleColumn(Math.max(column, firstOmittedColumn)) < end
-            )
+            if (value && nextVisibleColumn(Math.max(column, firstOmittedColumn)) < end)
               truncated = true;
             column = end;
           }
