@@ -417,7 +417,7 @@ function parsedLinkSource(markdown: string) {
           const range = destinationRanges.get(node);
           const href =
             node.title == null && range
-              ? readParsedThreadDestination(markdown.slice(range.start, range.end))
+              ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
               : undefined;
           links.set(opening, { end, href, label });
           continue;
@@ -449,8 +449,9 @@ function readDestination(markdown: string, match: RegExpExecArray) {
   return { href: undefined, end: match.index + 1 };
 }
 
-function readParsedThreadDestination(destination: string) {
-  // Reuse the flat scanner's destination rules on the original spelling, without a title.
+function readParsedThreadDestination(destination: string, decoded: string) {
+  // Hosted URLs allow Markdown escapes. Custom-scheme IDs keep their literal spelling.
+  if (decoded.startsWith(HOSTED_PREFIX)) return decoded;
   const source = destination + ")";
   const match = PARSED_THREAD_DESTINATION.exec(source);
   return match?.groups?.customHref

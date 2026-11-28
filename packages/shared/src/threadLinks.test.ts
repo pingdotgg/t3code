@@ -187,6 +187,8 @@ describe("thread links", () => {
   });
 
   it.each([
+    ["Release [draft]", String.raw`https://app.t3.codes/threads/there/task\.foo`, "task.foo"],
+    ["Release [draft]", "https://app.t3.codes/threads/there/task&#46;foo", "task.foo"],
     ['Release <i title="][">', "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft]\nnotes", "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft]", " https://app.t3.codes/threads/there/t1 ", "t1"],
