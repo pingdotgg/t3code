@@ -237,6 +237,7 @@ async function uploadFileBytes(
     const result = await file.upload(url, {
       httpMethod: "POST",
       uploadType: UploadType.BINARY_CONTENT,
+      sessionType: "foreground",
       headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
       signal,
       ...(onProgress
