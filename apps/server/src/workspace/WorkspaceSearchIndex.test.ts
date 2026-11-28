@@ -656,6 +656,65 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+// Git grep skips every Git-ignored file, so a folder a `.ignore` re-includes is left to fff.
+it.live("content search while indexing finds files a .ignore re-includes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-reinclude-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "notes/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!notes/\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "notes"));
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "standup.md"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "top.ts"), "needle\n");
+    const grep = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        items: ["notes/standup.md", "top.ts"].map((relativePath) => ({
+          relativePath,
+          lineNumber: 1,
+          lineContent: "needle",
+          matchRanges: [[0, 6]],
+        })),
+        totalMatched: 2,
+        totalFilesSearched: 2,
+        totalFiles: 2,
+        filteredFileCount: 2,
+        nextCursor: null,
+      },
+    }));
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: true, isWarmupComplete: false },
+        }),
+        watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+        grepAsync: grep,
+      } as unknown as FileFinder,
+    });
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result.matches.map((match) => match.path).toSorted()).toEqual([
+      "notes/standup.md",
+      "top.ts",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 function fakeSymlinkFinder(
   directories: ReadonlyArray<string>,
   options: {
