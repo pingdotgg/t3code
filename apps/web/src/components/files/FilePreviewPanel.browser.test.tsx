@@ -1,5 +1,10 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ClientSettings,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
@@ -184,6 +189,14 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
+import {
+  __resetClientSettingsPersistenceForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
+import { I18nProvider } from "~/i18n/I18nProvider";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
@@ -2004,5 +2017,44 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
       expect(code, language).toBeGreaterThan(1);
       expect(raw, `raw:${language}`).toBe(1);
     });
+  }
+});
+
+it("groups a truncated preview's byte count in the app language, not the browser's", async () => {
+  using _settings = setup();
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  using _readSettings = vi
+    .spyOn(persistence, "getClientSettings")
+    .mockImplementation(async () => savedSettings);
+  using _writeSettings = vi
+    .spyOn(persistence, "setClientSettings")
+    .mockImplementation(async (settings) => {
+      savedSettings = settings;
+    });
+  __resetClientSettingsPersistenceForTests();
+  const setLanguage = async (language: string) => {
+    await act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  };
+  try {
+    startI18n();
+    await setLanguage("de");
+    state.file = {
+      relativePath: "flow.mmd",
+      contents: "graph TD\n  A --> B\n",
+      byteLength: 2_345_678,
+      truncated: true,
+    };
+    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+    const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
+  } finally {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+    // Restore the GT fallback locale for tests that render without an I18nProvider.
+    initializeI18n(() => {});
   }
 });
