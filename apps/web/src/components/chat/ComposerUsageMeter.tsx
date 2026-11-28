@@ -6,6 +6,7 @@ import { composerUsageRemaining } from "@t3tools/shared/usageLimits";
 import { useClientSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { barColor, LimitBarFill } from "../usage/UsageLimits";
+import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
 
 export function ComposerUsageMeter({
   environmentId,
@@ -17,7 +18,7 @@ export function ComposerUsageMeter({
   readonly model: string;
 }) {
   const enabled = useClientSettings(
-    (settings) => settings.threadDetailsItems.usage ?? settings.threadDetailsUsageEnabled,
+    (settings) => resolveThreadDetailsVisibility(settings).usage,
   );
   const config = serverEnvironment.configValueAtom(environmentId);
   const remaining = useAtomValue(config, (value) =>

@@ -59,6 +59,19 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 }
 
 describe("composer usage meter", () => {
+  it("shows Go's five-hour allowance only for OpenCode Go models", () => {
+    const go = provider({
+      driver: ProviderDriverKind.make("opencode"),
+      usageLimits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [{ ...window, id: "go_rolling" }],
+      },
+    });
+    expect(composerUsageRemaining(go, "opencode-go/glm-5")).toBe(60);
+    expect(composerUsageRemaining(go, "anthropic/claude-fable-5-1")).toBeNull();
+    expect(composerUsageRemaining(go, "opencode/gpt-6.1-sol")).toBeNull();
+  });
+
   it("uses the selected account's five-hour window instead of a weekly allowance", () => {
     expect(
       composerUsageRemaining(

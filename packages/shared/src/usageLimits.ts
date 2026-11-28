@@ -24,6 +24,18 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+function usageWindowAppliesToModel(
+  driver: ServerProvider["driver"] | undefined,
+  window: ServerProviderUsageWindow,
+  model: string,
+) {
+  return (
+    (window.modelIds === undefined || window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")) &&
+    (driver !== "opencode" || !window.id.startsWith("go_") || model.startsWith("opencode-go/"))
+  );
+}
+
 /** Read only the selected instance's own five-hour allowance, never another login's pool. */
 export function composerUsageRemaining(provider: ServerProvider | undefined, model: string) {
   const limits = provider?.usageLimits;
@@ -34,8 +46,7 @@ export function composerUsageRemaining(provider: ServerProvider | undefined, mod
     (window) =>
       window.windowDurationMins === 300 &&
       Number.isFinite(window.usedPercent) &&
-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
+      usageWindowAppliesToModel(provider.driver, window, model),
   );
   return window ? remainingPercent(window) : null;
 }
@@ -49,10 +60,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (model === undefined || usageWindowAppliesToModel(provider?.driver, window, model)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -71,10 +79,6 @@ export function exhaustedUsageWindow(
       );
       return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
     default:
       return exhausted[0];
   }

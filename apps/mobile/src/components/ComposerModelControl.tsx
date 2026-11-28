@@ -9,6 +9,7 @@ import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
+import type { ReactNode } from "react";
 
 export function ComposerModelControl(props: {
   readonly modelOption: ModelOption | null;
@@ -20,6 +21,7 @@ export function ComposerModelControl(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  readonly usageMeter?: ReactNode;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -85,6 +87,8 @@ export function ComposerModelControl(props: {
         )
       }
       label={providerNameLabel ?? shortLabel}
+      labelDecoration={providerNameLabel ? undefined : props.usageMeter}
+      suffixDecoration={providerNameLabel ? props.usageMeter : undefined}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}

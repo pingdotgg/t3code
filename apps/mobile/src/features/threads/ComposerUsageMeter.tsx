@@ -43,7 +43,7 @@ export function ComposerUsageMeter({
     <View
       pointerEvents="none"
       accessible={false}
-      className="absolute bottom-1.5 left-8 right-5 opacity-40"
+      className="absolute bottom-0 inset-x-0 opacity-40"
     >
       <UsageLimitBar
         remaining={remaining}

@@ -718,14 +718,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
+        usageMeter={
+          compactEditor.isExpanded ? (
+            <ComposerUsageMeter
+              environmentId={props.environmentId}
+              instanceId={currentModelSelection.instanceId}
+              model={currentModelSelection.model}
+            />
+          ) : null
+        }
       />
-      {compactEditor.isExpanded ? (
-        <ComposerUsageMeter
-          environmentId={props.environmentId}
-          instanceId={currentModelSelection.instanceId}
-          model={currentModelSelection.model}
-        />
-      ) : null}
     </View>
   );
 
