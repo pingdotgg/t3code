@@ -341,6 +341,7 @@ const resumed = (
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly borrowers?: { current: number };
+    readonly fullAccessBorrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
@@ -381,6 +382,10 @@ const resumed = (
       {
         ...(options?.version === undefined ? {} : { version: options.version }),
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
+        ...(options?.fullAccessBorrowers === undefined
+          ? {}
+          : { fullAccessBorrowers: options.fullAccessBorrowers }),
+        runtimeMode: options?.supervised === true ? "approval-required" : "full-access",
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
         ...(options?.external === undefined ? {} : { external: options.external }),
@@ -3984,6 +3989,33 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* Deferred.succeed(resume, undefined);
       yield* Fiber.join(ended);
       assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+    }),
+  );
+
+  it.effect.each([
+    { mode: "full-access", supervised: false, lent: { restricted: 0, fullAccess: 1 } },
+    { mode: "approval-required", supervised: true, lent: { restricted: 1, fullAccess: 0 } },
+  ] as const)("keeps a $mode session on its own server across a reconnect", (input) =>
+    Effect.gen(function* () {
+      const restricted = { current: 0 };
+      const fullAccess = { current: 0 };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+          ...reconnected({ [SESSION]: { type: "running" } }),
+          ...openRequests([]),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { supervised: input.supervised, borrowers: restricted, fullAccessBorrowers: fullAccess },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread, bigPickle, input.mode));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      assert.deepEqual(
+        { restricted: restricted.current, fullAccess: fullAccess.current },
+        input.lent,
+      );
     }),
   );
 

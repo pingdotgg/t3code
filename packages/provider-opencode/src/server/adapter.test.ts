@@ -5228,6 +5228,76 @@ describe("OpenCodeAdapterV2", () => {
     });
   });
 
+  it.effect("loads the checkout's own config only for a session that runs every tool unasked", () =>
+    Effect.gen(function* () {
+      const loads: Array<boolean | undefined> = [];
+      const fakeClient = {
+        event: {
+          subscribe: async (_input?: unknown, options?: { readonly signal?: AbortSignal }) => ({
+            stream: {
+              [Symbol.asyncIterator]: () => ({
+                next: () =>
+                  new Promise<IteratorResult<never>>((resolve) => {
+                    const done = () => resolve({ done: true, value: undefined });
+                    if (options?.signal?.aborted) return done();
+                    options?.signal?.addEventListener("abort", done, { once: true });
+                  }),
+              }),
+            },
+          }),
+        },
+      } as unknown as OpencodeClient;
+      const unused = (operation: string) => () => Effect.die(`${operation} is not used`);
+      const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
+        startOpenCodeServerProcess: unused("startOpenCodeServerProcess"),
+        connectToOpenCodeServer: (input) =>
+          Effect.sync(() => {
+            loads.push(input.loadsProjectConfig);
+            return { url: "test://opencode", version: "test", exitCode: null, external: true };
+          }),
+        runOpenCodeCommand: unused("runOpenCodeCommand"),
+        createOpenCodeSdkClient: () => fakeClient,
+        loadOpenCodeInventory: unused("loadOpenCodeInventory"),
+        loadOpenCodeSkills: unused("loadOpenCodeSkills"),
+      };
+      const instanceId = ProviderInstanceId.make("opencode");
+      const adapter = yield* makeOpenCodeAdapterV2({
+        instanceId,
+        settings: OPENCODE_TEST_SETTINGS,
+        environment: {},
+      }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime));
+      const policies = [
+        runtimePolicy("full-access"),
+        runtimePolicy("approval-required"),
+        runtimePolicy("auto-accept-edits"),
+        runtimePolicy("full-access", { approvalPolicy: "on-request" }),
+        runtimePolicy("full-access", {
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false },
+        }),
+      ];
+      for (const [index, policy] of policies.entries()) {
+        yield* Effect.scoped(
+          adapter.openSession({
+            threadId: ThreadId.make(`thread-opencode-project-config-${index}`),
+            providerSessionId: ProviderSessionId.make(`session-opencode-project-config-${index}`),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy: policy,
+          }),
+        );
+      }
+      assert.deepEqual(loads, [true, false, false, false, false]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
+    ),
+  );
+
   it("preserves OpenCode's recursion guard on task-created child sessions", () => {
     const childRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
       { permission: "task", pattern: "*", action: "deny" },

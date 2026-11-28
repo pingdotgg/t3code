@@ -41,6 +41,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   /** When this changes, an idle server is replaced so new sessions see the new environment. */
   readonly environmentKey?: Effect.Effect<string>;
   readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntime.OpenCodeRuntimeError>;
+  readonly loadsProjectConfig?: boolean;
 }) {
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const ownerScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
@@ -124,6 +125,9 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
                     : {}),
                   ...(environment ? { environment } : {}),
                   ...(input.verify ? { verify: input.verify } : {}),
+                  ...(input.loadsProjectConfig !== undefined
+                    ? { loadsProjectConfig: input.loadsProjectConfig }
+                    : {}),
                 });
               }).pipe(Effect.provideService(Scope.Scope, serverScope)),
             ),

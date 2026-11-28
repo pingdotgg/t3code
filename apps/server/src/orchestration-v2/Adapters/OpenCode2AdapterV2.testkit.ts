@@ -6,6 +6,7 @@ import {
   ProviderSessionId,
   ThreadId,
   type ProviderReplayTranscript,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -255,25 +256,31 @@ export const replayServer = (
       external: options?.external ?? false,
       ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
     };
-    const borrowers = options?.borrowers;
-    return OpenCode2Server.OpenCode2Server.of({
-      withConnection: (use) =>
-        borrowers === undefined
-          ? use(connection)
-          : Effect.acquireUseRelease(
-              Effect.sync(() => {
-                borrowers.current += 1;
-              }),
-              () => use(connection),
-              () =>
-                Effect.sync(() => {
-                  borrowers.current -= 1;
-                }),
-            ),
+    const server = OpenCode2Server.OpenCode2Server.of({
+      withConnection: (use) => use(connection),
       forget: Effect.void,
       connections: Stream.never,
     });
+    return options?.borrowers === undefined ? server : counted(server, options.borrowers);
   });
+
+const counted = (
+  server: OpenCode2Server.OpenCode2Server["Service"],
+  borrowers: { current: number },
+): OpenCode2Server.OpenCode2Server["Service"] => ({
+  ...server,
+  withConnection: (use) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        borrowers.current += 1;
+      }),
+      () => server.withConnection(use),
+      () =>
+        Effect.sync(() => {
+          borrowers.current -= 1;
+        }),
+    ),
+});
 
 const makeReplayAdapter = (
   transcript: ProviderReplayTranscript,
@@ -284,11 +291,17 @@ const makeReplayAdapter = (
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    /** Counts the Full access server apart; without it both modes borrow one server. */
+    readonly fullAccessBorrowers?: { current: number };
   },
 ) =>
   Effect.gen(function* () {
-    const server = yield* replayServer(transcript, options);
-    return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode")).pipe(
+    const { borrowers, fullAccessBorrowers, ...replay } = options ?? {};
+    const base = yield* replayServer(transcript, replay);
+    const server = borrowers === undefined ? base : counted(base, borrowers);
+    const fullAccess =
+      fullAccessBorrowers === undefined ? server : counted(base, fullAccessBorrowers);
+    return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode"), fullAccess).pipe(
       Effect.provideService(OpenCode2Server.OpenCode2Server, server),
     );
   });
@@ -339,6 +352,8 @@ export const openCode2ReplayRuntime = (
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };
+    readonly fullAccessBorrowers?: { current: number };
+    readonly runtimeMode?: RuntimeMode;
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
@@ -365,7 +380,7 @@ export const openCode2ReplayRuntime = (
         model: "opencode/big-pickle",
       },
       runtimePolicy: {
-        runtimeMode: "full-access",
+        runtimeMode: options?.runtimeMode ?? "full-access",
         interactionMode: "default",
         cwd: "/work/opencode2",
       },

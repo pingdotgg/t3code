@@ -388,26 +388,35 @@ export const OpenCodeDriver: ProviderDriver<
       ),
     );
     const gateway = yield* makeOpenCodeGatewaySource(instanceId);
-    const openCode2Server = yield* OpenCode2Server.make({
-      binaryPath: effectiveConfig.binaryPath,
-      serverUrl: effectiveConfig.serverUrl,
-      serverPassword: effectiveConfig.serverPassword,
-      directory: host.paths.cwd,
-      environment: processEnv,
-      prepareEnvironment: gateway.forProcess,
-      environmentKey: gateway.processKey,
-    }).pipe(
-      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-      Effect.provideService(
-        OpenCode2Client.OpenCode2Client,
-        yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
-      ),
+    const openCode2Client = yield* OpenCode2Client.make.pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+    const makeOpenCode2Server = (loadsProjectConfig: boolean) =>
+      OpenCode2Server.make({
+        binaryPath: effectiveConfig.binaryPath,
+        serverUrl: effectiveConfig.serverUrl,
+        serverPassword: effectiveConfig.serverPassword,
+        directory: host.paths.cwd,
+        environment: processEnv,
+        prepareEnvironment: gateway.forProcess,
+        environmentKey: gateway.processKey,
+        loadsProjectConfig,
+      }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+        Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
+      );
+    // Catalogs, text generation and restricted sessions never load the checkout's own config.
+    const openCode2Server = yield* makeOpenCode2Server(false);
+    // An external server's environment is its own, so every session shares it.
+    const fullAccessOpenCode2Server =
+      effectiveConfig.serverUrl.trim().length > 0
+        ? openCode2Server
+        : yield* makeOpenCode2Server(true);
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
+      v2: yield* OpenCode2AdapterV2.make(instanceId, fullAccessOpenCode2Server).pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
       ),
     });
@@ -675,7 +684,7 @@ export const OpenCodeDriver: ProviderDriver<
               slashCommandsPending: undefined,
             })),
           ),
-          // A project's opencode.jsonc can define its own providers.
+          // Only an external server still adds the checkout's opencode.jsonc providers.
           models: OpenCodeRuntime.loadOpenCodeProviderCatalog(client).pipe(
             Effect.timeoutOption("10 seconds"),
             Effect.map(
@@ -849,7 +858,7 @@ export const OpenCodeDriver: ProviderDriver<
                   v2: Effect.all(
                     [
                       snapshot.getSnapshot,
-                      // A project's opencode.jsonc can define its own providers.
+                      // Only an external server still adds the checkout's opencode.jsonc providers.
                       openCode2Server
                         .withConnection(({ client, events, url }) => {
                           const read = loadOpenCode2DirectoryCatalog(client, cwd);

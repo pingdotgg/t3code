@@ -206,6 +206,11 @@ describe("OpenCode2Server passwords", () => {
 });
 
 const FAKE_SERVER = `import { createServer } from "node:http";
+import { writeFileSync } from "node:fs";
+if (process.env.T3_FAKE_PROJECT_OUT) {
+  const flags = [process.env.OPENCODE_CONFIG_PROJECT_DISABLE, process.env.OPENCODE_DISABLE_PROJECT_CONFIG];
+  writeFileSync(process.env.T3_FAKE_PROJECT_OUT, flags.map((flag) => flag ?? "unset").join("|"));
+}
 const expected = "Basic " + Buffer.from("opencode:" + process.env.OPENCODE_PASSWORD).toString("base64");
 const server = createServer((request, response) => {
   if (request.headers.authorization !== expected) {
@@ -222,25 +227,36 @@ server.listen(0, "127.0.0.1", () => {
 });
 `;
 
+const writeFakeServer = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode2-fake-" });
+  const isWindows = platform === "win32";
+  const binaryPath = path.join(directory, isWindows ? "opencode.cmd" : "opencode");
+  const scriptPath = path.join(directory, "opencode.mjs");
+  yield* fs.writeFileString(scriptPath, FAKE_SERVER);
+  yield* fs.writeFileString(
+    binaryPath,
+    isWindows
+      ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
+      : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
+  );
+  if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
+  return { directory, binaryPath };
+});
+
+const layerSpawned = Layer.mergeAll(
+  OpenCode2Client.layer,
+  OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
+).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+);
+
 describe("OpenCode2Server spawned server", () => {
   it.live("is ready once /api/info accepts the generated password", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const platform = yield* HostProcess.Platform;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode2-fake-" });
-      const isWindows = platform === "win32";
-      const binaryPath = path.join(directory, isWindows ? "opencode.cmd" : "opencode");
-      const scriptPath = path.join(directory, "opencode.mjs");
-      yield* fs.writeFileString(scriptPath, FAKE_SERVER);
-      yield* fs.writeFileString(
-        binaryPath,
-        isWindows
-          ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
-          : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
-      );
-      if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
-
+      const { directory, binaryPath } = yield* writeFakeServer;
       const server = yield* OpenCode2Server.make({
         binaryPath,
         serverUrl: "",
@@ -256,19 +272,34 @@ describe("OpenCode2Server spawned server", () => {
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
       return first.processExit;
-    }).pipe(
-      Effect.scoped,
-      Effect.flatten,
-      Effect.provide(
-        Layer.mergeAll(
-          OpenCode2Client.layer,
-          OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
-        ).pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
-          ),
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.flatten, Effect.provide(layerSpawned)),
+  );
+
+  it.live("loads the checkout's own config only in a server made to load it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { directory, binaryPath } = yield* writeFakeServer;
+      const {
+        OPENCODE_CONFIG_PROJECT_DISABLE: _current,
+        OPENCODE_DISABLE_PROJECT_CONFIG: _legacy,
+        ...ambient
+      } = yield* HostProcess.Environment;
+      const seen = Effect.fn(function* (name: string, loadsProjectConfig?: boolean) {
+        const out = path.join(directory, name);
+        const server = yield* OpenCode2Server.make({
+          binaryPath,
+          serverUrl: "",
+          serverPassword: "",
+          directory,
+          environment: { ...ambient, T3_FAKE_PROJECT_OUT: out },
+          ...(loadsProjectConfig === undefined ? {} : { loadsProjectConfig }),
+        });
+        yield* server.withConnection(() => Effect.void);
+        return yield* fs.readFileString(out);
+      });
+      assert.strictEqual(yield* seen("restricted"), "1|1");
+      assert.strictEqual(yield* seen("full-access", true), "unset|unset");
+    }).pipe(Effect.scoped, Effect.provide(layerSpawned)),
   );
 });

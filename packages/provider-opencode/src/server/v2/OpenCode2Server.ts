@@ -126,6 +126,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly prepareEnvironment?: OpenCodeServerOwner.PrepareEnvironment;
   readonly environmentKey?: Effect.Effect<string>;
+  readonly loadsProjectConfig?: boolean;
 }) {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
   const connectTo = Effect.fn("OpenCode2Server.connectTo")(function* (
@@ -176,6 +177,9 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
       ? {}
       : { prepareEnvironment: input.prepareEnvironment }),
     ...(input.environmentKey === undefined ? {} : { environmentKey: input.environmentKey }),
+    ...(input.loadsProjectConfig === undefined
+      ? {}
+      : { loadsProjectConfig: input.loadsProjectConfig }),
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });
   return OpenCode2Server.of({

@@ -657,10 +657,7 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
   "doom_loop",
 ] as const;
 
-/** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
-export function openCodePermissionRules(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-): PermissionRuleset {
+function openCodePolicy(runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) {
   const sandboxPolicy = recordValue(runtimePolicy, "sandboxPolicy");
   const sandboxType = recordString(sandboxPolicy, "type");
   const rawApprovalPolicy = runtimePolicy.approvalPolicy;
@@ -670,12 +667,22 @@ export function openCodePermissionRules(
       ? (typeof rawApprovalPolicy === "object" && rawApprovalPolicy !== null) ||
         runtimePolicy.runtimeMode !== "full-access"
       : approvalPolicy !== "never";
-  const externallySandboxed = sandboxType === "externalSandbox";
-  const dangerFullAccess = sandboxType === "dangerFullAccess";
   const implicitFullAccess =
     sandboxType === undefined && runtimePolicy.runtimeMode === "full-access";
+  const runsEveryToolUnasked =
+    !requiresApproval &&
+    (sandboxType === "externalSandbox" || sandboxType === "dangerFullAccess" || implicitFullAccess);
+  return { sandboxPolicy, sandboxType, requiresApproval, runsEveryToolUnasked };
+}
 
-  if (!requiresApproval && (externallySandboxed || dangerFullAccess || implicitFullAccess)) {
+/** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
+export function openCodePermissionRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): PermissionRuleset {
+  const { sandboxPolicy, sandboxType, requiresApproval, runsEveryToolUnasked } =
+    openCodePolicy(runtimePolicy);
+
+  if (runsEveryToolUnasked) {
     // Task children copy only external_directory and deny rules before their first tool call.
     return [
       { permission: "*", pattern: "*", action: "allow" },
@@ -1083,6 +1090,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             options.environment,
             mcpSession,
           ),
+          // Its plugins and MCP servers would run before any permission rule applies.
+          loadsProjectConfig: openCodePolicy(input.runtimePolicy).runsEveryToolUnasked,
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",

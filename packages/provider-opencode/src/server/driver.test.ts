@@ -193,6 +193,7 @@ const makeIdlingOpenCode2Instance = Effect.gen(function* () {
   const servers: Array<{
     running: boolean;
     readonly streams: Set<ReadableStreamDefaultController>;
+    readonly loadsProjectConfig: boolean | undefined;
   }> = [];
   const http = HttpClient.make((request) => {
     const url = new URL(request.url);
@@ -228,9 +229,14 @@ const makeIdlingOpenCode2Instance = Effect.gen(function* () {
     ...openCode2Runtime,
     startOpenCodeServerProcess: ({
       verify,
+      loadsProjectConfig,
     }: Parameters<OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]>[0]) =>
       Effect.gen(function* () {
-        const server = { running: true, streams: new Set<ReadableStreamDefaultController>() };
+        const server = {
+          running: true,
+          streams: new Set<ReadableStreamDefaultController>(),
+          loadsProjectConfig,
+        };
         const url = `http://127.0.0.1:${4096 + servers.length}`;
         servers.push(server);
         yield* Effect.addFinalizer(() =>
@@ -1111,6 +1117,18 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         "opencode/big-pickle",
         "uni/medium-gpt",
       ]);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps the checkout's own config out of catalog and text generation servers", () =>
+    Effect.gen(function* () {
+      const { servers, borrowWithoutCatalogRead, idleOut } = yield* makeIdlingOpenCode2Instance;
+      yield* idleOut;
+      yield* borrowWithoutCatalogRead;
+      assert.deepStrictEqual(
+        servers.map((server) => server.loadsProjectConfig),
+        [false, false],
+      );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
