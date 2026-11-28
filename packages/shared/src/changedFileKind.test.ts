@@ -30,6 +30,9 @@ describe("classifyChangedFile", () => {
     ["src/stories.ts", "code"],
     ["src/stories/Button.tsx", "code"],
     [".storybook/main.ts", "code"],
+    ["native/hyprland-snap-shot/src/transport_tests.rs", "tests"],
+    ["app/models_tests.py", "tests"],
+    ["src/latest_tests_helper.rs", "code"],
     ["README.md", "docs"],
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
