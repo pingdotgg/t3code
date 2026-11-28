@@ -690,6 +690,45 @@ describe("Fix bills by talking", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps the upload's payer when a bill held for its currency is fixed and kept", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* setProfile(
+        orgId,
+        { _tag: "person", personId: rhea },
+        { country: "US", homeCurrency: "USD" },
+        undefined,
+      );
+      const ask = yield* billAsk("bills to add. reimburse me", rhea, {
+        number: 1,
+        files: [yield* upload("cafe.jpg", "cafe")],
+      });
+      yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId, paidBy: "me" });
+      yield* endTurn(ask.wakeupId);
+      const reading = yield* claimTurn(2);
+      const event = reading.events.find((entry) => entry._tag === "bills.read")!;
+      const printed = { vendor: "Harbor Cafe", date: "2026-11-03", amount: "980.00" };
+      yield* read({ bill: "B1", ...printed, currencyMark: "Rs." });
+      yield* endTurn(reading.wakeupId);
+      const [held] = (yield* Bills.list(as(rhea), { orgId, batchId: event.batchId })).bills;
+      assert.include(held, { state: "unreadable", problem: "The currency isn't clear." });
+      yield* Bills.keepEntered(as(rhea), {
+        orgId,
+        sha256: held!.sha256,
+        clientRequestId: "fix-rupees",
+        entered: { ...printed, currency: "INR" },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        yield* sql`SELECT confirmed, json_extract(fields_json, '$.fundedBy') AS payer,
+          json_extract(fields_json, '$.reimbursement') AS reimbursement,
+          json_extract(fields_json, '$.repaidOn') AS "repaidOn"
+          FROM kin_records WHERE org_id = ${orgId} AND register_id = 'expenses'`,
+        [{ confirmed: 1, payer: `person:${rhea}`, reimbursement: "owed", repaidOn: null }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("says so when a repeated hand-over brings a payer the first one did not set", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -708,6 +747,41 @@ describe("Fix bills by talking", () => {
         again.paidByRefusal,
         "These bills were already added without paidBy: set it with bill_set.",
       );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("takes no payer from another batch's upload or for a person it did not name", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const batchOf = Effect.fnUntraced(function* (body: string, number: number, file: string) {
+        const ask = yield* billAsk(body, rhea, { number, files: [yield* upload(file, file)] });
+        yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId });
+        yield* endTurn(ask.wakeupId);
+        const reading = yield* claimTurn(number + 1);
+        const event = reading.events.find((entry) => entry._tag === "bills.read")!;
+        yield* read({ bill: "B1", vendor: "Harbor Cafe", date: "2026-11-03", amount: "51" });
+        yield* endTurn(reading.wakeupId);
+        return event.batchId;
+      });
+      const reimbursed = yield* batchOf("bills to add. reimburse me", 1, "cafe.jpg");
+      const plain = yield* batchOf("bills to add", 4, "taxi.jpg");
+      const refusal = "The message must say who paid or who is to be repaid.";
+      const set = (number: number, batchId: string, paidBy: string) =>
+        Effect.gen(function* () {
+          const ask = yield* billAsk("Photo 1 is dated 4 November 2026.", rhea, { number });
+          const refused = yield* LeadBills.set(readerScope, {
+            sourceEventId: ask.sourceEventId,
+            batchId,
+            bills: ["P1"],
+            fields: { paidBy },
+          }).pipe(Effect.flip);
+          yield* endTurn(ask.wakeupId);
+          return refused;
+        });
+      assert.include(yield* set(7, plain, "me"), { message: refusal });
+      assert.include(yield* set(8, reimbursed, "Meera"), { message: refusal });
+      const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: plain });
+      assert.isUndefined(bills[0]?.said?.paidBy);
     }).pipe(Effect.provide(layer)),
   );
 
