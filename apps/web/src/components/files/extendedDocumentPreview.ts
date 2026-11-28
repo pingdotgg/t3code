@@ -24,7 +24,6 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-const ODS_MAX_SOURCE_COLUMNS = 16_384;
 
 function base64ImageFits(base64: string) {
   return (
@@ -347,19 +346,37 @@ export async function openDocument(
         // them and labels the rest with their real positions, so addresses still match Calc.
         const shown = (node: XmlNode) =>
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
-        const hiddenColumns: boolean[] = [];
+        const hiddenColumns: { start: number; end: number }[] = [];
+        let sourceColumn = 0;
         for (const column of find(table, "table:table-column")) {
-          const count = repeat(
-            column.attrs["table:number-columns-repeated"],
-            ODS_MAX_SOURCE_COLUMNS,
-          );
-          const hidden = !shown(column);
-          for (let i = 0; i < count && hiddenColumns.length < ODS_MAX_SOURCE_COLUMNS; i++)
-            hiddenColumns.push(hidden);
+          const end =
+            sourceColumn +
+            repeat(column.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+          if (!shown(column)) {
+            const previous = hiddenColumns.at(-1);
+            if (previous?.end === sourceColumn) previous.end = end;
+            else hiddenColumns.push({ start: sourceColumn, end });
+          }
+          sourceColumn = end;
         }
+        const nextVisibleColumn = (index: number) => {
+          let low = 0;
+          let high = hiddenColumns.length;
+          while (low < high) {
+            const middle = Math.floor((low + high) / 2);
+            if (hiddenColumns[middle]!.end <= index) low = middle + 1;
+            else high = middle;
+          }
+          const hidden = hiddenColumns[low];
+          return hidden && hidden.start <= index ? hidden.end : index;
+        };
         const columnIndexes: number[] = [];
-        for (let i = 0; columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS; i++)
-          if (!hiddenColumns[i]) columnIndexes.push(i);
+        let nextColumn = nextVisibleColumn(0);
+        while (columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS) {
+          columnIndexes.push(nextColumn);
+          nextColumn = nextVisibleColumn(nextColumn + 1);
+        }
+        const firstOmittedColumn = nextColumn;
         let sourceRow = 0;
         let hidesRows = false;
         for (const row of find(table, "table:table-row")) {
@@ -384,21 +401,21 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const count = repeat(
-              cell.attrs["table:number-columns-repeated"],
-              ODS_MAX_SOURCE_COLUMNS,
-            );
-            for (let i = 0; i < count; i++) {
-              if (cells.length === TABLE_PREVIEW_MAX_COLUMNS) {
-                if (!value) break;
-                if (hiddenColumns[column + i]) continue;
-                truncated = true;
-                break;
-              }
+            const end =
+              column + repeat(cell.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+            if (cells.length < TABLE_PREVIEW_MAX_COLUMNS) {
               if (value.length > 10_000) throw new PreviewError({ code: "ods-cell-too-large" });
-              if (!hiddenColumns[column + i]) cells.push(value);
+              while (cells.length < TABLE_PREVIEW_MAX_COLUMNS && columnIndexes[cells.length]! < end)
+                cells.push(value);
             }
-            column += count;
+            if (
+              !truncated &&
+              value &&
+              end > firstOmittedColumn &&
+              nextVisibleColumn(Math.max(column, firstOmittedColumn)) < end
+            )
+              truncated = true;
+            column = end;
           }
           while (cells.at(-1) === "") cells.pop();
           const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
@@ -429,7 +446,7 @@ export async function openDocument(
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
           rowIndexes: hidesRows ? rowIndexes : undefined,
-          columnIndexes: hiddenColumns.includes(true) ? columnIndexes : undefined,
+          columnIndexes: hiddenColumns.length ? columnIndexes : undefined,
         };
       }),
     };
