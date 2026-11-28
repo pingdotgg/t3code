@@ -666,7 +666,7 @@ class Terminal {
   }
 
   /** Applies `input`; returns the unfinished escape left at its end. */
-  feed(input: string): string {
+  feed(input: string, complete: boolean): string {
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
@@ -720,8 +720,9 @@ class Terminal {
         this.control(code);
       }
     }
+    // Only a live chunk can receive the other half of a surrogate pair.
     const last = input.charCodeAt(input.length - 1);
-    if (last >= 0xd800 && last <= 0xdbff) {
+    if (!complete && last >= 0xd800 && last <= 0xdbff) {
       flush(input.length - 1);
       return input.slice(-1);
     }
@@ -822,10 +823,19 @@ export function appendTerminalOutput(
   chunk: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
 ): TerminalOutputState {
+  return foldTerminalOutput(state, chunk, maxChars, false);
+}
+
+function foldTerminalOutput(
+  state: TerminalOutputState,
+  chunk: string,
+  maxChars: number,
+  complete: boolean,
+): TerminalOutputState {
   const input = state.pending + chunk;
   if (input.length === 0) return state;
   const terminal = new Terminal(state.screen, maxChars);
-  const pending = terminal.feed(input);
+  const pending = terminal.feed(input, complete);
   let truncated = state.truncated;
   let windowChars = terminal.lines.reduce((total, line) => total + lineLength(line), 0);
   while (windowChars > maxChars && terminal.row > 0) windowChars -= terminal.scrollOut();
@@ -919,7 +929,7 @@ export function normalizeTerminalOutput(
   text: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
 ): { readonly text: string; readonly truncated: boolean } {
-  const state = appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, text, maxChars);
+  const state = foldTerminalOutput(EMPTY_TERMINAL_OUTPUT, text, maxChars, true);
   return { text: state.text, truncated: state.truncated };
 }
 

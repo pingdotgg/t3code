@@ -35,6 +35,7 @@ describe("plain terminal redraws", () => {
     ["first\nold\n\u001b[1A\r\u001b[2Kdone", "first\ndone\n"],
     ["a: 10%\nb: 10%\n\u001b[2A\u001b[2Ka: done\n\u001b[2Kb: done\n", "a: done\nb: done\n"],
     ["界界\rX\rY", "Y 界"],
+    ["abc\r\uD83D", "\uD83Dbc"],
   ])("applies saved cursor movement and erasure: %j", (input, expected) => {
     expect(terminalOutputPlainText(normalizeTerminalOutput(input).text)).toBe(expected);
   });
