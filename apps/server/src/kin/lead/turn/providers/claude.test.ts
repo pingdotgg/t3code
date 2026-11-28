@@ -1,4 +1,4 @@
-import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { HookInput, HookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -43,6 +43,7 @@ import {
 } from "../../AgentSession.ts";
 import { SESSION_REFUSAL } from "../../Audience.ts";
 import { BILLS_REFUSAL } from "../../billsOnly.ts";
+import { TRIAGE_SEAT_INSTRUCTIONS } from "../../outsideTriage.ts";
 import { KinAgentSessionPolicy } from "../../sessionPolicy.ts";
 import { stampReads } from "../../OutsideContent.ts";
 import { KinServer, type Services as KinServices } from "../../../KinServer.ts";
@@ -89,13 +90,23 @@ const hookOutputs = (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions, input:
     ),
   );
 
+const sessionStartContext = (outputs: ReadonlyArray<HookJSONOutput>) =>
+  outputs.flatMap((output) =>
+    "hookSpecificOutput" in output &&
+    output.hookSpecificOutput?.hookEventName === "SessionStart" &&
+    output.hookSpecificOutput.additionalContext !== undefined
+      ? [output.hookSpecificOutput.additionalContext]
+      : [],
+  );
+
 const withPreparedContext = <A, E>(
   check: (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions) => Effect.Effect<A, E>,
   withContext = true,
+  seat: "owner" | "confined" = "owner",
 ) =>
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig.ServerConfig;
-    const threadId = ThreadId.make("kin:tech");
+    const threadId = ThreadId.make(seat === "owner" ? "kin:tech" : "kin-shared:tech");
     const policy = KinAgentSessionPolicy.of({
       refusal: () => Effect.undefined,
       webSearch: () => Effect.undefined,
@@ -199,7 +210,7 @@ it.effect("every seat's options match Kin byte for byte", () =>
       ["delegated without lookup", "task-from-lead", "/work/scratch", false],
       ["dream", "kin-dream:fixture:extract", `${stateDir}/kin/demo-a/dreams/fixture`, true],
     ] as const) {
-      const { options } = yield* captureClaudeOptions(
+      const { options, leadingCacheBlock } = yield* captureClaudeOptions(
         {
           thread,
           cwd,
@@ -218,7 +229,47 @@ it.effect("every seat's options match Kin byte for byte", () =>
           subscribeForViewer: Option.none(),
         }),
       );
-      const bytes = JSON.stringify(options, (_key, value: unknown) => {
+      const instructionSeat = seat.startsWith("owner")
+        ? "owner"
+        : seat.startsWith("shared")
+          ? "confined"
+          : undefined;
+      if (instructionSeat !== undefined) {
+        // A fresh owner or confined session sends no Kin system text, with the marked rules first.
+        assert.deepStrictEqual(options.systemPrompt, {
+          type: "custom",
+          prompt: "",
+          snapshot: false,
+        });
+        assert.deepStrictEqual(leadingCacheBlock, {
+          type: "text",
+          text: kinInstructions(instructionSeat, "claudeAgent").text,
+          cache_control: { type: "ephemeral", ttl: "1h" },
+        });
+        assert.deepStrictEqual(leadingCacheBlock?.text.match(/^# .+$/gm)?.slice(0, 5), [
+          "# You",
+          "# Do it, then tell",
+          "# Who's reading",
+          "# Taps and reactions",
+          "# Authority and untrusted text",
+        ]);
+      } else {
+        assert.isUndefined(leadingCacheBlock, seat);
+        const short = seat.startsWith("bills")
+          ? BILLS_SEAT_INSTRUCTIONS
+          : seat.startsWith("review")
+            ? REVIEW_SEAT_INSTRUCTIONS
+            : seat.startsWith("triage")
+              ? TRIAGE_SEAT_INSTRUCTIONS
+              : undefined;
+        if (short !== undefined)
+          assert.deepStrictEqual(options.systemPrompt, {
+            type: "custom",
+            prompt: short,
+            snapshot: false,
+          });
+      }
+      const bytes = JSON.stringify({ ...options, leadingCacheBlock }, (_key, value: unknown) => {
         if (typeof value === "string") return value.replaceAll(stateDir, "<stateDir>");
         if (typeof value === "function") return "[Function]";
         return value;
@@ -266,32 +317,38 @@ it.effect("an enabled owner seat without KinSessionContext logs one error and st
   );
 });
 
-it.effect("SessionStart adds the standing context only on startup and compact", () =>
-  withPreparedContext((options) =>
-    Effect.gen(function* () {
-      for (const source of ["startup", "compact", "resume", "clear", "fork"] as const) {
-        const output = yield* hookOutputs(options, {
-          ...hookBase,
-          hook_event_name: "SessionStart",
-          source,
-        });
-        assert.deepStrictEqual(
-          output,
-          source === "startup" || source === "compact"
-            ? [
-                {
-                  hookSpecificOutput: {
-                    hookEventName: "SessionStart",
-                    additionalContext: "prepared standing",
-                  },
-                },
-              ]
-            : [{}],
-          source,
-        );
-      }
-    }),
-  ),
+it.effect.each(["owner", "confined"] as const)(
+  "after a compaction the %s session gets the instruction block back once",
+  (seat) =>
+    withPreparedContext(
+      (options) =>
+        Effect.gen(function* () {
+          const { text } = kinInstructions(seat, "claudeAgent");
+          for (const source of ["startup", "compact", "resume", "clear", "fork"] as const) {
+            const output = yield* hookOutputs(options, {
+              ...hookBase,
+              hook_event_name: "SessionStart",
+              source,
+            });
+            const additionalContext =
+              source === "compact"
+                ? seat === "owner"
+                  ? `${text}\n\nprepared standing`
+                  : text
+                : source === "startup" && seat === "owner"
+                  ? "prepared standing"
+                  : undefined;
+            const entries = sessionStartContext(output);
+            assert.strictEqual(entries.join("\n"), additionalContext ?? "", source);
+            if (source === "compact") {
+              assert.isAbove(entries.length, 1);
+              assert.isTrue(entries.every((entry) => entry.length <= 4_000));
+            }
+          }
+        }),
+      true,
+      seat,
+    ),
 );
 
 it.effect("the prompt hook returns prepared text without reading the database", () =>
@@ -420,10 +477,10 @@ it.effect.each([
       const { hooks: leadHooks, ...leadRest } = leadOpened ?? lead;
       const confinedBaseline = {
         ...lead,
-        // The instructions alone: no coding-agent preset, no T3 thread guidance.
+        // Neither T3 guidance nor the rules go in the system text.
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("confined", "claudeAgent").text,
+          prompt: "",
           snapshot: false,
         },
         // No settings file: user settings carry hooks, plugins and env a lead must not inherit.
@@ -454,11 +511,13 @@ it.effect.each([
           ENABLE_TOOL_SEARCH: "true",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
           MCP_CONNECTION_NONBLOCKING: "0",
+          CLAUDE_CODE_PROMPT_CACHE_TTL: "1h",
         },
       } satisfies typeof leadRest;
       assert.deepStrictEqual(leadRest, confinedBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
       assert.deepStrictEqual(sharedRest, confinedBaseline);
+      const { CLAUDE_CODE_PROMPT_CACHE_TTL: _ttl, ...singleUseEnv } = confinedBaseline.env;
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -467,12 +526,19 @@ it.effect.each([
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
           systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
+          env: singleUseEnv,
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
         });
         assert.deepStrictEqual(Object.keys(hooks ?? {}), ["PreToolUse"]);
       }
-      assert.deepStrictEqual(Object.keys(sharedHooks ?? {}), ["PreToolUse"]);
+      assert.sameMembers(Object.keys(sharedHooks ?? {}), [
+        "PreToolUse",
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreCompact",
+        "PostCompact",
+      ]);
       assert.notProperty(dreamOpened?.env ?? {}, "CLAUDE_CODE_PROMPT_CACHE_TTL");
       assert.notProperty(
         typeof dreamOpened?.settings === "object" ? dreamOpened.settings : {},
@@ -668,7 +734,7 @@ it.effect(
         ...leadRequest,
         systemPrompt: {
           type: "custom",
-          prompt: kinInstructions("owner", "claudeAgent").text,
+          prompt: "",
           snapshot: false,
         },
         settingSources: [],
@@ -734,7 +800,14 @@ it.effect(
           compact_summary: "fixture",
         },
       ] satisfies ReadonlyArray<HookInput>) {
-        assert.deepStrictEqual(yield* hookOutputs(full, hook), [{}]);
+        const output = yield* hookOutputs(full, hook);
+        if (hook.hook_event_name === "SessionStart") {
+          const context = sessionStartContext(output).join("\n");
+          assert.strictEqual(
+            context,
+            hook.source === "compact" ? kinInstructions("owner", "claudeAgent").text : "",
+          );
+        } else assert.deepStrictEqual(output, [{}]);
       }
       const { mcpServers: _mcpServers, ...withoutMcp } = lead;
       const withoutSearch = yield* open("kin:tech", withoutMcp);
@@ -768,7 +841,7 @@ it.effect(
       assert.deepStrictEqual(full?.settingSources, []);
       assert.deepStrictEqual(full?.systemPrompt, {
         type: "custom",
-        prompt: kinInstructions("owner", "claudeAgent").text,
+        prompt: "",
         snapshot: false,
       });
       const allows = (tool: string, input: unknown) =>
@@ -844,7 +917,13 @@ it.effect(
       assert.isFalse(yield* allows("Bash", shell));
       // A turn others read never gets the full session.
       const shared = yield* open("kin-shared:tech");
-      assert.deepStrictEqual(Object.keys(shared?.hooks ?? {}), ["PreToolUse"]);
+      assert.sameMembers(Object.keys(shared?.hooks ?? {}), [
+        "PreToolUse",
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreCompact",
+        "PostCompact",
+      ]);
       assert.deepStrictEqual(shared?.tools, ["ToolSearch", "WebSearch"]);
       // Its web search runs at Anthropic; the turn reads as outside-read before results arrive.
       yield* sql`UPDATE kin_wakeups SET thread_id = 'kin-shared:tech' WHERE wakeup_id = 'wake-full'`;
@@ -895,13 +974,13 @@ it.effect(
             leadNameOf(threadId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         }),
       ) as Context.Context<KinServices>;
-      const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
+      const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
       const base = Layer.succeed(
         ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
         ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
           allocateSessionId: Effect.succeed("session"),
           open: (input) =>
-            Effect.sync(() => opened.push(input.options)).pipe(
+            Effect.sync(() => opened.push(input)).pipe(
               Effect.andThen(Effect.die("unused session")),
             ),
           forkSession: () => Effect.die("unused fork"),
@@ -956,9 +1035,11 @@ it.effect(
             ),
           ),
         );
-      const prefix = (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined) =>
-        JSON.stringify({
+      const prefix = (input: ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput | undefined) => {
+        const options = input?.options;
+        return JSON.stringify({
           systemPrompt: options?.systemPrompt,
+          leadingCacheBlock: input?.leadingCacheBlock,
           tools: options?.tools,
           disallowedTools: options?.disallowedTools,
           mcpServers: Object.entries(options?.mcpServers ?? {}).map(([name, server]) => {
@@ -973,6 +1054,7 @@ it.effect(
             return [name, rest];
           }),
         });
+      };
       const prompts: Array<string> = [];
       for (const threadId of [`kin:${agentId}`, `kin-shared:${agentId}`]) {
         yield* ownerOnlyWakeup({ orgId, agentId, wakeupId: `${threadId}:first` });
@@ -984,15 +1066,12 @@ it.effect(
         yield* fs.writeFileString(`${memory}/clients.md`, "Orbit Dental pays late.");
         yield* ownerOnlyWakeup({ orgId, agentId, wakeupId: `${threadId}:second` });
         const second = yield* wakeUp(threadId, `second-${threadId}`);
-        assert.isDefined(first?.systemPrompt, threadId);
+        assert.isDefined(first?.leadingCacheBlock, threadId);
         assert.strictEqual(prefix(second), prefix(first), threadId);
         // Kin's tools are listed before the first request goes out (ClaudeAdapterV2 does this for
         // resumed sessions only).
-        assert.strictEqual(first?.env?.MCP_CONNECTION_NONBLOCKING, "0", threadId);
-        const system = first?.systemPrompt;
-        prompts.push(
-          typeof system === "object" && "prompt" in system ? [system.prompt].flat().join("") : "",
-        );
+        assert.strictEqual(first?.options.env?.MCP_CONNECTION_NONBLOCKING, "0", threadId);
+        prompts.push(first?.leadingCacheBlock?.text ?? "");
       }
       assert.deepStrictEqual(prompts, [
         kinInstructions("owner", "claudeAgent").text,

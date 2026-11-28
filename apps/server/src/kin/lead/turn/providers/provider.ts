@@ -20,4 +20,5 @@ export interface KinProvider<Seam> {
 /** Placement of a stable, cacheable instruction block on a provider's request. */
 export type InstructionPlacement = "system" | "leadingBlock";
 
-export const instructionPlacement = (_driver: string): InstructionPlacement => "system";
+export const instructionPlacement = (driver: string): InstructionPlacement =>
+  driver === "claudeAgent" ? "leadingBlock" : "system";

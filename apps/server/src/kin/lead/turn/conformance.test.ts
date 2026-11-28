@@ -1,5 +1,5 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- hashes pin rendered fixture bytes.
-import { createHash } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -114,18 +114,20 @@ const layer = (prefix: string) =>
   ServerConfig.layerTest(process.cwd(), { prefix }).pipe(Layer.provideMerge(NodeServices.layer));
 
 it.each([
-  ["claudeAgent", "5e0815feee6d2acd05765570c4b1adbad390bba84e54aa6628a5b99849ef2d94"],
   ["codex", "28e0ca8dc227f8b08cce53384b3c529824be9e775129eba60ab8817c176da8fc"],
   ["acpRegistry", "2e74ad3327e569a7d548914726f123863a6f0af68340c5d8de0c8776014487bf"],
   ["antigravity", "2e74ad3327e569a7d548914726f123863a6f0af68340c5d8de0c8776014487bf"],
-])("renders both %s seats byte-for-byte in the system layout", (driver, expected) => {
+])("renders both %s seats byte-for-byte apart from the version line", (driver, expected) => {
   const pair = [kinInstructions("owner", driver), kinInstructions("confined", driver)];
   assert.deepStrictEqual(
     pair.map(({ placement }) => placement),
     ["system", "system"],
   );
-  const wire = JSON.stringify(pair.map(({ text }) => text));
-  assert.strictEqual(createHash("sha256").update(wire).digest("hex"), expected);
+  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 122\n")));
+  const wire = JSON.stringify(
+    pair.map(({ text }) => text.replace(/^instructions-version: 122/, "instructions-version: 121")),
+  );
+  assert.strictEqual(NodeCrypto.createHash("sha256").update(wire).digest("hex"), expected);
 });
 
 it("every registered provider has a conformance fake and its lacks match its descriptor", () => {

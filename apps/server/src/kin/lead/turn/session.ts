@@ -21,7 +21,7 @@ import {
 } from "../outsideTriage.ts";
 import { REVIEW_THREAD_PREFIX } from "../outsideReview.ts";
 import { KIN_ALWAYS_LOADED, KIN_CLAUDE_ALWAYS_LOADED } from "../deferredTools.ts";
-import { renderInstructions } from "../instructions.ts";
+import { instructionVersion, renderInstructions } from "../instructions.ts";
 import { instructionPlacement, type InstructionPlacement } from "./providers/provider.ts";
 import { KinAgentSessionPolicy } from "../sessionPolicy.ts";
 
@@ -135,16 +135,17 @@ export const kinInstructions = (
   };
 };
 
-/** What a lead's own thread is told, as `plan` decides it for that thread. */
-export const leadThreadInstructions = (threadId: ThreadId, driver: string) =>
-  threadId.startsWith(TRIAGE_THREAD_PREFIX)
-    ? TRIAGE_SEAT_INSTRUCTIONS
-    : threadId.startsWith(REVIEW_THREAD_PREFIX)
-      ? REVIEW_SEAT_INSTRUCTIONS
-      : threadId.startsWith(BILLS_THREAD_PREFIX)
-        ? BILLS_SEAT_INSTRUCTIONS
-        : kinInstructions(threadId.startsWith(SHARED_THREAD_PREFIX) ? "confined" : "owner", driver)
-            .text;
+/** Bytes hashed by carry. The legacy system text keeps its existing fingerprint. */
+export const leadThreadInstructions = (threadId: ThreadId, driver: string) => {
+  if (threadId.startsWith(TRIAGE_THREAD_PREFIX)) return TRIAGE_SEAT_INSTRUCTIONS;
+  if (threadId.startsWith(REVIEW_THREAD_PREFIX)) return REVIEW_SEAT_INSTRUCTIONS;
+  if (threadId.startsWith(BILLS_THREAD_PREFIX)) return BILLS_SEAT_INSTRUCTIONS;
+  const { placement, text } = kinInstructions(
+    threadId.startsWith(SHARED_THREAD_PREFIX) ? "confined" : "owner",
+    driver,
+  );
+  return placement === "system" ? text : JSON.stringify([placement, instructionVersion, text]);
+};
 
 /**
  * Decides, once and for every provider, what a Kin session is: which turn it serves, what it may

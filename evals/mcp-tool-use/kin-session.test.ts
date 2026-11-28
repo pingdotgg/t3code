@@ -13,9 +13,13 @@ import {
   renderSessionChanges,
   TURN_DIVIDER,
 } from "../../apps/server/src/kin/lead/LeadPrompt.ts";
-import { fillKinRules, kinLegacyHeaderPlace, kinSessionSplit } from "./kin.ts";
+import { fillKinRules, kinInstructions, kinLegacyHeaderPlace, kinSessionSplit } from "./kin.ts";
 import { buildBase, buildMessages, makeSample, McpToolUseCase } from "./run.ts";
-import { expectationsForLayout, kinSessionWireMessages } from "./kin-session-wire.ts";
+import {
+  expectationsForLayout,
+  KIN_SESSION_CACHE,
+  kinSessionWireMessages,
+} from "./kin-session-wire.ts";
 
 const decodeCase = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
 const readCases = (name: string) =>
@@ -56,8 +60,8 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
-const legacyRequestPin = "acc5d9da83352b0043cce250e139b580ad17df26bd88fa62acc5eac35141d432";
-const sessionRequestPin = "6c4155f43e17ab37aec5c2942c0a5f63375018d546761a95edc0aae6ef78c00f";
+const legacyRequestPin = "2b1181d783433971e02000387b88fff56755576e9c9d99e2464707b5e43bd7fa";
+const sessionRequestPin = "807e67dfb727b888d0abd56202372e696025592b277ea0881eed1aef69d18010";
 const pinnedIds = [
   "kin-lead-rereads-github-hint",
   "kin-lead-uses-display-name",
@@ -135,6 +139,12 @@ const carryCase: McpToolUseCase = {
 };
 const txt = (text: string) => ({ type: "text", text });
 const date = txt("Today's date is 2026-11-26.");
+const instructionText = kinInstructions("owner", "claudeAgent").text;
+const markedInstructions = { ...txt(instructionText), cache_control: KIN_SESSION_CACHE };
+const compactInstructions = {
+  role: "system" as const,
+  content: [txt(`SessionStart hook additional context: ${instructionText}`)],
+};
 const caseBase = () => ({
   ...buildBase(
     {
@@ -178,12 +188,12 @@ const rendered = (layout: "legacy" | "session", testCase = carryCase) =>
 
 it("replays only the last wake in legacy and the real earlier tool blocks in session", () => {
   assert.deepEqual(rendered("legacy"), [
-    { role: "user", content: [txt(carryCase.prompt)] },
+    { role: "user", content: [markedInstructions, txt(carryCase.prompt)] },
     harness(true),
   ]);
   const unchanged = context(`${CARRIED_TURN_NOTE}\n\n${header}`);
   assert.deepEqual(rendered("session"), [
-    { role: "user", content: [txt(earlier[0]!.prompt)] },
+    { role: "user", content: [markedInstructions, txt(earlier[0]!.prompt)] },
     harness(true),
     {
       role: "assistant",
@@ -324,6 +334,8 @@ const compactAt = (compactedBefore: number) => ({
 it("starts again with a full wake after compaction and carries from that wake", () => {
   assert.deepEqual(rendered("session", compactAt(1)), [
     { role: "user", content: [summaryBlock] },
+    { role: "user", content: [] },
+    compactInstructions,
     { role: "user", content: [txt(earlier[1]!.prompt)] },
     harness(true),
     { role: "assistant", content: [txt("Yes, it includes INV-7.")] },
@@ -332,6 +344,8 @@ it("starts again with a full wake after compaction and carries from that wake", 
   ]);
   assert.deepEqual(rendered("session", compactAt(2)), [
     { role: "user", content: [summaryBlock] },
+    { role: "user", content: [] },
+    compactInstructions,
     { role: "user", content: [txt(carryCase.prompt)] },
     harness(true),
   ]);
@@ -357,6 +371,8 @@ it("puts the changes on the full wake when compaction cuts at the final turn", (
   };
   assert.deepEqual(rendered("session", testCase), [
     { role: "user", content: [summaryBlock] },
+    { role: "user", content: [] },
+    compactInstructions,
     {
       role: "user",
       content: [txt(carryCase.prompt.replace("# Events", `${changes}\n\n# Events`))],
