@@ -18,7 +18,7 @@ export function notebookStreamText(
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
     lines[index] = ERASE_IN_LINE.test(line)
-      ? terminalOutputReplayLineEdits(line)
+      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
       : stripControls(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));

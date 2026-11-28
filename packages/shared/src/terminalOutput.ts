@@ -1122,8 +1122,9 @@ const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
 const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
 
-/** Replays saved horizontal edits in original columns, without a terminal scrollback limit. */
-export function terminalOutputReplayLineEdits(line: string): string {
+/** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
+ * Undefined when erases would revisit too many columns, so hostile input stays linear. */
+export function terminalOutputReplayLineEdits(line: string): string | undefined {
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1135,6 +1136,7 @@ export function terminalOutputReplayLineEdits(line: string): string {
   let savedCol: number | undefined;
   let plainParts: string[] | undefined = [];
   let plainStart = 0;
+  let eraseBudget = 4 * line.length;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1154,22 +1156,26 @@ export function terminalOutputReplayLineEdits(line: string): string {
     columns[at] = 0;
   };
 
-  const erase = (mode: number) => {
+  const erase = (mode: number): boolean => {
     plainParts = undefined;
     base = undefined;
     wrotePrefix = false;
     if (mode === 2) {
+      eraseBudget -= length;
+      if (eraseBudget < 0) return false;
       columns.fill(0, 0, length);
       length = 0;
       prefixes.clear();
       suffixes.clear();
-      return;
+      return true;
     }
     const boundary = Math.min(length, mode === 0 ? col : col + 1);
     const start = mode === 0 ? boundary : 0;
     const end = mode === 0 ? length : boundary;
     if (mode === 0) prefixes.delete(end);
-    if (start === end) return;
+    if (start === end) return true;
+    eraseBudget -= end - start;
+    if (eraseBudget < 0) return false;
 
     clearBoundary(boundary);
     columns.fill(0, start, end);
@@ -1180,6 +1186,7 @@ export function terminalOutputReplayLineEdits(line: string): string {
       }
     }
     if (mode === 0) length = boundary;
+    return true;
   };
 
   for (let index = 0; index < line.length;) {
@@ -1195,8 +1202,9 @@ export function terminalOutputReplayLineEdits(line: string): string {
         if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
         const [first, second] = params!.split(";", 2).map(Number);
         const distance = first || 1;
-        if (command === "K" && (first === 0 || first === 1 || first === 2)) erase(first);
-        else if (command === "s") savedCol = col;
+        if (command === "K" && (first === 0 || first === 1 || first === 2)) {
+          if (!erase(first)) return undefined;
+        } else if (command === "s") savedCol = col;
         else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
