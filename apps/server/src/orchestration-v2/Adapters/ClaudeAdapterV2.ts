@@ -2590,7 +2590,7 @@ const permissionModeRank: Partial<Record<PermissionMode, number>> = {
  * The permission mode a provider's launch arguments ask for, capped at the thread's own: launch
  * arguments may narrow what the thread's runtime mode allows, never widen it. Plan mode stays.
  */
-export function launchArgsWithinModeCeiling(
+function launchArgsWithinModeCeiling(
   ceiling: PermissionMode,
   requested: PermissionMode | null | undefined,
 ): PermissionMode {

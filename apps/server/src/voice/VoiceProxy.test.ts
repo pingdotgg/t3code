@@ -127,7 +127,7 @@ describe("voice proxy", () => {
     const expired = signedUrlFor({
       version: 2,
       kind: "voice",
-      expiresAt: Date.now() - 1,
+      expiresAt: 1,
       sessionId: PHONE_SESSION,
     });
     expect((await handler(new Request(`${expired}/v1/info`))).status).toBe(401);
@@ -138,37 +138,38 @@ describe("voice proxy", () => {
     expect(forwarded).toEqual([]);
   });
 
-  it("notes the dictation a signed-in phone uploads, for the thread it names", async () => {
-    const attestations = await Effect.runPromise(VoiceAttestations.make);
-    const { handler, forwarded } = proxy(attestations);
-    const upload = (id: string, meta: Record<string, unknown>) =>
-      handler(
-        new Request(`${signedUrl}/v1/jobs/${id}`, {
+  it.effect("notes the dictation a signed-in phone uploads, for the thread it names", () =>
+    Effect.gen(function* () {
+      const attestations = yield* VoiceAttestations.make;
+      const { handler, forwarded } = proxy(attestations);
+      const send = (path: string, init: RequestInit) =>
+        Effect.promise(() => handler(new Request(`${signedUrl}${path}`, init)));
+      const upload = (id: string, meta: Record<string, unknown>) =>
+        send(`/v1/jobs/${id}`, {
           method: "PUT",
           headers: { "content-type": "application/octet-stream" },
           body: `${JSON.stringify(meta)}\naudio`,
-        }),
-      );
-    const seen = (threadId: string) => Effect.runPromise(attestations.peek(threadId));
-    await upload("voice-1", { mode: "send", threadId: "thread-a", speaker: "Nils" });
-    expect(await seen("thread-a")).toEqual(Option.some({ speaker: "Nils" }));
-    await upload("voice-2", { mode: "draft", threadId: "", speaker: "Gerrit" });
-    expect(await seen("thread-b")).toEqual(Option.none());
-    await handler(
-      new Request(`${signedUrl}/v1/jobs/voice-2/send`, {
+        });
+      yield* upload("voice-1", { mode: "send", threadId: "thread-a", speaker: "Nils" });
+      expect(yield* attestations.peek("thread-a")).toEqual(Option.some({ speaker: "Nils" }));
+      yield* upload("voice-2", { mode: "draft", threadId: "", speaker: "Gerrit" });
+      expect(yield* attestations.peek("thread-b")).toEqual(Option.none());
+      yield* send("/v1/jobs/voice-2/send", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ threadId: "thread-b", prefixText: "", steer: false }),
-      }),
-    );
-    expect(await seen("thread-b")).toEqual(Option.some({ speaker: "Gerrit" }));
-    // The proxy passes both bodies on unchanged.
-    expect(forwarded.map((request) => request.body)).toEqual([
-      '{"mode":"send","threadId":"thread-a","speaker":"Nils"}\naudio',
-      '{"mode":"draft","threadId":"","speaker":"Gerrit"}\naudio',
-      '{"threadId":"thread-b","prefixText":"","steer":false}',
-    ]);
-  });
+      });
+      expect(yield* attestations.peek("thread-b")).toEqual(Option.some({ speaker: "Gerrit" }));
+      yield* attestations.consume("thread-b");
+      expect(yield* attestations.peek("thread-b")).toEqual(Option.none());
+      // The proxy passes both bodies on unchanged.
+      expect(forwarded.map((request) => request.body)).toEqual([
+        '{"mode":"send","threadId":"thread-a","speaker":"Nils"}\naudio',
+        '{"mode":"draft","threadId":"","speaker":"Gerrit"}\naudio',
+        '{"threadId":"thread-b","prefixText":"","steer":false}',
+      ]);
+    }),
+  );
 
   it.effect("issues a URL only for a voice service sending into this environment", () =>
     Effect.gen(function* () {

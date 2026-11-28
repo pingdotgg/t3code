@@ -16,7 +16,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
  * like PATH). People add projects anywhere from the app or `t3 project add`; this bounds only
  * what an agent or a linked environment can register.
  */
-export const projectRoots = Effect.gen(function* () {
+const projectRoots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
   const home = yield* HostProcess.HomeDirectory;
@@ -37,22 +37,23 @@ export const projectRoots = Effect.gen(function* () {
   ];
 });
 
-const caseFold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
-
 /** The path with its nearest existing ancestor's links resolved, so a link cannot leave a root. */
-const realish = (path: Path.Path, fileSystem: FileSystem.FileSystem, target: string) =>
-  Effect.gen(function* () {
-    let existing = target;
-    const rest: Array<string> = [];
-    while (!(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false)))) {
-      const parent = path.dirname(existing);
-      if (parent === existing) return target;
-      rest.unshift(path.basename(existing));
-      existing = parent;
-    }
-    const real = yield* fileSystem.realPath(existing).pipe(Effect.orElseSucceed(() => existing));
-    return path.join(real, ...rest);
-  });
+const realish = Effect.fn("projectRoots.realish")(function* (
+  path: Path.Path,
+  fileSystem: FileSystem.FileSystem,
+  target: string,
+) {
+  let existing = target;
+  const rest: Array<string> = [];
+  while (!(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false)))) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return target;
+    rest.unshift(path.basename(existing));
+    existing = parent;
+  }
+  const real = yield* fileSystem.realPath(existing).pipe(Effect.orElseSucceed(() => existing));
+  return path.join(real, ...rest);
+});
 
 /** Refuses a project folder outside every project root, or a root itself. */
 export const assertInsideProjectRoots = Effect.fn("assertInsideProjectRoots")(function* (
@@ -62,6 +63,8 @@ export const assertInsideProjectRoots = Effect.fn("assertInsideProjectRoots")(fu
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* HostProcess.HomeDirectory;
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const caseFold = (value: string) => (windows ? value.toLowerCase() : value);
   const target = yield* realish(
     path,
     fileSystem,

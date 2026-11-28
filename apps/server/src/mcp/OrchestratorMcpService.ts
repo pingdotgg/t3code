@@ -1542,20 +1542,23 @@ const make = Effect.gen(function* () {
    * marker only when the voice proxy saw a signed-in phone upload a job for this thread; the
    * speaker is then the one that phone named, whatever the text says.
    */
-  const asOutsideSender = (scope: McpInvocationScope, threadId: ThreadId, text: string) =>
-    Effect.gen(function* () {
-      const marker = parseMessageMarker(text);
-      if (scope.client?.linked !== true && marker?.voice === true && Option.isSome(voiceAttestations)) {
-        const attested = yield* voiceAttestations.value.peek(threadId);
-        if (Option.isSome(attested)) {
-          return {
-            fields: markAsVoiceOf(text, attested.value.speaker),
-            consume: voiceAttestations.value.consume(threadId),
-          };
-        }
+  const asOutsideSender = Effect.fn("OrchestratorMcpService.asOutsideSender")(function* (
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+    text: string,
+  ) {
+    const voice = parseMessageMarker(text)?.voice === true;
+    if (scope.client?.linked !== true && voice && Option.isSome(voiceAttestations)) {
+      const attested = yield* voiceAttestations.value.peek(threadId);
+      if (Option.isSome(attested)) {
+        return {
+          fields: markAsVoiceOf(text, attested.value.speaker),
+          consume: voiceAttestations.value.consume(threadId),
+        };
       }
-      return { fields: asOutsideAuthor(scope.client, text), consume: Effect.void };
-    });
+    }
+    return { fields: asOutsideAuthor(scope.client, text), consume: Effect.void };
+  });
 
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
   const assertLiveCallerForOtherThread = (

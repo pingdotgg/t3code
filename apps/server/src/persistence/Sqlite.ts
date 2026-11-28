@@ -105,8 +105,8 @@ const layerSetup = makeLayerSetup(runMigrations());
  * file's mode, so an empty file made 0600 before the first open covers them; older files are
  * narrowed. Never fatal: a filesystem without modes keeps working.
  */
-const restrictToOwner = (fs: FileSystem.FileSystem, dbPath: string) =>
-  Effect.gen(function* () {
+const restrictToOwner = Effect.fn("Sqlite.restrictToOwner")(
+  function* (fs: FileSystem.FileSystem, dbPath: string) {
     if (dbPath === ":memory:" || dbPath.startsWith("file:")) return;
     if (!(yield* fs.exists(dbPath))) {
       yield* fs.writeFile(dbPath, new Uint8Array(), { flag: "wx", mode: 0o600 });
@@ -114,11 +114,11 @@ const restrictToOwner = (fs: FileSystem.FileSystem, dbPath: string) =>
     for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
       if (yield* fs.exists(file)) yield* fs.chmod(file, 0o600);
     }
-  }).pipe(
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not restrict database file permissions.", { cause }),
-    ),
-  );
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("Could not restrict database file permissions.", { cause }),
+  ),
+);
 
 const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {

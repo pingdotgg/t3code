@@ -74,9 +74,7 @@ describe("messageMarkerIsTrusted", () => {
     expect(messageMarkerIsTrusted({ createdBy: "user" })).toBe(true);
     // A linked environment, an MCP client or the voice service's CLI: no sending thread here.
     expect(messageMarkerIsTrusted({ createdBy: "agent" })).toBe(false);
-    expect(messageMarkerIsTrusted({ createdBy: "agent", senderThreadId: "t" })).toBe(false);
-    expect(
-      messageMarkerIsTrusted({ createdBy: "agent", senderThreadId: "t", markerFromSender: true }),
-    ).toBe(true);
+    expect(messageMarkerIsTrusted({ createdBy: "agent", markerFromSender: false })).toBe(false);
+    expect(messageMarkerIsTrusted({ createdBy: "agent", markerFromSender: true })).toBe(true);
   });
 });

@@ -77,12 +77,14 @@ export const layerVoiceAccessSessions = Layer.effect(
   Effect.gen(function* () {
     const sessions = yield* AuthSessions.AuthSessionRepository;
     return {
-      isActive: (sessionId) =>
-        Effect.gen(function* () {
+      isActive: Effect.fn("VoiceAccessSessions.isActive")(
+        function* (sessionId: AuthSessionId) {
           const row = yield* sessions.getById({ sessionId });
           if (Option.isNone(row) || row.value.revokedAt !== null) return false;
           return row.value.expiresAt.epochMilliseconds > (yield* Clock.currentTimeMillis);
-        }).pipe(Effect.orElseSucceed(() => false)),
+        },
+        Effect.orElseSucceed(() => false),
+      ),
     } satisfies VoiceAccessSessions["Service"];
   }),
 ).pipe(Layer.provide(AuthSessions.layer));
