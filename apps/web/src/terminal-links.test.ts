@@ -86,6 +86,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     'error: "something went wrong"',
     'error: "something went wrong."',
+    'error: "something went wrong", line 12',
+    '  File "<stdin>", line 1, in <module>',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "README.md(42,7): see details",
     "main.cs(42,7): error CS1002: expected semicolon",
@@ -266,10 +268,46 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ['  File "/app/x.py", line 12, in f', "/app/x.py", 12, "/repo", "/app/x.py:12"],
+    ['  File "src/x.py", line 12, in <module>', "src/x.py", 12, "/repo", "/repo/src/x.py:12"],
+    [
+      '  File "/app/my file.py", line 12, in f',
+      "/app/my file.py",
+      12,
+      "/repo",
+      "/app/my file.py:12",
+    ],
+    [
+      String.raw`  File "C:\app\x.py", line 12, in f`,
+      String.raw`C:\app\x.py`,
+      12,
+      String.raw`C:\repo`,
+      String.raw`C:\app\x.py:12`,
+    ],
+    ['  File "/app/x.py", line 12', "/app/x.py", 12, "/repo", "/app/x.py:12"],
+    ['  File "x.py", line 12, in f', "x.py", 12, "/repo", "/repo/x.py:12"],
+  ])("preserves the line number in Python traceback %s", (line, path, row, cwd, target) => {
+    const start = line.indexOf(path);
+    const links = extractTerminalLinks(line);
+    expect(links).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start,
+        end: start + path.length + `", line ${row}`.length,
+      },
+    ]);
+    expect(resolveTerminalLinkTarget(links[0]?.text ?? "", cwd)).toBe(target);
+  });
+
+  it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],
     ["see /home/dev/app/ok.py(3)f(x) for details", "/home/dev/app/ok.py(3)f(x)"],
-  ])("offers no line number as the fallback in %s", (line, text) => {
+    ['  File "/app/x.py", line foo', "/app/x.py"],
+    ['  File "/app/x.py", line 0x12', "/app/x.py"],
+    ['  File "/app/x.py:5", line 12', "/app/x.py:5"],
+  ])("does not attach a line number in %s", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },

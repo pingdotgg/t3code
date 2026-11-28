@@ -45,6 +45,8 @@ const FILE_PATH_PATTERN =
   /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) TS\d+:))?/gu;
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
+// Python tracebacks follow a quoted path with `, line 12`, as in `File "/app/x.py", line 12, in f`.
+const QUOTED_LINE_PATTERN = /^, line (\d+)\b/u;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
@@ -114,8 +116,15 @@ function collectMatches(
 
   for (const rawMatch of line.matchAll(pattern)) {
     const quotedPath = rawMatch.groups?.path;
+    const quotedPosition = rawMatch.groups?.position ?? "";
+    const quotedLine =
+      quotedPath !== undefined && quotedPosition.length === 0 && !/:\d+$/u.test(quotedPath)
+        ? QUOTED_LINE_PATTERN.exec(line.slice(rawMatch.index + rawMatch[0].length))
+        : null;
     const raw =
-      quotedPath === undefined ? rawMatch[0] : quotedPath + (rawMatch.groups?.position ?? "");
+      quotedPath === undefined
+        ? rawMatch[0]
+        : quotedPath + (quotedLine ? `:${quotedLine[1]}` : quotedPosition);
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
@@ -155,7 +164,9 @@ function collectMatches(
       text,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
-      end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
+      end: quotedLine
+        ? rawMatch.index + rawMatch[0].length + quotedLine[0].length
+        : start + trimmed.length + (quotedPosition ? 1 : 0),
       ...(fallback !== undefined
         ? { fallback: { text: fallback, end: start + fallback.length } }
         : located !== text
