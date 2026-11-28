@@ -454,9 +454,7 @@ function readParsedThreadDestination(destination: string, decoded: string) {
   if (decoded.startsWith(HOSTED_PREFIX)) return decoded;
   const source = destination + ")";
   const match = PARSED_THREAD_DESTINATION.exec(source);
-  return match?.groups?.customHref
-    ? readDestination(source, match).href
-    : (match?.groups?.angleHref ?? match?.groups?.href);
+  return match?.groups?.customHref ? readDestination(source, match).href : match?.groups?.angleHref;
 }
 
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
