@@ -399,12 +399,11 @@ export async function openDocument(
               cell.attrs["table:number-columns-repeated"],
               Number.MAX_SAFE_INTEGER,
             );
-            const end = Math.min(column + count, Number.MAX_SAFE_INTEGER);
             if (value && cells.length + count > TABLE_PREVIEW_MAX_COLUMNS) truncated = true;
             if (cells.length < TABLE_PREVIEW_MAX_COLUMNS && value.length > 10_000)
               throw new PreviewError({ code: "ods-cell-too-large" });
-            while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
-            column = end;
+            column = Math.min(column + count, Number.MAX_SAFE_INTEGER);
+            while ((columnIndexes[cells.length] ?? Infinity) < column) cells.push(value);
           }
           while (cells.at(-1) === "") cells.pop();
           const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
