@@ -61,6 +61,14 @@ it("restarts compatible instances for workspace or runtime changes", () => {
     }),
     { type: "restart_and_resume" },
   );
+  // Adapters such as Kiro derive initialize-time capabilities from the runtime mode.
+  assert.deepEqual(
+    decideProviderSessionTransition({
+      current: base,
+      target: { ...base, runtimeMode: "approval-required", available: true },
+    }),
+    { type: "restart_and_resume" },
+  );
 });
 
 it("preserves handoff and missing-classification outcomes across workspace changes", () => {
