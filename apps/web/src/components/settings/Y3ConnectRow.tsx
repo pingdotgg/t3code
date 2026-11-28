@@ -109,7 +109,8 @@ export function Y3ConnectRow({
     setError(null);
     setSetup({ serverOrigin: address ?? "", bindingCode: "" });
   };
-  const problem = error ?? (result._tag === "Failure" ? "ipc" : null) ?? state?.problem;
+  const actionProblem = error === "tunnel" && online ? null : error;
+  const problem = actionProblem ?? (result._tag === "Failure" ? "ipc" : null) ?? state?.problem;
   const message =
     problem === "ipc"
       ? gt("Could not read or update Y3 Connect.")

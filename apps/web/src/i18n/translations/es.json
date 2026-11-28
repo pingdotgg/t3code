@@ -3240,8 +3240,8 @@
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
   "e9f4b93c4ec30453": "Código de inicio de sesión",
-  "33194f3e1b80f838": [
-    "Obtén uno en Usar T3 Code en otra app (MCP), Ajustes → Compartir y acceso, o con",
+  "cefffaf0946d1a90": [
+    "Obtén uno en Usar Y3 Code en otra app (MCP), Ajustes → Compartir y acceso, o con",
     " ",
     {
       "t": "code",
@@ -13013,7 +13013,7 @@
   "9349947378c5f725": "Auto",
   "b671f547b12cee48": "Switch model",
   "485a654456aebbd1": "Reasoning & execution",
-  "90740438fa6e6415": "Use Y3 Code in another app (MCP)",
+  "90740438fa6e6415": "Usar Y3 Code en otra app (MCP)",
   "9149fd8e6f35f8e9": "Update Y3 Code on {environment}",
   "bd2f9fa23c6483da": "Open this setup in Y3 Code on the host.",
   "af073f1071c86596": "Y3 Connect is offline",

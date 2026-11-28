@@ -23,12 +23,13 @@ export function refreshY3ConnectState() {
 
 export function useY3ConnectState() {
   const state = useAtomValue(desktopY3ConnectState);
-  const enabled = state._tag === "Success" && state.value?.enabled === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh desktop IPC status while an enabled tunnel is visible
+  const shouldPoll =
+    state._tag === "Failure" || (state._tag === "Success" && state.value?.enabled === true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh enabled tunnels and retry failed desktop IPC reads
   useEffect(() => {
-    if (!enabled) return;
+    if (!shouldPoll) return;
     const timer = window.setInterval(refreshY3ConnectState, 5_000);
     return () => window.clearInterval(timer);
-  }, [enabled]);
+  }, [shouldPoll]);
   return state;
 }

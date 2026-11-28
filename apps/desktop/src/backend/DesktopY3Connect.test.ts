@@ -5,7 +5,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Y3_CONNECT_PATHS } from "@t3tools/contracts/y3Connect";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -58,26 +60,34 @@ const setup = Effect.gen(function* () {
     return socket;
   });
   const requests: string[] = [];
-  const gateway = { environmentId };
+  const gateway = { environmentId, beforeVerify: Effect.void };
+  const storage = { available: true };
   const http = HttpClient.make((request) =>
-    Effect.sync(() => {
-      requests.push(request.url);
-      const url = new URL(request.url);
-      const id = url.origin === serverOrigin ? gateway.environmentId : environmentId;
-      const data =
-        url.pathname === Y3_CONNECT_PATHS.descriptor
-          ? { service: "y3-connect", version: 1 }
-          : url.pathname === Y3_CONNECT_PATHS.bind
-            ? { environmentId }
-            : {
-                environmentId: id,
-                label: "Local",
-                platform: { os: "darwin", arch: "arm64" },
-                serverVersion: "1.0.0",
-                capabilities: {},
-              };
-      return HttpClientResponse.fromWeb(request, Response.json(data));
-    }),
+    (request.url === `${serverOrigin}/.well-known/t3/environment`
+      ? Effect.suspend(() => gateway.beforeVerify)
+      : Effect.void
+    ).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          requests.push(request.url);
+          const url = new URL(request.url);
+          const id = url.origin === serverOrigin ? gateway.environmentId : environmentId;
+          const data =
+            url.pathname === Y3_CONNECT_PATHS.descriptor
+              ? { service: "y3-connect", version: 1 }
+              : url.pathname === Y3_CONNECT_PATHS.bind
+                ? { environmentId }
+                : {
+                    environmentId: id,
+                    label: "Local",
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "1.0.0",
+                    capabilities: {},
+                  };
+          return HttpClientResponse.fromWeb(request, Response.json(data));
+        }),
+      ),
+    ),
   );
   const dependencies = Layer.mergeAll(
     Layer.succeed(DesktopEnvironment, { stateDir } as DesktopEnvironment["Service"]),
@@ -88,7 +98,7 @@ const setup = Effect.gen(function* () {
       } as DesktopBackendInstance),
     }),
     Layer.succeed(ElectronSafeStorage, {
-      isEncryptionAvailable: Effect.succeed(true),
+      isEncryptionAvailable: Effect.sync(() => storage.available),
       selectedStorageBackend: Effect.succeedNone,
       encryptString: (value) => Effect.succeed(Buffer.from(value).reverse()),
       decryptString: (value) => Effect.succeed(Buffer.from(value).reverse().toString()),
@@ -96,27 +106,38 @@ const setup = Effect.gen(function* () {
     Layer.succeed(HttpClient.HttpClient, http),
   );
   const layer = DesktopY3Connect.layer.pipe(Layer.provide(dependencies));
-  return { sockets, requests, gateway, layer };
+  return { sockets, requests, gateway, storage, layer };
 });
 
 it.effect(
   "binds and verifies the routed environment, then disables and re-enables without another code",
   () =>
     Effect.gen(function* () {
-      const { layer, sockets, requests } = yield* setup;
+      const { layer, sockets, requests, storage } = yield* setup;
       const program = Effect.gen(function* () {
         const service = yield* DesktopY3Connect.DesktopY3Connect;
         assert.deepInclude(yield* service.getState, { enabled: false, serverOrigin: null });
         const result = yield* service.change(bind);
         assert.isTrue(result.ok, JSON.stringify(result));
         assert.deepInclude(yield* service.getState, { enabled: true, online: true, serverOrigin });
+        storage.available = false;
+        assert.deepEqual(yield* service.change({ action: "disable" }), {
+          ok: false,
+          problem: "storage",
+        });
+        assert.equal(sockets[0]?.readyState, 3);
+        storage.available = true;
+        assert.isTrue((yield* service.change({ action: "enable" })).ok);
+        assert.deepInclude(yield* service.getState, { enabled: true, online: true, problem: null });
+        assert.isTrue((yield* service.change({ action: "enable" })).ok);
+        assert.lengthOf(sockets, 2);
         assert.isTrue((yield* service.change({ action: "disable" })).ok);
         assert.deepInclude(yield* service.getState, {
           enabled: false,
           online: false,
           serverOrigin,
         });
-        assert.equal(sockets[0]?.readyState, 3);
+        assert.equal(sockets[1]?.readyState, 3);
       });
       yield* program.pipe(Effect.provide(layer));
       yield* Effect.gen(function* () {
@@ -129,20 +150,40 @@ it.effect(
         });
         assert.isTrue((yield* service.change({ action: "enable" })).ok);
         assert.deepInclude(yield* service.getState, { enabled: true, online: true, serverOrigin });
-        assert.lengthOf(sockets, 2);
+        assert.lengthOf(sockets, 3);
         assert.lengthOf(
           requests.filter((url) => url.endsWith(Y3_CONNECT_PATHS.bind)),
           1,
         );
-        yield* Effect.sync(() => sockets[1]?.terminate());
+        yield* Effect.sync(() => sockets[2]?.terminate());
         yield* TestClock.adjust(0);
         assert.deepInclude(yield* service.getState, { enabled: true, online: false });
         yield* TestClock.adjust("5 seconds");
         assert.deepInclude(yield* service.getState, { enabled: true, online: true });
-        assert.lengthOf(sockets, 3);
+        assert.lengthOf(sockets, 4);
       }).pipe(Effect.provide(layer));
-      assert.equal(sockets[2]?.readyState, 3);
+      assert.equal(sockets[3]?.readyState, 3);
     }).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer])),
+);
+
+it.effect("stops the connector when enable is interrupted before verification", () =>
+  Effect.gen(function* () {
+    const { layer, sockets, gateway } = yield* setup;
+    const verifying = yield* Deferred.make<void>();
+    gateway.beforeVerify = Deferred.succeed(verifying, undefined).pipe(
+      Effect.andThen(Effect.never),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* DesktopY3Connect.DesktopY3Connect;
+      const enabling = yield* Effect.forkChild(service.change(bind));
+      yield* Deferred.await(verifying);
+      yield* Fiber.interrupt(enabling);
+      assert.equal(sockets[0]?.readyState, 3);
+      assert.deepInclude(yield* service.getState, { enabled: false, online: false, serverOrigin });
+      yield* TestClock.adjust("5 seconds");
+      assert.lengthOf(sockets, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer])),
 );
 
 it.effect("rejects an unverified route and keeps the binding for a later retry", () =>

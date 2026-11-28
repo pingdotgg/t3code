@@ -708,8 +708,6 @@ function ConfiguredCloudLinkRow({
     setIsUpdatingPreference(false);
   };
 
-  if (!managedTunnelActive && !publishAgentActivity) return null;
-
   return (
     <>
       {managedTunnelActive ? (
@@ -745,9 +743,11 @@ function ConfiguredCloudLinkRow({
           )}
         </SettingsRow>
       ) : null}
-      {(managedTunnelActive || publishAgentActivity) && (!signedOut || !managedTunnelActive) ? (
+      {!signedOut || !managedTunnelActive ? (
         <SettingsRow
+          id={setting("publish-agent-activity").id}
           title={setting("publish-agent-activity").title}
+          status={managedTunnelActive ? null : (operationError ?? cloudLinkState.error)}
           description={
             signedOut
               ? gt("Sign in to send activity to mobile notifications and Live Activities.")

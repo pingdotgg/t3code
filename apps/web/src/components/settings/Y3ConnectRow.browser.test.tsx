@@ -12,7 +12,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import type { ServerClientSessionRecord } from "~/environments/primary";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
-import { render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { Y3ConnectRow } from "./Y3ConnectRow";
 
 const { mint } = vi.hoisted(() => ({ mint: vi.fn() }));
@@ -51,16 +51,24 @@ it("only offers a device QR after the desktop verifies the gateway", async () =>
       return { ok: false, problem: "binding" };
     }
     if (input.action === "bind") {
-      state = { serverOrigin: address, environmentId, enabled: true, online: true, problem: null };
+      state = {
+        serverOrigin: address,
+        environmentId,
+        enabled: true,
+        online: false,
+        problem: "tunnel",
+      };
+      return { ok: false, problem: "tunnel" };
     } else if (input.action === "disable") {
       state = { ...state, enabled: false, online: false };
     }
     return { ok: true, state };
   });
+  const getState = vi.fn(async () => state);
   using _bridge = stubGlobal("desktopBridge", {
     getLocalEnvironmentEnabled: () => false,
     getLocalEnvironmentBootstraps: () => [],
-    getY3ConnectState: async () => state,
+    getY3ConnectState: getState,
     setY3Connect: change,
   });
   const session = (id: string, subject: string, connected: boolean): ServerClientSessionRecord => ({
@@ -120,9 +128,22 @@ it("only offers a device QR after the desktop verifies the gateway", async () =>
     .toBeVisible();
   expect(showQr.query()).toBeNull();
 
+  using timers = fakeTimers();
   await bindingCode.fill("a".repeat(32));
   await bind.click();
   await expect.element(toggle).toBeChecked();
+  const offlineMessage = screen.getByText("The tunnel is offline. Y3 Code will try to reconnect.");
+  await expect.element(offlineMessage).toBeVisible();
+  expect(showQr.query()).toBeNull();
+
+  getState.mockRejectedValueOnce(new Error("IPC unavailable"));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  await expect.element(toggle).toBeDisabled();
+  state = { ...state, online: true, problem: null };
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  await expect.element(showQr).toBeVisible();
+  expect(offlineMessage.query()).toBeNull();
+  timers[Symbol.dispose]();
   await showQr.click();
   await expect
     .element(screen.getByRole("img", { name: "Y3 Connect pairing QR code" }))

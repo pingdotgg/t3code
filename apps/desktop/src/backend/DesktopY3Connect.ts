@@ -298,14 +298,16 @@ export const layer = Layer.effect(
         yield* writeBinding(binding);
       }
       if (binding === null) return yield* fail("not-bound");
-      if (binding.enabled) return;
+      if (binding.enabled && Option.isSome(yield* FiberHandle.get(worker))) return;
       const first = yield* Deferred.make<void, ConnectError>();
       const next = { ...binding, enabled: true };
-      yield* FiberHandle.run(worker, supervise(next, first));
-      yield* Deferred.await(first).pipe(
-        Effect.andThen(writeBinding(next)),
-        Effect.onExit((exit) =>
-          exit._tag === "Failure" ? FiberHandle.clear(worker) : Effect.void,
+      yield* Effect.uninterruptibleMask((restore) =>
+        FiberHandle.run(worker, supervise(next, first)).pipe(
+          Effect.andThen(restore(Deferred.await(first))),
+          Effect.andThen(writeBinding(next)),
+          Effect.onExit((exit) =>
+            exit._tag === "Failure" ? FiberHandle.clear(worker) : Effect.void,
+          ),
         ),
       );
     }, lock.withPermit);

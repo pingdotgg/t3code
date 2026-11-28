@@ -154,6 +154,7 @@ export function rejectUpgrade(socket: NodeStream.Duplex, status: number) {
   if (socket.destroyed || socket.writableEnded) return;
   socket.end(
     `HTTP/1.1 ${status} ${NodeHttp.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+    () => socket.destroy(),
   );
 }
 

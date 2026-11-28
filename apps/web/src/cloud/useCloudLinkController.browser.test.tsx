@@ -16,6 +16,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../test/render";
 
 const testState = vi.hoisted(() => ({
@@ -32,24 +33,39 @@ const testState = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
-  useAtomValue: (() => ({
-    environments: new Map(
-      testState.relayProviderKind === null
-        ? []
-        : [
-            [
-              "service",
-              { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
-            ],
-          ],
-    ),
-  })) as never,
-}));
+vi.mock(import("@effect/atom-react"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useAtomValue: ((atom: Parameters<typeof actual.useAtomValue>[0]) =>
+      atom === relayEnvironmentDiscovery.stateValueAtom
+        ? {
+            environments: new Map(
+              testState.relayProviderKind === null
+                ? []
+                : [
+                    [
+                      "service",
+                      { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
+                    ],
+                  ],
+            ),
+          }
+        : actual.useAtomValue(atom)) as typeof actual.useAtomValue,
+  };
+});
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
   useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
+  useClerk: (() => ({})) as never,
+}));
+vi.mock(import("../state/managedPolicy"), async (original) => ({
+  ...(await original()),
+  useManagedPolicy: () => undefined,
+}));
+vi.mock(import("../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useUpdateEnvironmentSettings: (() => vi.fn()) as never,
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
@@ -94,8 +110,11 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
+  hasCloudPublicConfig: () => true,
 }));
 
+import { CloudLinkRow } from "../components/settings/SavedEnvironmentRows";
+import { relayEnvironmentDiscovery } from "../state/relay";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
@@ -166,6 +185,36 @@ function setup() {
   testState.toast.mockReset();
   return vi.spyOn(console, "error").mockImplementation(() => undefined);
 }
+
+it("can enable publish-only access from Sharing & access without a T3 Connect tunnel", async () => {
+  using _setup = setup();
+  testState.snapshot = { ...linkedState, linked: false, managedTunnelActive: false };
+  testState.renderedSnapshot = testState.snapshot;
+  await using screen = await render(
+    <CloudLinkRow
+      environmentId={target.environmentId}
+      canReadRelay
+      canManageRelay
+      connectDeviceApproval={null}
+    />,
+  );
+  const publish = screen.getByRole("switch", { name: "Publish agent activity to mobile clients" });
+  await expect.element(publish).not.toBeChecked();
+  expect(screen.getByText("T3 Connect", { exact: true }).query()).toBeNull();
+  await publish.click();
+
+  await vi.waitFor(() => {
+    expect(testState.link).toHaveBeenCalledExactlyOnceWith({
+      target,
+      clerkToken: "clerk-token",
+      mode: "publish_only",
+    });
+    expect(testState.preferences).toHaveBeenCalledExactlyOnceWith({
+      target,
+      publishAgentActivity: true,
+    });
+  });
+});
 
 describe("useCloudLinkController", () => {
   it.each([AuthRelayReadScope, AuthRelayWriteScope])(

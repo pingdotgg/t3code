@@ -3239,8 +3239,8 @@
   ],
   "c54cc9c75db9dc58": "방금 시작한 로그인만 승인하세요.",
   "e9f4b93c4ec30453": "로그인 코드",
-  "33194f3e1b80f838": [
-    "다른 앱에서 T3 Code 사용(MCP), 설정 → 공유 및 액세스, 또는 이 머신의",
+  "cefffaf0946d1a90": [
+    "다른 앱에서 Y3 Code 사용(MCP), 설정 → 공유 및 액세스, 또는 이 머신의",
     " ",
     {
       "t": "code",
@@ -12952,7 +12952,7 @@
   "9349947378c5f725": "Auto",
   "b671f547b12cee48": "Switch model",
   "485a654456aebbd1": "Reasoning & execution",
-  "90740438fa6e6415": "Use Y3 Code in another app (MCP)",
+  "90740438fa6e6415": "다른 앱에서 Y3 Code 사용(MCP)",
   "9149fd8e6f35f8e9": "Update Y3 Code on {environment}",
   "bd2f9fa23c6483da": "Open this setup in Y3 Code on the host.",
   "af073f1071c86596": "Y3 Connect is offline",

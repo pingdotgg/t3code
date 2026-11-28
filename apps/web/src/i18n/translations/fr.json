@@ -3240,8 +3240,8 @@
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
-  "33194f3e1b80f838": [
-    "Obtenez-en un via Utiliser T3 Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
+  "cefffaf0946d1a90": [
+    "Obtenez-en un via Utiliser Y3 Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
     " ",
     {
       "t": "code",
@@ -13018,7 +13018,7 @@
   "9349947378c5f725": "Auto",
   "b671f547b12cee48": "Switch model",
   "485a654456aebbd1": "Reasoning & execution",
-  "90740438fa6e6415": "Use Y3 Code in another app (MCP)",
+  "90740438fa6e6415": "Utiliser Y3 Code dans une autre app (MCP)",
   "9149fd8e6f35f8e9": "Update Y3 Code on {environment}",
   "bd2f9fa23c6483da": "Open this setup in Y3 Code on the host.",
   "af073f1071c86596": "Y3 Connect is offline",

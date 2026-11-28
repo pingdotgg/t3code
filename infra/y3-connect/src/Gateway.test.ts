@@ -1,6 +1,8 @@
 import * as NodeEvents from "node:events";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Tests use a real loopback HTTP and WebSocket origin.
 import * as NodeHttp from "node:http";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The rejected upgrade is tested with a half-open native stream.
+import * as NodeStream from "node:stream";
 
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -9,7 +11,25 @@ import { expect, it } from "vite-plus/test";
 
 import { openConnector } from "@t3tools/shared/y3ConnectConnector";
 import { createGateway } from "./Gateway.ts";
+import { rejectUpgrade } from "./proxy.ts";
 import { maxStreamsPerHost, tunnelProtocol } from "@t3tools/shared/y3ConnectTransport";
+
+it("flushes an upgrade rejection and closes the socket even if the peer keeps writing", async () => {
+  let reply = "";
+  const socket = new NodeStream.Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, callback) {
+      reply += chunk.toString();
+      callback();
+    },
+  });
+  using _socket = { [Symbol.dispose]: () => socket.destroy() };
+  const finished = NodeEvents.EventEmitter.once(socket, "finish");
+  rejectUpgrade(socket, 401);
+  await finished;
+  expect(reply).toBe("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  expect(socket.destroyed).toBe(true);
+});
 
 async function listen(server: NodeHttp.Server) {
   server.listen(0, "127.0.0.1");

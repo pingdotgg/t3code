@@ -10,6 +10,10 @@ On the Y3 Code desktop host, enable [Y3 Connect](../../infra/y3-connect/README.m
 - To also reach other machines through the same connection, enable **Settings → Labs → Linked environments** and [link them](./remote-access.md#link-another-environment).
 - Copy the raw MCP endpoint (`https://<environment-address>/mcp`) from the wizard. If setting up a client manually, OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
+### If you already use T3 Connect
+
+Existing T3 Connect tunnels and MCP clients keep working; there is no automatic migration. For new guided setup, open the wizard on the desktop host after enabling Y3 Connect. The wizard is no longer available from a browser session connected through T3 Connect. To move an existing MCP client to Y3 Connect, replace its old endpoint with the new HTTPS MCP URL from the wizard and approve the client again. You can leave the old tunnel on for other devices.
+
 ### CLI clients and ChatGPT
 
 - **Claude Code**:

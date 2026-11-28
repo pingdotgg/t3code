@@ -1,9 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- electron-builder invokes this hook in its Node packaging process.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- UUID namespacing uses a synchronous SHA-256 digest without I/O.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const prepareServerCompileCache: (context: AfterPackContext) => Promise<void> =
   NodeModule.createRequire(import.meta.url)("./prepare-server-compile-cache.cjs");
@@ -61,41 +66,69 @@ export function namespaceMachOUuids(
   });
 }
 
+class MachOUuidError extends Schema.TaggedError<
+  MachOUuidError,
+  { readonly brand: unique symbol }
+>()("MachOUuidError", { message: Schema.String }) {}
+
+const checkUuid = <A>(run: () => A) =>
+  Effect.try({
+    try: run,
+    catch: (cause) => new MachOUuidError({ message: String(cause) }),
+  });
+
+export const namespacePackagedExecutable = Effect.fn("MacAfterPack.namespacePackagedExecutable")(
+  function* (context: AfterPackContext) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const { id, productFilename } = context.packager.appInfo;
+    const executablePath = path.join(
+      context.appOutDir,
+      `${productFilename}.app`,
+      "Contents",
+      "MacOS",
+      productFilename,
+    );
+    const inspect = Effect.gen(function* () {
+      const child = yield* spawner.spawn(
+        ChildProcess.make("/usr/bin/dwarfdump", ["--uuid", executablePath], { stderr: "inherit" }),
+      );
+      const [output, exitCode] = yield* Effect.all(
+        [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
+        { concurrency: 2 },
+      );
+      if (exitCode !== 0) {
+        return yield* new MachOUuidError({ message: `dwarfdump exited with status ${exitCode}` });
+      }
+      return yield* checkUuid(() => readMachOUuids(output));
+    }).pipe(Effect.scoped);
+    const original = yield* inspect;
+    const executable = Buffer.from(yield* fs.readFile(executablePath));
+    // TN3178: a shared Electron UUID can couple otherwise distinct apps' LAN permissions.
+    const expected = yield* checkUuid(() =>
+      namespaceMachOUuids(executable, original, id, context.packager.info.framework.version),
+    );
+    if (original.every(({ uuid }, index) => uuid === expected[index]?.uuid)) return;
+    yield* fs.writeFile(executablePath, executable);
+    const verified = yield* inspect;
+    if (
+      verified.length !== expected.length ||
+      !expected.every(({ arch, uuid }) =>
+        verified.some((slice) => slice.arch === arch && slice.uuid === uuid),
+      )
+    ) {
+      return yield* new MachOUuidError({
+        message: `dwarfdump did not confirm the namespaced UUIDs for ${executablePath}`,
+      });
+    }
+  },
+);
+
 export default async function afterPack(context: AfterPackContext): Promise<void> {
   await prepareServerCompileCache(context);
-  const { id, productFilename } = context.packager.appInfo;
-  const executablePath = NodePath.join(
-    context.appOutDir,
-    `${productFilename}.app`,
-    "Contents",
-    "MacOS",
-    productFilename,
+  await namespacePackagedExecutable(context).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.runPromise,
   );
-  const inspect = () =>
-    readMachOUuids(
-      NodeChildProcess.execFileSync("/usr/bin/dwarfdump", ["--uuid", executablePath], {
-        encoding: "utf8",
-      }),
-    );
-  const original = inspect();
-  const executable = await NodeFSP.readFile(executablePath);
-  // TN3178: a shared Electron UUID can couple otherwise distinct apps' LAN permissions.
-  // Run after bytecode preparation but before electron-builder re-signs the staged executable.
-  const expected = namespaceMachOUuids(
-    executable,
-    original,
-    id,
-    context.packager.info.framework.version,
-  );
-  if (original.every(({ uuid }, index) => uuid === expected[index]?.uuid)) return;
-  await NodeFSP.writeFile(executablePath, executable);
-  const verified = inspect();
-  if (
-    verified.length !== expected.length ||
-    !expected.every(({ arch, uuid }) =>
-      verified.some((slice) => slice.arch === arch && slice.uuid === uuid),
-    )
-  ) {
-    throw new Error(`dwarfdump did not confirm the namespaced UUIDs for ${executablePath}`);
-  }
 }

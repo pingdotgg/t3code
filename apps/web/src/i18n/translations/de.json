@@ -3241,8 +3241,8 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
+  "cefffaf0946d1a90": [
+    "Hol dir einen über „Y3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
@@ -13018,7 +13018,7 @@
   "9349947378c5f725": "Auto",
   "b671f547b12cee48": "Switch model",
   "485a654456aebbd1": "Reasoning & execution",
-  "90740438fa6e6415": "Use Y3 Code in another app (MCP)",
+  "90740438fa6e6415": "Y3 Code in einer anderen App verwenden (MCP)",
   "9149fd8e6f35f8e9": "Update Y3 Code on {environment}",
   "bd2f9fa23c6483da": "Open this setup in Y3 Code on the host.",
   "af073f1071c86596": "Y3 Connect is offline",
