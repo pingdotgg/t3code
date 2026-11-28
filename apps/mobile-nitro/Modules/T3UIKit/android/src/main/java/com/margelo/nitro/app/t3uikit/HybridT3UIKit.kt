@@ -1,9 +1,31 @@
 package com.margelo.nitro.app.t3uikit
 
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.Promise
+import com.margelo.nitro.renderer.HybridViewControllerSpec
+
+// Sheets are iOS-only in the trial; Android never opens the model picker.
 class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun dismiss() = Unit
 
   override fun hideFlippedScrollEdgeEffects() = Unit
+
+  override fun presentSheet(
+    content: HybridViewControllerSpec,
+    title: String,
+    searchPlaceholder: String,
+    filters: Array<SheetFilter>,
+    onSearchTextChanged: Callback<(text: String) -> Unit>,
+    onFilterChanged: Callback<(id: String, on: Boolean) -> Unit>,
+    onDismiss: Callback<() -> Unit>,
+  ) = Unit
+
+  override fun setSheetFilters(filters: Array<SheetFilter>) = Unit
+
+  override fun dismissSheet() = Unit
+
+  override fun chooseOption(title: String, options: Array<ChoiceOption>): Promise<Double> =
+    Promise.resolved(-1.0)
 
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()

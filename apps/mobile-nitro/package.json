@@ -10,12 +10,14 @@
     "prepare:native": "react-nitro prepare",
     "bundle:check": "react-nitro bundle --platform ios --output .nitro/bundle-check.js --asset-catalog .nitro/bundle-check.xcassets",
     "test": "vp test run",
-    "typecheck": "effect-tsgo tsrs --noEmit"
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "provider-icons": "node scripts/provider-icons.ts"
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
     "app-t3clerk": "workspace:*",
     "app-t3markdown": "workspace:*",
     "app-t3platform": "workspace:*",

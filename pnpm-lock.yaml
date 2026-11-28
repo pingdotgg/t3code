@@ -900,6 +900,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       app-t3clerk:
         specifier: workspace:*
         version: link:Modules/T3Clerk

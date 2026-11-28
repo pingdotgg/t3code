@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
 import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
 
+import { openModelPicker, useModelSummary } from "../modelPicker/ModelPicker.tsx";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { sendMessage } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -63,6 +65,41 @@ function Waveform(props: { readonly levels: ReadonlyArray<number> }) {
         />
       ))}
     </View>
+  );
+}
+
+/** The model the next message runs on; opens the picker. Collapses to its icon while typing. */
+function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+  const theme = useTheme();
+  const summary = useModelSummary(props.threadRef);
+  return (
+    <Pressable
+      onPress={() => openModelPicker(props.threadRef)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: BUTTON,
+        paddingLeft: 10,
+        paddingRight: 10,
+        maxWidth: props.compact ? undefined : 150,
+      }}
+      style={{ background: theme.groupedCard, cornerRadius: BUTTON / 2 }}
+    >
+      {summary.driver === null ? null : <ProviderIcon driver={summary.driver} size={15} />}
+      {props.compact ? null : (
+        <Text
+          fontSize={13}
+          color={theme.foreground}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={{ flexShrink: 1 }}
+        >
+          {summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label}
+        </Text>
+      )}
+      <Icon name="chevron.up.chevron.down" size={10} color={theme.secondary} />
+    </Pressable>
   );
 }
 
@@ -193,6 +230,7 @@ export function Composer(props: {
           </>
         ) : (
           <>
+            <ModelChip threadRef={props.threadRef} compact={draft.trim() !== ""} />
             <RoundButton icon="mic" onPress={dictation.start} filled={false} />
             <RoundButton icon="arrow.up" onPress={send} filled enabled={canSend} />
           </>

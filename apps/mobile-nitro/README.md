@@ -21,7 +21,11 @@ Native modules in `Modules/`:
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
 - `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
-- `T3UIKit`: keyboard avoidance and scroll edge effects, neither of which alpha.17 exposes.
+- `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
+  `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
+  registry) in a navigation controller page sheet with a native search field and filter menu;
+  the model picker reuses one such root. Provider marks are bundled SVGs written by
+  `scripts/provider-icons.ts`.
   `KeyboardInsetView` follows `keyboardLayoutGuide` in its own layout pass, which UIKit runs
   inside the keyboard's animation and during interactive dismissal; the composer and the thread
   list's inset move there, not from JS keyboard events, which arrive late and with the wrong curve.

@@ -1,8 +1,22 @@
 import { Android, iOS, type HybridObject } from "nitro-core";
+import type { ViewController } from "react-nitro-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
-/** UIKit behavior React Nitro alpha.17 does not expose: keyboard dismissal and scroll edge effects. */
+/** A toggle in a sheet's filter menu. */
+export interface SheetFilter {
+  readonly id: string;
+  readonly title: string;
+  readonly on: boolean;
+}
+
+/** A row in {@linkcode T3UIKit.chooseOption}. */
+export interface ChoiceOption {
+  readonly title: string;
+  readonly selected: boolean;
+}
+
+/** UIKit behavior React Nitro alpha.17 does not expose: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
 export declare class T3UIKit extends HybridObject {
@@ -16,4 +30,27 @@ export declare class T3UIKit extends HybridObject {
    * A flipped (inverted) list reads as scrolled under the bars, so the effect blurs all of it.
    */
   hideFlippedScrollEdgeEffects(): void;
+
+  /**
+   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
+   * navigation controller: medium and large detents, a close button, a native search field and
+   * a filter menu of `filters`. One sheet at a time; presenting again replaces the callbacks.
+   */
+  presentSheet(
+    content: ViewController,
+    title: string,
+    searchPlaceholder: string,
+    filters: SheetFilter[],
+    onSearchTextChanged: (text: string) => void,
+    onFilterChanged: (id: string, on: boolean) => void,
+    onDismiss: () => void,
+  ): void;
+
+  /** Replaces the open sheet's filter menu. */
+  setSheetFilters(filters: SheetFilter[]): void;
+
+  dismissSheet(): void;
+
+  /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
+  chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 }

@@ -7,7 +7,14 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  MessageId,
+  type ModelSelection,
+  type RuntimeMode,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -43,18 +50,64 @@ export const environmentProjects = createEnvironmentProjectAtoms({
 });
 
 /** Sends `text` into an existing thread with the thread's own modes. */
-export function sendMessage(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly text: string;
-}) {
-  const thread = appAtomRegistry.get(
-    environmentThreadDetails.threadAtom({
-      environmentId: input.environmentId,
-      threadId: input.threadId,
-    }),
-  );
+type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+
+/** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
+export type ComposerSettings = {
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: RuntimeMode;
+};
+
+const composerSettingsFamily = Atom.family((_key: string) =>
+  Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
+);
+
+export const composerSettingsAtom = (ref: ThreadRef) =>
+  composerSettingsFamily(`${ref.environmentId}:${ref.threadId}`);
+
+function updateComposerSettings(
+  ref: ThreadRef,
+  patch: (current: ComposerSettings) => ComposerSettings,
+) {
+  const atom = composerSettingsAtom(ref);
+  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+}
+
+/**
+ * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
+ * provider instance is saved on the thread at once; one on another instance replaces the live
+ * session, so it waits in the composer for the next message.
+ */
+export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
+  const pick = { ...modelSelection };
+  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
+  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, modelSelection: pick },
+  }).then((result) => {
+    // Released on the reply, so a later pick from another client shows.
+    if (result._tag !== "Success") return;
+    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
+      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+    );
+  });
+}
+
+/** The permissions the next message runs with; the server records them on the turn. */
+export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
+  updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** Sends `text` into an existing thread with the composer's picks, else the thread's own. */
+export function sendMessage(input: ThreadRef & { readonly text: string }) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
+  const settings = appAtomRegistry.get(composerSettingsAtom(input));
+  const pick = settings.modelSelection;
+  const modelSelection =
+    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
     environmentId: input.environmentId,
     input: {
@@ -65,9 +118,17 @@ export function sendMessage(input: {
         text: input.text,
         attachments: [],
       },
-      runtimeMode: thread.projection.thread.runtimeMode,
+      ...(modelSelection ? { modelSelection } : {}),
+      runtimeMode: settings.runtimeMode ?? thread.projection.thread.runtimeMode,
       interactionMode: thread.projection.thread.interactionMode,
     },
+  }).then((result) => {
+    if (result._tag === "Success" && pick !== undefined) {
+      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
+        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+      );
+    }
+    return result;
   });
 }
 
