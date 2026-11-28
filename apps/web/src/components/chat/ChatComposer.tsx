@@ -57,7 +57,13 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { projectEnvironment } from "../../state/projects";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -282,6 +288,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
+  providerSkillInstructions,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -2117,6 +2124,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const { onUsageLimitsCommand } = props;
+  const insertSkillText = useStableCallback(
+    (input: {
+      sessionKey: string;
+      prompt: string;
+      trigger: ComposerTrigger;
+      instructions: string | null;
+    }) => {
+      if (
+        !composerEditorRef.current ||
+        input.sessionKey !== `${environmentId}:${gitCwd}:${composerSessionKey}` ||
+        promptRef.current !== input.prompt
+      )
+        return;
+      const current = readComposerSnapshot();
+      if (current.expandedCursor !== input.trigger.rangeEnd) return;
+      if (input.instructions === null) {
+        toastManager.add({
+          type: "error",
+          title: gt(
+            "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+          ),
+        });
+        return;
+      }
+      if (
+        applyPromptReplacement(
+          input.trigger.rangeStart,
+          input.trigger.rangeEnd,
+          `${input.instructions}\n`,
+          {
+            expectedText: input.prompt.slice(input.trigger.rangeStart, input.trigger.rangeEnd),
+          },
+        )
+      )
+        setComposerHighlightedItemId(null);
+    },
+  );
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -2203,6 +2247,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "skill") {
+      if (snapshot.value[trigger.rangeStart] === ":") {
+        if (!environmentId || !gitCwd) return;
+        void executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd: gitCwd, relativePath: item.skill.path },
+          }),
+          { refresh: true },
+        ).then((result) =>
+          insertSkillText({
+            sessionKey: `${environmentId}:${gitCwd}:${composerSessionKey}`,
+            prompt: snapshot.value,
+            trigger,
+            instructions:
+              result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+          }),
+        );
+        return;
+      }
       const replacement = `$${item.skill.name} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,

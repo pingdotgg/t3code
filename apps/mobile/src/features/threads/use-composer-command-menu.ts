@@ -42,6 +42,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
+  providerSkillInstructions,
   dedupeProviderSkillsByName,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
@@ -69,6 +70,11 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { projectEnvironment } from "../../state/projects";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -566,8 +572,60 @@ export function useComposerCommandMenu({
     return [];
   })();
 
+  const insertSkillText = useStableCallback(
+    (input: {
+      ownerKey: string;
+      prompt: string;
+      trigger: ComposerTrigger;
+      instructions: string | null;
+    }) => {
+      if (
+        ownerKey !== input.ownerKey ||
+        draftMessage !== input.prompt ||
+        getComposerDraftSnapshot(input.ownerKey).text !== input.prompt ||
+        selection.end !== input.trigger.rangeEnd
+      )
+        return;
+      if (input.instructions === null) {
+        Dialog.alert(
+          gt("Couldn't insert skill instructions. Choose a complete, readable local skill file."),
+        );
+        return;
+      }
+      const next = replaceTextRange(
+        input.prompt,
+        input.trigger.rangeStart,
+        input.trigger.rangeEnd,
+        `${input.instructions}\n`,
+      );
+      setSelection({ start: next.cursor, end: next.cursor });
+      onChangeDraftMessage(next.text);
+    },
+  );
   const onSelect = (item: ComposerCommandItem) => {
     if (!trigger) return;
+    if (item.type === "skill" && draftMessage[trigger.rangeStart] === ":") {
+      if (!environmentId || !projectCwd || !ownerKey) return;
+      const operation = startComposerDraftOperation(ownerKey);
+      void executeAtomQuery(
+        appAtomRegistry,
+        projectEnvironment.readFile({
+          environmentId,
+          input: { cwd: projectCwd, relativePath: item.skill.path },
+        }),
+        { refresh: true, signal: operation.signal },
+      ).then((result) => {
+        operation.finish();
+        if (operation.signal.aborted) return;
+        insertSkillText({
+          ownerKey,
+          prompt: draftMessage,
+          trigger,
+          instructions: result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+        });
+      });
+      return;
+    }
     if (item.type === "environment") {
       if (!ownerKey || trigger.kind !== "path") return;
       const record = environmentComposerContext(item.environmentId, item.label);
