@@ -8,6 +8,8 @@
   "4735345a111c1581": "Init submodules",
   "fd07736396b009c5": "Run setup script",
   "cbbdd0430fbe5fea": "Start agent",
+  "07e44eb170a90112": "Stopped by user",
+  "5ddcf0d3bb87225f": "Stopped by the provider",
   "2a918ed2e51ab64a": "Connecting",
   "ed0fecca26116eda": "Counting objects",
   "521b55ffc0a546df": "Receiving objects",
