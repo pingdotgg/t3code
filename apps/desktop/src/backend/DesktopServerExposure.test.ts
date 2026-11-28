@@ -445,9 +445,10 @@ describe("DesktopServerExposure", () => {
       probe: DistroProbe,
       wslPrimary: { readonly distro: string | null } | null = { distro: null },
       env: Record<string, string | undefined> = {},
+      interfaces: DesktopNetworkInterfaces.NetworkInterfaces = hostInterfaces,
     ) =>
       withHarness(
-        hostInterfaces,
+        interfaces,
         Effect.gen(function* () {
           const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
           const settings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -511,6 +512,31 @@ describe("DesktopServerExposure", () => {
           }),
           windowsUrls,
         );
+      }),
+    );
+
+    it.effect("a Windows VPN address is kept only when the distro shares it", () =>
+      Effect.gen(function* () {
+        const vpnInterfaces = {
+          ...lanNetworkInterfaces,
+          wt0: [{ address: "100.92.4.7", family: "IPv4" as const, internal: false }],
+        };
+        const windowsStatus = `{"Self":{"TailscaleIPs":[]}}`;
+        const vpnUrl = "http://100.92.4.7:4173/";
+        const nat = yield* advertisedUrls(
+          { hostnameOutput: "172.20.1.5\n", tailscaleOutput: null, windowsStatus },
+          { distro: null },
+          {},
+          vpnInterfaces,
+        );
+        assert.notInclude(nat, vpnUrl);
+        const mirrored = yield* advertisedUrls(
+          { hostnameOutput: "192.168.1.20 100.92.4.7\n", tailscaleOutput: null, windowsStatus },
+          { distro: null },
+          {},
+          vpnInterfaces,
+        );
+        assert.include(mirrored, vpnUrl);
       }),
     );
 

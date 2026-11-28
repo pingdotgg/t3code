@@ -228,7 +228,8 @@ const selectWslReachableEndpoints = (input: {
   const hostOf = (endpoint: AdvertisedEndpoint) => new URL(endpoint.httpBaseUrl).hostname;
   const isHostAddress = (endpoint: AdvertisedEndpoint) =>
     (!input.preserveLanEndpoint && endpoint.id.startsWith("desktop-lan:")) ||
-    endpoint.id.startsWith("tailscale-ip:");
+    endpoint.id.startsWith("tailscale-ip:") ||
+    endpoint.id.startsWith("vpn-ip:");
 
   const kept = input.windowsEndpoints.filter(
     (endpoint) => !isHostAddress(endpoint) || input.distroAddresses.includes(hostOf(endpoint)),
