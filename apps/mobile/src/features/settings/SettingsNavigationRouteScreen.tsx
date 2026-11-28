@@ -76,9 +76,11 @@ export function SettingsNavigationRouteScreen() {
                   <Text className="text-xs text-foreground-muted">
                     {hidden.includes(tab)
                       ? gt("Hidden", { $context: "navigation tab visibility status" })
-                      : enabled.indexOf(tab) >= 0 && enabled.indexOf(tab) < capacity
-                        ? gt("Tab {position}", { position: enabled.indexOf(tab) + 1 })
-                        : gt("In Settings")}
+                      : !customizable
+                        ? gt("Enabled")
+                        : enabled.indexOf(tab) >= 0 && enabled.indexOf(tab) < capacity
+                          ? gt("Tab {position}", { position: enabled.indexOf(tab) + 1 })
+                          : gt("In Settings")}
                   </Text>
                 </View>
                 <IconButton
