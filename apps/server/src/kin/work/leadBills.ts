@@ -273,7 +273,7 @@ export const RecutInput = Schema.Struct({
   sourceEventId: TurnEvent,
   photo: Schema.Union([
     Schema.Int.check(Schema.isGreaterThan(0)),
-    Schema.String.check(Schema.isPattern(/^P\d{1,4}(?:\.\d{1,4}){0,2}$/u)),
+    Schema.String.check(Schema.isPattern(/^P?\d{1,4}(?:\.\d{1,4}){0,2}$/u)),
   ]).annotate({
     description:
       "The photo number or short name, such as 3 or P3, or a piece's short name, such as P3.2.",

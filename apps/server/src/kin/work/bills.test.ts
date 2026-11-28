@@ -907,7 +907,11 @@ describe("Fix bills by talking", () => {
         yield* Bills.dismiss(as(rhea), { orgId, sha256: dismissed });
         const words = named ? "Cut Photo 1 bill 2 again." : "Cut Photo 1 again.";
         const { sourceEventId, wakeupId: asking } = yield* billAsk(words);
-        const answer = yield* LeadBills.recut(readerScope, { sourceEventId, photo: 1, words });
+        const answer = yield* LeadBills.recut(readerScope, {
+          sourceEventId,
+          photo: named ? 1 : "1",
+          words,
+        });
         assert.include(answer.result, named ? "Kin withdrew 3 pieces." : "Kin withdrew 2 pieces.");
         const sql = yield* SqlClient.SqlClient;
         const saved =
