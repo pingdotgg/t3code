@@ -18,7 +18,6 @@ import {
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
 } from "@t3tools/contracts";
