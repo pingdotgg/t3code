@@ -152,7 +152,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    let ifThreadSequence: number | undefined;
+    let autoRewindSequence: number | undefined;
     if (restoreFiles === undefined) {
       const state = appAtomRegistry.get(environmentThreadDetails.stateAtom(routeThreadRef));
       if (
@@ -168,22 +168,25 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         openRevertConfirm(routeThreadKey, { turnCount, messageId });
         return;
       }
-      ifThreadSequence = state.sequence;
+      autoRewindSequence = state.sequence;
     }
     if (useComposerDraftStore.getState().rewindingThreadKeys.has(routeThreadKey)) return;
     useComposerDraftStore.setState((store) => ({
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
-    if (ifThreadSequence !== undefined && autoRewindCwd !== null) {
+    if (autoRewindSequence !== undefined && autoRewindCwd !== null) {
       const status = await refreshStatus({
         environmentId,
         input: { cwd: autoRewindCwd, localOnly: true },
       });
+      const latestState = appAtomRegistry.get(environmentThreadDetails.stateAtom(routeThreadRef));
       if (
         currentRouteThreadKeyRef.current !== routeThreadKey ||
         status._tag === "Failure" ||
         !status.value.isRepo ||
-        status.value.hasWorkingTreeChanges
+        status.value.hasWorkingTreeChanges ||
+        latestState.status !== "live" ||
+        latestState.sequence !== autoRewindSequence
       ) {
         clearRewinding(routeThreadKey);
         if (currentRouteThreadKeyRef.current === routeThreadKey)
@@ -199,7 +202,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       threadId: activeThread.id,
       turnCount,
       restoreFiles: restoreFiles ?? false,
-      ...(ifThreadSequence === undefined ? {} : { ifThreadSequence }),
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,

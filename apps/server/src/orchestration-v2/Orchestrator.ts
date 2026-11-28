@@ -7382,20 +7382,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
-    // A first-turn rewind can replace the provider thread. A send must not bind to the discarded one.
-    if (
-      projection.thread.rollbackRequestId != null &&
-      (yield* effectOutbox
-        .hasUnsettledGuardedRollback(command.threadId)
-        .pipe(mapDispatchError(command)))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause:
-          "This conversation is being rewound. Send your message again once the rewind finishes.",
-      });
-    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -14916,18 +14902,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
-      if (
-        command.ifThreadSequence !== undefined &&
-        (yield* eventSink
-          .latestSequence({ threadId: command.threadId })
-          .pipe(mapDispatchError(command))) > command.ifThreadSequence
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "The thread has changed. Select a message to rewind again.",
-        });
-      }
       const projection = yield* loadProjectionForCommand(
         command,
         ["providerThreads", "checkpoints", "checkpointScopes", "runs", "providerTurns", "attempts"],
@@ -15148,9 +15122,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           request: {
             type: "provider-thread.rollback",
-            ...(command.ifThreadSequence === undefined
-              ? {}
-              : { requireCurrentRequest: true as const }),
             ...(command.restoreFiles === undefined ? {} : { restoreFiles: command.restoreFiles }),
             providerThreadId: providerThread.id,
             checkpointId: targetCheckpoint.id,

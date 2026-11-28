@@ -236,7 +236,6 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
 }
 
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
-  readonly ifThreadSequence?: number;
   readonly restoreFiles?: boolean;
   readonly checkpointId?: string;
   readonly scopeId?: string;
@@ -1054,9 +1053,6 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",
-        ...(input.ifThreadSequence === undefined
-          ? {}
-          : { ifThreadSequence: input.ifThreadSequence }),
         ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
         commandId: yield* allocateCommandId(input),
         threadId: input.threadId,
@@ -1095,7 +1091,6 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     }
     return yield* dispatch({
       type: "checkpoint.rollback",
-      ...(input.ifThreadSequence === undefined ? {} : { ifThreadSequence: input.ifThreadSequence }),
       ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,

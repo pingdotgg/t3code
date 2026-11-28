@@ -172,7 +172,6 @@ export async function rewindToMessage(input: {
   readonly threadId: ThreadId;
   readonly turnCount: number;
   readonly restoreFiles: boolean;
-  readonly ifThreadSequence?: number;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly composerHasPendingAttachments: boolean;
@@ -186,7 +185,6 @@ export async function rewindToMessage(input: {
       threadId: ThreadId;
       turnCount: number;
       restoreFiles: boolean;
-      ifThreadSequence?: number;
       checkpointId?: string;
       scopeId?: string;
     };
@@ -231,9 +229,6 @@ export async function rewindToMessage(input: {
             threadId: input.threadId,
             turnCount: input.turnCount,
             restoreFiles: input.restoreFiles,
-            ...(input.ifThreadSequence === undefined
-              ? {}
-              : { ifThreadSequence: input.ifThreadSequence }),
             ...(input.checkpoint === undefined
               ? {}
               : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),

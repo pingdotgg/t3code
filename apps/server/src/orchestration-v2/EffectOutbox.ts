@@ -106,7 +106,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("provider-thread.rollback"),
-    requireCurrentRequest: Schema.optionalKey(Schema.Literal(true)),
     restoreFiles: Schema.optional(Schema.Boolean),
     providerThreadId: ProviderThreadId,
     checkpointId: CheckpointId,
@@ -236,9 +235,6 @@ export interface EffectOutboxV2Shape {
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly hasUnsettledGuardedRollback: (
-    threadId: ThreadId,
-  ) => Effect.Effect<boolean, EffectOutboxError>;
   /** A message's first steer effect: it records which runs were queued before the message. */
   readonly firstSteer: (
     threadId: ThreadId,
@@ -490,22 +486,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
-      hasUnsettledGuardedRollback: Effect.fn("EffectOutbox.hasUnsettledGuardedRollback")(
-        (threadId) =>
-          sql`
-            SELECT 1 FROM orchestration_v2_effect_outbox
-            WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
-              AND effect_type = 'provider-thread.rollback'
-              AND json_extract(payload_json, '$.requireCurrentRequest') = 1
-            LIMIT 1
-          `.pipe(
-            NodeSqliteClient.readOnly,
-            Effect.map((rows) => rows.length !== 0),
-            Effect.mapError(
-              (cause) => new EffectOutboxError({ operation: "hasUnsettledGuardedRollback", cause }),
-            ),
-          ),
-      ),
       firstSteer: (threadId, messageId) =>
         sql<EffectRow>`
           SELECT *
