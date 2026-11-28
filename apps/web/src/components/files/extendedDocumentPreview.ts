@@ -379,7 +379,6 @@ export async function openDocument(
           }
           const cells: string[] = [];
           let column = 0;
-          let omitted = 0;
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
@@ -398,8 +397,15 @@ export async function openDocument(
               throw new PreviewError({ code: "ods-cell-too-large" });
             while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
             if (value && !truncated) {
-              while ((omittedColumns[omitted]?.end ?? Infinity) <= column) omitted++;
-              truncated = (omittedColumns[omitted]?.start ?? Infinity) < end;
+              // Find the first omitted range whose exclusive end is after this run starts.
+              let lower = 0;
+              let upper = omittedColumns.length;
+              while (lower < upper) {
+                const middle = Math.floor((lower + upper) / 2);
+                if (omittedColumns[middle]!.end <= column) lower = middle + 1;
+                else upper = middle;
+              }
+              truncated = (omittedColumns[lower]?.start ?? Infinity) < end;
             }
             column = end;
           }
