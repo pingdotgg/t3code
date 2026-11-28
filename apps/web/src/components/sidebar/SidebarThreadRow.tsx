@@ -125,13 +125,12 @@ import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
-import {
-  inferJcodeInnerProviderId,
-  readJcodeProviderOption,
-  resolveJcodeInnerProvider,
-} from "@t3tools/shared/jcodeInnerProvider";
-import { JcodeIcon } from "../chat/JcodeIcon";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import {
+  SidebarJcodeProviderIcon,
+  SidebarJcodeTooltipProvider,
+  sidebarJcodeHarness,
+} from "../../tandem/SidebarJcodeHarness";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
@@ -250,28 +249,20 @@ function SidebarProviderIcon(props: {
     currentEntry,
     props.providerEntryByInstanceId.values(),
   );
-  const harnessSource =
-    currentEntry.driverKind === "jcode"
-      ? (resolveJcodeInnerProvider(readJcodeProviderOption(props.thread.modelSelection.options)) ??
-        resolveJcodeInnerProvider(inferJcodeInnerProviderId(props.thread.modelSelection.model)))
-      : null;
+  const harness = sidebarJcodeHarness(currentEntry.driverKind, props.thread.modelSelection);
+  if (harness) return <SidebarJcodeProviderIcon entry={currentEntry} harness={harness} />;
   return (
     <span className="inline-flex shrink-0 items-center">
-      <span className="relative inline-flex">
-        <ProviderInstanceIcon
-          driverKind={harnessSource?.driverKind ?? currentEntry.driverKind}
-          displayName={harnessSource?.label ?? currentEntry.displayName}
-          accentColor={currentEntry.accentColor}
-          acpRegistryAgentId={currentEntry.acpRegistryAgentId}
-          acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
-          showBadge={showInstanceBadge && harnessSource === null}
-          size="compact"
-          iconClassName="opacity-60"
-        />
-        {harnessSource ? (
-          <JcodeIcon className="pointer-events-none absolute -right-1 -bottom-0.5 size-2 rounded-full bg-background" />
-        ) : null}
-      </span>
+      <ProviderInstanceIcon
+        driverKind={currentEntry.driverKind}
+        displayName={currentEntry.displayName}
+        accentColor={currentEntry.accentColor}
+        acpRegistryAgentId={currentEntry.acpRegistryAgentId}
+        acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
+        showBadge={showInstanceBadge}
+        size="compact"
+        iconClassName="opacity-60"
+      />
     </span>
   );
 }
@@ -309,11 +300,7 @@ function SidebarThreadTooltip({
   terminalProcessCount: number;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
-  const harnessSource =
-    driverKind === "jcode"
-      ? (resolveJcodeInnerProvider(readJcodeProviderOption(thread.modelSelection.options)) ??
-        resolveJcodeInnerProvider(inferJcodeInnerProviderId(thread.modelSelection.model)))
-      : null;
+  const harness = sidebarJcodeHarness(driverKind, thread.modelSelection);
   const worktreePath = thread.worktreePath?.trim();
   const previousProviderNames = thread.providerInstanceHistory
     .filter((instanceId) => instanceId !== modelInstanceId)
@@ -369,15 +356,20 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {driverKind ? (
+        {harness ? (
+          <SidebarJcodeTooltipProvider
+            harness={harness}
+            providerEntry={providerEntry}
+            showInstanceBadge={showInstanceBadge}
+            modelLabel={modelLabel}
+          />
+        ) : null}
+        {driverKind && !harness ? (
           <div className="flex min-w-0 items-center gap-2">
             <ProviderInstanceIcon
-              driverKind={harnessSource?.driverKind ?? driverKind}
+              driverKind={driverKind}
               displayName={
-                harnessSource?.label ??
-                providerEntry?.displayName ??
-                thread.runtime?.providerName ??
-                modelInstanceId
+                providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
               }
               accentColor={providerEntry?.accentColor}
               acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
@@ -388,14 +380,9 @@ function SidebarThreadTooltip({
               iconClassName="size-3 shrink-0 opacity-60"
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {harnessSource
-                ? gt("{model} · {harness} via Jcode", {
-                    model: modelLabel,
-                    harness: harnessSource.label,
-                  })
-                : showInstanceBadge && providerEntry
-                  ? `${modelLabel} · ${providerEntry.displayName}`
-                  : modelLabel}
+              {showInstanceBadge && providerEntry
+                ? `${modelLabel} · ${providerEntry.displayName}`
+                : modelLabel}
             </div>
           </div>
         ) : null}
