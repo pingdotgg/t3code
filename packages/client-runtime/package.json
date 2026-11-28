@@ -247,6 +247,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./composer-typing-guard": {
+      "types": "./src/composerTypingGuard.ts",
+      "default": "./src/composerTypingGuard.ts"
+    },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"

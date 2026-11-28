@@ -2229,6 +2229,18 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   return settings;
 }
 
+const composerDraftHasTextAtom = Atom.family((draftKey: string) =>
+  Atom.make((get) => get(composerDraftAtom(draftKey)).text.length > 0),
+);
+const NO_COMPOSER_DRAFT_TEXT_ATOM = Atom.make(false);
+
+/** Narrower than `useComposerDraft` so a screen can react to an empty draft without every keystroke. */
+export function useComposerDraftHasText(draftKey: string | null): boolean {
+  return useAtomValue(
+    draftKey === null ? NO_COMPOSER_DRAFT_TEXT_ATOM : composerDraftHasTextAtom(draftKey),
+  );
+}
+
 export function useComposerDraft(draftKey: string | null): ComposerDraft {
   const draft = useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use

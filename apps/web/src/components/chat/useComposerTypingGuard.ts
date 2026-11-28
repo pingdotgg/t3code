@@ -3,7 +3,7 @@ import {
   COMPOSER_TYPING_IDLE_MS,
   createComposerTypingGuardState,
   updateComposerTypingGuard,
-} from "./composerTypingGuard";
+} from "@t3tools/client-runtime/composer-typing-guard";
 
 export function useComposerTypingGuard(
   scope: string,

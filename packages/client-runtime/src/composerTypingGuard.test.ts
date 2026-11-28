@@ -3,7 +3,7 @@ import {
   COMPOSER_TYPING_IDLE_MS,
   createComposerTypingGuardState,
   updateComposerTypingGuard,
-} from "./composerTypingGuard";
+} from "./composerTypingGuard.js";
 
 function typing() {
   return updateComposerTypingGuard(
