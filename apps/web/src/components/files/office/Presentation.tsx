@@ -1,11 +1,12 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { msg, T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   FileSurfaceAction,
   FileSurfaceLoading,
   FILE_SURFACE_SUBHEADER_CLASS,
+  selectRenderedContentOnSelectAll,
 } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
@@ -125,7 +126,7 @@ export default function Presentation(props: {
           <ChevronRightIcon className="size-3.5" />
         </FileSurfaceAction>
       </div>
-      <OfficePages
+      <SelectableOfficePages
         pages={opened.slides}
         paint={opened.paint}
         kind="slide"
@@ -169,6 +170,19 @@ export default function Presentation(props: {
           ) : null;
         }}
       />
+    </div>
+  );
+}
+
+/** Keeps Cmd/Ctrl+A inside the slides and notes, as the Word preview does. */
+function SelectableOfficePages(props: ComponentProps<typeof OfficePages>) {
+  return (
+    <div
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
+      onKeyDown={selectRenderedContentOnSelectAll}
+    >
+      <OfficePages {...props} />
     </div>
   );
 }
