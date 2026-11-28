@@ -353,10 +353,10 @@ function DraggableChip(props: {
       className={cn(
         "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
         props.token.id === "spacer" && "min-w-16 flex-1",
-        props.dragging && "opacity-40",
+        props.dragging && props.token.form === null && "opacity-40",
       )}
     >
-      <ItemChip token={props.token} />
+      <ItemChip token={props.token} joined={props.token.form !== null} />
     </span>
   );
   if (props.token.id === "spacer") return chip;
@@ -368,7 +368,12 @@ function DraggableChip(props: {
   );
   if (props.token.form === null) return tooltip;
   return (
-    <span className="inline-flex items-center">
+    <span
+      className={cn(
+        "inline-flex h-7 items-center rounded-md border border-border bg-background pe-0.5",
+        props.dragging && "opacity-40",
+      )}
+    >
       {tooltip}
       <ItemFormMenu layout={props.layout} token={props.token} name={name} />
     </span>
@@ -424,7 +429,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
 }
 
 /** A chip shows the item as the sample row draws it, so each one is easy to match. */
-function ItemChip(props: { token: SidebarRowToken; lifted?: boolean }) {
+function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: boolean }) {
   if (props.token.id === "spacer") {
     return (
       <span className="flex h-7 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/35 text-xs text-muted-foreground/60">
@@ -437,10 +442,14 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean }) {
       className={cn(
         "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md border border-border bg-background ps-1 pe-2 text-xs",
         props.lifted && "shadow-md",
+        props.joined && "h-6 border-0 bg-transparent pe-0.5",
       )}
     >
       <GripVerticalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/50" />
       <SampleItem token={props.token} sample="full" />
+      {props.lifted && props.token.form ? (
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : null}
     </span>
   );
 }

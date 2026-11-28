@@ -425,8 +425,15 @@ function LayoutChip(props: {
           {content.title}
         </Text>
       ) : (
-        <View className="flex-row items-center" style={{ maxWidth: 150 }}>
+        <View className="flex-row items-center gap-1.5" style={{ maxWidth: 150 }}>
           {threadRowItemNode(token, content)}
+          {token.form ? (
+            <SymbolView
+              name="chevron.down"
+              size={10}
+              tintColorClassName="accent-foreground-muted"
+            />
+          ) : null}
         </View>
       )}
     </View>
