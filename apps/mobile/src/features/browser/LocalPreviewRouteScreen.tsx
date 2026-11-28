@@ -19,7 +19,8 @@ import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./T
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
-  readonly url: string;
+  // A link that repeats `url` arrives as a list, which skips the link config's parse.
+  readonly url: string | ReadonlyArray<string>;
 }>;
 
 export function LocalPreviewRouteScreen({ route }: LocalPreviewRouteScreenProps) {
@@ -27,7 +28,7 @@ export function LocalPreviewRouteScreen({ route }: LocalPreviewRouteScreenProps)
   return (
     <LocalPreviewScreen
       environmentId={EnvironmentId.make(route.params.environmentId)}
-      url={route.params.url}
+      url={typeof route.params.url === "string" ? route.params.url : ""}
       onClose={() => navigation.goBack()}
     />
   );

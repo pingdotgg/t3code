@@ -38,7 +38,7 @@ import { LocalPreviewRouteScreen } from "./LocalPreviewRouteScreen";
 it("gives the webview only web addresses from the route, on open and on a later link", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
-  const show = (url: string) => {
+  const show = (url: string | ReadonlyArray<string>) => {
     loaded.length = 0;
     act(() =>
       root.render(<LocalPreviewRouteScreen route={{ params: { environmentId: "env-1", url } }} />),
@@ -52,6 +52,8 @@ it("gives the webview only web addresses from the route, on open and on a later 
     expect(show("https://example.com/docs")).toBe("https://example.com/docs");
     expect(show("file:///data/local/tmp/a.html")).toBe("");
     expect(show("intent://example.com#Intent;scheme=http;end")).toBe("");
+    // A link that repeats `url` arrives as a list, which skips the link config's parse.
+    expect(show(["https://attacker.example/", "x"])).toBe("");
   } finally {
     act(() => root.unmount());
   }
