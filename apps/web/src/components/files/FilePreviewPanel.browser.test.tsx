@@ -1,10 +1,11 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -184,7 +185,10 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
+import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
+import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
+import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -1025,6 +1029,33 @@ describe("workspace image previews", () => {
   });
 });
 
+describe("workspace image preview refresh", () => {
+  it("reloads an open image when workspace files refresh", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.file = null;
+    const seenRevisions: Array<string | null | undefined> = [];
+    state.assetUrlForRevision = (revision) => {
+      seenRevisions.push(revision);
+      return {
+        _tag: "Success",
+        url: "/assets/diagram.png",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+    };
+    await using screen = await render(filePreview("diagram.png"));
+    await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
+    const loaded = seenRevisions.at(-1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+
+    await vi.waitFor(() => {
+      expect(seenRevisions.at(-1)).toEqual(expect.any(String));
+      expect(seenRevisions.at(-1)).not.toBe(loaded);
+    });
+  });
+});
+
 describe("rendered Markdown select all", () => {
   it("selects only the rendered file, including after a task toggle", async () => {
     using _settings = setup();
@@ -1147,6 +1178,197 @@ describe("table preview select all", () => {
     expect(selection).toContain("city");
     expect(selection).toContain("London");
     expect(selection).not.toContain("Transcript text from the chat thread.");
+  });
+
+  it("selects only the table, headers included, in archive and SQLite previews", async () => {
+    using _style = withAppCss();
+    const selectAll = isMacPlatform(navigator.platform)
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}";
+    const archiveSrc = URL.createObjectURL(
+      new Blob([
+        await new JSZip().file("readme.txt", "hello").generateAsync({ type: "arraybuffer" }),
+      ]),
+    );
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run(
+      "CREATE TABLE products (name TEXT, price INTEGER); INSERT INTO products VALUES ('Widget Alpha', 29)",
+    );
+    const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+    database.close();
+    try {
+      {
+        await using screen = await render(
+          <>
+            <p>Transcript text from the chat thread.</p>
+            {sized(<BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />)}
+          </>,
+        );
+        await expect.element(screen.getByText("readme.txt")).toBeVisible();
+        await userEvent.click(screen.getByText("1 KB"));
+        await userEvent.keyboard(selectAll);
+        const selection = window.getSelection()?.toString() ?? "";
+        expect(selection).toContain("Name");
+        expect(selection).toContain("readme.txt");
+        expect(selection).not.toContain("Archive contents");
+        expect(selection).not.toContain("Transcript text from the chat thread.");
+      }
+
+      {
+        await using screen = await render(
+          <>
+            <p>Transcript text from the chat thread.</p>
+            {sized(<BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />)}
+          </>,
+        );
+        await expect.element(screen.getByText("Widget Alpha")).toBeVisible();
+        await userEvent.click(screen.getByText("Widget Alpha"));
+        await userEvent.keyboard(selectAll);
+        const selection = window.getSelection()?.toString() ?? "";
+        expect(selection).toContain("price");
+        expect(selection).toContain("Widget Alpha");
+        expect(selection).not.toContain("Read-only.");
+        expect(selection).not.toContain("Transcript text from the chat thread.");
+
+        window.getSelection()?.removeAllRanges();
+        const scroller = screen
+          .getByRole("table", { name: "catalog.sqlite: products" })
+          .element().parentElement;
+        await act(() =>
+          screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+        );
+        await userEvent.tab();
+        expect(document.activeElement).toBe(scroller);
+        await userEvent.keyboard(selectAll);
+        const tabSelection = window.getSelection()?.toString() ?? "";
+        expect(tabSelection).toContain("price");
+        expect(tabSelection).toContain("Widget Alpha");
+        expect(tabSelection).not.toContain("Read-only.");
+        expect(tabSelection).not.toContain("Transcript text from the chat thread.");
+      }
+    } finally {
+      URL.revokeObjectURL(archiveSrc);
+      URL.revokeObjectURL(sqliteSrc);
+    }
+  });
+});
+
+function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly WordSpan[]) {
+  const RealWorker = globalThis.Worker;
+  class StubWordWorker extends EventTarget {
+    private terminated = false;
+    onerror: Worker["onerror"] = null;
+    onmessage: Worker["onmessage"] = null;
+    onmessageerror: Worker["onmessageerror"] = null;
+
+    postMessage(message: { id?: number; method?: string; cancel?: number }) {
+      if (this.terminated || typeof message.id !== "number") return;
+      const value =
+        message.method === "open"
+          ? { pages, loading: false }
+          : message.method === "text"
+            ? spans
+            : undefined;
+      queueMicrotask(() => {
+        if (this.terminated) return;
+        this.dispatchEvent(
+          new MessageEvent("message", {
+            data: { id: message.id, ok: true, value, transferred: [] },
+          }),
+        );
+      });
+    }
+
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  return stubGlobal(
+    "Worker",
+    function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+      if (String(scriptURL).includes("document.worker")) return new StubWordWorker();
+      return new RealWorker(scriptURL, options);
+    },
+  );
+}
+
+describe("Word document preview select all", () => {
+  it("selects only the document text, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    // Stub only the ~30 MB Word WASM worker so the test stays fast while exercising the real
+    // OpenXmlOfficeViewer, WordDocument, OfficePages, and WordTextLayer DOM.
+    using _worker = stubWordDocumentWorker(
+      [{ width: 612, height: 792, background: "#fff" }],
+      [
+        {
+          text: "Quarterly Engineering Brief",
+          left: 0.1,
+          top: 0.1,
+          size: 0.03,
+          transform: "scaleX(1)",
+          dir: "ltr",
+          link: undefined,
+          title: undefined,
+          after: "br",
+        },
+        {
+          text: "Throughput improved after worker migration.",
+          left: 0.1,
+          top: 0.15,
+          size: 0.02,
+          transform: "scaleX(1)",
+          dir: "ltr",
+          link: undefined,
+          title: undefined,
+          after: undefined,
+        },
+      ],
+    );
+    const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const bytes = await new JSZip()
+      .file(
+        "[Content_Types].xml",
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      )
+      .file(
+        "_rels/.rels",
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      )
+      .file("word/document.xml", `<w:document ${ns}><w:body/></w:document>`)
+      .generateAsync({ type: "arraybuffer" });
+    const realFetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        new URL(String(input), location.href).pathname === "/assets/report.docx"
+          ? Promise.resolve(new Response(bytes))
+          : realFetch(input, init),
+      );
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<OpenXmlOfficeViewer src="/assets/report.docx" name="report.docx" kind="docx" />)}
+      </>,
+    );
+    await expect.element(screen.getByText("1 page · Fit to width")).toBeVisible();
+    await expect.element(screen.getByText("Quarterly Engineering Brief")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Quarterly Engineering Brief"));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly Engineering Brief");
+    expect(selection).toContain("Throughput improved after worker migration.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Fit to width");
   });
 });
 
