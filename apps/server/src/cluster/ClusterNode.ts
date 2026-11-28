@@ -47,10 +47,9 @@ import {
  * registry carrying its load and threads, resuming working threads of hosts that went silent, and
  * stopping its own threads that another host resumed while this one was gone.
  */
-export class ClusterNode extends Context.Service<
-  ClusterNode,
-  { readonly enabled: boolean }
->()("t3/cluster/ClusterNode") {}
+export class ClusterNode extends Context.Service<ClusterNode, { readonly enabled: boolean }>()(
+  "t3/cluster/ClusterNode",
+) {}
 
 const HEARTBEAT_INTERVAL = Duration.seconds(30);
 const RESUME_LEASE_TTL_SEC = 3_600;
@@ -204,10 +203,21 @@ const make = Effect.gen(function* () {
     const branch = thread.branch;
     const branchOnRemote =
       branch !== null &&
-      (yield* git(project.workspaceRoot, ["ls-remote", "--exit-code", "--heads", "origin", branch]));
+      (yield* git(project.workspaceRoot, [
+        "ls-remote",
+        "--exit-code",
+        "--heads",
+        "origin",
+        branch,
+      ]));
     const localBranchTaken =
       branch !== null &&
-      (yield* git(project.workspaceRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]));
+      (yield* git(project.workspaceRoot, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${branch}`,
+      ]));
     const workspaceStrategy: ThreadLaunch.ThreadLaunchWorkspaceStrategy = !thread.inWorktree
       ? { type: "root" }
       : {

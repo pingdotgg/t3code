@@ -90,7 +90,10 @@ describe("load balancing shared project machines", () => {
         [
           {
             ...candidates[0]!,
-            resources: { ...candidates[0]!.resources, fleetReservedMemoryBytes: { "pop-os": 10 * gib } },
+            resources: {
+              ...candidates[0]!.resources,
+              fleetReservedMemoryBytes: { "pop-os": 10 * gib },
+            },
           },
         ],
         now,

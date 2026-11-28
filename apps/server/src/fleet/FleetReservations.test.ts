@@ -23,7 +23,12 @@ describe("parseFleetLeases", () => {
 describe("fleetNodeFromConfig", () => {
   it("takes the controller's own node, else the one named like this machine", () => {
     const config = (local: boolean) =>
-      JSON.stringify({ nodes: [{ name: "pc", local }, { name: "pop-os", host: "192.168.178.23" }] });
+      JSON.stringify({
+        nodes: [
+          { name: "pc", local },
+          { name: "pop-os", host: "192.168.178.23" },
+        ],
+      });
     expect(fleetNodeFromConfig(config(true), "DESKTOP-1234")).toBe("pc");
     expect(fleetNodeFromConfig(config(false), "POP-OS")).toBe("pop-os");
     expect(fleetNodeFromConfig(config(false), "elsewhere")).toBeUndefined();

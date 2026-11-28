@@ -170,8 +170,7 @@ export function resumeCandidates(input: {
   );
   const survivors = hosts.filter((host) => host.alive);
   const samples = survivors.map((host) => host.report.resources);
-  const scoreOf = (host: ClusterHost) =>
-    scoreHost(host.report.resources, samples, now).score ?? -1;
+  const scoreOf = (host: ClusterHost) => scoreHost(host.report.resources, samples, now).score ?? -1;
   const out: ResumeCandidate[] = [];
   for (const from of hosts) {
     if (from.alive || from.report.environmentId === selfEnvironmentId) continue;
@@ -186,7 +185,10 @@ export function resumeCandidates(input: {
         .filter((host) => host.report.repositories.includes(repository))
         .toSorted((a, b) => scoreOf(b) - scoreOf(a) || a.host.localeCompare(b.host))[0];
       const goneFor = now - from.lastSeen;
-      if (best?.report.environmentId !== selfEnvironmentId && goneFor < RESUME_FALLBACK_DELAY_MS * 2)
+      if (
+        best?.report.environmentId !== selfEnvironmentId &&
+        goneFor < RESUME_FALLBACK_DELAY_MS * 2
+      )
         continue;
       out.push({ from, thread });
     }

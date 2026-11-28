@@ -21,12 +21,7 @@ export interface LoadCandidate {
   readonly fleetReservedMemoryBytes?: number | undefined;
 }
 
-export type LoadSkipReason =
-  | "no-sample"
-  | "stale-sample"
-  | "excluded"
-  | "cpu-full"
-  | "memory-full";
+export type LoadSkipReason = "no-sample" | "stale-sample" | "excluded" | "cpu-full" | "memory-full";
 
 export type LoadScore =
   | { readonly score: number; readonly skip?: undefined }
@@ -77,10 +72,7 @@ export function scoreLoad(candidate: LoadCandidate, now: number): LoadScore {
 }
 
 /** The candidate with the highest score, or null when every one is skipped. */
-export function chooseByLoad(
-  candidates: ReadonlyArray<LoadCandidate>,
-  now: number,
-): string | null {
+export function chooseByLoad(candidates: ReadonlyArray<LoadCandidate>, now: number): string | null {
   let selected: string | null = null;
   let bestScore = 0;
   for (const candidate of candidates) {

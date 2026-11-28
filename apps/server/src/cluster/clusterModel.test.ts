@@ -81,8 +81,13 @@ describe("resumeCandidates", () => {
   it("lets the best-placed survivor with the repository resume a lost host's working threads", () => {
     const hosts = [lost, host("pc", { freeGiB: 12 }), host("laptop", { freeGiB: 4 })];
     const ids = (self: string) =>
-      resumeCandidates({ hosts, selfEnvironmentId: self, leases: [], handled: new Set(), now: NOW })
-        .map((candidate) => candidate.thread.threadId);
+      resumeCandidates({
+        hosts,
+        selfEnvironmentId: self,
+        leases: [],
+        handled: new Set(),
+        now: NOW,
+      }).map((candidate) => candidate.thread.threadId);
     expect(ids("pc")).toEqual(["a"]);
     expect(ids("laptop")).toEqual([]);
   });

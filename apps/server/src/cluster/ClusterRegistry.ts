@@ -44,7 +44,11 @@ const Lease = Schema.Struct({
 });
 const Leases = Schema.Struct({ now: Schema.Number, leases: Schema.Array(Lease) });
 const Acquire = Schema.Struct({ ok: Schema.Boolean, lease: Lease });
-const State = Schema.Struct({ data: Schema.Unknown, savedAt: Schema.Number, holder: Schema.String });
+const State = Schema.Struct({
+  data: Schema.Unknown,
+  savedAt: Schema.Number,
+  holder: Schema.String,
+});
 
 export interface RegistryLeaseGrant {
   readonly ok: boolean;
@@ -62,7 +66,10 @@ export class ClusterRegistry extends Context.Service<
   ClusterRegistry,
   {
     readonly client: Option.Option<{
-      readonly heartbeat: (host: string, info: unknown) => Effect.Effect<void, ClusterRegistryError>;
+      readonly heartbeat: (
+        host: string,
+        info: unknown,
+      ) => Effect.Effect<void, ClusterRegistryError>;
       readonly hosts: Effect.Effect<
         { readonly now: number; readonly hosts: ReadonlyArray<RegistryHost> },
         ClusterRegistryError
