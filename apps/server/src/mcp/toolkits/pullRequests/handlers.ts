@@ -46,6 +46,7 @@ import {
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -349,6 +350,7 @@ const make = Effect.gen(function* () {
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -395,6 +397,26 @@ const make = Effect.gen(function* () {
     pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
+
+  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
+  // the one repository the thread works in there.
+  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+  ) {
+    const own = thread.worktreePath ?? project.workspaceRoot;
+    if (project.repositoryIdentity != null) return own;
+    const { folders } = yield* workspaceFolders
+      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
+      .pipe(Effect.mapError(forgeFailure));
+    const repositories = folders.filter((folder) => folder.isGitRepository);
+    if (repositories.length <= 1) return repositories[0]?.path ?? own;
+    return yield* new PullRequestForgeError({
+      detail: `This project's folder is not a repository and holds several (${repositories
+        .map((folder) => folder.name)
+        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+    });
+  });
 
   const dispatchFailure =
     (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
@@ -1141,7 +1163,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = thread.worktreePath ?? project.workspaceRoot;
+        const cwd = yield* pullRequestCwd(thread, project);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
