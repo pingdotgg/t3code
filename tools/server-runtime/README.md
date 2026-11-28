@@ -56,9 +56,9 @@ bash tools/server-runtime/ship.sh <archive> --commit <sha> --from-desktop [--des
 ```
 
 - Step 4 quits the desktop app (its server's parent process) instead of stopping a service, and backs up the whole `~/.t3/userdata` to `backup-<time>/userdata` (only the database files if the disk is short). Keep that backup until the threads have been checked in the service.
-- After the service is up, every `.desktop` entry and autostart entry of the app gets `env T3CODE_HOME=<desktop home>` (overrides in `~/.local/share/applications`), so the app runs its own small server in a separate home and does not try to own `~/.t3`. `~/.local/bin/t3` and `~/.t3/bin/t3` point to the fork runtime without the desktop app's marker, so the app leaves them alone.
-- It pairs the app with the service (`t3 pair`, valid 24 h), starts the app and opens the pairing link; the link is also saved in `~/.t3/fork-switch/desktop-pair-link`. If the app did not pick it up, open that link once by hand.
-- Rollback removes the service and the entry overrides and starts the desktop app on `~/.t3` again.
+- After the service is up, the app runs through the wrapper `~/.local/bin/t3code-desktop`, which sets `T3CODE_HOME=<desktop home>` and `T3CODE_DESKTOP_LAUNCHER_PATH` to itself. Every `.desktop` entry of the app (menu, autostart and its `t3code://` handler) gets `Exec=<wrapper>`, with overrides in `~/.local/share/applications`. So the app runs its own small server in a separate home and never tries to own `~/.t3`. The app rewrites its handler entry on every start from `T3CODE_DESKTOP_LAUNCHER_PATH`, so that entry keeps pointing at the wrapper (t3code#129). `~/.local/bin/t3` and `~/.t3/bin/t3` point to the fork runtime without the desktop app's marker, so the app leaves them alone.
+- It pairs the app with the service (`t3 pair`, valid 24 h), starts the app and hands it the pairing link through a second start (single instance); the link is also saved in `~/.t3/fork-switch/desktop-pair-link`. If the app did not pick it up, open that link once by hand.
+- Rollback removes the service, the wrapper and the entry overrides and starts the desktop app on `~/.t3` again.
 
 The keeper's `t3-fork-ship` job takes the host over from then on, since `service-state.json` now exists.
 
