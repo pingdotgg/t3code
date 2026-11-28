@@ -80,9 +80,13 @@ cp -r "$RESOURCE_MONITOR/$RM_KEY" "$rm_stage/"
 restore() { git checkout -q -- $(git diff --name-only -- '*package.json') 2>/dev/null || true; rm -rf "$rm_stage"; }
 trap restore EXIT
 
+# vp's nested tasks start the global vp, which refuses a workspace of another vite-plus version;
+# on Windows (npm-installed vp) align it.
+want=$(sed -n 's/^ *vite-plus: *"\{0,1\}\([0-9][^"]*\)"\{0,1\} *$/\1/p' pnpm-workspace.yaml | head -1)
+if [ "$PLATFORM" = win ] && [ -n "$want" ] && [ "$(vp --version 2>/dev/null | head -1)" != "vp v$want" ]; then
+  npm i -g "vite-plus@$want" >/dev/null
+fi
 vp i
-# From here on the repo's own vp: a global one of another version refuses the workspace.
-PATH="$ROOT/node_modules/.bin:$PATH"
 node scripts/update-release-package-versions.ts "$VERSION"
 
 # T3 Connect's public config, as upstream's releases bake it in (see tools/windows-desktop).
