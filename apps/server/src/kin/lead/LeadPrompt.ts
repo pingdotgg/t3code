@@ -3091,7 +3091,12 @@ export class KinLeadPrompt extends Context.Service<
                 ? [part.key ?? part.text]
                 : [],
           );
-          input.observePrompt(fingerprintPrompt(standing, snapshot?.index));
+          input.observePrompt(
+            fingerprintPrompt(
+              standing,
+              snapshot === undefined ? undefined : withoutIndexDate(snapshot.index),
+            ),
+          );
         }
         return { parts, ownerOnly, workChanges: workContext?.rendered };
       });
@@ -3523,9 +3528,10 @@ const renderFull = (parts: ReadonlyArray<PromptPart>, ownerOnly: boolean) =>
     })
     .join("\n\n");
 
+const withoutIndexDate = (index: string) => index.replace(/^As of [^\n]*(?:\n|$)/, "");
 const decodeIndex = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 const memoryLines = (index: string) => {
-  const text = Option.getOrElse(decodeIndex(index), () => "");
+  const text = withoutIndexDate(Option.getOrElse(decodeIndex(index), () => ""));
   return text === "" ? [] : text.split("\n");
 };
 const indexChanges = (index: string, previous: string) => {
@@ -3672,7 +3678,7 @@ export const renderSessionDelta = (
     if (index !== prior.index) {
       const { lines, count } = indexChanges(index, prior.index);
       indexChanged = count;
-      delta.push([PROMPT_HEADINGS.indexChanges, ...lines].join("\n"));
+      if (count > 0) delta.push([PROMPT_HEADINGS.indexChanges, ...lines].join("\n"));
     }
   }
 
