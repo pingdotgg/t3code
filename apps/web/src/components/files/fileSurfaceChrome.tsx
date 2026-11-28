@@ -151,6 +151,14 @@ export function FileSurfaceFailure(props: {
   );
 }
 
+const NON_TEXT_INPUT_TYPE = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
+
+function isTextEntryTarget(target: EventTarget | null | undefined): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPE.test(target.type);
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   const mac = isMacPlatform(navigator.platform);
@@ -163,7 +171,8 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
   if (
     !selectAll ||
     !(event.target instanceof Node) ||
-    !event.currentTarget.contains(event.target)
+    !event.currentTarget.contains(event.target) ||
+    isTextEntryTarget(event.nativeEvent.composedPath()[0])
   ) {
     return;
   }
