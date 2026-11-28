@@ -9,7 +9,10 @@ import type {
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
-import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
@@ -85,7 +88,14 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const editDraftKey = queuedEditDraftKey(threadKey, edit.runId);
   const editDraft = getComposerDraftSnapshot(editDraftKey);
   const threadDraft = getComposerDraftSnapshot(threadKey);
-  const editRestorable = editDraft.text.trim().length > 0 || editDraft.attachments.length > 0;
+  // The started message keeps its own attachments, so their chips must not follow the edit back.
+  const startedIds = new Set(
+    edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
+  );
+  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
+    startedIds.has(ref.contextId) ? "" : ref.source,
+  );
+  const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -106,7 +116,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       updateComposerDraftSettings(threadKey, { modelSelection: editDraft.modelSelection });
     // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
     mergeComposerDraftContent(threadKey, {
-      text: editDraft.text,
+      text: recoveredText,
       attachments: editDraft.attachments,
       ...(editDraft.context ? { context: editDraft.context } : {}),
     }).catch((error: unknown) => {
