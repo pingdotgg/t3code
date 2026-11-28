@@ -767,7 +767,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly ignoreCase: boolean;
       readonly maxMatchesPerFile: number;
       readonly onlyMatching: boolean;
-      readonly wholeWord?: boolean;
+      readonly wholeWord: boolean;
     },
   ) {
     return yield* vcsProcess
