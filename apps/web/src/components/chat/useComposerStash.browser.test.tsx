@@ -275,16 +275,20 @@ it("resets editor image history when stashing an image-only draft", async () => 
   await act(() => {
     currentEditor().view.focus();
     expect(
-      editorRef.current?.recordImageHistory("add", target, [
-        {
-          id: "img-stash-1",
-          name: "shot.png",
-          mimeType: "image/png",
-          sizeBytes: file.size,
-          file,
-          index: 0,
-        },
-      ]),
+      editorRef.current?.recordImageHistory({
+        kind: "add",
+        targetKey: target,
+        images: [
+          {
+            id: "img-stash-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: file.size,
+            file,
+            index: 0,
+          },
+        ],
+      }),
     ).toBe(true);
   });
 

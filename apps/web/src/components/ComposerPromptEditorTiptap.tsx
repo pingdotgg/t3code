@@ -130,10 +130,10 @@ import {
 } from "~/lib/composerContextReferences";
 import {
   ComposerImageHistoryStep,
+  ComposerImageReplaceHistoryStep,
   extractComposerImageHistoryChanges,
   inlineContextReferenceRemovalRanges,
   type ComposerImageHistoryChange,
-  type ComposerImageHistoryDirection,
   type RetainedComposerImage,
 } from "~/composer-image-history";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
@@ -190,11 +190,7 @@ export interface ComposerPromptEditorHandle {
       readonly imageHistory?: ComposerImageHistoryAttachment | undefined;
     },
   ) => boolean;
-  recordImageHistory: (
-    kind: ComposerImageHistoryDirection,
-    targetKey: string,
-    images: ReadonlyArray<RetainedComposerImage>,
-  ) => boolean;
+  recordImageHistory: (change: ComposerImageHistoryChange) => boolean;
   removeImageWithHistory: (
     targetKey: string,
     image: RetainedComposerImage,
@@ -2130,11 +2126,23 @@ function ComposerPromptEditorTiptapInner(
           imageHistory: options?.imageHistory,
         });
       },
-      recordImageHistory: (kind, targetKey, images) => {
-        if (!editor || editor.isDestroyed || images.length === 0) return false;
-        if (appliedTargetKeyRef.current && appliedTargetKeyRef.current !== targetKey) return false;
-        const tr = editor.state.tr.step(new ComposerImageHistoryStep(kind, targetKey, images));
-        editor.view.dispatch(markAsClipboardEdit(tr, kind === "add" ? "paste" : "cut"));
+      recordImageHistory: (change) => {
+        if (!editor || editor.isDestroyed) return false;
+        if (appliedTargetKeyRef.current && appliedTargetKeyRef.current !== change.targetKey) {
+          return false;
+        }
+        if (change.kind === "replace") {
+          const tr = editor.state.tr.step(
+            new ComposerImageReplaceHistoryStep(change.targetKey, change.previous, change.next),
+          );
+          editor.view.dispatch(markAsClipboardEdit(tr, "paste"));
+          return true;
+        }
+        if (change.images.length === 0) return false;
+        const tr = editor.state.tr.step(
+          new ComposerImageHistoryStep(change.kind, change.targetKey, change.images),
+        );
+        editor.view.dispatch(markAsClipboardEdit(tr, change.kind === "add" ? "paste" : "cut"));
         return true;
       },
       removeImageWithHistory: (targetKey, image, contextId) => {

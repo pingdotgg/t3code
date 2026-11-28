@@ -1582,12 +1582,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
+    const currentImages = getComposerDraft(attachmentDraftTarget)?.images ?? [];
+    const previousIndex = currentImages.findIndex((image) => image.id === imageId);
+    const previous = previousIndex >= 0 ? currentImages[previousIndex] : undefined;
     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
     releaseAttachmentUpload(imageId);
     if (!replaceComposerDraftImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
     const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
       (image) => image.id === imageId,
     );
+    if (stored && previous && attachmentTargetKeyRef.current === attachmentTargetKey) {
+      composerEditorRef.current?.recordImageHistory({
+        kind: "replace",
+        targetKey: attachmentTargetKey,
+        previous: toRetainedComposerImage(previous, previousIndex),
+        next: toRetainedComposerImage(stored, previousIndex),
+      });
+    }
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
@@ -1984,6 +1995,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const duplicateRejectedNames: string[] = [];
     for (const change of changes) {
       if (change.targetKey !== attachmentTargetKey) continue;
+      if (change.kind === "replace") {
+        if (dedupKeyById.has(change.next.id)) {
+          dedupKeyById.set(change.next.id, composerImageDedupKey(change.next));
+        }
+        continue;
+      }
       for (const retained of change.images) {
         if (change.kind === "remove") {
           if (dedupKeyById.delete(retained.id)) reservedCount = Math.max(0, reservedCount - 1);
@@ -2035,6 +2052,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (questionAttachmentTarget && activePendingIsResponding) return;
     for (const change of changes) {
       if (change.targetKey !== attachmentTargetKey) continue;
+      if (change.kind === "replace") {
+        releaseAttachmentUpload(change.next.id);
+        replaceComposerDraftImageFile(attachmentDraftTarget, change.next.id, change.next.file);
+        continue;
+      }
       if (change.kind === "remove") {
         for (const image of change.images) {
           removeComposerImageFromDraft(image.id, {

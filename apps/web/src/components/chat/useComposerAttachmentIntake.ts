@@ -407,11 +407,11 @@ export function useComposerAttachmentIntake(input: {
             ),
           ) || insertedAny;
       } else if (isAttachmentTargetActive ? isAttachmentTargetActive() : true) {
-        composerEditorRef.current?.recordImageHistory(
-          "add",
-          attachmentTargetKey,
-          imageHistory.images,
-        );
+        composerEditorRef.current?.recordImageHistory({
+          kind: "add",
+          targetKey: attachmentTargetKey,
+          images: imageHistory.images,
+        });
       }
     }
     // Only failures are reported here. Success must not pass `null`: by

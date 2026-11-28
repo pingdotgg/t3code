@@ -5,7 +5,7 @@ import { Step, StepMap, StepResult } from "@tiptap/pm/transform";
 
 import type { ComposerImageAttachment } from "./composerDraftStore";
 
-export type ComposerImageHistoryDirection = "add" | "remove";
+type ComposerImageHistoryDirection = "add" | "remove";
 
 export interface RetainedComposerImage {
   readonly id: string;
@@ -17,11 +17,18 @@ export interface RetainedComposerImage {
   readonly index: number;
 }
 
-export interface ComposerImageHistoryChange {
-  readonly kind: ComposerImageHistoryDirection;
-  readonly targetKey: string;
-  readonly images: ReadonlyArray<RetainedComposerImage>;
-}
+export type ComposerImageHistoryChange =
+  | {
+      readonly kind: ComposerImageHistoryDirection;
+      readonly targetKey: string;
+      readonly images: ReadonlyArray<RetainedComposerImage>;
+    }
+  | {
+      readonly kind: "replace";
+      readonly targetKey: string;
+      readonly previous: RetainedComposerImage;
+      readonly next: RetainedComposerImage;
+    };
 
 export function toRetainedComposerImage(
   image: ComposerImageAttachment,
@@ -107,6 +114,47 @@ export class ComposerImageHistoryStep extends Step {
   }
 }
 
+export class ComposerImageReplaceHistoryStep extends Step {
+  readonly targetKey: string;
+  readonly previous: RetainedComposerImage;
+  readonly next: RetainedComposerImage;
+
+  constructor(targetKey: string, previous: RetainedComposerImage, next: RetainedComposerImage) {
+    super();
+    this.targetKey = targetKey;
+    this.previous = previous;
+    this.next = next;
+  }
+
+  override apply(doc: ProseMirrorNode): StepResult {
+    return StepResult.ok(doc);
+  }
+
+  override invert(): Step {
+    return new ComposerImageReplaceHistoryStep(this.targetKey, this.next, this.previous);
+  }
+
+  override getMap(): StepMap {
+    return StepMap.empty;
+  }
+
+  override map(): Step {
+    return this;
+  }
+
+  override merge(): Step | null {
+    return null;
+  }
+
+  override toJSON() {
+    return {
+      stepType: "composer-image-replace-history",
+      targetKey: this.targetKey,
+      imageId: this.next.id,
+    };
+  }
+}
+
 export function extractComposerImageHistoryChanges(
   transactions: ReadonlyArray<Transaction>,
 ): ComposerImageHistoryChange[] {
@@ -118,6 +166,13 @@ export function extractComposerImageHistoryChanges(
           kind: step.kind,
           targetKey: step.targetKey,
           images: step.images,
+        });
+      } else if (step instanceof ComposerImageReplaceHistoryStep) {
+        changes.push({
+          kind: "replace",
+          targetKey: step.targetKey,
+          previous: step.previous,
+          next: step.next,
         });
       }
     }

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ComposerImageHistoryStep,
+  ComposerImageReplaceHistoryStep,
   extractComposerImageHistoryChanges,
   inlineContextReferenceRemovalRanges,
   type ComposerImageHistoryChange,
@@ -89,6 +90,18 @@ function createHarness(initialText = "") {
       dispatch(markAsClipboardEdit(tr, "cut"));
       return api;
     },
+    replaceImage: (
+      targetKey: string,
+      previousImage: RetainedComposerImage,
+      nextImage: RetainedComposerImage,
+    ) => {
+      clock += 80;
+      const tr = state.tr.step(
+        new ComposerImageReplaceHistoryStep(targetKey, previousImage, nextImage),
+      );
+      dispatch(markAsClipboardEdit(tr, "paste"));
+      return api;
+    },
     undo: () => {
       undo(state, dispatch);
       return api;
@@ -146,6 +159,41 @@ describe("ComposerImageHistoryStep", () => {
     expect(editor.text()).toBe("Check [a] [b] ");
     expect(editor.appliedHistoryChanges()[1]).toEqual([
       { kind: "add", targetKey: "draft-1", images: [imgA, imgB] },
+    ]);
+  });
+
+  it("replays image replacements so Undo/Redo across an attach preserves saved drawings", () => {
+    const original = sampleRetained("img-1", 0);
+    const drawnFile = new File(["drawn-bytes"], "img-1.png", { type: "image/png" });
+    const drawn: RetainedComposerImage = {
+      ...original,
+      sizeBytes: drawnFile.size,
+      file: drawnFile,
+    };
+    const editor = createHarness()
+      .addImages("draft-1", [original])
+      .replaceImage("draft-1", original, drawn);
+
+    expect(editor.undoDepth()).toBe(2);
+
+    editor.undo();
+    expect(editor.appliedHistoryChanges().at(-1)).toEqual([
+      { kind: "replace", targetKey: "draft-1", previous: drawn, next: original },
+    ]);
+
+    editor.undo();
+    expect(editor.appliedHistoryChanges().at(-1)).toEqual([
+      { kind: "remove", targetKey: "draft-1", images: [original] },
+    ]);
+
+    editor.redo();
+    expect(editor.appliedHistoryChanges().at(-1)).toEqual([
+      { kind: "add", targetKey: "draft-1", images: [original] },
+    ]);
+
+    editor.redo();
+    expect(editor.appliedHistoryChanges().at(-1)).toEqual([
+      { kind: "replace", targetKey: "draft-1", previous: original, next: drawn },
     ]);
   });
 });

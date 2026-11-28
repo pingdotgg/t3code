@@ -489,8 +489,12 @@ it("releases thread.undo on intake and records snapshotted draft indices for emp
   expect(releaseThreadUndoShortcut).toHaveBeenCalledOnce();
   const storedImages = useComposerDraftStore.getState().getComposerDraft(target)?.images ?? [];
   expect(storedImages).toHaveLength(3);
-  expect(recordImageHistory).toHaveBeenCalledWith("add", target, [
-    expect.objectContaining({ id: storedImages[1]!.id, index: 1 }),
-    expect.objectContaining({ id: storedImages[2]!.id, index: 2 }),
-  ]);
+  expect(recordImageHistory).toHaveBeenCalledWith({
+    kind: "add",
+    targetKey: target,
+    images: [
+      expect.objectContaining({ id: storedImages[1]!.id, index: 1 }),
+      expect.objectContaining({ id: storedImages[2]!.id, index: 2 }),
+    ],
+  });
 });

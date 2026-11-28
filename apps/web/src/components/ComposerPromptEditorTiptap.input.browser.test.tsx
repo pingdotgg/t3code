@@ -1723,7 +1723,13 @@ it("invalidates undone shelf-only image history when draftKey changes between ta
   let editor = editorIn(screen.container);
   await act(() => {
     editor.view.focus();
-    expect(editorRef.current?.recordImageHistory("add", "question-1", [retained])).toBe(true);
+    expect(
+      editorRef.current?.recordImageHistory({
+        kind: "add",
+        targetKey: "question-1",
+        images: [retained],
+      }),
+    ).toBe(true);
     editor.commands.undo();
   });
   expect(applied).toHaveBeenLastCalledWith([
