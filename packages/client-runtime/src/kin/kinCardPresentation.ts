@@ -5,6 +5,7 @@ import {
   KIN_HOST_TROUBLE_CARD,
   KIN_MAIL_RULE_CARD_TYPE,
   KIN_MEMORY_CHANGES_CARD,
+  KIN_MONEY_IN_CHECK_CARD,
   KIN_SOCIAL_PACK_CARD,
   KIN_SOCIAL_WEEK_CARD,
   KIN_STATEMENT_PASSWORD_CARD,
@@ -33,6 +34,7 @@ import { kinDocCardView, type KinDocCardView } from "./kinDocs.ts";
 import { kinHostTroubleCardView } from "./kinHostCare.ts";
 import { kinLinkLabel, kinSafeWebUrl } from "./kinLinks.ts";
 import { kinMailRuleCardView } from "./kinMailRules.ts";
+import { kinMoneyInCheckView, type KinMoneyInCheckView } from "./kinMoneyInCheck.ts";
 import { kinSentences } from "./kinScreenState.ts";
 import { kinZoneLabel } from "./kinTimeZone.ts";
 import {
@@ -100,6 +102,7 @@ export type KinCardView =
   | { readonly kind: "statement_review"; readonly review: KinStatementReviewView }
   | { readonly kind: "statement_password"; readonly password: KinStatementPasswordView }
   | { readonly kind: "bill_batch"; readonly bills: KinBillBatchCardView }
+  | { readonly kind: "money_in_check"; readonly check: KinMoneyInCheckView }
   | { readonly kind: "social_week"; readonly week: KinSocialWeekView }
   | { readonly kind: "social_pack"; readonly pack: KinSocialPackView }
   /** Drawn with the reader's clock (`kinHostTroubleCardView`), so it carries the widget. */
@@ -645,6 +648,10 @@ function kinLiveCardView(
     case KIN_BILL_BATCH_CARD: {
       const bills = kinBillBatchCardView(widget);
       return bills === null ? unknown(widget) : { kind: "bill_batch", bills };
+    }
+    case KIN_MONEY_IN_CHECK_CARD: {
+      const check = kinMoneyInCheckView(widget);
+      return check === null ? unknown(widget) : { kind: "money_in_check", check };
     }
     case KIN_MEMORY_CHANGES_CARD: {
       const changes = kinMemoryChangesView(widget);

@@ -18,6 +18,11 @@ import {
   KIN_CARD_COPY,
 } from "@t3tools/client-runtime/kin/kinCardPresentation";
 import {
+  KIN_MONEY_IN_COPY,
+  kinMoneyInShown,
+  type KinMoneyInCheckView,
+} from "@t3tools/client-runtime/kin/kinMoneyInCheck";
+import {
   kinAddressPieces,
   kinChoiceCardActions,
   kinChoiceCardTaps,
@@ -302,6 +307,8 @@ export const KinCard = memo(function KinCard(props: {
           ownerLevel={ownerLevel !== false}
         />
       );
+    case "money_in_check":
+      return <KinMoneyInCheckCard check={view.check} />;
     case "social_week":
       return <KinSocialWeekCard week={view.week} environmentId={props.environmentId} />;
     case "social_pack":
@@ -649,6 +656,42 @@ function KinDigestCard(props: { readonly digest: KinDigestCardView }) {
         ))}
       </ul>
       {digest.more === null ? null : <p className="text-xs text-muted-foreground">{digest.more}</p>}
+    </CardFrame>
+  );
+}
+
+/** A check of money in against the bank: read-only, so a newer check only quiets it. */
+function KinMoneyInCheckCard(props: { readonly check: KinMoneyInCheckView }) {
+  const { check } = props;
+  const [open, setOpen] = useState(false);
+  const shown = kinMoneyInShown(check, open);
+  const tone = check.superseded ? "text-muted-foreground" : "text-foreground";
+  return (
+    <CardFrame label={check.accessibilityLabel}>
+      {check.superseded ? (
+        <p className="text-xs font-medium text-muted-foreground">{KIN_MONEY_IN_COPY.superseded}</p>
+      ) : null}
+      <p className={cn("font-medium", tone)}>{check.title}</p>
+      {check.changes === null ? null : <p className="text-muted-foreground">{check.changes}</p>}
+      {shown.rows.length === 0 ? null : (
+        <ul className="flex flex-col gap-1.5">
+          {shown.rows.map((row) => (
+            <li key={row.key} className="flex flex-col gap-0.5">
+              {row.heading === null ? null : (
+                <p className="pt-1 text-xs font-medium text-muted-foreground">{row.heading}</p>
+              )}
+              <p className={cn("break-words", tone)}>{row.text}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown.toggle === null ? null : (
+        <div>
+          <Button size="xs" variant="ghost" onClick={() => setOpen(!open)}>
+            {shown.toggle}
+          </Button>
+        </div>
+      )}
     </CardFrame>
   );
 }
