@@ -1,8 +1,13 @@
+import { KinWakeupId, ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type CarryFacts, decideCarry } from "./sessionCarry.ts";
+import { type CarryFacts, carryFacts, decideCarry, fingerprintPrompt } from "./sessionCarry.ts";
+import { agentId, harness, orgId, seedCarry, selection, wake } from "./WakeupRunner.testkit.ts";
+import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
 
 const clean: CarryFacts = {
   enabled: true,
@@ -13,6 +18,7 @@ const clean: CarryFacts = {
   marked: false,
   foreignRun: false,
   gapMs: 55 * 60_000,
+  companyGapMs: 55 * 60_000,
   sameBoot: true,
   sameModel: true,
   sameInstructions: true,
@@ -38,7 +44,11 @@ describe("decides carry only when every condition holds", () => {
     ["ended", { previousCompleted: false, marked: true }],
     ["marked", { marked: true, foreignRun: true }],
     ["foreign_run", { foreignRun: true, gapMs: null }],
-    ["expired", { gapMs: 55 * 60_000 + 1, sameBoot: false }],
+    ["expired", { gapMs: 55 * 60_000 + 1, companyGapMs: 1_000, sameBoot: false }],
+    ["expired", { companyGapMs: 55 * 60_000 + 1, gapMs: 1_000 }],
+    ["expired", { companyGapMs: -1 }],
+    ["expired", { companyGapMs: null }],
+    ["cost", { carriedCost: 101, freshCost: 100, sameBoot: false }],
     ["boot", { sameBoot: false, sameModel: false }],
     ["model", { sameModel: false, sameInstructions: false }],
     ["instructions", { sameInstructions: false, sameToolList: false }],
@@ -58,7 +68,7 @@ describe("decides carry only when every condition holds", () => {
   );
 
   it("carries at both inclusive limits", () => {
-    expect(decideCarry(clean)).toEqual({ carry: true });
+    expect(decideCarry({ ...clean, carriedCost: 100, freshCost: 100 })).toEqual({ carry: true });
   });
 });
 
@@ -79,7 +89,15 @@ effectIt.effect("size wins over boot and accepts the inclusive limit", () =>
   Effect.sync(() => {
     const atLimit = { ...clean, contextTokens: 100_000, compactAtTokens: 100_000 };
     expect(decideCarry(atLimit)).toEqual({ carry: true });
-    expect(decideCarry({ ...atLimit, contextTokens: 100_001, sameBoot: false })).toEqual({
+    expect(
+      decideCarry({
+        ...atLimit,
+        contextTokens: 100_001,
+        carriedCost: 110,
+        freshCost: 100,
+        sameBoot: false,
+      }),
+    ).toEqual({
       carry: false,
       reason: "size",
     });
@@ -95,4 +113,65 @@ effectIt.effect("refills the session after compaction", () =>
       reason: "missed",
     });
   }),
+);
+
+effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
+  Effect.gen(function* () {
+    yield* seedCarry;
+    yield* wake("tidewater-first");
+    const sql = yield* SqlClient.SqlClient;
+    const [prior] = yield* sql<{ threadId: ThreadId; wakeupId: KinWakeupId }>`
+      SELECT thread_id AS "threadId", wakeup_id AS "wakeupId" FROM kin_wakeups`;
+    const wakeupId = KinWakeupId.make("tidewater-next");
+    const now = yield* Clock.currentTimeMillis;
+    const input = {
+      threadId: prior!.threadId,
+      ownerThread: true,
+      driver: "claudeAgent",
+      model: selection,
+      instructionsSha: null,
+      bootId: "fixture",
+      toolListSha: null,
+      prompt: fingerprintPrompt([], undefined),
+      enabled: false,
+      now,
+      wallNow: now,
+      stopRevision: 0,
+    };
+    const wakeup = { orgId, agentId, wakeupId };
+    const compare = carryFacts(wakeup, input);
+    for (const lane of ["bills", "review", "triage"] as const) {
+      const confined = yield* carryFacts(wakeup, {
+        ...input,
+        threadId: ThreadId.make(`kin-shared:${lane}:fixture`),
+        ownerThread: false,
+      });
+      expect(confined.diagnostics).toMatchObject({ lane, endedDetail: "no_stamp" });
+    }
+    yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
+      VALUES (${orgId}, ${wakeupId}, 1, 'mail')`;
+    const marked = yield* compare;
+    expect(marked.diagnostics).toEqual({
+      lane: "owner",
+      markSource: "this_wake",
+      endedDetail: undefined,
+    });
+    expect(marked.facts.marked).toBe(true);
+    yield* sql`UPDATE kin_events SET json = json_set(json, '$.subject', json('{"approved":true}'))
+      WHERE org_id = ${orgId} AND wakeup_id = ${prior!.wakeupId}`;
+    expect((yield* compare).diagnostics.markSource).toBe("approved_draft");
+    yield* sql`UPDATE kin_wakeups SET status = 'failed' WHERE wakeup_id = ${prior!.wakeupId}`;
+    const failed = yield* compare;
+    expect(failed.diagnostics.endedDetail).toBe("failed");
+    expect(decideCarry({ ...failed.facts, enabled: true })).toEqual({
+      carry: false,
+      reason: "ended",
+    });
+    yield* sql`UPDATE kin_wakeups SET status = 'completed',
+      carry_json = json_set(carry_json, '$.sessionStart', 'missing-session')
+      WHERE wakeup_id = ${prior!.wakeupId}`;
+    const missing = yield* compare;
+    expect(missing.diagnostics.endedDetail).toBe("session_missing");
+    expect(missing.facts.previousCompleted).toBe(false);
+  }).pipe(Effect.provide(harness()), provideDeterministicTestRuntime),
 );
