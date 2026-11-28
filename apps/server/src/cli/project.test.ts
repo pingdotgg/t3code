@@ -619,7 +619,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project move", (
       yield* fs.rename(workspaceRoot, movedRoot);
       NodeFS.symlinkSync(movedRoot, workspaceRoot, "junction");
 
-      yield* runCli(["project", "move", workspaceRoot, `${movedRoot}${NodePath.sep}`, "--base-dir", baseDir]);
+      yield* runCli([
+        "project",
+        "move",
+        workspaceRoot,
+        `${movedRoot}${NodePath.sep}`,
+        "--base-dir",
+        baseDir,
+      ]);
       const moved = (yield* readProjects(baseDir)).projects;
       assert.deepEqual(
         moved.map((entry) => [entry.id, entry.workspaceRoot]),
