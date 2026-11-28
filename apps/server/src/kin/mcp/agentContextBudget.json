@@ -34,9 +34,21 @@
       "desc": 237,
       "schema": 1166
     },
+    "bill_recut": {
+      "desc": 261,
+      "schema": 497
+    },
+    "bill_set": {
+      "desc": 485,
+      "schema": 1074
+    },
     "bills_add": {
       "desc": 421,
       "schema": 33
+    },
+    "bills_list": {
+      "desc": 271,
+      "schema": 135
     },
     "budget_set": {
       "desc": 392,

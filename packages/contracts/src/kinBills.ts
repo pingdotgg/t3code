@@ -23,6 +23,13 @@ import { KinRecordKey, KinRecordState } from "./kinWork.ts";
 
 export const KIN_BILL_BATCH_CARD = "bill_batch";
 export const KIN_BILLS_PER_TURN = 12;
+
+/** A rectangle on the upright original photo's 0–1000 grid. */
+export const KinBillBox = Schema.Tuple([Schema.Int, Schema.Int, Schema.Int, Schema.Int]).check(
+  Schema.makeFilter(
+    ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1000 && y + h <= 1000,
+  ),
+);
 /** Files one add takes, as one chat message does. */
 const KIN_BILLS_MAX_FILES = 100;
 
@@ -68,6 +75,28 @@ export const KinBillRead = Schema.Struct({
   number: Schema.optional(Label),
 });
 export type KinBillRead = typeof KinBillRead.Type;
+
+export const KinBillSaid = Schema.Struct({
+  vendor: KinBillRead.fields.vendor,
+  date: KinBillRead.fields.date,
+  amount: KinBillRead.fields.amount,
+  currency: Schema.optional(KinCurrency),
+  tax: KinBillRead.fields.tax,
+  category: KinBillRead.fields.category,
+  number: KinBillRead.fields.number,
+  paidBy: Schema.optional(KinPersonId),
+});
+export type KinBillSaid = typeof KinBillSaid.Type;
+export const KinBillSaidBy = Schema.Struct({
+  vendor: Schema.optional(KinPersonId),
+  date: Schema.optional(KinPersonId),
+  amount: Schema.optional(KinPersonId),
+  currency: Schema.optional(KinPersonId),
+  tax: Schema.optional(KinPersonId),
+  category: Schema.optional(KinPersonId),
+  number: Schema.optional(KinPersonId),
+  paidBy: Schema.optional(KinPersonId),
+});
 
 const BatchCounts = Schema.Struct({
   read: NonNegativeInt,
@@ -125,6 +154,8 @@ export const KinBillBatchCard = Schema.Struct({
     Schema.Array(Schema.Struct({ name: Label, reason: Text })).check(Schema.isMaxLength(5)),
   ),
   needsMore: Schema.optional(NonNegativeInt),
+  said: Schema.optional(Schema.Array(Text).check(Schema.isMaxLength(10))),
+  saidMore: Schema.optional(Text),
   keepable: Schema.optional(Keepable),
 });
 export type KinBillBatchCard = typeof KinBillBatchCard.Type;
@@ -223,6 +254,9 @@ export const KinBillRow = Schema.Struct({
   preview: Schema.optional(KinFileRef),
   state: KinBillState,
   read: KinBillRead,
+  /** What a person supplied, over the reader's values. */
+  said: Schema.optional(KinBillSaid),
+  saidBy: Schema.optional(KinBillSaidBy),
   /** In plain words, what could not be read. */
   problem: Schema.optional(Text),
   /**

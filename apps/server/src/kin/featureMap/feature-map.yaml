@@ -362,7 +362,7 @@ features:
     web: [chat, card:Bills added]
     phone: [tab:chats, KinChat, card:Bills added]
     roles: { owner: both, co_owner: both, lead: none, member: none }
-    tools: [bills_add, bill_read, bill_cut]
+    tools: [bills_add, bill_read, bill_cut, bills_list, bill_set, bill_recut]
     note: The batch's card says what was read, the totals by category in each currency and the bills that need the person by name; Keep all keeps exactly the clean set it shows, and its Review opens the batch's list. It says when the reader's daily limit pauses reading. A photo or page holding several bills is cut into pieces, and each piece is read as its own bill.
     proof:
       - apps/server/src/kin/work/bills.test.ts

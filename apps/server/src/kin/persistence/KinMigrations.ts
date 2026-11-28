@@ -163,6 +163,7 @@ import BillMail from "./migrations/K239_BillMail.ts";
 import RemovedRuleCards from "./migrations/K240_RemovedRuleCards.ts";
 import BillPreviewIds from "./migrations/K241_BillPreviewIds.ts";
 import RemovedRuleLimits from "./migrations/K242_RemovedRuleLimits.ts";
+import BillCorrections from "./migrations/K243_BillCorrections.ts";
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
@@ -407,6 +408,7 @@ const migrations = {
   "240_RemovedRuleCards": RemovedRuleCards,
   "241_BillPreviewIds": BillPreviewIds,
   "242_RemovedRuleLimits": RemovedRuleLimits,
+  "243_BillCorrections": BillCorrections,
 };
 const loader = Migrator.fromRecord(migrations);
 
