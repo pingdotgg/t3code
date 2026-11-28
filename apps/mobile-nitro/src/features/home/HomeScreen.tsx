@@ -300,8 +300,8 @@ export function HomeScreen() {
         contentPadding={{
           left: insets.left,
           right: insets.right,
-          top: insets.top + 4,
-          bottom: insets.bottom + 16,
+          top: 4,
+          bottom: 16,
         }}
         layout={{ flex: 1 }}
       />

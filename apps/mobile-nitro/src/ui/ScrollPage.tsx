@@ -35,11 +35,11 @@ export function ScrollPage(props: {
   readonly paddingBottom?: number;
   readonly paddingHorizontal?: number;
   readonly background?: string;
-  /** Pads for the safe area; off when the caller already insets. */
+  /** Pads the sides for the safe area (UIKit insets top and bottom); off when the caller already insets. */
   readonly safeArea?: boolean;
 }) {
   const safeInsets = useSafeAreaInsets();
-  const insets = props.safeArea === false ? { top: 0, bottom: 0, left: 0, right: 0 } : safeInsets;
+  const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
   const [rows] = useState(() =>
     createListDataSource<Blocks>({
       isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
@@ -68,8 +68,8 @@ export function ScrollPage(props: {
       contentPadding={{
         left: insets.left,
         right: insets.right,
-        top: insets.top + (props.paddingTop ?? 0),
-        bottom: insets.bottom + (props.paddingBottom ?? 0),
+        top: props.paddingTop ?? 0,
+        bottom: props.paddingBottom ?? 0,
       }}
       layout={{ flex: 1 }}
       {...(props.background === undefined ? {} : { style: { background: props.background } })}

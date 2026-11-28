@@ -1,5 +1,5 @@
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..8f5518b741ed9024845bf1663d2887fdf51a442e 100644
+index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..4d0545a919f588e4eba5fd8ab4b15562eda9e4bd 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 @@ -17,6 +17,7 @@ final class NativeListCollectionView: UICollectionView {
@@ -10,7 +10,18 @@ index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..8f5518b741ed9024845bf1663d2887fd
    private(set) var crossAxisSize: CGFloat = 0
  
    init() {
-@@ -141,13 +142,27 @@ final class NativeListCollectionView: UICollectionView {
+@@ -26,7 +27,9 @@ final class NativeListCollectionView: UICollectionView {
+     flowLayout = layout
+     super.init(frame: .zero, collectionViewLayout: layout)
+     backgroundColor = .clear
+-    contentInsetAdjustmentBehavior = .never
++    // UIKit insets the list for the navigation bar, toolbars and home indicator, so its scroll edge
++    // effects and title transitions behave natively. Only the scrolling axis is adjusted.
++    contentInsetAdjustmentBehavior = .automatic
+     diffableDataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: self) { [weak self] _, indexPath, itemId in
+       return self?.makeCell(at: indexPath, itemId: itemId)
+     }
+@@ -141,13 +144,27 @@ final class NativeListCollectionView: UICollectionView {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }

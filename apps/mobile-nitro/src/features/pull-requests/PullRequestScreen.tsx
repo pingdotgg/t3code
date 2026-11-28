@@ -762,7 +762,7 @@ export function PullRequestScreen() {
       contentPadding={{
         left: insets.left,
         right: insets.right,
-        bottom: insets.bottom + (canComment ? 24 : 16),
+        bottom: canComment ? 24 : 16,
       }}
       refreshControl={{ refreshing, onRefresh: refresh }}
       layout={{ flex: 1 }}

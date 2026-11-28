@@ -321,8 +321,8 @@ export function UsageScreen() {
         contentPadding={{
           left: insets.left + 20,
           right: insets.right + 20,
-          top: insets.top + 8,
-          bottom: Math.max(insets.bottom, 18) + 18,
+          top: 8,
+          bottom: 18,
         }}
         layout={{ flex: 1 }}
         {...(showingLimits || canReadDiagnostics

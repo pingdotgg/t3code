@@ -241,8 +241,7 @@ export function PullRequestFilesScreen() {
           contentPadding={{
             left: insets.left,
             right: insets.right,
-            top: insets.top,
-            bottom: insets.bottom + 16,
+            bottom: 16,
           }}
           refreshControl={{ refreshing: false, onRefresh: diff.refresh }}
           layout={{ flex: 1 }}

@@ -74,6 +74,8 @@ final class KeyboardInsetHostView: UIView {
     {
       insetScrollView = scrollView
       scrollView.keyboardDismissMode = .interactive
+      // UIKit's automatic insets don't know the list is flipped; the screen pads it itself.
+      if isFlipped(scrollView) { scrollView.contentInsetAdjustmentBehavior = .never }
       appliedInset = 0
       appliedIndicatorInset = 0
     }

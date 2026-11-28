@@ -73,7 +73,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var leadingSubtitle: String? { didSet { apply() } }
   var railCompose = false { didSet { apply() } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
-  private var leadingItem: UIBarButtonItem?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
@@ -110,20 +109,18 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func removeItems() {
     guard let item = configuredItem else { return }
     let mine: [UIBarButtonItem] =
-      actionButtons + [filterButton, leadingItem, composeButton].compactMap { $0 }
+      actionButtons + [filterButton, composeButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
     item.leftBarButtonItems = item.leftBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
-    if leadingItem != nil { item.titleView = nil }
     if let searchController, item.searchController === searchController {
       item.searchController = nil
     }
     actionButtons = []
     filterButton = nil
-    leadingItem = nil
     composeButton = nil
     configuredItem = nil
   }
@@ -141,8 +138,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     guard window != nil, let controller = hostViewController() else { return }
     let item = controller.navigationItem
     configuredItem = item
-    item.largeTitleDisplayMode = .never
-    controller.navigationController?.navigationBar.prefersLargeTitles = false
 
     if let searchPlaceholder {
       let search = searchController ?? makeSearchController()
@@ -157,7 +152,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       item.searchController = nil
     }
 
-    applyLeadingTitle(item)
+    applyTitle(item)
 
     // Action buttons sit right of the filter button, in their given order.
     let others = (item.rightBarButtonItems ?? []).filter { button in
@@ -211,102 +206,46 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     item.rightBarButtonItems = [button] + without
   }
 
-  private func applyLeadingTitle(_ item: UINavigationItem) {
+  /// UIKit's own title: a tab root's large title sits inline at the leading edge, like
+  /// apps/mobile's; a pushed screen gets the standard title with a subtitle line (iOS 26). The
+  /// title menu is UIKit's title menu, chevron included.
+  private func applyTitle(_ item: UINavigationItem) {
     guard let leadingTitle else {
-      if let leadingItem, item.leftBarButtonItems?.contains(leadingItem) == true {
-        item.leftBarButtonItems = item.leftBarButtonItems?.filter { $0 !== leadingItem }
-        item.titleView = nil
+      item.largeTitleDisplayMode = .never
+      item.titleMenuProvider = nil
+      return
+    }
+    item.title = leadingTitle
+    if #available(iOS 26.0, *) {
+      item.subtitle = leadingSubtitle
+      item.attributedTitle = leadingTitleBrand ? brandTitle(leadingTitle) : nil
+    }
+    item.largeTitleDisplayMode = leadingSubtitle == nil ? .inline : .never
+    let choices = titleMenu
+    item.titleMenuProvider =
+      choices.isEmpty
+      ? nil
+      : { [weak self] _ in
+        UIMenu(
+          children: choices.map { choice in
+            UIAction(title: choice.title, state: choice.on ? .on : .off) { _ in
+              self?.onTitleMenuSelected?.callAndForget(choice.id)
+            }
+          })
       }
-      leadingItem = nil
-      return
-    }
-    if let leadingSubtitle {
-      setLeadingItem(item, titleStack(leadingTitle, subtitle: leadingSubtitle))
-      return
-    }
-    let button = UIButton(type: .custom)
-    button.setAttributedTitle(leadingTitleText(leadingTitle), for: .normal)
-    button.contentHorizontalAlignment = .leading
-    if !titleMenu.isEmpty {
-      button.setImage(
-        UIImage(
-          systemName: "chevron.down",
-          withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))?
-          .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal),
-        for: .normal)
-      button.semanticContentAttribute = .forceRightToLeft
-      button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: -6)
-      button.menu = UIMenu(
-        children: titleMenu.map { choice in
-          UIAction(title: choice.title, state: choice.on ? .on : .off) { [weak self] _ in
-            self?.onTitleMenuSelected?.callAndForget(choice.id)
-          }
-        })
-      button.showsMenuAsPrimaryAction = true
-    } else {
-      button.isUserInteractionEnabled = false
-    }
-    button.accessibilityLabel = leadingTitle
-    button.accessibilityTraits = .header
-    button.sizeToFit()
-    setLeadingItem(item, button)
   }
 
-  private func setLeadingItem(_ item: UINavigationItem, _ view: UIView) {
-    let barItem = UIBarButtonItem(customView: view)
-    if #available(iOS 26.0, *) { barItem.hidesSharedBackground = true }
-    let others = (item.leftBarButtonItems ?? []).filter { $0 !== leadingItem }
-    leadingItem = barItem
-    item.leftBarButtonItems = others + [barItem]
-    item.leftItemsSupplementBackButton = true
-    // Keeps `title` for back buttons and the tab bar while hiding the centred copy.
-    item.titleView = UIView(frame: .zero)
-  }
-
-  /// A pushed screen's two-line title, like apps/mobile's thread header.
-  private func titleStack(_ title: String, subtitle: String) -> UIView {
-    let titleLabel = UILabel()
-    titleLabel.text = title
-    titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-    titleLabel.lineBreakMode = .byTruncatingTail
-    let subtitleLabel = UILabel()
-    subtitleLabel.text = subtitle
-    subtitleLabel.font = .systemFont(ofSize: 12)
-    subtitleLabel.textColor = .secondaryLabel
-    subtitleLabel.lineBreakMode = .byTruncatingTail
-    let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-    stack.axis = .vertical
-    stack.alignment = .leading
-    stack.spacing = 0
-    stack.isAccessibilityElement = true
-    stack.accessibilityLabel = "\(title), \(subtitle)"
-    stack.accessibilityTraits = .header
-    // Leaves room for the back button and two trailing buttons.
-    let width = min(
-      max(titleLabel.intrinsicContentSize.width, subtitleLabel.intrinsicContentSize.width),
-      (window?.bounds.width ?? 390) - 190)
-    stack.frame = CGRect(x: 0, y: 0, width: width, height: 38)
-    stack.widthAnchor.constraint(equalToConstant: width).isActive = true
-    return stack
-  }
-
-  private func leadingTitleText(_ title: String) -> NSAttributedString {
-    let size: CGFloat = 20
-    guard leadingTitleBrand, let space = title.firstIndex(of: " ") else {
-      return NSAttributedString(
-        string: title,
-        attributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: UIColor.label])
-    }
-    let text = NSMutableAttributedString(
-      string: String(title[..<space]),
-      attributes: [.font: UIFont.systemFont(ofSize: size, weight: .heavy), .foregroundColor: UIColor.label])
-    text.append(
-      NSAttributedString(
-        string: String(title[space...]),
-        attributes: [
-          .font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: UIColor.secondaryLabel,
-        ]))
-    return text
+  /// The T3 Code wordmark: the first word heavy, the rest medium and secondary.
+  private func brandTitle(_ title: String) -> AttributedString? {
+    guard let space = title.firstIndex(of: " ") else { return nil }
+    // The size of the other tab roots' large titles.
+    let size = UIFont.preferredFont(forTextStyle: .largeTitle).pointSize
+    var first = AttributedString(String(title[..<space]))
+    first.uiKit.font = UIFont.systemFont(ofSize: size, weight: .heavy)
+    var rest = AttributedString(String(title[space...]))
+    rest.uiKit.font = UIFont.systemFont(ofSize: size, weight: .medium)
+    rest.uiKit.foregroundColor = .secondaryLabel
+    return first + rest
   }
 
   private func makeSearchController() -> UISearchController {
