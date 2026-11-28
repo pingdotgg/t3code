@@ -213,7 +213,7 @@ export const uninstallCommand = Command.make("uninstall", {
   ),
 );
 
-const logOtherHomeService = (plan: UninstallPlan) =>
+const logLeftService = (plan: UninstallPlan) =>
   plan.unknownHomeService !== undefined
     ? Console.log(
         `A T3 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
@@ -241,7 +241,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
         "  This t3 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout).",
       );
     }
-    yield* logOtherHomeService(plan);
+    yield* logLeftService(plan);
     return;
   }
 
@@ -317,5 +317,5 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   }
   yield* Console.log("");
   yield* Console.log("t3 is uninstalled. Thanks for trying T3 Code.");
-  yield* logOtherHomeService(plan);
+  yield* logLeftService(plan);
 });
