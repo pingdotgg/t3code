@@ -74,6 +74,30 @@ export function usageLimitsBannerItem(
   };
 }
 
+export function usageNearLimitBannerItem({
+  id,
+  title,
+  description,
+  dismissLabel,
+  onDismiss,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly dismissLabel: string;
+  readonly onDismiss: () => void;
+}): ComposerBannerStackItem {
+  return {
+    id,
+    variant: "warning",
+    icon: <GaugeIcon />,
+    title,
+    description,
+    dismissLabel,
+    onDismiss,
+  };
+}
+
 export function modelFallbackBannerItem({
   fallbackModelName,
   defaultProviderName,

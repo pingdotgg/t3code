@@ -19,6 +19,7 @@ import {
   type ResetCreditChoice,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimits";
+import { useGT } from "gt-react";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
@@ -43,10 +44,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
-const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
-  ahead: { label: "Ahead of pace: spending faster than the window elapses", icon: TrendingUpIcon },
-  on: { label: "On pace with the window", icon: GaugeIcon },
-  under: { label: "Under pace: headroom left for the rest of the window", icon: TrendingDownIcon },
+const PACE_ICON: Record<LimitPace, typeof GaugeIcon> = {
+  ahead: TrendingUpIcon,
+  on: GaugeIcon,
+  under: TrendingDownIcon,
 };
 
 export function barColor(driver: ServerProvider["driver"]): string {
@@ -57,21 +58,24 @@ export function barColor(driver: ServerProvider["driver"]): string {
 }
 
 export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
-  const Icon = PACE[pace].icon;
+  const gt = useGT();
+  const labels = {
+    ahead: gt("Ahead of pace: spending faster than the window elapses"),
+    on: gt("On pace with the window"),
+    under: gt("Under pace: headroom left for the rest of the window"),
+  } satisfies Record<LimitPace, string>;
+  const label = labels[pace];
+  const Icon = PACE_ICON[pace];
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <span
-            role="img"
-            aria-label={PACE[pace].label}
-            className="inline-flex text-muted-foreground"
-          />
+          <span role="img" aria-label={label} className="inline-flex text-muted-foreground" />
         }
       >
         <Icon className="size-3.5" aria-hidden />
       </TooltipTrigger>
-      <TooltipPopup side="top">{PACE[pace].label}</TooltipPopup>
+      <TooltipPopup side="top">{label}</TooltipPopup>
     </Tooltip>
   );
 }
