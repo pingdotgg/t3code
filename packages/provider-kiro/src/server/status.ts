@@ -330,6 +330,8 @@ export function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor
     id: KIRO_AGENT_CONFIG_ID,
     label: "Agent",
     type: "select",
+    // An agent's own config can pre-trust tools, so callers below Full access may not pick one.
+    role: "mode",
     options: choices,
     ...(defaultAgent !== undefined && choices.some((choice) => choice.isDefault)
       ? { currentValue: defaultAgent }

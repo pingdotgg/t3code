@@ -265,6 +265,22 @@ const kiroSessionNoise: ReadonlyArray<Frame> = [
 ];
 
 // Kiro advertises `sessionCapabilities.close`, so T3 closes the session on teardown.
+/** `initialize`, pinning whether T3 opted into the hooks Kiro runs outside its approvals. */
+const initializeWithHooks = (hooks: boolean) =>
+  outbound("initialize", {
+    protocolVersion: "<any>",
+    info: "<any>",
+    capabilities: "<any>",
+    clientInfo: "<any>",
+    clientCapabilities: {
+      fs: "<any>",
+      terminal: "<any>",
+      session: "<any>",
+      elicitation: "<any>",
+      ...(hooks ? { _meta: { kiro: { hooks: { enabled: true, v2: true } } } } : {}),
+    },
+  });
+
 const closeSession: ReadonlyArray<Frame> = [
   outbound("session/close", { sessionId: SESSION_ID }),
   answer("session/close", {}),
@@ -304,6 +320,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   /** Option selections (e.g. reasoningEffort) for the session and `startTurn`. */
   readonly options?: ModelSelection["options"];
   readonly runtimeMode?: RuntimeMode;
+  readonly maxRuntimeMode?: RuntimeMode;
   /** Holds the script's inbound frames at labels the test releases. */
   readonly replayGate?: ProviderReplayGate;
   readonly testHooks?: Parameters<typeof makeKiroAdapterV2>[0]["testHooks"];
@@ -384,6 +401,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   };
   const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: input.runtimeMode ?? "approval-required",
+    ...(input.maxRuntimeMode === undefined ? {} : { maxRuntimeMode: input.maxRuntimeMode }),
     interactionMode: "default",
     cwd: replayDir,
   });
@@ -859,6 +877,33 @@ describe("KiroAdapterV2", () => {
   );
 });
 
+describe("KiroAdapterV2 hooks", () => {
+  it.effect("opts into Kiro's own hooks only for an unrestricted Full access thread", () =>
+    runKiroScript({
+      scenario: "hooks-full-access",
+      runtimeMode: "full-access",
+      frames: [
+        initializeWithHooks(true),
+        answer("initialize", KIRO_V3_INITIALIZE),
+        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+        // Autopilot is already on, which Full access keeps, so T3 writes nothing.
+        answer(
+          "session/new",
+          sessionSetup([modeOption, kiroModelOption("auto"), autopilotOption("on")]),
+        ),
+        turnPrompt,
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      drive: ({ events, startTurn }) =>
+        Effect.gen(function* () {
+          yield* startTurn;
+          assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+        }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
 describe("KiroAdapterV2 agents", () => {
   // A user agent from `~/.kiro/agents` whose config sets `"model": "claude-sonnet-4.5"`.
   const agentModeOption = (currentValue: string) => ({
@@ -958,6 +1003,36 @@ describe("KiroAdapterV2 agents", () => {
           assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
         }),
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "keeps the session's agent when a managed policy caps the thread below Full access",
+    () =>
+      runKiroScript({
+        scenario: "agent-over-ceiling",
+        options: agent("reviewer"),
+        maxRuntimeMode: "approval-required",
+        frames: [
+          initializeWithHooks(false),
+          answer("initialize", KIRO_V3_INITIALIZE),
+          outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+          // No `mode` write: the replay agent fails on any frame not scripted here.
+          answer(
+            "session/new",
+            sessionSetup([agentModeOption("vibe"), kiroModelOption("auto"), autopilotOption("on")]),
+          ),
+          setConfig("autopilot", "off"),
+          configResult([agentModeOption("vibe"), kiroModelOption("auto"), autopilotOption("off")]),
+          turnPrompt,
+          answer("session/prompt", { stopReason: "end_turn" }),
+          ...closeSession,
+        ],
+        drive: ({ events, startTurn }) =>
+          Effect.gen(function* () {
+            yield* startTurn;
+            assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+          }),
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("keeps the session's agent when the thread's agent no longer exists", () =>

@@ -13,12 +13,13 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 ## Models and custom agents
 
 - **Models**: Listed from your signed-in Kiro account (defaults to `auto` unless your account/org sets another). Supported models expose a **Reasoning** effort selector.
-- **Custom agents**: Pick built-in agents (e.g. Spec, Plan) or user agents from `~/.kiro/agents` in the **Agent** selector next to the model (refresh provider after adding/removing agents). Project `.kiro/agents` are not listed yet. The thread's model takes precedence over an agent's `model` field.
+- **Custom agents**: Pick built-in agents (e.g. Spec, Plan) or user agents from `~/.kiro/agents` in the **Agent** selector next to the model (refresh provider after adding/removing agents). Project `.kiro/agents` are not listed yet. The thread's model takes precedence over an agent's `model` field. When a managed policy caps threads below **Full access**, agent picks are ignored and Kiro keeps its default agent, since an agent's config can pre-approve tools.
 
 ## Permission modes
 
 - **Supervised**: Prompts for writes and commands, disables Kiro Autopilot, and asks you to review file changes at the end of a turn.
 - **Full access**: Approves tool calls automatically with Autopilot on.
+- **Hooks**: Kiro runs your hooks only in **Full access**. Kiro runs them itself, outside T3 Code's approvals, so Supervised threads start Kiro without them.
 
 **Auto** and **Auto-accept edits** are not supported. Kiro's **Always allow** (which persists workspace-wide) is only shown when Kiro offers no one-time option.
 

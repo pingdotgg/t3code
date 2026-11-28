@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   ProviderDriverKind,
   type OrchestrationV2ProviderCapabilities,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -311,9 +312,17 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
 const applyKiroAgent = Effect.fn("KiroAdapterV2.applyKiroAgent")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   modelSelection: ModelSelection,
+  runtimePolicy: { readonly maxRuntimeMode?: RuntimeMode | undefined },
 ) {
   const requested = getModelSelectionStringOptionValue(modelSelection, KIRO_AGENT_CONFIG_ID);
   if (requested === undefined) return false;
+  // An agent's own config can pre-trust tools, which T3 cannot rank against a runtime mode,
+  // so a managed ceiling below Full access keeps the session's agent, as for any ACP mode.
+  const ceiling = runtimePolicy.maxRuntimeMode;
+  if (ceiling !== undefined && ceiling !== "full-access") {
+    yield* Effect.logWarning("Kiro agent picks need Full access under this policy", { ceiling });
+    return false;
+  }
   const agentOption = (yield* runtime.getConfigOptions).find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID,
   );
@@ -330,8 +339,8 @@ const applyKiroAgent = Effect.fn("KiroAdapterV2.applyKiroAgent")(function* (
 
 const applyKiroModelSelection =
   (defaultModel: Effect.Effect<string>): NonNullable<AcpAdapterV2Flavor["applyModelSelection"]> =>
-  ({ runtime, modelSelection }) =>
-    applyKiroAgent(runtime, modelSelection).pipe(
+  ({ runtime, modelSelection, runtimePolicy }) =>
+    applyKiroAgent(runtime, modelSelection, runtimePolicy).pipe(
       Effect.flatMap((agentSwitched) =>
         applyKiroModel(runtime, modelSelection, defaultModel, agentSwitched),
       ),
@@ -551,10 +560,14 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
     capabilities: KiroProviderCapabilitiesV2,
-    // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
-    // Kiro run them itself; `enabled` alone hands them to the client as
-    // `_kiro/hooks/*` requests, which T3 does not answer.
-    clientCapabilitiesMeta: { kiro: { hooks: { enabled: true, v2: true } } },
+    // Kiro V3 loads hooks only when the client opts in. `v2` makes Kiro run them
+    // itself, outside T3's per-tool approvals, so only the unrestricted Full
+    // access that turns Autopilot on opts in. `enabled` alone hands them to the
+    // client as `_kiro/hooks/*` requests, which T3 does not answer.
+    clientCapabilitiesMeta: (policy) =>
+      kiroAutopilotValue(policy) === "on"
+        ? { kiro: { hooks: { enabled: true, v2: true } } }
+        : undefined,
     makeRuntime,
     promptFailure: kiroPromptFailure,
     ignoreSessionUpdate: makeKiroCloudConfigFilter(),

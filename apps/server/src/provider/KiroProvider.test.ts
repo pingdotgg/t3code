@@ -20,6 +20,8 @@ import {
   kiroDefaultModelId,
 } from "@t3tools/provider-kiro/testing";
 
+import { withoutAgentModePicks } from "../mcp/delegatedTaskModes.ts";
+
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(KiroSettings)({ enabled: true });
 
@@ -440,6 +442,7 @@ describe("KiroProvider", () => {
       id: "mode",
       label: "Agent",
       type: "select",
+      role: "mode",
       currentValue: "vibe",
       options: [
         { id: "vibe", label: "Default", description: "General coding assistance", isDefault: true },
@@ -449,6 +452,11 @@ describe("KiroProvider", () => {
         { id: "planner", label: "planner" },
       ],
     });
+    // A Kiro agent is the agent's own mode, so work started below Full access drops the pick.
+    assert.deepEqual(
+      withoutAgentModePicks([{ id: "mode", value: "spec" }], descriptor ? [descriptor] : []),
+      [],
+    );
     // The default follows the agent Kiro starts sessions on.
     const onSpec = kiroAgentDescriptor({
       configOptions: [{ ...template.configOptions[0], currentValue: "spec" }],
