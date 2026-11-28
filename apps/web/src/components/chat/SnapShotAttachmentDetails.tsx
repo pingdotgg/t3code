@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   ANCHORED_COPY_TOAST_TIMEOUT_MS,
   showAnchoredCopyErrorToast,
@@ -88,42 +88,39 @@ export function SnapShotCopyButton({
   const [copied, setCopied] = useState(false);
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            ref={ref}
-            aria-label={gt("Copy snapshot")}
-            disabled={copied}
-            onClick={(event) => {
-              event.stopPropagation();
-              void onCopy().then(
-                () => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), ANCHORED_COPY_TOAST_TIMEOUT_MS);
-                },
-                (error: unknown) =>
-                  showAnchoredCopyErrorToast(
-                    ref,
-                    error instanceof Error ? error : new Error(String(error)),
-                  ),
-              );
-            }}
-            size="xs"
-            variant="ghost-muted"
-          />
-        }
-      >
-        {copied ? (
-          <CheckIcon className="size-3 text-primary" aria-hidden="true" />
-        ) : (
-          <CopyIcon className="size-3" aria-hidden="true" />
-        )}
-      </TooltipTrigger>
-      <TooltipPopup side={side}>
-        <T>Copy snapshot</T>
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          ref={ref}
+          aria-label={gt("Copy snapshot")}
+          disabled={copied}
+          onClick={(event) => {
+            event.stopPropagation();
+            void onCopy().then(
+              () => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), ANCHORED_COPY_TOAST_TIMEOUT_MS);
+              },
+              (error: unknown) =>
+                showAnchoredCopyErrorToast(
+                  ref,
+                  error instanceof Error ? error : new Error(String(error)),
+                ),
+            );
+          }}
+          size="xs"
+          variant="ghost-muted"
+        />
+      }
+      label={<T>Copy snapshot</T>}
+      side={side}
+    >
+      {copied ? (
+        <CheckIcon className="size-3 text-primary" aria-hidden="true" />
+      ) : (
+        <CopyIcon className="size-3" aria-hidden="true" />
+      )}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -146,30 +143,29 @@ export function SnapShotContentsButton({
 
   return (
     <Popover>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <PopoverTrigger
-              render={
-                <Button
-                  aria-label={
-                    includesAccessibility
-                      ? gt("View accessibility data")
-                      : gt("No accessibility data")
-                  }
-                  className={className}
-                  onClick={(event) => event.stopPropagation()}
-                  size="icon-micro"
-                  variant="overlay"
-                />
-              }
-            />
-          }
-        >
-          <ContentsIcon className="size-3" aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipPopup side={side}>{tooltip}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={
+              <Button
+                aria-label={
+                  includesAccessibility
+                    ? gt("View accessibility data")
+                    : gt("No accessibility data")
+                }
+                className={className}
+                onClick={(event) => event.stopPropagation()}
+                size="icon-micro"
+                variant="overlay"
+              />
+            }
+          />
+        }
+        label={tooltip}
+        side={side}
+      >
+        <ContentsIcon className="size-3" aria-hidden="true" />
+      </SharedTooltipTrigger>
       <PopoverPopup side={side} align="center" width="md">
         <div className="max-h-[min(28rem,70vh)] space-y-2 overflow-y-auto">
           <div className="flex items-center justify-between gap-2">

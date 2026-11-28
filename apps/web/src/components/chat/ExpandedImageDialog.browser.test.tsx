@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 const PIXEL =
@@ -344,4 +345,93 @@ describe("ExpandedImageDialog", () => {
       }
     },
   );
+
+  it("shares hover tooltip timing across snapshot contents, Draw on image, and Copy snapshot", async () => {
+    const file = new File([await (await fetch(PIXEL)).blob()], "shot.png", { type: "image/png" });
+    const onCopySnapshot = vi.fn(async () => {});
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <ExpandedImageDialog
+          preview={{
+            images: [
+              {
+                src: PIXEL,
+                name: "shot.png",
+                mimeType: "image/png",
+                source: snapShotSource,
+                edit: {
+                  file,
+                  name: "shot.png",
+                  mimeType: "image/png",
+                  save: vi.fn(async () => null),
+                },
+                onCopySnapshot,
+              },
+            ],
+            index: 0,
+          }}
+          onClose={vi.fn()}
+        />
+      </SharedTooltipProvider>,
+      // The dialog renders no links and reads no route.
+      { router: false },
+    );
+
+    const contentsButton = screen.getByRole("button", { name: "No accessibility data" });
+    const drawButton = screen.getByRole("button", { name: "Draw on image" });
+    const copyButton = screen.getByRole("button", { name: "Copy snapshot" });
+    await expect.element(drawButton).toBeVisible();
+
+    {
+      using _timers = fakeTimers();
+      await userEvent.hover(drawButton);
+      await act(() => vi.advanceTimersByTime(600));
+      expect(page.getByText("Draw on image").element()).toBeVisible();
+
+      await userEvent.hover(copyButton);
+      await act(() => vi.advanceTimersByTime(1));
+      expect(page.getByText("Copy snapshot").element()).toBeVisible();
+      expect(page.getByText("Draw on image").query()).toBeNull();
+
+      await userEvent.hover(contentsButton);
+      await act(() => vi.advanceTimersByTime(1));
+      expect(page.getByText("No accessibility data").element()).toBeVisible();
+      expect(page.getByText("Copy snapshot").query()).toBeNull();
+
+      await userEvent.hover(drawButton);
+      await act(() => vi.advanceTimersByTime(1));
+      expect(page.getByText("Draw on image").element()).toBeVisible();
+      expect(page.getByText("No accessibility data").query()).toBeNull();
+
+      await userEvent.unhover(drawButton);
+      await act(() => vi.advanceTimersByTime(100));
+    }
+
+    // Clicking SnapShotContentsButton dismisses its tooltip, opens the popover, and leaves no stuck tooltip on close.
+    await userEvent.hover(contentsButton);
+    await expect.element(page.getByText("No accessibility data")).toBeVisible();
+    await userEvent.click(contentsButton);
+    await expect.element(page.getByText("Accessibility data")).toBeVisible();
+    await expect.element(page.getByText("No accessibility data")).not.toBeInTheDocument();
+    await userEvent.click(contentsButton);
+    await expect.element(page.getByText("Accessibility data")).not.toBeInTheDocument();
+    expect(page.getByText("No accessibility data").query()).toBeNull();
+
+    // Keyboard focus opens the shared tooltip immediately on both snapshot buttons.
+    await userEvent.unhover(contentsButton);
+    (drawButton.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(contentsButton).toHaveFocus();
+    await expect.element(page.getByText("No accessibility data")).toBeVisible();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(copyButton).toHaveFocus();
+    await expect.element(page.getByText("Copy snapshot")).toBeVisible();
+
+    // Triggering Copy snapshot disables the button and suppresses its tooltip until copied resets.
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onCopySnapshot).toHaveBeenCalledOnce());
+    await expect.element(copyButton).toBeDisabled();
+    await expect.element(page.getByText("Copy snapshot")).not.toBeInTheDocument();
+    await expect.element(copyButton).toBeEnabled();
+  });
 });
