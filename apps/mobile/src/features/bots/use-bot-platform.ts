@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { botPlatformSupport } from "@t3tools/client-runtime/state/bot-platform";
 import {
   type AtomCommandResult,
   executeAtomQuery,
@@ -12,36 +13,51 @@ import { msg, useMessages } from "gt-react-native";
 import { useContext } from "react";
 
 import { botPlatformEnvironment } from "../../state/botPlatform";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /** Every session the environment knows, so a thread can be traced to its bot. */
 const SESSION_INDEX_INPUT = { includeEnded: true, limit: 200 } as const;
 
+/** Whether the server runs bots: null until its config loads, false on older servers. */
+function useBotPlatformSupport(environmentId: EnvironmentId | null) {
+  return botPlatformSupport(useEnvironmentServerConfig(environmentId));
+}
+
 export function useBotRoster(environmentId: EnvironmentId | null) {
+  const support = useBotPlatformSupport(environmentId);
+  const botEnvironmentId = support === true ? environmentId : null;
   const bots = useEnvironmentQuery(
-    environmentId === null ? null : botPlatformEnvironment.botsList({ environmentId, input: {} }),
+    botEnvironmentId === null
+      ? null
+      : botPlatformEnvironment.botsList({ environmentId: botEnvironmentId, input: {} }),
   );
   const sections = useEnvironmentQuery(
-    environmentId === null
+    botEnvironmentId === null
       ? null
-      : botPlatformEnvironment.sectionsList({ environmentId, input: {} }),
+      : botPlatformEnvironment.sectionsList({ environmentId: botEnvironmentId, input: {} }),
   );
+  const unavailable = support === false || bots.failure !== null;
   return {
     bots: bots.data?.bots ?? [],
     sections: sections.data?.sections ?? [],
-    // Servers without the bot platform answer with a failure; callers say it isn't available.
-    unavailable: bots.failure !== null,
-    loading: bots.data === null && bots.failure === null,
+    // Servers without the bot platform say so in their capabilities or fail the query.
+    unavailable,
+    loading: !unavailable && bots.data === null,
     refresh: bots.refresh,
   };
 }
 
 export function useBotSessionIndex(environmentId: EnvironmentId | null) {
+  const botEnvironmentId = useBotPlatformSupport(environmentId) === true ? environmentId : null;
   const sessions = useEnvironmentQuery(
-    environmentId === null
+    botEnvironmentId === null
       ? null
-      : botPlatformEnvironment.sessionsList({ environmentId, input: SESSION_INDEX_INPUT }),
+      : botPlatformEnvironment.sessionsList({
+          environmentId: botEnvironmentId,
+          input: SESSION_INDEX_INPUT,
+        }),
   );
   return sessions.data?.sessions ?? [];
 }

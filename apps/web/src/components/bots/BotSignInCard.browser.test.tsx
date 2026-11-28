@@ -43,6 +43,34 @@ describe("BotSignInCardView", () => {
     expect(actions.onCancel).toHaveBeenCalledOnce();
   });
 
+  it("links the sign-in page it opened, in case a popup blocker stopped it", async () => {
+    const actions = makeActions();
+    const url = "https://linear.app/oauth/authorize?state=abc";
+    await using screen = await render(
+      <BotSignInCardView
+        card={card()}
+        nowMs={NOW}
+        busy={false}
+        actions={actions}
+        signInUrl={url}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "Open sign-in page" });
+    await expect.element(link).toHaveAttribute("href", url);
+    await expect.element(link).toHaveAttribute("target", "_blank");
+    await expect.element(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("shows no sign-in link before the page is opened", async () => {
+    await using screen = await render(
+      <BotSignInCardView card={card()} nowMs={NOW} busy={false} actions={makeActions()} />,
+    );
+
+    await expect.element(screen.getByText("Sign in to Linear")).toBeVisible();
+    await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+  });
+
   it("finishes with a pasted callback URL", async () => {
     const actions = makeActions();
     await using screen = await render(

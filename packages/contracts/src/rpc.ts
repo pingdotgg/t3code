@@ -2716,6 +2716,12 @@ const WsBotPlatformSignInRestartRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInRes
   error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
 });
 
+const WsBotPlatformSignInListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInList, {
+  payload: BotPlatformRpcSchemas.signInList.input,
+  success: BotPlatformRpcSchemas.signInList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
 const WsBotPlatformSubscribeRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.subscribe, {
   payload: BotPlatformRpcSchemas.subscribe.input,
   success: BotPlatformRpcSchemas.subscribe.output,
@@ -3024,5 +3030,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotPlatformSignInFinishRpc,
   WsBotPlatformSignInCancelRpc,
   WsBotPlatformSignInRestartRpc,
+  WsBotPlatformSignInListRpc,
   WsBotPlatformSubscribeRpc,
 ).middleware(RpcScopeAuthorization);

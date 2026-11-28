@@ -228,6 +228,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
+  // BEGIN LILBOT-HOOK: bot-platform-capability
+  /** Serves `botPlatform.*` RPCs; clients skip bot queries and the bot stream where absent. */
+  botPlatform: Schema.optionalKey(Schema.Boolean),
+  // END LILBOT-HOOK
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

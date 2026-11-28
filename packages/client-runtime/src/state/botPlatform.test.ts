@@ -10,6 +10,7 @@ import {
   BotSignInCardId,
   CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
+  ThreadId,
   type AuthEnvironmentScope,
   type AuthSessionState,
   type BotMemoryFact,
@@ -41,6 +42,7 @@ import {
   deriveBotAvatarMonogram,
   describeSignInCardWindow,
   filterBotMemoryFacts,
+  selectLiveBotSignInCards,
 } from "./botPlatform.ts";
 
 vi.mock("./session.ts", () => ({
@@ -314,6 +316,27 @@ describe("describeSignInCardWindow", () => {
         nowMs,
       ),
     ).toEqual({ actionable: false, remainingSeconds: 120, expired: true });
+  });
+});
+
+describe("selectLiveBotSignInCards", () => {
+  it("keeps this thread's and threadless waiting cards, newest per service", () => {
+    const threadId = ThreadId.make("thread-a");
+    const card = (id: string, overrides: Partial<BotSignInCard>) =>
+      makeSignInCard({ id: BotSignInCardId.make(id), ...overrides });
+    const notion = BotMcpConnectionId.make("notion");
+    const linear = BotMcpConnectionId.make("linear");
+    const slack = BotMcpConnectionId.make("slack");
+    const newestNotion = card("notion-new", { connectionId: notion, threadId });
+    const threadlessLinear = card("linear", { connectionId: linear });
+    const cards = [
+      newestNotion,
+      card("other-thread", { connectionId: slack, threadId: ThreadId.make("thread-b") }),
+      card("slack-done", { connectionId: slack, state: "connected" }),
+      card("notion-old", { connectionId: notion }),
+      threadlessLinear,
+    ];
+    expect(selectLiveBotSignInCards(cards, threadId)).toEqual([newestNotion, threadlessLinear]);
   });
 });
 

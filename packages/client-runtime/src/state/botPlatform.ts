@@ -13,6 +13,8 @@ import {
   type BotSection,
   type BotSignInCard,
   type EnvironmentId,
+  type ServerConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -221,6 +223,32 @@ export function describeSignInCardWindow(card: BotSignInCard, nowMs: number): Bo
   };
 }
 
+/**
+ * Whether a server runs the bot platform: null until its config loads. Gate every bot query on
+ * `true`, since each one also opens the `botPlatform.subscribe` stream an older server lacks.
+ */
+export function botPlatformSupport(config: ServerConfig | null): boolean | null {
+  return config === null ? null : config.environment.capabilities.botPlatform === true;
+}
+
+/**
+ * The waiting cards a bot's chat should show: this thread's and threadless ones, newest per
+ * service. `cards` comes from `signInList({ botId })`, which is already newest first.
+ */
+export function selectLiveBotSignInCards<Card extends BotSignInCard>(
+  cards: ReadonlyArray<Card>,
+  threadId: ThreadId,
+): ReadonlyArray<Card> {
+  const seen = new Set<string>();
+  return cards.filter((card) => {
+    if (card.state !== "waiting") return false;
+    if (card.threadId !== null && card.threadId !== threadId) return false;
+    if (seen.has(card.connectionId)) return false;
+    seen.add(card.connectionId);
+    return true;
+  });
+}
+
 export function createBotPlatformEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -374,6 +402,11 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       "environment-data:bot-platform:connections:list",
       BOT_PLATFORM_WS_METHODS.connectionsList,
       refreshTriggers.connectionsOrSignInCardChanged,
+    ),
+    signInList: query(
+      "environment-data:bot-platform:sign-in:list",
+      BOT_PLATFORM_WS_METHODS.signInList,
+      refreshTriggers.signInCardChanged,
     ),
 
     botsCreate: command(

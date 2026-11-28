@@ -35,6 +35,7 @@ export function BotServiceRow({
   switches,
   bots,
   removable = false,
+  liveCard = null,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connection: BotMcpConnection;
@@ -42,6 +43,8 @@ export function BotServiceRow({
   /** The bots whose access this row toggles: every bot in Settings, one bot in its inspector. */
   readonly bots: ReadonlyArray<BotProfile>;
   readonly removable?: boolean;
+  /** A waiting card the bot started, shown until this row starts its own. */
+  readonly liveCard?: BotSignInCardValue | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -54,6 +57,7 @@ export function BotServiceRow({
   const signInStart = useAtomCommand(botPlatformEnvironment.signInStart);
   const remove = useAtomCommand(botPlatformEnvironment.connectionsRemove);
   const badge = STATE_BADGES[connection.state];
+  const shownCard = card ?? (canOperate ? liveCard : null);
   const enabledFor = (botId: string) =>
     switches.some(
       (entry) => entry.botId === botId && entry.connectionId === connection.id && entry.enabled,
@@ -105,7 +109,7 @@ export function BotServiceRow({
             <span className="text-xs text-destructive-foreground">{connection.lastError}</span>
           ) : null}
         </div>
-        {canOperate && connection.state !== "connected" && card === null ? (
+        {canOperate && connection.state !== "connected" && shownCard === null ? (
           <Button size="xs" variant="outline" disabled={busy} onClick={() => void startSignIn()}>
             <T>Sign in</T>
           </Button>
@@ -122,8 +126,8 @@ export function BotServiceRow({
           </Button>
         ) : null}
       </div>
-      {card !== null ? (
-        <BotSignInCard environmentId={environmentId} card={card} onCardChange={setCard} />
+      {shownCard !== null ? (
+        <BotSignInCard environmentId={environmentId} card={shownCard} onCardChange={setCard} />
       ) : null}
       {bots.length > 0 ? (
         <ul className="flex flex-col gap-1.5">

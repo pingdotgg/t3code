@@ -38,6 +38,7 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 const TOKEN_REFRESH_SKEW_MS = 30_000;
 const DEFAULT_TOOL_SEARCH_LIMIT = 20;
 const MAX_TOOL_SEARCH_LIMIT = 100;
+const BOT_SIGN_IN_CARD_LIST_LIMIT = 50;
 
 export class BotMcpConnectionsStoreError extends Schema.TaggedError<BotMcpConnectionsStoreError>()(
   "BotMcpConnectionsStoreError",
@@ -191,7 +192,13 @@ export class BotMcpConnectionsService extends Context.Service<
     readonly restartSignIn: (input: {
       readonly cardId: BotSignInCardId;
     }) => Effect.Effect<BotSignInCard, BotMcpConnectionsError>;
-    readonly expireStaleCards: (nowIso: string) => Effect.Effect<void, BotMcpConnectionsError>;
+    /** Returns how many waiting cards it expired, so callers publish only on a change. */
+    readonly expireStaleCards: (nowIso: string) => Effect.Effect<number, BotMcpConnectionsError>;
+    readonly listSignInCards: (input?: {
+      readonly botId?: BotId | undefined;
+      readonly threadId?: ThreadId | undefined;
+      readonly connectionId?: BotMcpConnectionId | undefined;
+    }) => Effect.Effect<ReadonlyArray<BotSignInCard>, BotMcpConnectionsError>;
     readonly searchToolsForBot: (input: {
       readonly botId: BotId;
       readonly query?: string | undefined;
@@ -1315,6 +1322,37 @@ export const layer = (input: { readonly redirectUri: string }) =>
           pendingFlows.delete(row.id);
           yield* updateCard({ cardId: row.id, state: "expired", completedAt: expiredBeforeIso });
         }
+        return rows.length;
+      });
+
+      const listSignInCards: BotMcpConnectionsService["Service"]["listSignInCards"] = Effect.fn(
+        "BotMcpConnectionsService.listSignInCards",
+      )(function* (listInput) {
+        yield* expireStaleCards(yield* nowIso);
+        const botId = listInput?.botId ?? null;
+        const threadId = listInput?.threadId ?? null;
+        const connectionId = listInput?.connectionId ?? null;
+        const rows = yield* sql<SignInCardRow>`
+          SELECT
+            id,
+            connection_id AS "connectionId",
+            bot_id AS "botId",
+            thread_id AS "threadId",
+            service_name AS "serviceName",
+            provider_domain AS "providerDomain",
+            state,
+            created_at AS "createdAt",
+            expires_at AS "expiresAt",
+            completed_at AS "completedAt",
+            error
+          FROM bot_sign_in_cards
+          WHERE (${botId} IS NULL OR bot_id = ${botId})
+            AND (${threadId} IS NULL OR thread_id = ${threadId})
+            AND (${connectionId} IS NULL OR connection_id = ${connectionId})
+          ORDER BY created_at DESC, id DESC
+          LIMIT ${BOT_SIGN_IN_CARD_LIST_LIMIT}
+        `.pipe(Effect.mapError(asStoreError("list sign-in cards")));
+        return rows.map(cardFromRow);
       });
 
       const searchToolsForBot: BotMcpConnectionsService["Service"]["searchToolsForBot"] = Effect.fn(
@@ -1646,6 +1684,7 @@ export const layer = (input: { readonly redirectUri: string }) =>
         cancelSignIn,
         restartSignIn,
         expireStaleCards,
+        listSignInCards,
         searchToolsForBot,
         callToolForBot,
       });

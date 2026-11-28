@@ -1,4 +1,8 @@
-import { buildBotConnectionRows } from "@t3tools/client-runtime/state/bot-platform";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  buildBotConnectionRows,
+  selectLiveBotSignInCards,
+} from "@t3tools/client-runtime/state/bot-platform";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -48,7 +52,10 @@ export function BotSessionBanner(props: {
   );
 }
 
-/** Closes a bot's feed with a sign-in card for each of its services that needs one. */
+/**
+ * Closes a bot's feed with a sign-in card for each of its services that needs one, opened on the
+ * waiting card when the bot already asked for that sign-in.
+ */
 export function BotThreadSignInCards(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
@@ -64,13 +71,33 @@ export function BotThreadSignInCards(props: {
           input: { botId: context.bot.id },
         }),
   );
+  const canSignIn = useAtomValue(
+    botPlatformEnvironment.signInOpen.permissionAtom(props.environmentId),
+  );
+  const cardList = useEnvironmentQuery(
+    context === null || !canSignIn
+      ? null
+      : botPlatformEnvironment.signInList({
+          environmentId: props.environmentId,
+          input: { botId: context.bot.id },
+        }),
+  );
   if (context === null || list.data === null) return null;
+  const liveCards = selectLiveBotSignInCards(
+    cardList.data?.cards ?? [],
+    ThreadId.make(props.threadId),
+  );
+  const liveCardFor = (connectionId: string) =>
+    liveCards.find((card) => card.connectionId === connectionId) ?? null;
   const pending = buildBotConnectionRows({
     connections: list.data.connections,
     switches: list.data.switches,
     botId: context.bot.id,
   }).filter(
-    (row) => row.enabled && (row.needsSignIn || row.expired) && !dismissed.has(row.connection.id),
+    (row) =>
+      (liveCardFor(row.connection.id) !== null ||
+        (row.enabled && (row.needsSignIn || row.expired))) &&
+      !dismissed.has(row.connection.id),
   );
   if (pending.length === 0) return null;
   return (
@@ -82,6 +109,7 @@ export function BotThreadSignInCards(props: {
             connection={row.connection}
             botId={context.bot.id}
             threadId={ThreadId.make(props.threadId)}
+            liveCard={liveCardFor(row.connection.id)}
           />
           <Pressable
             accessibilityRole="button"

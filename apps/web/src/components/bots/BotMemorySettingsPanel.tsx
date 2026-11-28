@@ -27,12 +27,12 @@ export function BotMemorySettingsPanel() {
   const [search, setSearch] = useState("");
   const bots = useBotList(environmentId);
   const facts = useEnvironmentQuery(
-    environmentId === null
+    environmentId === null || !bots.supported
       ? null
       : botPlatformEnvironment.memoryList({ environmentId, input: { limit: MEMORY_PAGE_LIMIT } }),
   );
 
-  if (environmentId === null || bots.error !== null) {
+  if (environmentId === null || bots.unavailable) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">

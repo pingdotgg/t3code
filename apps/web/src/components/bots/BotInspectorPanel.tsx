@@ -1,5 +1,8 @@
-import { filterBotMemoryFacts } from "@t3tools/client-runtime/state/bot-platform";
-import type { BotProfile, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  filterBotMemoryFacts,
+  selectLiveBotSignInCards,
+} from "@t3tools/client-runtime/state/bot-platform";
+import type { BotProfile, EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
@@ -82,14 +85,20 @@ function BotInspectorMemory({
 function BotInspectorServices({
   environmentId,
   bot,
+  threadId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: BotProfile;
+  readonly threadId: ThreadId;
 }) {
   const gt = useGT();
   const list = useEnvironmentQuery(
     botPlatformEnvironment.connectionsList({ environmentId, input: { botId: bot.id } }),
   ).data;
+  const cards = useEnvironmentQuery(
+    botPlatformEnvironment.signInList({ environmentId, input: { botId: bot.id } }),
+  ).data;
+  const liveCards = selectLiveBotSignInCards(cards?.cards ?? [], threadId);
   if (list === null || list.connections.length === 0) {
     return <p className="text-xs text-muted-foreground">{gt("No services added yet.")}</p>;
   }
@@ -102,6 +111,7 @@ function BotInspectorServices({
           connection={connection}
           switches={list.switches}
           bots={[bot]}
+          liveCard={liveCards.find((card) => card.connectionId === connection.id) ?? null}
         />
       ))}
     </ul>
@@ -144,7 +154,7 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
           </Link>
         }
       >
-        <BotInspectorServices environmentId={environmentId} bot={bot} />
+        <BotInspectorServices environmentId={environmentId} bot={bot} threadId={threadId} />
       </InspectorSection>
       <InspectorSection title={gt("Sessions & history")}>
         <BotInspectorSessions environmentId={environmentId} bot={bot} threadId={threadId} />

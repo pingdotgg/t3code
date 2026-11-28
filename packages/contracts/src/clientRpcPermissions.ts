@@ -116,6 +116,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.memoryRecall]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.connectionsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.signInList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,

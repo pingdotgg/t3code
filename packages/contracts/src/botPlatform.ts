@@ -537,6 +537,18 @@ export const BotSignInCardResult = Schema.Struct({
 });
 export type BotSignInCardResult = typeof BotSignInCardResult.Type;
 
+export const BotSignInListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  threadId: Schema.optional(ThreadId),
+  connectionId: Schema.optional(BotMcpConnectionId),
+});
+export type BotSignInListInput = typeof BotSignInListInput.Type;
+
+export const BotSignInListOutput = Schema.Struct({
+  cards: Schema.Array(BotSignInCard),
+});
+export type BotSignInListOutput = typeof BotSignInListOutput.Type;
+
 export class BotPlatformError extends Schema.TaggedError<BotPlatformError>()("BotPlatformError", {
   detail: Schema.String,
 }) {
@@ -580,6 +592,7 @@ export const BOT_PLATFORM_WS_METHODS = {
   signInFinish: "botPlatform.signIn.finish",
   signInCancel: "botPlatform.signIn.cancel",
   signInRestart: "botPlatform.signIn.restart",
+  signInList: "botPlatform.signIn.list",
   subscribe: "botPlatform.subscribe",
 } as const;
 export type BotPlatformWsMethod =
@@ -646,5 +659,6 @@ export const BotPlatformRpcSchemas = {
   signInFinish: { input: BotSignInFinishInput, output: BotSignInCardResult },
   signInCancel: { input: BotSignInCardInput, output: BotSignInCardResult },
   signInRestart: { input: BotSignInCardInput, output: BotSignInCardResult },
+  signInList: { input: BotSignInListInput, output: BotSignInListOutput },
   subscribe: { input: Schema.Struct({}), output: BotPlatformPushEvent },
 } as const;

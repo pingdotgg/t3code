@@ -176,6 +176,9 @@ export class BotPlatformServer extends Context.Service<
     readonly signInRestart: (
       input: typeof BotPlatformRpcSchemas.signInRestart.input.Type,
     ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInRestart.output.Type, BotPlatformError>;
+    readonly signInList: (
+      input: typeof BotPlatformRpcSchemas.signInList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInList.output.Type, BotPlatformError>;
     readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
     readonly botMcpRuntime: BotSystemMcpRuntime;
   }
@@ -201,7 +204,8 @@ export const layer = Layer.effect(
     );
     const tick = Effect.gen(function* () {
       const at = DateTime.formatIso(yield* DateTime.now);
-      yield* connections.expireStaleCards(at);
+      const expired = yield* connections.expireStaleCards(at);
+      if (expired > 0) yield* publish(events, "signInCardChanged");
       yield* reviewer.evaluateDueBots(at);
     }).pipe(Effect.catchCause(() => Effect.void));
     yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
@@ -394,6 +398,17 @@ export const layer = Layer.effect(
             Effect.map((card) => ({ card })),
             Effect.tap(() => signInCardChanged),
           ),
+        ),
+      signInList: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            // Expire here too, or this read would hide the expiry from the next tick's push.
+            const expired = yield* connections.expireStaleCards(
+              DateTime.formatIso(yield* DateTime.now),
+            );
+            if (expired > 0) yield* signInCardChanged;
+            return { cards: yield* connections.listSignInCards(input) };
+          }),
         ),
       subscribe: events.subscribe,
       botMcpRuntime: makeBotSystemMcpRuntime({ memory, sessions, registry, connections, events }),

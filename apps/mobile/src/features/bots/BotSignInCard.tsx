@@ -30,6 +30,8 @@ export function BotSignInCard(props: {
   readonly connection: BotMcpConnection;
   readonly botId?: BotId;
   readonly threadId?: ThreadId;
+  /** A waiting card the bot started, shown until this card starts or settles its own. */
+  readonly liveCard?: BotSignInCardValue | null;
   readonly onConnected?: () => void;
 }) {
   const gt = useGT();
@@ -106,7 +108,10 @@ export function BotSignInCard(props: {
       show(cancelled.value.card);
     });
 
-  const { card, phase } = view;
+  const { card, phase } =
+    view.card === null && props.liveCard
+      ? { card: props.liveCard, phase: "waiting" as const }
+      : view;
   return (
     <View className="gap-3 rounded-2xl border border-border-subtle bg-grouped-card p-4">
       <View className="flex-row items-center gap-2">
@@ -168,11 +173,16 @@ export function BotSignInCard(props: {
           <View className="flex-row gap-3">
             <View className="flex-1">
               <Button
-                label={gt("Open page again")}
+                label={view.card === null ? gt("Open sign-in page") : gt("Open page again")}
                 tone="secondary"
                 size="compact"
                 disabled={busy}
-                onPress={() => void run(() => openPage(card))}
+                onPress={() =>
+                  void run(async () => {
+                    if (view.card === null) setView({ card, phase: "waiting" });
+                    await openPage(card);
+                  })
+                }
                 fullWidth
               />
             </View>

@@ -85,14 +85,14 @@ export function BotsSidebarSection({ environmentId }: { readonly environmentId: 
   const [creating, setCreating] = useState(false);
   const bots = useBotList(environmentId);
   const sections = useEnvironmentQuery(
-    botPlatformEnvironment.sectionsList({ environmentId, input: {} }),
+    bots.supported ? botPlatformEnvironment.sectionsList({ environmentId, input: {} }) : null,
   );
   const sessions = useBotSessions(environmentId);
   const canCreate = useAtomValue(botPlatformEnvironment.botsCreate.permissionAtom(environmentId));
   const routeThreadId = useParams({ strict: false, select: (params) => params.threadId });
   const { openConversation } = useOpenBotConversation();
 
-  // Servers without the bot platform fail these queries; the sidebar then shows no Bots section.
+  // Servers without the bot platform skip or fail these queries; the sidebar then shows no Bots section.
   if (bots.data === null) return null;
   const roster = buildBotRosterView({
     bots: bots.data.bots.filter((bot) => !bot.hidden),

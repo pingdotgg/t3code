@@ -34,11 +34,17 @@ export function BotSignInCardView({
   nowMs,
   busy,
   actions,
+  signInUrl = null,
+  surface = "default",
 }: {
   readonly card: BotSignInCardValue;
   readonly nowMs: number;
   readonly busy: boolean;
   readonly actions: BotSignInCardActions;
+  /** The page Sign in opened, linked in the card in case a popup blocker stopped it. */
+  readonly signInUrl?: string | null;
+  /** `glass` when the card floats over the chat timeline. */
+  readonly surface?: "default" | "glass";
 }) {
   const gt = useGT();
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -47,7 +53,12 @@ export function BotSignInCardView({
 
   if (card.state === "connected") {
     return (
-      <Alert variant="success" data-slot="bot-sign-in-card" data-state="connected">
+      <Alert
+        variant="success"
+        surface={surface}
+        data-slot="bot-sign-in-card"
+        data-state="connected"
+      >
         <CheckCircle2Icon />
         <AlertTitle>
           <T>
@@ -71,6 +82,7 @@ export function BotSignInCardView({
     return (
       <Alert
         variant={card.state === "failed" ? "error" : "warning"}
+        surface={surface}
         data-slot="bot-sign-in-card"
         data-state={signInWindow.expired && card.state === "waiting" ? "expired" : card.state}
       >
@@ -87,7 +99,7 @@ export function BotSignInCardView({
   }
 
   return (
-    <Alert variant="info" data-slot="bot-sign-in-card" data-state="waiting">
+    <Alert variant="info" surface={surface} data-slot="bot-sign-in-card" data-state="waiting">
       <KeyRoundIcon />
       <AlertTitle>
         <T>
@@ -103,6 +115,16 @@ export function BotSignInCardView({
               })
             : gt("Expires in {time}.", { time: formatRemaining(signInWindow.remainingSeconds) })}
         </span>
+        {signInUrl ? (
+          <a
+            href={signInUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-foreground underline underline-offset-2"
+          >
+            <T>Open sign-in page</T>
+          </a>
+        ) : null}
         <Collapsible>
           <CollapsibleTrigger render={<Button size="xs" variant="ghost-muted" />}>
             <T>Paste callback URL instead</T>
@@ -150,10 +172,12 @@ export function BotSignInCard({
   environmentId,
   card,
   onCardChange,
+  surface = "default",
 }: {
   readonly environmentId: EnvironmentId;
   readonly card: BotSignInCardValue;
   readonly onCardChange: (card: BotSignInCardValue) => void;
+  readonly surface?: "default" | "glass";
 }) {
   const gt = useGT();
   const live = card.state === "waiting";
@@ -163,6 +187,13 @@ export function BotSignInCard({
     live ? secondTick.getSnapshot : noTick,
   );
   const [busy, setBusy] = useState(false);
+  const [opened, setOpened] = useState<{
+    readonly cardId: string;
+    readonly state: BotSignInCardValue["state"];
+    readonly url: string;
+  } | null>(null);
+  const signInUrl =
+    opened !== null && opened.cardId === card.id && opened.state === card.state ? opened.url : null;
   const open = useAtomCommand(botPlatformEnvironment.signInOpen);
   const finish = useAtomCommand(botPlatformEnvironment.signInFinish);
   const cancel = useAtomCommand(botPlatformEnvironment.signInCancel);
@@ -184,6 +215,8 @@ export function BotSignInCard({
       const result = await open(target);
       setBusy(false);
       if (result._tag !== "Success") return;
+      // A browser may block a popup opened after an await without saying so; keep a link too.
+      setOpened({ cardId: card.id, state: card.state, url: result.value.url });
       await readLocalApi()
         ?.shell.openExternal(result.value.url)
         .catch(() =>
@@ -196,5 +229,14 @@ export function BotSignInCard({
       void settleCard(() => finish({ environmentId, input: { cardId: card.id, callbackUrl } })),
   };
 
-  return <BotSignInCardView card={card} nowMs={nowMs} busy={busy} actions={actions} />;
+  return (
+    <BotSignInCardView
+      card={card}
+      nowMs={nowMs}
+      busy={busy}
+      actions={actions}
+      signInUrl={signInUrl}
+      surface={surface}
+    />
+  );
 }

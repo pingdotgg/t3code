@@ -79,12 +79,14 @@ function MemoryManager(props: { readonly environmentId: EnvironmentId }) {
           ))}
         </ScrollView>
       )}
-      <BotMemoryPanel
-        environmentId={props.environmentId}
-        botId={botId}
-        {...(scope === null ? {} : { scope })}
-        search={search}
-      />
+      {roster.loading ? null : (
+        <BotMemoryPanel
+          environmentId={props.environmentId}
+          botId={botId}
+          {...(scope === null ? {} : { scope })}
+          search={search}
+        />
+      )}
       {botId === null ? (
         <Text className="px-1 text-sm text-foreground-muted">
           {gt("Choose a bot to set up its after-chat review.")}

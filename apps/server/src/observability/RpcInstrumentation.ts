@@ -312,6 +312,7 @@ const RPC_AGGREGATES = {
   [BOT_PLATFORM_WS_METHODS.signInFinish]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.signInCancel]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.signInRestart]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInList]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.subscribe]: "botPlatform",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 

@@ -251,5 +251,13 @@ describe("BotPlatform server integration", () => {
       requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.connectionsAdd),
       AuthProvidersManageScope,
     );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.signInList],
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.signInList),
+      AuthOrchestrationReadScope,
+    );
   });
 });

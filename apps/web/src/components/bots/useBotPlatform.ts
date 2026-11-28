@@ -1,29 +1,48 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { botPlatformSupport } from "@t3tools/client-runtime/state/bot-platform";
 import type { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 // One page of sessions maps threads to bots; older sessions past it show as plain threads.
 const BOT_SESSION_LOOKUP_LIMIT = 200;
 
+/** Whether the server runs bots: null until its config loads, false on older servers. */
+function useBotPlatformSupport(environmentId: EnvironmentId | null) {
+  return botPlatformSupport(useAtomValue(serverEnvironment.configValueAtom(environmentId)));
+}
+
 export function useBotList(environmentId: EnvironmentId | null) {
-  return useEnvironmentQuery(
-    environmentId === null ? null : botPlatformEnvironment.botsList({ environmentId, input: {} }),
+  const support = useBotPlatformSupport(environmentId);
+  const query = useEnvironmentQuery(
+    environmentId === null || support !== true
+      ? null
+      : botPlatformEnvironment.botsList({ environmentId, input: {} }),
   );
+  return {
+    ...query,
+    supported: support === true,
+    unavailable: support === false || query.error !== null,
+  };
 }
 
 /** Every recent session in the environment, the lookup that tells bot threads apart. */
 export function useBotSessions(environmentId: EnvironmentId) {
+  const supported = useBotPlatformSupport(environmentId) === true;
   return useEnvironmentQuery(
-    botPlatformEnvironment.sessionsList({
-      environmentId,
-      input: { includeEnded: true, limit: BOT_SESSION_LOOKUP_LIMIT },
-    }),
+    supported
+      ? botPlatformEnvironment.sessionsList({
+          environmentId,
+          input: { includeEnded: true, limit: BOT_SESSION_LOOKUP_LIMIT },
+        })
+      : null,
   );
 }
 

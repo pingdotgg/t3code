@@ -113,11 +113,11 @@ function BotServicesForEnvironment({ environmentId }: { readonly environmentId: 
   const gt = useGT();
   const bots = useBotList(environmentId);
   const connections = useEnvironmentQuery(
-    botPlatformEnvironment.connectionsList({ environmentId, input: {} }),
+    bots.supported ? botPlatformEnvironment.connectionsList({ environmentId, input: {} }) : null,
   );
   const canAdd = useAtomValue(botPlatformEnvironment.connectionsAdd.permissionAtom(environmentId));
 
-  if (bots.error !== null) return <BotsUnavailable />;
+  if (bots.unavailable) return <BotsUnavailable />;
   const liveBots = (bots.data?.bots ?? []).filter((bot) => bot.deletedAt === null);
   const list = connections.data;
 

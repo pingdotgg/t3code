@@ -8,9 +8,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SearchField } from "../../components/ui/SearchField";
 import { botPlatformEnvironment } from "../../state/botPlatform";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import type { BotThreadContext } from "./use-bot-platform";
+
+const HISTORY_SEARCH_DEBOUNCE_MS = 250;
 
 function SessionRow(props: {
   readonly session: BotSession;
@@ -65,12 +68,15 @@ export function BotSessionsSection(props: {
   const [query, setQuery] = useState("");
   const { context } = props;
   const trimmed = query.trim();
+  // Rapid typing sends one search after a pause; clearing the field shows sessions at once.
+  const debounced = useDebouncedValue(trimmed, HISTORY_SEARCH_DEBOUNCE_MS);
+  const searchText = trimmed.length === 0 ? "" : debounced;
   const search = useEnvironmentQuery(
-    trimmed.length === 0
+    searchText.length === 0
       ? null
       : botPlatformEnvironment.sessionsSearchHistory({
           environmentId: context.environmentId,
-          input: { botId: context.bot.id, query: trimmed, limit: 20 },
+          input: { botId: context.bot.id, query: searchText, limit: 20 },
         }),
   );
   const rows =
@@ -107,7 +113,7 @@ export function BotSessionsSection(props: {
         <Text className="px-1 py-2 text-sm text-foreground-muted">
           {trimmed.length === 0
             ? gt("No sessions yet.")
-            : search.isPending
+            : search.isPending || searchText !== trimmed
               ? gt("Searching…")
               : gt("Nothing matches “{query}”.", { query: trimmed })}
         </Text>

@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests create isolated temporary state directories with deterministic filesystem fixtures.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { BotId } from "@t3tools/contracts";
+import type { BotId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -225,6 +225,55 @@ it.layer(testLayer)("BotMcpConnectionsService", (it) => {
       const restarted = yield* Effect.result(service.restartSignIn({ cardId: card.id }));
       assert.isTrue(Result.isSuccess(restarted));
       if (Result.isSuccess(restarted)) assert.strictEqual(restarted.success.state, "waiting");
+    }),
+  );
+
+  it.effect("lists sign-in cards newest first by bot, thread, and connection", () =>
+    Effect.gen(function* () {
+      const service = yield* BotMcpConnectionsService;
+      const added = yield* service.addConnection({
+        serviceKey: "notion-list",
+        name: "Notion",
+        serverUrl,
+        enabledBotIds: [botId],
+      });
+      const threadId = "thread-list-1" as ThreadId;
+      // Starting a card supersedes the connection's waiting card, so only the newest stays waiting.
+      const stale = yield* service.startSignIn({ connectionId: added.id, botId, threadId });
+      yield* TestClock.adjust("1 second");
+      const otherBotCard = yield* service.startSignIn({
+        connectionId: added.id,
+        botId: otherBotId,
+      });
+      yield* TestClock.adjust("1 second");
+      const botCard = yield* service.startSignIn({ connectionId: added.id, botId });
+      yield* TestClock.adjust("1 second");
+      const threadCard = yield* service.startSignIn({ connectionId: added.id, botId, threadId });
+
+      const forConnection = yield* service.listSignInCards({ connectionId: added.id });
+      assert.deepStrictEqual(
+        forConnection.map((card) => card.id),
+        [threadCard.id, botCard.id, otherBotCard.id, stale.id],
+      );
+
+      const forBot = yield* service.listSignInCards({ botId, connectionId: added.id });
+      assert.deepStrictEqual(
+        forBot.map((card) => card.id),
+        [threadCard.id, botCard.id, stale.id],
+      );
+
+      const forThread = yield* service.listSignInCards({ botId, threadId });
+      assert.deepStrictEqual(
+        forThread.map((card) => [card.id, card.state]),
+        [
+          [threadCard.id, "waiting"],
+          [stale.id, "expired"],
+        ],
+      );
+
+      yield* TestClock.adjust("11 minutes");
+      const afterTtl = yield* service.listSignInCards({ botId, threadId });
+      assert.strictEqual(afterTtl[0]?.state, "expired");
     }),
   );
 

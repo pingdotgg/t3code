@@ -91,10 +91,12 @@ function ServicesManager(props: { readonly environmentId: EnvironmentId }) {
   }
   return (
     <View className="gap-6">
-      <BotServicesPanel
-        environmentId={props.environmentId}
-        bots={roster.bots.filter((bot) => bot.deletedAt === null)}
-      />
+      {roster.loading ? null : (
+        <BotServicesPanel
+          environmentId={props.environmentId}
+          bots={roster.bots.filter((bot) => bot.deletedAt === null)}
+        />
+      )}
       <AddServiceForm environmentId={props.environmentId} />
     </View>
   );

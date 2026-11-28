@@ -3848,6 +3848,7 @@ export const layerWsRpc = (
         [BOT_PLATFORM_WS_METHODS.signInFinish]: (input) => botPlatform.signInFinish(input),
         [BOT_PLATFORM_WS_METHODS.signInCancel]: (input) => botPlatform.signInCancel(input),
         [BOT_PLATFORM_WS_METHODS.signInRestart]: (input) => botPlatform.signInRestart(input),
+        [BOT_PLATFORM_WS_METHODS.signInList]: (input) => botPlatform.signInList(input),
         [BOT_PLATFORM_WS_METHODS.subscribe]: () => botPlatform.subscribe,
         // END LILBOT-HOOK
         [WS_METHODS.subscribeResourceTelemetry]: (_input) =>
