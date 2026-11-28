@@ -7568,10 +7568,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
             )),
       ) ||
+        // A fresh-context command starts a new conversation, so no existing one's state settles it.
         (returnCompaction &&
+          command.freshContext !== true &&
           returnCompactionIsMoot(
-            // The command projection reads no compaction items, so read the latest run's own.
-            { ...projection, turnItems: yield* latestRunCompactions(command.threadId, projection) },
+            {
+              ...projection,
+              // The command projection reads no compaction items, so read the latest run's own.
+              turnItems: yield* latestRunCompactions(command.threadId, projection),
+              // Read the cache of the conversation the compaction dispatches to.
+              providerThreadId: conversationProviderThread(projection)?.id,
+            },
             DateTime.toEpochMillis(yield* DateTime.now),
           )))
     ) {

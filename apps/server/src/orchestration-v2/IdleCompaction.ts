@@ -121,21 +121,26 @@ export function idleCompactionWindow(
 const COMPACT_COMMAND = /^\/compact(?:\s|$)/i;
 
 /**
- * Whether a compaction a client sent on return is no longer needed. The client decides from its
- * own copy of the thread, which can trail the server while it syncs: the last run may already
- * have compacted, or the cache the copy shows as expired was refreshed since and is still warm.
- * `turnItems` needs the latest run's completed compaction items.
+ * Whether a compaction a client sent on return is no longer needed: its synced copy can miss a
+ * compaction or a cache refresh. `providerThreadId` is the conversation the compaction continues,
+ * not the active one after a fresh-session schedule run; `turnItems` needs the latest run's
+ * completed compaction items.
  */
 export function returnCompactionIsMoot(
   {
-    thread,
     runs,
     messages,
     providerTurns,
     turnItems,
-  }: Pick<IdleCompactionRecords, "thread" | "runs" | "messages" | "providerTurns" | "turnItems">,
+    providerThreadId,
+  }: Pick<IdleCompactionRecords, "runs" | "messages" | "providerTurns" | "turnItems"> & {
+    readonly providerThreadId:
+      | IdleCompactionRecords["thread"]["activeProviderThreadId"]
+      | undefined;
+  },
   nowMs: number,
 ): boolean {
+  if (providerThreadId === undefined || providerThreadId === null) return false;
   const latestRun = latestIdleCompactionRun(runs);
   const message = messages.find((candidate) => candidate.id === latestRun?.userMessageId);
   // Only a compaction that finished counts; a failed or stopped one left the context as it was.
@@ -144,15 +149,15 @@ export function returnCompactionIsMoot(
     COMPACT_COMMAND.test(message.text.trim()) &&
     turnItems.some(
       (item) =>
-        item.runId === latestRun?.id && item.type === "compaction" && item.status === "completed",
+        item.runId === latestRun?.id &&
+        item.providerThreadId === providerThreadId &&
+        item.type === "compaction" &&
+        item.status === "completed",
     )
   )
     return true;
   const usage = providerTurns
-    .filter(
-      (turn) =>
-        turn.providerThreadId === thread.activeProviderThreadId && turn.tokenUsage !== undefined,
-    )
+    .filter((turn) => turn.providerThreadId === providerThreadId && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
   if (usage === undefined) return false;

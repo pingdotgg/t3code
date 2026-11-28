@@ -1533,6 +1533,129 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("compacts on return when only a scheduled fresh run's side conversation is warm", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("return-compaction-scheduled-side-thread");
+      const selection = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Return compaction after a scheduled run",
+        modelSelection: selection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      // Completes a run with Claude usage whose cache expires `cacheMinutes` from now.
+      const complete = (run: OrchestrationV2Run, cacheMinutes: number) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${run.id}:completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`${run.id}:usage`),
+                type: "provider-turn.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: ProviderTurnId.make(`${run.id}:turn`),
+                  providerThreadId: run.providerThreadId!,
+                  nodeId: run.rootNodeId!,
+                  runAttemptId: run.activeAttemptId,
+                  nativeTurnRef: null,
+                  ordinal: 1,
+                  status: "completed",
+                  startedAt: now,
+                  completedAt: now,
+                  tokenUsage: {
+                    usedTokens: 250_000,
+                    updatedAt: DateTime.formatIso(now),
+                    promptCacheExpiresAt: DateTime.formatIso(
+                      DateTime.add(now, { minutes: cacheMinutes }),
+                    ),
+                  },
+                },
+              },
+            ],
+          });
+        });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:first`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Continue work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const conversation = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* complete(conversation, -1);
+
+      const scheduledMessageId = MessageId.make(`${threadId}:scheduled`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:scheduled`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: scheduledMessageId,
+        scheduledTaskId: ScheduledTaskId.make(`${threadId}:task`),
+        text: "Scheduled check",
+        attachments: [],
+        freshContext: true,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const scheduledProjection = yield* orchestrator.getThreadProjection(threadId);
+      const scheduled = scheduledProjection.runs.find(
+        (run) => run.userMessageId === scheduledMessageId,
+      )!;
+      // The scheduled run's side conversation is now the active provider thread.
+      assert.notEqual(scheduled.providerThreadId, conversation.providerThreadId);
+      assert.equal(scheduledProjection.thread.activeProviderThreadId, scheduled.providerThreadId);
+      yield* complete(scheduled, 1);
+
+      const messageId = MessageId.make(`${threadId}:return`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:return`),
+        createdBy: "user",
+        creationSource: "mobile",
+        threadId,
+        messageId,
+        text: "/compact",
+        attachments: [],
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      // The side conversation's warm cache says nothing about the main conversation's, which expired.
+      assert.isTrue(projection.messages.some((message) => message.id === messageId));
+      assert.equal(
+        projection.runs.find((run) => run.userMessageId === messageId)?.providerThreadId,
+        conversation.providerThreadId,
+      );
+    }),
+  );
+
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

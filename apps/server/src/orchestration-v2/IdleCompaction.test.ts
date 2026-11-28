@@ -234,6 +234,7 @@ describe("returnCompactionIsMoot", () => {
     readonly cacheExpiresInMs?: number;
     readonly usageAgeMs?: number;
     readonly compaction?: "completed" | "failed";
+    readonly otherConversation?: boolean;
     readonly moot: boolean;
   }>([
     {
@@ -259,12 +260,19 @@ describe("returnCompactionIsMoot", () => {
       moot: true,
     },
     {
+      name: "keeps a compaction after another conversation compacted",
+      cacheExpiresInMs: -MINUTE_MS,
+      compaction: "completed",
+      otherConversation: true,
+      moot: false,
+    },
+    {
       name: "keeps a compaction after one that failed",
       cacheExpiresInMs: -MINUTE_MS,
       compaction: "failed",
       moot: false,
     },
-  ])("$name", ({ cacheExpiresInMs, usageAgeMs, compaction, moot }) => {
+  ])("$name", ({ cacheExpiresInMs, usageAgeMs, compaction, otherConversation, moot }) => {
     const thread = records(cacheExpiresInMs === undefined ? {} : { cacheExpiresInMs });
     if (usageAgeMs !== undefined) {
       thread.providerTurns = thread.providerTurns.map((turn) => ({
@@ -295,16 +303,21 @@ describe("returnCompactionIsMoot", () => {
         },
       ];
     }
-    expect(returnCompactionIsMoot(thread, NOW_MS)).toBe(moot);
+    const continued = otherConversation
+      ? ProviderThreadId.make("main-provider-thread")
+      : providerThreadId;
+    expect(returnCompactionIsMoot({ ...thread, providerThreadId: continued }, NOW_MS)).toBe(moot);
   });
 
-  it("reads the cache of the conversation the thread continues", () => {
-    const switched = records({ cacheExpiresInMs: MINUTE_MS });
-    switched.thread = {
-      ...switched.thread,
-      activeProviderThreadId: ProviderThreadId.make("next-provider-thread"),
-    };
-    expect(returnCompactionIsMoot(switched, NOW_MS)).toBe(false);
+  it("reads the cache of the conversation the compaction continues", () => {
+    const warm = records({ cacheExpiresInMs: MINUTE_MS });
+    expect(
+      returnCompactionIsMoot(
+        { ...warm, providerThreadId: ProviderThreadId.make("next-provider-thread") },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(returnCompactionIsMoot({ ...warm, providerThreadId: undefined }, NOW_MS)).toBe(false);
   });
 });
 
