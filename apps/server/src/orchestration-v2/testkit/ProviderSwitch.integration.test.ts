@@ -45,6 +45,7 @@ import {
   ClaudeBackgroundWorkBlocksQueryReplacementError,
   ClaudeProviderCapabilitiesV2,
 } from "../Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProjectConfigRootError } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   CodexProviderCapabilitiesV2,
   canReuseCodexContextUsage,
@@ -2787,6 +2788,10 @@ describe("orchestration v2 provider switching", () => {
   it.live.each([
     ["background work", new ClaudeBackgroundWorkBlocksQueryReplacementError()],
     ["an unreadable append file", new ClaudeAppendSystemPromptFileError({ path: "missing.md" })],
+    [
+      "an unusable empty project settings folder",
+      new ClaudeProjectConfigRootError({ path: "claude-empty-project-config" }),
+    ],
     [
       "an MCP registration timeout",
       new ClaudeAgentSdkQueryRunnerError({

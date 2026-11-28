@@ -5,8 +5,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  ClaudeProjectConfigRootError,
+  ensureClaudeEmptyProjectConfigRoot,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -120,4 +123,51 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("custom");
       }),
   );
+
+  describe("empty project config root", () => {
+    it.effect("keeps a read-only empty folder under the state dir", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-root-" });
+        const expected = path.join(stateDir, "claude-empty-project-config");
+
+        expect(yield* ensureClaudeEmptyProjectConfigRoot(stateDir)).toBe(expected);
+        expect(yield* ensureClaudeEmptyProjectConfigRoot(stateDir)).toBe(expected);
+        expect(yield* fileSystem.readDirectory(expected)).toEqual([]);
+        if ((yield* HostProcess.Platform) !== "win32") {
+          expect((yield* fileSystem.stat(expected)).mode & 0o777).toBe(0o555);
+        }
+      }),
+    );
+
+    it.effect("refuses a root that something wrote into", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-root-" });
+        const root = path.join(stateDir, "claude-empty-project-config");
+        yield* fileSystem.makeDirectory(path.join(root, ".claude"), { recursive: true });
+
+        const error = yield* Effect.flip(ensureClaudeEmptyProjectConfigRoot(stateDir));
+        expect(error).toBeInstanceOf(ClaudeProjectConfigRootError);
+        expect(error.path).toBe(root);
+        expect(error.message).toContain(root);
+      }),
+    );
+
+    it.effect("refuses a root it cannot create", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-root-" });
+        const stateDir = path.join(directory, "state");
+        yield* fileSystem.writeFileString(stateDir, "");
+
+        const error = yield* Effect.flip(ensureClaudeEmptyProjectConfigRoot(stateDir));
+        expect(error).toBeInstanceOf(ClaudeProjectConfigRootError);
+        expect(error.path).toBe(path.join(stateDir, "claude-empty-project-config"));
+      }),
+    );
+  });
 });

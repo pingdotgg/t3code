@@ -152,6 +152,9 @@ it.effect.each(deliveries)(
         settings,
         environment: {},
         attachmentsDir: cwd,
+        stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "t3-claude-state-",
+        }),
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
@@ -506,6 +509,9 @@ it.effect("applies an effort change to the running Claude query without waiting 
       settings,
       environment: {},
       attachmentsDir: cwd,
+      stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-claude-state-",
+      }),
       fileSystem: yield* FileSystem.FileSystem,
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
@@ -625,6 +631,9 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
       settings,
       environment: {},
       attachmentsDir: cwd,
+      stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-claude-state-",
+      }),
       fileSystem: yield* FileSystem.FileSystem,
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
@@ -835,6 +844,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
           settings,
           environment: {},
           attachmentsDir: cwd,
+          stateDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-state-" }),
           fileSystem,
           path,
           random,
@@ -1064,6 +1074,9 @@ it.effect.each([
       settings,
       environment: {},
       attachmentsDir: cwd,
+      stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-claude-state-",
+      }),
       fileSystem: yield* FileSystem.FileSystem,
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
@@ -1391,6 +1404,9 @@ const exitWhileIdle = (options: {
             settings,
             environment: {},
             attachmentsDir: cwd,
+            stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+              prefix: "t3-claude-state-",
+            }),
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
             random: yield* SecureRandom.SecureRandom,
