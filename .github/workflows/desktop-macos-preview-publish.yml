@@ -203,9 +203,9 @@ jobs:
               core.setOutput("eligible", "false");
               return;
             }
-            // Only pull_request_target runs use main's definition of this
-            // workflow, so only their titles say which commit a label approved.
-            // A push after the label leaves no approval naming the new head.
+            // A pull_request_target run uses its base branch's definition of this
+            // workflow, so its title says which commit a label approved. A push
+            // after the label leaves no approval naming the new head.
             const approvalTitle = `preview:mac approval of #${pull.number} at ${run.head_sha}`;
             const approvalsSince = new Date(labeledAtMs - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
             const approvals = (
@@ -218,7 +218,23 @@ jobs:
                 per_page: 100,
               })
             ).filter((candidate) => candidate.display_title === approvalTitle);
-            if (approvals.length === 0) {
+            // A base branch cut before the approve job existed titles its runs
+            // with the PR title, which a fork controls. Only a run that recorded
+            // the approval proves its title came from this definition.
+            let approval;
+            for (const candidate of approvals) {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                owner,
+                repo,
+                run_id: candidate.id,
+                per_page: 100,
+              });
+              if (jobs.some((job) => job.name === "Record preview approval" && job.conclusion === "success")) {
+                approval = candidate;
+                break;
+              }
+            }
+            if (!approval) {
               core.info(
                 `No preview:mac approval since the latest label names ${run.head_sha} on PR #${pull.number}. Skipping.`,
               );
@@ -226,7 +242,7 @@ jobs:
               return;
             }
 
-            const labeler = approvals[0].actor?.login;
+            const labeler = approval.actor?.login;
             if (!labeler) {
               core.info(`Could not identify who applied preview:mac on PR #${pull.number}. Skipping.`);
               core.setOutput("eligible", "false");
