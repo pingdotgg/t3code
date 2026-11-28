@@ -27,11 +27,16 @@ import {
 import { KinToolText } from "./leadSchemas.ts";
 import { admitted, type Lead, leadTool, sourceOf } from "./leadWork.ts";
 
-export const AddInput = Schema.Struct({ sourceEventId: TurnEvent });
+const Printed = (max: number, description: string) =>
+  Schema.optional(KinToolText(max, description));
+const PaidBy = Printed(200, 'Use "me" for the author of the message, or the name the author gave.');
+
+export const AddInput = Schema.Struct({ sourceEventId: TurnEvent, paidBy: PaidBy });
 export const AddResult = Schema.Struct({
   added: Schema.Number,
   alreadyAdded: Schema.Number,
   notBills: Schema.Number,
+  paidByRefusal: Schema.optional(Schema.String),
   next: Schema.String,
 });
 
@@ -49,12 +54,18 @@ const runAdd = Effect.fnUntraced(function* (lead: Lead, input: typeof AddInput.T
     eventId: input.sourceEventId,
     chatId: source.chatId,
     messageId: source.messageId,
+    ...(input.paidBy === undefined
+      ? {}
+      : { payer: { name: input.paidBy, wakeupId: lead.wakeupId } }),
   });
-  return addAnswer({
+  const answer = addAnswer({
     added: made.added.length,
     alreadyAdded: made.already.length,
     notBills: made.refused.length,
   });
+  const result: typeof AddResult.Type =
+    made.paidByRefusal === undefined ? answer : { ...answer, paidByRefusal: made.paidByRefusal };
+  return result;
 });
 /** `bills_add`'s answer for how many bills the add took. */
 export const addAnswer = (counts: {
@@ -70,8 +81,6 @@ export const addAnswer = (counts: {
 });
 export const add = leadTool("KinBillTools.add", runAdd);
 
-const Printed = (max: number, description: string) =>
-  Schema.optional(KinToolText(max, description));
 const ReadEntry = Schema.Struct({
   bill: KinToolText(8, "The bill's id as this turn names it, such as B1."),
   readable: Schema.Boolean.annotate({
@@ -257,7 +266,7 @@ export const SetInput = Schema.Struct({
     tax: Printed(60, "The tax the person gave, as a plain number with a decimal point."),
     category: Printed(60, "The Expenses category the person gave."),
     number: Printed(80, "The bill number the person gave."),
-    paidBy: Printed(200, 'Use "me" for the author of the message, or the name the author gave.'),
+    paidBy: PaidBy,
   }),
 });
 export const set = leadTool(
@@ -278,7 +287,10 @@ export const RecutInput = Schema.Struct({
     description:
       "The photo number or short name, such as 3 or P3, or a piece's short name, such as P3.2.",
   }),
-  words: KinToolText(300, "The person's exact words about where the bills are on the photo."),
+  words: KinToolText(300, "The person's exact words about the bills on the photo."),
+  whole: Schema.optional(Schema.Literal(true)).annotate({
+    description: "Pass true when the person says the pieces are one bill.",
+  }),
 });
 export const RecutResult = Schema.Struct({ result: Schema.String });
 export const recut = leadTool(
