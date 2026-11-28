@@ -1,5 +1,5 @@
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..4d0545a919f588e4eba5fd8ab4b15562eda9e4bd 100644
+index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..08bab61ab83f8ac880482427a1efe1aebeee23a0 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 @@ -17,6 +17,7 @@ final class NativeListCollectionView: UICollectionView {
@@ -21,7 +21,55 @@ index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..4d0545a919f588e4eba5fd8ab4b15562
      diffableDataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: self) { [weak self] _, indexPath, itemId in
        return self?.makeCell(at: indexPath, itemId: itemId)
      }
-@@ -141,13 +144,27 @@ final class NativeListCollectionView: UICollectionView {
+@@ -120,10 +123,47 @@ final class NativeListCollectionView: UICollectionView {
+     if crossAxisChanged {
+       flowLayout.invalidateLayout()
+     }
++    let anchor = captureAnchor()
+     diffableDataSource.apply(nativeSnapshot, animatingDifferences: animated) { [weak self] in
+       self?.snapshotApplied(generation: generation)
+     }
+     layoutIfNeeded()
++    restore(anchor)
++  }
++
++  /// The first visible item and where it sits in the viewport, so updates above it (a streaming
++  /// message, rows changing size or moving in) keep the content still, like
++  /// maintainVisibleContentPosition. A list resting at its start edge has no anchor: new content
++  /// there should show.
++  private struct Anchor {
++    let itemId: String
++    let offsetFromViewport: CGFloat
++  }
++
++  private func captureAnchor() -> Anchor? {
++    let start = isHorizontal ? -adjustedContentInset.left : -adjustedContentInset.top
++    let position = isHorizontal ? contentOffset.x : contentOffset.y
++    guard position > start + 1 else { return nil }
++    let visible = CGRect(origin: contentOffset, size: bounds.size)
++    let first = collectionViewLayout.layoutAttributesForElements(in: visible)?
++      .filter { $0.representedElementCategory == .cell }
++      .min { isHorizontal ? $0.frame.minX < $1.frame.minX : $0.frame.minY < $1.frame.minY }
++    guard let first, let itemId = diffableDataSource.itemIdentifier(for: first.indexPath) else { return nil }
++    let edge = isHorizontal ? first.frame.minX : first.frame.minY
++    return Anchor(itemId: itemId, offsetFromViewport: edge - position)
++  }
++
++  private func restore(_ anchor: Anchor?) {
++    guard let anchor, let indexPath = diffableDataSource.indexPath(for: anchor.itemId) else { return }
++    layoutIfNeeded()
++    guard let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return }
++    let edge = isHorizontal ? attributes.frame.minX : attributes.frame.minY
++    let target = edge - anchor.offsetFromViewport
++    let current = isHorizontal ? contentOffset.x : contentOffset.y
++    guard abs(target - current) > 0.5 else { return }
++    var offset = contentOffset
++    if isHorizontal { offset.x = target } else { offset.y = target }
++    contentOffset = offset
+   }
+ 
+   func updateContentLayout(crossAxisChanged: Bool) {
+@@ -141,13 +181,29 @@ final class NativeListCollectionView: UICollectionView {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -37,6 +85,8 @@ index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..4d0545a919f588e4eba5fd8ab4b15562
 -      self.flowLayout.invalidateLayout()
 +      let cells = self.resizedCells
 +      self.resizedCells.removeAll()
++      let anchor = self.captureAnchor()
++      defer { self.restore(anchor) }
 +      // Flow layout keeps a self-sized cell's first measurement; a plain invalidateLayout() does not
 +      // ask the cell again. Feed the new size through the same path UIKit uses when it self-sizes.
 +      for cell in cells {
