@@ -158,6 +158,9 @@ export type GatewayScalar = string | number | boolean | null;
 export interface GatewayToolView {
   readonly view: "mcp-gateway.call";
   readonly kind: "generic";
+  /** Filled in by the caller from the command line; the output does not name the tool. */
+  readonly toolName?: string;
+  readonly service?: string;
   readonly scalars: ReadonlyArray<{ readonly key: string; readonly value: GatewayScalar }>;
   readonly table:
     | {

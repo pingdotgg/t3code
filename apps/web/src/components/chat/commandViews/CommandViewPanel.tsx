@@ -1,3 +1,4 @@
+import type { CommandView } from "@t3tools/shared/commandViews";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
@@ -10,11 +11,29 @@ interface CommandViewPanelProps extends CommandViewOutputInput {
   readonly raw: ReactNode;
 }
 
+const GATEWAY_TOOL = /\bmcp-gateway\s+call\s+["']?([\w.-]+)/;
+
+const GATEWAY_SERVICES: ReadonlyArray<readonly [prefix: string, service: string]> = [
+  ["jira_", "Jira"],
+  ["slack_", "Slack"],
+  ["confluence_", "Confluence"],
+];
+
+/** Names the tool and service in a generic gateway view's header; other views pass through. */
+export function withGatewayHeader(view: CommandView, command: string): CommandView {
+  if (view.view !== "mcp-gateway.call" || view.kind !== "generic") return view;
+  const toolName = GATEWAY_TOOL.exec(command)?.[1];
+  if (toolName === undefined) return view;
+  const service = GATEWAY_SERVICES.find(([prefix]) => toolName.startsWith(prefix))?.[1];
+  return service === undefined ? { ...view, toolName } : { ...view, toolName, service };
+}
+
 /** Swaps settled command output for its parsed view, with a "Raw output" toggle back to `raw`. */
 export function CommandViewPanel(props: CommandViewPanelProps) {
   const gt = useGT();
   const { command, output, truncated, running, exitCode } = props;
-  const view = commandViewForOutput({ command, output, truncated, running, exitCode });
+  const parsed = commandViewForOutput({ command, output, truncated, running, exitCode });
+  const view = parsed && withGatewayHeader(parsed, command);
   const [showRaw, setShowRaw] = useState(false);
   if (view === undefined) return <>{props.raw}</>;
   // The inspector sets mono, pre-wrapped text for raw output; the view reads as interface text.
