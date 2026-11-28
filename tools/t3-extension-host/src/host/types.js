@@ -127,7 +127,8 @@ class Uri {
   }
 
   toString() {
-    const authority = this.authority || this.scheme === 'file' ? `//${encodeURIComponent(this.authority)}` : '';
+    const encodedAuthority = encodeURIComponent(this.authority).replace(/%(3A|40|5B|5D)/gi, (escape) => decodeURIComponent(escape));
+    const authority = this.authority || this.scheme === 'file' ? `//${encodedAuthority}` : '';
     const uriPath = this.scheme === 'file' ? this.path.replace(/^\/([A-Z]):/, (_, drive) => `/${drive.toLowerCase()}:`) : this.path;
     const encodedPath = uriPath.split('/').map(encodeURIComponent).join('/');
     const query = this.query ? `?${this.query}` : '';

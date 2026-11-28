@@ -78,10 +78,12 @@ class SettingsStore {
   read(file) {
     try {
       this.mtimes.set(file, fs.statSync(file).mtimeMs);
-      return parseJsonc(fs.readFileSync(file, 'utf8'));
+      const value = parseJsonc(fs.readFileSync(file, 'utf8'));
+      if (!isPlainObject(value)) throw new Error('expected a JSON object');
+      return value;
     } catch (error) {
-      if (error.code !== 'ENOENT') this.logger.warn(`Could not read ${file}: ${error.message}`);
-      this.mtimes.set(file, 0);
+      if (error.code === 'ENOENT') this.mtimes.set(file, 0);
+      else this.logger.warn(`Could not read ${file}: ${error.message}`);
       return {};
     }
   }

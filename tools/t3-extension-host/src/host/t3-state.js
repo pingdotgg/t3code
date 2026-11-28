@@ -7,7 +7,7 @@ const RECENT_RUN_MS = 2 * 60 * 1000;
 const THREAD_CACHE_MS = 30 * 1000;
 
 function countLines(text) {
-  return text ? text.split(/\r\n|\r|\n/).length : 0;
+  return String(text ?? '').split(/\r\n|\r|\n/).length;
 }
 
 function unifiedDiffStats(diff) {
@@ -123,7 +123,8 @@ class T3State {
             where resolved_at is null and status not in ('resolved', 'cancelled', 'failed', 'expired', 'rejected', 'interrupted')`)
         : null,
       itemIds: db.prepare(`
-        select turn_item_id from orchestration_v2_projection_turn_items
+        select turn_item_id, ${hasColumns(db, 'orchestration_v2_projection_turn_items', ['updated_at']) ? 'updated_at' : 'null'} as changed_at
+        from orchestration_v2_projection_turn_items
         where thread_id = ? and run_id = ? and type = 'file_change' and status = 'completed'`),
       item: db.prepare('select payload_json from orchestration_v2_projection_turn_items where turn_item_id = ?'),
       thread: db.prepare(`
@@ -180,19 +181,18 @@ class T3State {
   read() {
     const version = this.queries.dataVersion.get()?.data_version;
     if (this.last && version === this.dataVersion) return { ...this.last, edits: [] };
+    this.threads.clear();
     const runs = this.queries.runs.all(new Date(Date.now() - RECENT_RUN_MS).toISOString());
     const running = runs.filter((run) => run.status === 'running' || run.status === 'queued');
-    const runIds = new Set();
+    // Seen item IDs are staged and committed only once the whole snapshot has been read, so a
+    // failed poll reports the same edits again on the next one.
+    const seenByRun = new Map();
     const edits = [];
 
     for (const run of runs) {
-      runIds.add(run.run_id);
-      let seen = this.seenByRun.get(run.run_id);
-      if (!seen) {
-        seen = new Set();
-        this.seenByRun.set(run.run_id, seen);
-      }
-      for (const { turn_item_id: itemId } of this.queries.itemIds.all(run.thread_id, run.run_id)) {
+      const seen = new Set(this.seenByRun.get(run.run_id));
+      seenByRun.set(run.run_id, seen);
+      for (const { turn_item_id: itemId, changed_at: changedAt } of this.queries.itemIds.all(run.thread_id, run.run_id)) {
         if (seen.has(itemId)) continue;
         seen.add(itemId);
         if (!this.primed) continue;
@@ -200,26 +200,29 @@ class T3State {
         const row = this.queries.item.get(itemId);
         if (!thread || !row) continue;
         try {
-          edits.push({ thread, files: describeFileChange(JSON.parse(row.payload_json), thread.root) });
+          edits.push({ thread, at: changedAt ?? '', files: describeFileChange(JSON.parse(row.payload_json), thread.root) });
         } catch (error) {
           this.logger.debug(`Skipping unreadable file change ${itemId}: ${error.message}`);
         }
       }
     }
-    for (const runId of this.seenByRun.keys()) {
-      if (!runIds.has(runId)) this.seenByRun.delete(runId);
-    }
-    this.primed = true;
+    edits.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 
     const runningThreadIds = new Set(running.map((run) => run.thread_id));
     const agents = new Map();
     for (const run of running) {
-      if (!agents.has(run.thread_id)) agents.set(run.thread_id, { model: run.model ?? null, provider: run.provider ?? null });
+      const current = agents.get(run.thread_id);
+      if (current && (current.status === 'running' || run.status !== 'running')) continue;
+      agents.set(run.thread_id, { status: run.status, model: run.model ?? null, provider: run.provider ?? null });
     }
     const waitingThreadIds = new Set((this.queries.waiting?.all() ?? []).map((row) => row.thread_id).filter((id) => runningThreadIds.has(id)));
     const visited = this.queries.lastVisited.get()?.thread_id;
     const focusId = visited && runningThreadIds.has(visited) ? visited : (running[0]?.thread_id ?? visited);
-    this.last = { focus: focusId ? this.thread(focusId) : null, runningThreadIds, waitingThreadIds, agents };
+    const focus = focusId ? this.thread(focusId) : null;
+
+    this.seenByRun = seenByRun;
+    this.primed = true;
+    this.last = { focus, runningThreadIds, waitingThreadIds, agents };
     this.dataVersion = version;
     return { ...this.last, edits };
   }

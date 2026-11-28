@@ -52,8 +52,17 @@ using System.Runtime.InteropServices;
 public static class T3Foreground {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  public static void ExitWithParent() {
+    System.Threading.Thread stdin = new System.Threading.Thread(delegate () {
+      try { while (Console.In.Read() >= 0) {} } catch {}
+      Environment.Exit(0);
+    });
+    stdin.IsBackground = true;
+    stdin.Start();
+  }
 }
 "@
+[T3Foreground]::ExitWithParent()
 $lastPid = -1
 $last = $null
 while ($true) {
@@ -131,13 +140,14 @@ class FocusWatcher {
       ? spawn(this.helper, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
       : spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(POWERSHELL_SCRIPT, 'utf16le').toString('base64')], {
           windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: ['pipe', 'pipe', 'pipe'],
         });
     this.proc = proc;
     proc.stdin?.on('error', () => {});
     let buffer = '';
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk) => {
+      if (this.stopped || this.proc !== proc) return;
       buffer += chunk;
       let newline;
       while ((newline = buffer.indexOf('\n')) >= 0) {

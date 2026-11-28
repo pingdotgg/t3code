@@ -24,6 +24,7 @@ const {
 } = types;
 
 const isWindows = process.platform === 'win32';
+const MAX_DOCUMENTS = 50;
 
 // WakaTime only classifies edits as "ai coding" while the active tab looks like Claude Code's chat panel.
 const AGENT_TAB = Object.freeze({
@@ -43,7 +44,7 @@ function docKey(fsPath) {
 function isInside(child, parent) {
   if (!parent) return false;
   const rel = path.relative(docKey(parent), docKey(child));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function globMatches(fsPath, pattern) {
@@ -113,12 +114,11 @@ class FileMemento {
     return Object.keys(this.data);
   }
 
-  update(key, value) {
+  async update(key, value) {
     if (value === undefined) delete this.data[key];
-    else this.data[key] = value;
+    else this.data[key] = JSON.parse(JSON.stringify(value));
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
-    return Promise.resolve();
   }
 
   setKeysForSync() {}
@@ -155,6 +155,7 @@ class Workbench {
       selection: new EventEmitter(),
       windowState: new EventEmitter(),
       openDocument: new EventEmitter(),
+      closeDocument: new EventEmitter(),
       changeDocument: new EventEmitter(),
       saveDocument: new EventEmitter(),
       folders: new EventEmitter(),
@@ -234,10 +235,14 @@ class Workbench {
   applyAgentEdit(fsPath, text, { previousLineCount, line = 0 } = {}) {
     const key = docKey(fsPath);
     let doc = this.documents.get(key);
-    if (!doc) {
+    if (doc) {
+      this.documents.delete(key);
+      this.documents.set(key, doc);
+    } else {
       doc = new TextDocument(Uri.file(path.resolve(fsPath)), text);
       if (previousLineCount !== undefined) doc.lineCountOverride = Math.max(1, previousLineCount);
       this.documents.set(key, doc);
+      this.evictDocuments();
       this.emit.openDocument.fire(doc);
     }
     this.agentEditing = true;
@@ -264,6 +269,16 @@ class Workbench {
     for (const watcher of this.watchers) watcher.notify(doc.uri, previousLineCount === 0);
   }
 
+  evictDocuments() {
+    for (const [key, doc] of this.documents) {
+      if (this.documents.size <= MAX_DOCUMENTS) return;
+      if (doc === this.activeEditor?.document) continue;
+      this.documents.delete(key);
+      doc.isClosed = true;
+      this.emit.closeDocument.fire(doc);
+    }
+  }
+
   pulse() {
     const editor = this.activeEditor;
     if (!editor) return;
@@ -280,6 +295,13 @@ class Workbench {
     this.settings.reload();
     this.logger.info('Settings changed on disk; reloaded');
     this.emit.configuration.fire({ affectsConfiguration: () => true });
+  }
+
+  registerCommand(id, entry) {
+    this.commands.set(id, entry);
+    return new Disposable(() => {
+      if (this.commands.get(id) === entry) this.commands.delete(id);
+    });
   }
 
   async executeCommand(id, ...args) {
@@ -453,7 +475,10 @@ class Workbench {
         child.once('spawn', () => resolve(child.pid));
         child.once('error', () => resolve(undefined));
       });
-      child.on('error', (error) => log.warn(`Could not start ${options.shellPath}: ${error.message}`));
+      child.on('error', (error) => {
+        log.warn(`Could not start ${options.shellPath}: ${error.message}`);
+        if (child.pid === undefined) close(undefined);
+      });
       child.stdin.on('error', (error) => log.debug(`Input not delivered: ${error.message}`));
       child.stdout.on('data', (chunk) => log.debug(String(chunk).trim().slice(0, 500)));
       child.stderr.on('data', (chunk) => log.debug(String(chunk).trim().slice(0, 500)));
@@ -794,6 +819,7 @@ class Workbench {
       applyEdit: async () => false,
       createFileSystemWatcher: (pattern, ignoreCreate, ignoreChange) => wb.createFileSystemWatcher(pattern, ignoreCreate, ignoreChange),
       onDidOpenTextDocument: wb.emit.openDocument.event,
+      onDidCloseTextDocument: wb.emit.closeDocument.event,
       onDidChangeTextDocument: wb.emit.changeDocument.event,
       onDidSaveTextDocument: wb.emit.saveDocument.event,
       onDidChangeWorkspaceFolders: wb.emit.folders.event,
@@ -801,19 +827,20 @@ class Workbench {
     }, 'workspace');
 
     const commands = namespace({
-      registerCommand: (id, callback, thisArg) => {
-        wb.commands.set(id, { callback, thisArg });
-        return new Disposable(() => wb.commands.delete(id));
-      },
-      registerTextEditorCommand: (id, callback, thisArg) => {
-        wb.commands.set(id, { callback: (...args) => callback.call(thisArg, wb.activeEditor, undefined, ...args) });
-        return new Disposable(() => wb.commands.delete(id));
-      },
+      registerCommand: (id, callback, thisArg) => wb.registerCommand(id, { callback, thisArg }),
+      registerTextEditorCommand: (id, callback, thisArg) =>
+        wb.registerCommand(id, { callback: (...args) => callback.call(thisArg, wb.activeEditor, undefined, ...args) }),
       executeCommand: (id, ...args) => wb.executeCommand(id, ...args),
       getCommands: async () => [...wb.commands.keys()],
     }, 'commands');
 
-    const machineId = crypto.createHash('sha256').update(`${os.hostname()}:${os.userInfo().username}`).digest('hex');
+    let username;
+    try {
+      username = os.userInfo().username;
+    } catch {
+      username = process.env.USER ?? process.env.USERNAME ?? '';
+    }
+    const machineId = crypto.createHash('sha256').update(`${os.hostname()}:${username}`).digest('hex');
     const env = namespace({
       appName: wb.appName,
       appRoot: wb.appRoot,

@@ -32,10 +32,17 @@ function runCheck() {
     console.log(`State database:      ERROR ${dbPath}: ${error.message}`);
   }
   const { registry, vscodeApp } = discoverAll(config);
-  const disabled = config.respectVSCodeDisabled ? readDisabled(config.vscodeStateDb) : new Set();
+  let disabled = new Set();
+  let disabledError = null;
+  try {
+    if (config.respectVSCodeDisabled) disabled = readDisabled(config.vscodeStateDb);
+  } catch (error) {
+    disabledError = error;
+  }
   const enabled = selectExtensions(config, registry, disabled);
   const installed = [...registry].filter(([, found]) => !found.builtin);
   console.log(`VS Code install:     ${vscodeApp ?? 'not found (built-in extensions unavailable)'}`);
+  if (disabledError) console.log(`VS Code state:       ERROR ${config.vscodeStateDb}: ${disabledError.message} (extensions wait until it can be read)`);
   console.log(`VS Code extensions:  ${config.extensionsDir} (${installed.length} installed, ${enabled.size} enabled for T3 Code)`);
   for (const [key, found] of installed.sort(([a], [b]) => a.localeCompare(b))) {
     const status = enabled.has(key) ? 'enabled' : disabled.has(key) ? 'disabled in VS Code' : 'excluded';
@@ -47,9 +54,20 @@ function runCheck() {
   console.log(`Log file:            ${config.logFile}`);
 }
 
-function acquireLock(onAcquired, onBusy) {
+// The lock socket also takes one-line commands; "stop" asks the running instance to shut down cleanly.
+function acquireLock(onAcquired, onBusy, onCommand) {
   const lockPath = process.platform === 'win32' ? '\\\\.\\pipe\\t3-extension-host' : path.join(config.dataDir, 'host.sock');
-  const server = net.createServer((socket) => socket.end());
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {});
+    socket.setEncoding('utf8');
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.once('end', () => socket.end());
+    socket.once('data', (data) => {
+      const command = data.trim();
+      socket.end();
+      if (command) onCommand?.(command);
+    });
+  });
   server.on('error', (error) => {
     if (error.code !== 'EADDRINUSE') throw error;
     if (process.platform === 'win32') return onBusy();
@@ -60,7 +78,7 @@ function acquireLock(onAcquired, onBusy) {
     });
     probe.on('error', () => {
       fs.rmSync(lockPath, { force: true });
-      server.listen(lockPath, onAcquired);
+      server.listen(lockPath);
     });
   });
   fs.mkdirSync(config.dataDir, { recursive: true });
@@ -81,12 +99,21 @@ function supervise() {
     current.expectedExit = true;
     return new Promise((resolve) => {
       const timeout = setTimeout(() => current.kill(), 5000);
+      const forceKill = setTimeout(() => current.kill('SIGKILL'), 8000);
       current.once('exit', () => {
         clearTimeout(timeout);
+        clearTimeout(forceKill);
         resolve();
       });
-      if (current.connected) current.send({ type: 'shutdown' });
-      else current.kill();
+      current.on('error', (error) => logger.debug(`Extension host process error: ${error.message}`));
+      if (!current.connected) current.kill();
+      else {
+        current.send({ type: 'shutdown', reason }, (error) => {
+          if (!error) return;
+          logger.debug(`Shutdown message not delivered (${error.message}); stopping the process`);
+          current.kill();
+        });
+      }
     });
   };
 
@@ -122,12 +149,17 @@ function supervise() {
   check();
   const timer = setInterval(check, CHECK_INTERVAL_MS);
 
-  const exit = async (signal) => {
+  let exiting = false;
+  const exit = async (reason) => {
+    if (exiting) return;
+    exiting = true;
     clearInterval(timer);
-    await stopChild(`Received ${signal}`);
+    await stopChild(reason);
+    logger.info(`T3 Extension Host stopped (${reason})`);
     process.exit(0);
   };
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, () => exit(signal));
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, () => exit(`Received ${signal}`));
+  return exit;
 }
 
 function nodeTooOld() {
@@ -142,8 +174,15 @@ if (nodeTooOld()) {
 } else if (process.argv.includes('--check')) {
   runCheck();
 } else {
-  acquireLock(supervise, () => {
-    console.log('T3 Extension Host is already running.');
-    process.exit(0);
-  });
+  let exit = null;
+  acquireLock(
+    () => {
+      exit = supervise();
+    },
+    () => {
+      console.log('T3 Extension Host is already running.');
+      process.exit(0);
+    },
+    (command) => command === 'stop' && exit?.('Stop requested'),
+  );
 }

@@ -30,7 +30,7 @@ npm run scan -- vue.volar       # just one
 npm run scan -- --all           # include excluded extensions too
 ```
 
-The report shows whether each extension activated, when it would normally start, and which APIs it used that T3 Code can't show. It's also saved as `%APPDATA%\t3-extension-host\scan.json`. Scanning runs in a throwaway settings sandbox and kills every process an extension started.
+The report shows whether each extension activated, when it would normally start, and which APIs it used that T3 Code can't show. It's also saved as `%APPDATA%\t3-extension-host\scan.json`. Each scan runs in its own throwaway settings sandbox, lets the extension deactivate, then stops what is left: the whole process tree on Windows, the scan's process group on macOS and Linux. On macOS and Linux, a helper that moves itself into a new process group can outlive the scan.
 
 ### What it can't do
 
@@ -73,7 +73,7 @@ Logs go to `%APPDATA%\t3-extension-host\logs\host.log`, including every WakaTime
 
 Optional files in `%APPDATA%\t3-extension-host\`:
 
-- `settings.json`: extension settings that apply only under T3 Code, using VS Code keys such as `"discord.detailsEditing": "Agent editing {file_name}"`. These override your VS Code settings. Settings that extensions change at runtime are saved here too, never in VS Code's own settings.
+- `settings.json`: extension settings that apply only under T3 Code, using VS Code keys such as `"wakatime.status_bar_enabled": false`. These override your VS Code settings. Settings that extensions change at runtime are saved here too, never in VS Code's own settings. Discord Presence's text settings (`discord.detailsEditing` and the like) only show for modes where `discordStatus` in `config.json` is `null`; otherwise change the text there, for example `"discordStatus": { "editing": { "details": "Agent editing {file}" } }`. Its `discord.removeDetails` and `discord.removeLowerDetails` settings always apply.
 - `config.json`: host options (see `config.example.json`):
 
 | Option | Default | Meaning |

@@ -15,15 +15,22 @@ const includeExcluded = args.includes('--all');
 const only = new Set(args.filter((arg) => !arg.startsWith('--')).map((arg) => arg.toLowerCase()));
 const sandbox = path.join(config.dataDir, 'scan-sandbox');
 
+const isWindows = process.platform === 'win32';
+const DEACTIVATE_WAIT_MS = 6000;
+
+// Scan hosts run in their own process group outside Windows, so killing the group also stops their helpers.
 function killTree(pid) {
   return new Promise((resolve) => {
-    if (process.platform === 'win32') {
+    if (!pid) return resolve();
+    if (isWindows) {
       execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
       return;
     }
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {}
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch {}
+    }
     resolve();
   });
 }
@@ -39,21 +46,33 @@ function removeSandbox() {
 function runIsolated(found) {
   return new Promise((resolve) => {
     const child = fork(path.join(__dirname, 'host', 'index.js'), [], {
-      env: { ...process.env, T3_EXTENSION_HOST_SCAN: found.id, T3_EXTENSION_HOST_SANDBOX: sandbox },
+      env: { ...process.env, T3_EXTENSION_HOST_SCAN: found.id, T3_EXTENSION_HOST_SANDBOX: path.join(sandbox, found.id.toLowerCase()) },
       execArgv: ['--no-warnings'],
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       windowsHide: true,
+      detached: !isWindows,
     });
     let done = false;
-    const finish = (result) => {
+    let result = null;
+    let deactivateTimer = null;
+    const finish = (outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      killTree(child.pid).then(() => resolve(result));
+      clearTimeout(deactivateTimer);
+      killTree(child.pid).then(() => resolve(outcome));
     };
-    const timer = setTimeout(() => finish({ status: 'timed out' }), (config.activationTimeoutSeconds + 15) * 1000);
-    child.on('message', (message) => message?.type === 'scan-result' && finish(message));
-    child.on('exit', (code) => finish({ status: `crashed the host (exit ${code})` }));
+    const timer = setTimeout(() => finish(result ?? { status: 'timed out' }), (config.activationTimeoutSeconds + 15) * 1000);
+    child.on('message', (message) => {
+      if (message?.type === 'scan-result') {
+        result = message;
+        deactivateTimer = setTimeout(() => finish(result), DEACTIVATE_WAIT_MS);
+      } else if (message?.type === 'scan-deactivated' && result) {
+        finish(result);
+      }
+    });
+    child.on('error', (error) => finish(result ?? { status: 'failed', error: `Could not start the scan host: ${error.message}` }));
+    child.on('exit', (code) => finish(result ?? { status: `crashed the host (exit ${code})` }));
   });
 }
 
@@ -62,7 +81,10 @@ function classify(found, { disabled, enabled }) {
   const events = activationEvents(found.pkg);
   const base = { id: found.id, version: found.version, starts: describeActivation(events) };
   if (disabled.has(key)) return { ...base, status: 'disabled in VS Code' };
-  if (!resolveMain(found.dir, found.pkg.main)) {
+  if (found.pkg.main && !resolveMain(found.dir, found.pkg.main)) {
+    return { ...base, status: 'failed', notes: `entry point ${found.pkg.main} not found` };
+  }
+  if (!found.pkg.main) {
     const kinds = Object.keys(found.pkg.contributes ?? {}).filter((kind) => EDITOR_ONLY.includes(kind));
     return { ...base, starts: '-', status: 'no code', notes: kinds.length ? `only ${kinds.join(', ')}, which need an editor` : 'declarative only' };
   }
@@ -93,7 +115,14 @@ function printTable(rows) {
 
 async function main() {
   const { registry } = discoverAll(config);
-  const disabled = config.respectVSCodeDisabled ? readDisabled(config.vscodeStateDb) : new Set();
+  let disabled = new Set();
+  try {
+    if (config.respectVSCodeDisabled) disabled = readDisabled(config.vscodeStateDb);
+  } catch (error) {
+    console.error(`Can't read the extensions disabled in VS Code (${error.message}); close VS Code or set "respectVSCodeDisabled": false and try again`);
+    process.exitCode = 1;
+    return;
+  }
   const enabled = selectExtensions(config, registry, disabled);
   const targets = [...registry.values()].filter((found) => (only.size ? only.has(found.id.toLowerCase()) : !found.builtin));
   if (!targets.length) {

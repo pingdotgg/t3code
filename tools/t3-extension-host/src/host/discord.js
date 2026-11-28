@@ -164,7 +164,7 @@ function removeLinks(activity) {
 }
 
 function rewriteActivity(activity, options) {
-  const { context, status, largeImages, languageImages, smallImage, smallText, swapImages, showButtons } = options;
+  const { context, status, largeImages, languageImages, smallImage, smallText, swapImages, showButtons, privacy } = options;
   const resolve = (image) => resolveImage(image, options);
   const next = { ...activity, assets: { ...(activity.assets ?? {}) } };
   const assets = next.assets;
@@ -180,6 +180,9 @@ function rewriteActivity(activity, options) {
     setText(next, 'state', texts.state, values);
     setText(assets, 'large_text', texts.largeText, values);
   }
+  // Discord Presence's own privacy settings win over T3 texts.
+  if (privacy?.removeDetails) delete next.details;
+  if (privacy?.removeLowerDetails) delete next.state;
   const largeImage = forMode(largeImages, mode);
   if (typeof largeImage === 'string' && largeImage) {
     if (largeImage !== 'language') assets.large_image = resolve(largeImage);
@@ -211,6 +214,7 @@ async function installDiscordOverrides({
   showButtons,
   status,
   getContext,
+  getPrivacy,
   cacheDir,
   logger,
   settleMs = SETTLE_MS,
@@ -236,7 +240,7 @@ async function installDiscordOverrides({
 
   const rewrite = (payload) => ({
     ...payload,
-    args: { ...payload.args, activity: rewriteActivity(payload.args.activity, { ...options, context: getContext?.() }) },
+    args: { ...payload.args, activity: rewriteActivity(payload.args.activity, { ...options, context: getContext?.(), privacy: getPrivacy?.() }) },
   });
 
   net.Socket.prototype.write = function write(chunk, ...rest) {

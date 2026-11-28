@@ -13,28 +13,47 @@ const WORKSPACE_SCAN_PREFIX = 'workspaceContains:';
 const WORKSPACE_SCAN_MS = 3000;
 const IGNORED_DIRS = /(^|[\\/])(node_modules|bower_components|\.git|\.svn|\.hg)$/;
 
+function parseVersion(version) {
+  const [core, prerelease = ''] = String(version ?? '').split('+')[0].split(/-(.*)/s);
+  return {
+    core: core.split('.').map((n) => Number.parseInt(n, 10) || 0),
+    prerelease: prerelease ? prerelease.split('.') : [],
+  };
+}
+
+// SemVer precedence: numeric core first, then a release outranks its prereleases.
 function compareVersions(a, b) {
-  const pa = String(a).split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0);
-  const pb = String(b).split(/[.-]/).map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  for (let i = 0; i < Math.max(pa.core.length, pb.core.length); i++) {
+    const diff = (pa.core[i] ?? 0) - (pb.core[i] ?? 0);
     if (diff) return diff;
+  }
+  if (!pa.prerelease.length || !pb.prerelease.length) return pb.prerelease.length - pa.prerelease.length;
+  for (let i = 0; i < Math.max(pa.prerelease.length, pb.prerelease.length); i++) {
+    const x = pa.prerelease[i];
+    const y = pb.prerelease[i];
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny && Number(x) !== Number(y)) return Number(x) - Number(y);
+    if (nx !== ny) return nx ? -1 : 1;
+    if (x !== y) return x < y ? -1 : 1;
   }
   return 0;
 }
 
+// A missing state database means nothing is disabled; any other failure throws, so callers never
+// mistake an unreadable list for an empty one.
 function readDisabled(stateDb) {
+  if (!fs.existsSync(stateDb)) return new Set();
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(stateDb, { readOnly: true, timeout: 1000 });
   try {
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(stateDb, { readOnly: true });
-    try {
-      const row = db.prepare("select value from ItemTable where key = 'extensionsIdentifiers/disabled'").get();
-      return new Set(JSON.parse(row?.value ?? '[]').map((entry) => String(entry.id).toLowerCase()));
-    } finally {
-      db.close();
-    }
-  } catch {
-    return new Set();
+    const row = db.prepare("select value from ItemTable where key = 'extensionsIdentifiers/disabled'").get();
+    return new Set(JSON.parse(row?.value ?? '[]').map((entry) => String(entry.id).toLowerCase()));
+  } finally {
+    db.close();
   }
 }
 
@@ -217,7 +236,8 @@ class ExtensionHost {
       this.entries.set(key, entry);
       workbench.registerExtension(entry);
     }
-    workbench.onUnknownCommand = (id) => this.waitBriefly(this.trigger((event) => event === `onCommand:${id}`));
+    this.waitGraph = new Map();
+    workbench.onUnknownCommand = (id) => this.waitBriefly(this.trigger((event) => event === `onCommand:${id}`, { includeStarted: true }));
     workbench.emit.openDocument.event((doc) => {
       this.trigger((event) => event === 'onLanguage' || event === `onLanguage:${doc.languageId}`);
     });
@@ -238,30 +258,51 @@ class ExtensionHost {
     return this.enabled.has(entry.id.toLowerCase());
   }
 
-  activate(id, reason, chain = new Set()) {
+  activate(id, reason) {
     const entry = this.entries.get(String(id).toLowerCase());
     if (!entry || !this.isEnabled(entry)) return Promise.resolve(undefined);
-    entry.state.activation ??= this.load(entry, reason, chain);
+    entry.state.activation ??= this.load(entry, reason);
     return entry.state.activation;
   }
 
-  async load(entry, reason, chain) {
+  // True if activating `from` is (transitively) waiting on `target`, across every in-flight activation.
+  waitsOn(from, target, seen = new Set()) {
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    for (const next of this.waitGraph.get(from) ?? []) if (this.waitsOn(next, target, seen)) return true;
+    return false;
+  }
+
+  async load(entry, reason) {
     const key = entry.id.toLowerCase();
-    chain.add(key);
     for (const dependency of entry.packageJSON.extensionDependencies ?? []) {
       if (/^vscode\./i.test(dependency)) continue;
-      const dep = this.entries.get(dependency.toLowerCase());
+      const depKey = dependency.toLowerCase();
+      const dep = this.entries.get(depKey);
       if (!dep || !this.isEnabled(dep)) {
         this.logger.warn(`${entry.id} depends on ${dependency}, which is ${dep ? 'excluded' : 'not installed'}; activating anyway`);
         continue;
       }
-      if (chain.has(dependency.toLowerCase())) {
+      if (this.waitsOn(depKey, key)) {
         this.logger.warn(`${entry.id} and ${dependency} depend on each other; activating ${entry.id} without waiting`);
         continue;
       }
-      await this.activate(dependency, `dependency of ${entry.id}`, new Set(chain));
+      const waits = this.waitGraph.get(key) ?? new Set();
+      this.waitGraph.set(key, waits.add(depKey));
+      try {
+        await this.activate(dependency, `dependency of ${entry.id}`);
+      } finally {
+        waits.delete(depKey);
+        if (!waits.size) this.waitGraph.delete(key);
+      }
     }
     if (!entry.mainPath) {
+      if (entry.packageJSON.main) {
+        entry.state.error = new Error(`Entry point ${entry.packageJSON.main} not found in ${entry.extensionPath}`);
+        this.logger.error(`Failed to activate ${entry.id}: ${entry.state.error.message}`);
+        return undefined;
+      }
       entry.isActive = true;
       return undefined;
     }
@@ -284,16 +325,19 @@ class ExtensionHost {
     } catch (error) {
       entry.state.error = error;
       this.logger.error(`Failed to activate ${entry.id}:`, error);
+      this.disposeSubscriptions(entry);
     }
     return entry.exports;
   }
 
-  trigger(match) {
+  trigger(match, { includeStarted = false } = {}) {
     const pending = [];
     for (const entry of this.entries.values()) {
-      if (entry.state.activation || !entry.mainPath || !this.isEnabled(entry)) continue;
+      if (!entry.packageJSON.main || !this.isEnabled(entry)) continue;
       const event = entry.events.find(match);
-      if (event) pending.push(this.activate(entry.id, event));
+      if (!event) continue;
+      if (!entry.state.activation) pending.push(this.activate(entry.id, event));
+      else if (includeStarted) pending.push(entry.state.activation);
     }
     return Promise.all(pending);
   }
@@ -305,9 +349,13 @@ class ExtensionHost {
   }
 
   async onWorkspace(root) {
+    // Negative matches only hold for one folder-open session; the project may have changed since.
+    for (const [key, matched] of this.workspaceScans) {
+      if (!matched && key.startsWith(`${root}\n`)) this.workspaceScans.delete(key);
+    }
     const pending = [];
     for (const entry of this.entries.values()) {
-      if (entry.state.activation || !entry.mainPath || !this.isEnabled(entry)) continue;
+      if (entry.state.activation || !entry.packageJSON.main || !this.isEnabled(entry)) continue;
       const patterns = entry.events.filter((e) => e.startsWith(WORKSPACE_SCAN_PREFIX)).map((e) => e.slice(WORKSPACE_SCAN_PREFIX.length));
       if (patterns.length) pending.push({ entry, patterns });
     }
@@ -363,12 +411,18 @@ class ExtensionHost {
     } catch (error) {
       this.logger.warn(`Error while deactivating ${entry.id}:`, error);
     }
-    for (const disposable of entry.state.context?.subscriptions ?? []) {
+    this.disposeSubscriptions(entry);
+    entry.isActive = false;
+  }
+
+  disposeSubscriptions(entry) {
+    const subscriptions = entry.state.context?.subscriptions;
+    if (!Array.isArray(subscriptions)) return;
+    for (const disposable of subscriptions.splice(0)) {
       try {
         disposable?.dispose?.();
       } catch {}
     }
-    entry.isActive = false;
   }
 }
 

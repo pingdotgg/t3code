@@ -25,8 +25,11 @@ process.stderr.on('error', () => {});
 
 const config = loadConfig();
 const logger = createLogger({ file: SCAN_TARGET ? null : config.logFile, level: config.logLevel, console: !SCAN_TARGET, scope: 'host' });
-const runtimeErrors = [];
-const recordError = (error) => runtimeErrors.push(String(error?.message ?? error).split('\n')[0]);
+const MAX_RECORDED_ERRORS = 50;
+const runtimeErrors = new Set();
+const recordError = (error) => {
+  if (SCAN_TARGET && runtimeErrors.size < MAX_RECORDED_ERRORS) runtimeErrors.add(String(error?.message ?? error).split('\n')[0]);
+};
 setErrorReporter((error) => {
   recordError(error);
   logger.child('extension').error(error);
@@ -35,9 +38,12 @@ process.on('uncaughtException', (error) => {
   recordError(error);
   logger.error('Uncaught exception:', error);
 });
+// While stopping, extensions reject their pending requests (Discord's CONNECTION_ENDED, for one); that's expected.
+let stopping = false;
 process.on('unhandledRejection', (error) => {
   recordError(error);
-  logger.warn('Unhandled rejection:', error);
+  if (stopping) logger.debug('Unhandled rejection while stopping:', error);
+  else logger.warn('Unhandled rejection:', error);
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,10 +118,6 @@ class Bridge {
   }
 
   focus(thread) {
-    if ((thread?.threadId ?? null) === this.threadId) {
-      if (thread) this.thread = thread;
-      return;
-    }
     this.threadId = thread?.threadId ?? null;
     this.thread = thread ?? null;
     const folder = thread && !this.isIgnored(thread) ? { root: thread.root, name: thread.projectTitle } : null;
@@ -252,10 +254,11 @@ async function scan(target, { workbench, settings, registry }) {
     stack: error?.stack?.split('\n').slice(0, 8).join('\n'),
     ms,
     missing: missingApis(),
-    runtimeErrors: [...new Set(runtimeErrors)],
+    runtimeErrors: [...runtimeErrors],
   });
   await Promise.race([host.deactivateAll(), sleep(3000)]);
-  process.exit(0);
+  process.send?.({ type: 'scan-deactivated' });
+  setTimeout(() => process.exit(0), 2000);
 }
 
 function vscodeApiVersion(registry, vscodeApp) {
@@ -290,7 +293,7 @@ async function main() {
     sharedGlobalStorage: config.shareVSCodeStorage && fs.existsSync(config.vscodeGlobalStorage) ? config.vscodeGlobalStorage : undefined,
     settings,
     logger,
-    git: createGitExtension(),
+    git: createGitExtension({ logger: logger.child('git') }),
   });
   installVscodeModule(workbench.api);
 
@@ -302,9 +305,26 @@ async function main() {
 
   if (SCAN_TARGET) return scan(SCAN_TARGET, { workbench, settings, registry });
 
+  // Shutdown requests that arrive during startup wait for it, then run the same cleanup.
+  let ready = false;
+  let pendingShutdown = null;
+  let shutdown = null;
+  const requestShutdown = (reason) => {
+    if (ready) shutdown(reason);
+    else pendingShutdown ??= reason;
+  };
+  process.on('message', (message) => message?.type === 'shutdown' && requestShutdown(message.reason ?? 'T3 Code closed'));
+  process.on('disconnect', () => requestShutdown('supervisor exited'));
+  process.on('SIGINT', () => requestShutdown('interrupted'));
+  process.on('SIGTERM', () => requestShutdown('terminated'));
+
   traceHeartbeats();
 
-  const disabled = config.respectVSCodeDisabled ? readDisabled(config.vscodeStateDb) : new Set();
+  const disabled = await loadDisabled(() => pendingShutdown);
+  if (!disabled) {
+    logger.info(`Stopped before starting extensions (${pendingShutdown})`);
+    process.exit(0);
+  }
   const enabled = selectExtensions(config, registry, disabled);
   const host = new ExtensionHost({
     workbench,
@@ -330,6 +350,10 @@ async function main() {
     showButtons: config.discordShowButtons,
     status: config.discordStatus,
     getContext: () => bridge.presenceContext(),
+    getPrivacy: () => ({
+      removeDetails: settings.get('discord.removeDetails') === true,
+      removeLowerDetails: settings.get('discord.removeLowerDetails') === true,
+    }),
     cacheDir: config.stateDir,
     logger: logger.child('discord'),
   });
@@ -365,9 +389,10 @@ async function main() {
   }, config.pollMs);
 
   let shuttingDown = false;
-  const shutdown = async (reason) => {
+  shutdown = async (reason) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopping = true;
     logger.info(`Stopping extensions (${reason})`);
     clearInterval(timer);
     watcher.stop();
@@ -376,12 +401,32 @@ async function main() {
     state.close();
     setTimeout(() => process.exit(0), 500);
   };
-  process.on('message', (message) => message?.type === 'shutdown' && shutdown('T3 Code closed'));
-  process.on('disconnect', () => shutdown('supervisor exited'));
-  process.on('SIGINT', () => shutdown('interrupted'));
-  process.on('SIGTERM', () => shutdown('terminated'));
+  ready = true;
+  if (pendingShutdown) return shutdown(pendingShutdown);
 
   logger.info(`Extension host ready for T3 Code ${runtime?.serverVersion ?? ''}; ${host.active.length} extension(s) active, the rest start on their activation events`);
+}
+
+// Waits until VS Code's disabled-extensions list can be read, so a locked or unreadable state
+// database never lets disabled extensions start. Returns null if shutdown is requested meanwhile.
+async function loadDisabled(shutdownRequested) {
+  if (!config.respectVSCodeDisabled) return new Set();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const disabled = readDisabled(config.vscodeStateDb);
+      if (attempt > 0) logger.info('Read the extensions disabled in VS Code; starting extensions');
+      return disabled;
+    } catch (error) {
+      if (attempt === 0) {
+        logger.warn(`Can't read the extensions disabled in VS Code (${error.message}); extensions start once it can be read. Set "respectVSCodeDisabled": false to skip this check`);
+      }
+    }
+    const until = Date.now() + Math.min(30_000, 1000 * 2 ** attempt);
+    while (Date.now() < until) {
+      if (shutdownRequested()) return null;
+      await sleep(250);
+    }
+  }
 }
 
 main().catch((error) => {

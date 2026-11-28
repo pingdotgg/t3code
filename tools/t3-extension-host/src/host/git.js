@@ -3,13 +3,17 @@
 const { execFile } = require('node:child_process');
 const { EventEmitter, Uri, noopEvent } = require('./types');
 
-function git(cwd, args) {
+function git(cwd, args, onError) {
   return new Promise((resolve) => {
-    execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 5000 }, (error, stdout) => {
+    execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 5000 }, (error, stdout, stderr) => {
+      if (error) onError?.(error, String(stderr ?? '').trim(), args);
       resolve(error ? null : stdout.trim());
     });
   });
 }
+
+// Folders outside a repository and repositories without commits are normal; anything else is logged.
+const BENIGN_GIT_ERRORS = /not a git repository|unknown revision|ambiguous argument 'HEAD'/i;
 
 function parseRemotes(output) {
   const remotes = new Map();
@@ -25,11 +29,24 @@ function parseRemotes(output) {
   return [...remotes.values()].sort((a, b) => (a.name === 'origin' ? -1 : b.name === 'origin' ? 1 : 0));
 }
 
-function createGitExtension() {
+function createGitExtension({ logger } = {}) {
   const opened = new EventEmitter();
   const closed = new EventEmitter();
   let repository = null;
   let currentRoot = null;
+  const warned = new Set();
+  const warnOnce = (key, message) => {
+    if (warned.has(key)) return;
+    warned.add(key);
+    logger?.warn(message);
+  };
+  const report = (error, stderr, args) => {
+    if (error.code === 'ENOENT') return warnOnce('missing', 'git is not on PATH; extensions see no Git repository');
+    if (/dubious ownership/i.test(stderr)) return warnOnce(stderr, `git refused a repository: ${stderr.split('\n')[0]}`);
+    if (BENIGN_GIT_ERRORS.test(stderr)) return;
+    logger?.debug(`git ${args.join(' ')} failed: ${stderr || error.message}`);
+  };
+  const run = (cwd, args) => git(cwd, args, report);
 
   const api = {
     state: 'initialized',
@@ -59,16 +76,16 @@ function createGitExtension() {
       replace(null);
       return;
     }
-    const top = await git(root, ['rev-parse', '--show-toplevel']);
+    const top = await run(root, ['rev-parse', '--show-toplevel']);
     if (currentRoot !== root) return;
     if (!top) {
       replace(null);
       return;
     }
     const [branch, commit, remotes] = await Promise.all([
-      git(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
-      git(root, ['rev-parse', 'HEAD']),
-      git(root, ['remote', '-v']),
+      run(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
+      run(root, ['rev-parse', 'HEAD']),
+      run(root, ['remote', '-v']),
     ]);
     if (currentRoot !== root) return;
     replace({
