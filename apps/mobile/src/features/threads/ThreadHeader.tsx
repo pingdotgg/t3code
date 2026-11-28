@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -13,6 +14,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { useThreadServersMenu } from "./useThreadServersMenu";
 
 export function ThreadHeader(props: {
   readonly title: string;
@@ -31,6 +33,10 @@ export function ThreadHeader(props: {
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
+  const serversMenu = useThreadServersMenu({
+    environmentId: EnvironmentId.make(props.gitControls.environmentId),
+    threadId: ThreadId.make(props.gitControls.threadId),
+  });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
@@ -44,7 +50,12 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = [
+    gitMenu,
+    terminalMenu && serversMenu
+      ? { ...terminalMenu, items: [...terminalMenu.items, serversMenu] }
+      : terminalMenu,
+  ].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
     <AppBar
