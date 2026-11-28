@@ -1,5 +1,6 @@
 import { GitCommandError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 
@@ -67,7 +68,19 @@ export const make = <E>(
       if (parent === checkout) return yield* refuse("The checkout has no .git.");
       checkout = parent;
     }
-    if (fold(realTopLevel) !== fold(checkout)) {
+    // realPath keeps the caller's case on macOS, so names are folded there; the identity check
+    // still tells apart directories that differ only in case on a case-sensitive volume.
+    const [topLevelInfo, checkoutInfo] = yield* Effect.all([
+      fileSystem.stat(realTopLevel),
+      fileSystem.stat(checkout),
+    ]).pipe(
+      Effect.mapError((cause) => refuse("Could not resolve the checkout's Git work tree.", cause)),
+    );
+    if (
+      fold(realTopLevel) !== fold(checkout) ||
+      topLevelInfo.dev !== checkoutInfo.dev ||
+      !Equal.equals(topLevelInfo.ino, checkoutInfo.ino)
+    ) {
       return yield* refuse("The checkout's Git work tree is outside it.");
     }
     return { GIT_DIR: gitDir, GIT_WORK_TREE: topLevel } satisfies GitWorkTreeEnv;
