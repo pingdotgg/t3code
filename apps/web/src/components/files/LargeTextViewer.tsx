@@ -1,12 +1,17 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
-import { PREVIEW_PAGE_ROWS, type TextPreviewResult } from "./largeTextProtocol";
+import {
+  LARGE_TEXT_MAX_COLUMNS,
+  PREVIEW_PAGE_ROWS,
+  type TextPreviewResult,
+} from "./largeTextProtocol";
 import { previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
 
@@ -17,7 +22,7 @@ function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boole
   const rows = delimiter
     ? parseDelimitedPreview(text, delimiter, {
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
-        maxColumns: 1024,
+        maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
       }).rows
     : text
@@ -35,6 +40,7 @@ type Meta = Extract<TextPreviewResult, { type: "meta" }>;
 function firstScreenState(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   const rows = firstScreen(text, delimiter, complete);
   if (!rows.length) return null;
+  const widest = rows.reduce((max, row) => Math.max(max, row.length), 1);
   return {
     pages: new Map(
       [0, PREVIEW_PAGE_ROWS]
@@ -44,7 +50,8 @@ function firstScreenState(text: string, delimiter: "," | "\t" | null, complete: 
     meta: {
       type: "meta",
       count: rows.length,
-      columns: rows.reduce((max, row) => Math.max(max, row.length), 1),
+      columns: Math.min(LARGE_TEXT_MAX_COLUMNS, widest),
+      columnsTruncated: widest > LARGE_TEXT_MAX_COLUMNS,
       complete: false,
     } satisfies Meta as Meta,
   };
@@ -74,6 +81,7 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -262,14 +270,14 @@ export default function LargeTextViewer(props: {
           : props.delimiter
             ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
                 count: rowCount,
-                formatted: rowCount.toLocaleString(),
+                formatted: countFormat.format(rowCount),
               })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
                 count: columnCount,
-                formatted: columnCount.toLocaleString(),
+                formatted: countFormat.format(columnCount),
               })}`
             : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
                 count: meta.count,
-                formatted: meta.count.toLocaleString(),
+                formatted: countFormat.format(meta.count),
               })}
         {meta.complete && meta.sizeBytes !== undefined
           ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, messages)}`
@@ -280,7 +288,7 @@ export default function LargeTextViewer(props: {
           <Spinner size="md" tone="muted" />
         </div>
       ) : null}
-      {meta.columns === 1024 ? (
+      {meta.columnsTruncated ? (
         <FileSurfaceNotice>
           <T>Showing the first 1,024 columns. Source and Save retain every column.</T>
         </FileSurfaceNotice>
@@ -289,6 +297,7 @@ export default function LargeTextViewer(props: {
         <VirtualTablePreview
           name={props.name}
           count={meta.count}
+          indexing={!meta.complete}
           columns={meta.columns}
           header={header}
           source={!props.delimiter}
