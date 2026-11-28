@@ -268,6 +268,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as UsageLimitHistory from "./usage/UsageLimitHistory.ts";
 import { makeUsageArchive } from "./usage/UsageArchive.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -1552,6 +1553,7 @@ export const layerWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+      const usageLimitHistory = yield* UsageLimitHistory.UsageLimitHistory;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2927,6 +2929,7 @@ export const layerWsRpc = (
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
+        [WS_METHODS.serverGetUsageLimitHistory]: usageLimitHistory.read,
         [WS_METHODS.usagePaymentsRead]: () => usageArchive.payments,
         [WS_METHODS.usagePaymentsUpdate]: ({ payments }) => usageArchive.updatePayments(payments),
         [WS_METHODS.usageArchiveStatus]: () => usageArchive.status,
@@ -3875,7 +3878,7 @@ export const layerWsRpc = (
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
-  );
+  ).pipe(Layer.provide(UsageLimitHistory.layer));
 
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {

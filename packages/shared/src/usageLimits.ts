@@ -13,6 +13,8 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type UsageLimitHistorySample,
+  type UsageLimitHistoryTarget,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
@@ -301,6 +303,12 @@ export interface LimitAccount {
     readonly label: string;
   }>;
   readonly sourceLabel: string | null;
+  readonly history?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly target: UsageLimitHistoryTarget;
+      }
+    | undefined;
   readonly redeem: {
     readonly environmentId: EnvironmentId;
     readonly input: ProviderConsumeResetCreditInput;
@@ -389,6 +397,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
+      history: winner.history,
       redeem:
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
@@ -414,6 +423,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         accentColor: provider.accentColor,
         environments: [{ environmentId, label }],
         sourceLabel: null,
+        history: { environmentId, target: { kind: "provider", instanceId: provider.instanceId } },
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
       });
@@ -440,6 +450,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           accentColor: undefined,
           environments: [],
           sourceLabel,
+          history: {
+            environmentId,
+            target: { kind: "source", sourceId: source.id, accountId: account.id },
+          },
           redeem: account.usageLimits.resetCredits?.nextCreditId
             ? {
                 environmentId,
@@ -780,6 +794,48 @@ export function elapsedShare(window: ServerProviderUsageWindow, now: number): nu
   const length = window.windowDurationMins * MINUTE;
   if (length <= 0) return null;
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
+}
+
+export function weeklyLimitCycle(window: ServerProviderUsageWindow, checkedAt: string) {
+  if (window.kind !== "weekly" || !window.resetsAt || !window.windowDurationMins) return null;
+  const end = Date.parse(window.resetsAt);
+  const start = end - window.windowDurationMins * MINUTE;
+  const observedAt = window.observedAt ?? checkedAt;
+  const at = Date.parse(observedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(at) || at < start || at > end) return null;
+  return { start, end, resetsAt: window.resetsAt, observedAt, at };
+}
+
+export function weeklyLimitMembers(pool: LimitPoolWindow) {
+  return pool.members.flatMap((member) => {
+    const cycle = weeklyLimitCycle(member.window, member.account.limits.checkedAt);
+    return cycle ? [{ ...member, cycle }] : [];
+  });
+}
+
+export function weeklyLimitPlot(
+  member: ReturnType<typeof weeklyLimitMembers>[number],
+  samples: readonly UsageLimitHistorySample[],
+) {
+  const { cycle, window } = member;
+  const values = new Map<number, number>();
+  for (const sample of samples) {
+    const at = Date.parse(sample.observedAt);
+    if (at >= cycle.start && at <= cycle.at) values.set(at, sample.usedPercent);
+  }
+  values.set(cycle.at, window.usedPercent);
+  const segments: Array<Array<{ x: number; y: number; at: number }>> = [];
+  let previous = -Infinity;
+  for (const [at, used] of [...values].sort(([a], [b]) => a - b)) {
+    if (at - previous > 6 * 60 * MINUTE) segments.push([]);
+    segments.at(-1)?.push({ x: elapsedShare(window, at) ?? 0, y: used / 100, at });
+    previous = at;
+  }
+  return {
+    segments,
+    used: Math.round(window.usedPercent),
+    expected: Math.round((elapsedShare(window, cycle.at) ?? 0) * 100),
+  };
 }
 
 // Bars show quota remaining, so even pace tracks time remaining.

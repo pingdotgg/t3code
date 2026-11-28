@@ -4,7 +4,6 @@ import Svg, { Path, Circle } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useLocale } from "gt-react-native";
 import {
-  UsageDay,
   type UsageSummaryInput,
   type UsageProviderKind,
   type EnvironmentId,
@@ -15,26 +14,16 @@ import {
   formatPercent,
   enumerateDays,
   enumerateHourStarts,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { usagePieSlices, type DailyTotals } from "@t3tools/shared/usageMerge";
-import {
-  usagePeriod,
-  moveUsageDay,
-  validUsageDay,
-  subscriptionUsage,
-  paymentPatch,
-} from "@t3tools/shared/usagePayments";
+import { subscriptionUsage, paymentPatch } from "@t3tools/shared/usagePayments";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useUsage, type UsageView } from "../../state/usage";
 import { usagePayments } from "../../state/UsageArchiveCoordinator";
 import { PROVIDER_ORDER, PROVIDER_LABEL, useProviderColors } from "./usageProviders";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { serverEnvironment } from "../../state/server";
-import { environmentPresentations } from "../../state/presentation";
 
 export function CumulativeChart({
   days,
@@ -234,66 +223,23 @@ function Shares({
     </View>
   );
 }
-const receipts = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)].flatMap(([id, p]) =>
-    p.connection.phase === "connected" && p.serverConfig?.environment.capabilities.usageArchive
-      ? AsyncResult.getOrElse(
-          get(serverEnvironment.archiveReceipts({ environmentId: id, input: {} })),
-          () => [],
-        )
-          .filter((c) => c.environmentId !== id)
-          .map((c) => ({ ...c, destination: p.entry.target.label }))
-      : [],
-  ),
-);
-export function MobileUsageSync({
-  environments,
-}: {
-  environments: readonly EnvironmentUsageStatus[];
-}) {
-  const gt = useGT(),
-    locale = useLocale(),
-    copies = useAtomValue(receipts);
-  return (
-    <View className="gap-3">
-      <Text className="text-lg text-foreground">{gt("Usage synchronization")}</Text>
-      {environments.map((e) => (
-        <View key={e.environmentId}>
-          <Text>
-            {e.label} · {e.isConnected ? gt("Online") : gt("Offline")}
-          </Text>
-          {copies
-            .filter((c) => c.environmentId === e.environmentId)
-            .map((c) => (
-              <Text key={c.destination}>
-                {c.destination} · {new Date(c.readAt).toLocaleString(locale)}
-              </Text>
-            ))}
-        </View>
-      ))}
-    </View>
-  );
-}
 export function MobileUsageReport({
   report,
-  window: summary,
+  window: selected,
   selection,
+  data,
 }: {
   report: boolean;
   window: UsageSummaryInput;
   selection: ReadonlySet<EnvironmentId> | null;
+  data: UsageView;
 }) {
   const gt = useGT(),
     locale = useLocale(),
-    [w, setWindow] = useState(() => usagePeriod("year")),
-    [preset, setPreset] = useState("year"),
-    [from, setFrom] = useState<string>(w.sinceDay),
-    [to, setTo] = useState<string>(w.untilDay),
     [basis, setBasis] = useState<"api" | "subscription">("api"),
     [edit, setEdit] = useState(false),
     [mode, setMode] = useState<"interval" | "cumulative">("cumulative");
-  const selected = report ? w : summary,
-    sub = !report || basis === "subscription",
+  const sub = !report || basis === "subscription",
     { book, writers, id, targets, label } = useAtomValue(usagePayments.state);
   const dailyWindow: UsageSummaryInput = {
     savedHistory: true,
@@ -301,12 +247,14 @@ export function MobileUsageReport({
     untilDay: selected.untilDay,
     timeZone: selected.timeZone,
   };
-  const data = useUsage(dailyWindow, selection),
-    money = (v: number) => formatUsd(v, locale);
+  const hourly = selected.resolution === "hour";
+  const dailyData = useUsage(dailyWindow, selection, hourly && sub);
+  const billingData = hourly && sub ? dailyData : data;
+  const money = (v: number) => formatUsd(v, locale);
   const bill = subscriptionUsage(
     book,
     selected,
-    data.environments.flatMap((e) =>
+    billingData.environments.flatMap((e) =>
       e.summary ? [{ environmentId: e.environmentId, label: e.label, summary: e.summary }] : [],
     ),
     selection,
@@ -316,8 +264,6 @@ export function MobileUsageReport({
       ? enumerateHourStarts(selected.sinceTime!, selected.untilTime!)
       : enumerateDays(selected.sinceDay, selected.untilDay),
     daily = isHourly ? bill.hourly.map((r) => ({ ...r, day: r.hourStart })) : bill.daily;
-  const valid =
-    validUsageDay(from) && validUsageDay(to) && from <= to && to <= makeWindow(1).untilDay;
   if (edit)
     return <PaymentEditor month={selected.untilDay.slice(0, 7)} close={() => setEdit(false)} />;
   return (
@@ -332,67 +278,8 @@ export function MobileUsageReport({
             selected={basis}
             onSelect={setBasis}
           />
-          <View className="flex-row flex-wrap gap-1">
-            {(
-              [
-                ["7", gt("7 days")],
-                ["30", gt("30 days")],
-                ["90", gt("90 days")],
-                ["year", gt("Last year")],
-                ["custom", gt("Custom")],
-              ] as const
-            ).map(([v, label]) => (
-              <Action
-                key={v}
-                label={label}
-                disabled={preset === v}
-                press={() => {
-                  setPreset(v);
-                  if (v !== "custom") {
-                    const r = usagePeriod(v);
-                    setWindow(r);
-                    setFrom(r.sinceDay);
-                    setTo(r.untilDay);
-                  }
-                }}
-              />
-            ))}
-          </View>
-          {preset === "custom" && (
-            <>
-              <Field
-                label={gt("Number of days")}
-                numeric
-                value={valid ? String((Date.parse(to) - Date.parse(from)) / 86400000 + 1) : ""}
-                change={(v) =>
-                  setFrom(/^\d+$/.test(v) && Number(v) > 0 ? moveUsageDay(to, 1 - Number(v)) : "")
-                }
-              />
-              <Field label={gt("From (YYYY-MM-DD)")} value={from} change={setFrom} />
-              <Field label={gt("Until (YYYY-MM-DD)")} value={to} change={setTo} />
-              <Action
-                label={gt("Apply")}
-                disabled={!valid}
-                press={() =>
-                  setWindow({ ...w, sinceDay: UsageDay.make(from), untilDay: UsageDay.make(to) })
-                }
-              />
-              <Action
-                label={gt("All history")}
-                press={() => {
-                  const r = { ...makeWindow(1), sinceDay: UsageDay.make("1970-01-01") };
-                  setWindow(r);
-                  setFrom(r.sinceDay);
-                  setTo(r.untilDay);
-                }}
-              />
-            </>
-          )}
         </>
       )}
-      <Text>
-        {selected.sinceDay} – {selected.untilDay}
-      </Text>
       {sub && (
         <>
           <Text>
@@ -431,9 +318,27 @@ export function MobileUsageReport({
           )}
         </>
       )}
+      {sub && bill.providers.size > 0 && !data.isPending && !billingData.isPending && (
+        <View className="gap-2">
+          <Text className="text-xs text-foreground-muted">{gt("Chart type")}</Text>
+          <SegmentedControl
+            selected={mode}
+            onSelect={setMode}
+            options={[
+              { value: "interval", label: isHourly ? gt("Hourly") : gt("Daily") },
+              { value: "cumulative", label: gt("Cumulative") },
+            ]}
+          />
+          {mode === "cumulative" ? (
+            <CumulativeChart days={days} daily={daily} metric="cost" height={180} />
+          ) : (
+            <UsageDailyChart days={days} daily={daily} metric="cost" height={180} />
+          )}
+        </View>
+      )}
       {!data.environments.some((e) => e.canReadDiagnostics) ? (
         <Text>{gt("Connect an environment to see usage.")}</Text>
-      ) : data.isPending ? (
+      ) : data.isPending || (sub && billingData.isPending) ? (
         <Text>{gt("Scanning provider transcripts…")}</Text>
       ) : report ? (
         <>
@@ -473,19 +378,6 @@ export function MobileUsageReport({
         </>
       ) : (
         <>
-          <SegmentedControl
-            selected={mode}
-            onSelect={setMode}
-            options={[
-              { value: "interval", label: isHourly ? gt("Hourly") : gt("Daily") },
-              { value: "cumulative", label: gt("Cumulative") },
-            ]}
-          />
-          {mode === "cumulative" ? (
-            <CumulativeChart days={days} daily={daily} metric="cost" height={180} />
-          ) : (
-            <UsageDailyChart days={days} daily={daily} metric="cost" height={180} />
-          )}
           <Text>{gt("Subscription by model")}</Text>
           {bill.models.map((m) => (
             <Text key={m.provider + "/" + m.model}>

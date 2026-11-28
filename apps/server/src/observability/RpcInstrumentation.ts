@@ -111,6 +111,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.usageArchiveImport]: "server",
   [WS_METHODS.usageArchiveRead]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
+  [WS_METHODS.serverGetUsageLimitHistory]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",

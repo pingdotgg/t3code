@@ -10,6 +10,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  weeklyLimitMembers,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -29,6 +30,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { WeeklyLimitChart } from "./WeeklyLimitChart";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -178,6 +181,7 @@ function PoolWindowCard({
   label,
   description,
   wide,
+  graph,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
@@ -186,6 +190,7 @@ function PoolWindowCard({
   readonly label?: string | null;
   readonly description?: string;
   readonly wide: boolean;
+  readonly graph: boolean;
 }) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -234,6 +239,19 @@ function PoolWindowCard({
       ) : null}
     </>
   );
+  const members = graph ? weeklyLimitMembers(pool) : [];
+  if (members.length > 0) {
+    return (
+      <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+        {summary}
+        <WeeklyLimitChart
+          members={members}
+          color={color}
+          openDetails={(member) => openAccount(member.account)}
+        />
+      </View>
+    );
+  }
   const bar = (
     <View
       className="flex-row gap-1"
@@ -489,8 +507,20 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+  const [mode, setMode] = useState<"bars" | "weekly">("bars");
   return (
     <View className="gap-6">
+      <View className="gap-2">
+        <Text className="font-t3-medium">{gt("Plan limits")}</Text>
+        <SegmentedControl
+          selected={mode}
+          onSelect={setMode}
+          options={[
+            { value: "bars", label: gt("Bars") },
+            { value: "weekly", label: gt("Weekly chart") },
+          ]}
+        />
+      </View>
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
@@ -552,6 +582,7 @@ export function UsageLimitsSection({
                     label={details?.label}
                     description={details?.description}
                     wide={wide}
+                    graph={mode === "weekly"}
                   />
                 );
               })}

@@ -19,6 +19,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("connections", { $context: "settings search keyword" }),
     msg("pair", { $context: "settings search keyword" }),
     msg("add environment", { $context: "settings search keyword" }),
+    msg("Usage synchronization"),
     msg("remote", { $context: "settings search keyword" }),
     "tailscale",
   ],

@@ -1763,6 +1763,12 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) => archiveChanges(environmentId),
     }),
     archiveReceipts,
+    usageLimitHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "usage:limit-history",
+      tag: WS_METHODS.serverGetUsageLimitHistory,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 60_000,
+    }),
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
       tag: WS_METHODS.serverGetUsageSummary,

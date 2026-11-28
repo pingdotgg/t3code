@@ -479,28 +479,29 @@ export function UsageProviderChart({
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-end gap-2">
-        {intervalTitle && (
-          <h2 className="me-auto text-sm font-medium">
-            {cumulative
-              ? metric === "tokens"
-                ? gt("Cumulative tokens")
-                : gt("Cumulative cost")
-              : intervalTitle}
-          </h2>
-        )}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-xs text-muted-foreground">{gt("Chart type")}</span>
         <ToggleGroup
           variant="segmented"
-          aria-label={gt("Chart mode")}
+          aria-label={gt("Chart type")}
           value={[cumulative ? "cumulative" : "interval"]}
           onValueChange={([mode]) => {
             if (mode) setCumulative(mode === "cumulative");
           }}
         >
-          <Toggle value="interval">{resolution === "hour" ? gt("Hourly") : gt("Daily")}</Toggle>
+          <Toggle value="interval">{gt("Line", { $context: "chart type" })}</Toggle>
           <Toggle value="cumulative">{gt("Cumulative")}</Toggle>
         </ToggleGroup>
       </div>
+      {intervalTitle && (
+        <h2 className="text-sm font-medium">
+          {cumulative
+            ? metric === "tokens"
+              ? gt("Cumulative tokens")
+              : gt("Cumulative cost")
+            : intervalTitle}
+        </h2>
+      )}
       <div className="flex gap-2">
         <div aria-hidden className="relative h-56 w-14 shrink-0">
           {scale.labeled

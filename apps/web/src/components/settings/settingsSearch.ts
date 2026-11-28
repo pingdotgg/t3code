@@ -1552,6 +1552,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
   },
   {
+    id: "usage-synchronization",
+    title: msg("Usage synchronization"),
+    to: "/settings/connections",
+    searchTerms: [msg("synchronize usage history copies archive offline")],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",

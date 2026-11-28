@@ -10,6 +10,7 @@ import {
   type LimitPoolWindow,
   paceRemainingPercent,
   remainingPercent,
+  weeklyLimitMembers,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages } from "gt-react";
@@ -35,6 +36,9 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { WeeklyLimitChart } from "./WeeklyLimitChart";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -599,14 +603,18 @@ function PoolWindowCard({
   now,
   label,
   description,
+  graph,
 }: {
   readonly pool: LimitPoolWindow;
+  readonly graph: boolean;
   readonly color: string;
   readonly now: number;
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
 }) {
+  const gt = useGT();
   const m = useMessages();
+  const members = graph ? weeklyLimitMembers(pool) : [];
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
@@ -636,7 +644,21 @@ function PoolWindowCard({
           </span>
         ) : null}
       </div>
-      <PoolBar pool={pool} color={color} now={now} />
+      {members.length > 0 ? (
+        <div className="min-w-0 space-y-2">
+          <WeeklyLimitChart members={members} color={color} />
+          <Collapsible>
+            <CollapsibleTrigger render={<Button variant="ghost" size="compact" />}>
+              {gt("Account details")}
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <PoolBar pool={pool} color={color} now={now} />
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      ) : (
+        <PoolBar pool={pool} color={color} now={now} />
+      )}
       {description ? (
         <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
       ) : null}
@@ -644,7 +666,15 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function PoolSection({
+  pool,
+  now,
+  graph,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly graph: boolean;
+}) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -668,6 +698,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           <PoolWindowCard
             key={`${window.kind}:${window.id}`}
             pool={window}
+            graph={graph}
             color={color}
             now={now}
             label={details?.label}
@@ -688,6 +719,7 @@ export function UsageLimitsPooled({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [mode, setMode] = useState<"bars" | "weekly">("bars");
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -696,6 +728,19 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium">{gt("Plan limits")}</h2>
+        <ToggleGroup
+          aria-label={gt("Limits display")}
+          value={[mode]}
+          onValueChange={([value]) => {
+            if (value === "bars" || value === "weekly") setMode(value);
+          }}
+        >
+          <Toggle value="bars">{gt("Bars")}</Toggle>
+          <Toggle value="weekly">{gt("Weekly chart")}</Toggle>
+        </ToggleGroup>
+      </div>
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -707,7 +752,7 @@ export function UsageLimitsPooled({
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
+            <PoolSection pool={pool} now={now} graph={mode === "weekly"} />
           </Fragment>
         ))}
       </SegmentPopoverContext>

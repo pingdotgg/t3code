@@ -1,3 +1,4 @@
+import { UsageLimitHistoryInput, UsageLimitHistorySample } from "./providerUsageLimits.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -658,6 +659,7 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   usagePaymentsRead: "usagePayments.read",
   usagePaymentsUpdate: "usagePayments.update",
+  serverGetUsageLimitHistory: "server.getUsageLimitHistory",
   usageArchiveStatus: "usageArchive.status",
   usageArchiveExport: "usageArchive.export",
   usageArchiveImport: "usageArchive.import",
@@ -1220,6 +1222,11 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
 });
 
 const UsageArchiveErrors = Schema.Union([EnvironmentAuthorizationError, UsageReadError]);
+const WsServerGetUsageLimitHistory = Rpc.make(WS_METHODS.serverGetUsageLimitHistory, {
+  payload: UsageLimitHistoryInput,
+  success: Schema.Array(UsageLimitHistorySample),
+  error: UsageArchiveErrors,
+});
 const WsUsagePaymentsRead = Rpc.make(WS_METHODS.usagePaymentsRead, {
   payload: Schema.Struct({}),
   success: UsagePaymentBook,
@@ -2663,6 +2670,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsUsagePaymentsRead,
   WsUsagePaymentsUpdate,
   WsUsageArchiveStatus,
+  WsServerGetUsageLimitHistory,
   WsUsageArchiveExport,
   WsUsageArchiveImport,
   WsUsageArchiveRead,

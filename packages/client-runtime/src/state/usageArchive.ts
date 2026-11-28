@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type UsageArchiveCopy,
   type UsageSummary,
+  type UsageArchiveState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,6 +19,100 @@ import type { createEnvironmentSessionAtoms } from "./session.ts";
 import { archiveRevision, type createServerEnvironmentAtoms } from "./server.ts";
 import { runAtomCommand } from "./runtime.ts";
 
+type SyncResult = "pending" | "success" | "partial" | "failed";
+
+function canReadArchive(presentation: EnvironmentPresentation | undefined) {
+  return (
+    presentation?.connection.phase === "connected" &&
+    presentation.serverConfig?.environment.capabilities.usageArchive === true
+  );
+}
+
+export function createUsageArchiveControls(
+  registry: AtomRegistry.AtomRegistry,
+  presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
+  sessions: Pick<ReturnType<typeof createEnvironmentSessionAtoms>, "sessionStateAtom">,
+  server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "archiveReceipts">,
+  payments: ReturnType<typeof createUsagePayments>,
+) {
+  const status = Atom.make<ReadonlyMap<EnvironmentId, SyncResult>>(new Map()).pipe(Atom.keepAlive);
+  const setStatus = (id: EnvironmentId, value: SyncResult) =>
+    registry.update(status, (before) => new Map(before).set(id, value));
+  const candidates = Atom.make((get) =>
+    [...get(presentations)].flatMap(([id, presentation]) => {
+      if (!canReadArchive(presentation)) return [];
+      const session = AsyncResult.getOrElse(get(sessions.sessionStateAtom(id)), () => null);
+      return session !== null &&
+        sessionGrantsScope(session, AuthDiagnosticsReadScope) &&
+        sessionGrantsScope(session, AuthEnvironmentMaintainScope)
+        ? [id]
+        : [];
+    }),
+  );
+  const environments = Atom.make((get) =>
+    [...get(presentations)].map(([id, p]) => ({
+      id,
+      label: p.entry.target.label,
+      connected: p.connection.phase === "connected",
+    })),
+  );
+  const receipts = Atom.make(
+    (
+      get,
+    ): ReadonlyArray<
+      UsageArchiveState & {
+        readonly destinationId: EnvironmentId;
+        readonly destination: string;
+      }
+    > =>
+      [...get(presentations)].flatMap(([id, p]) => {
+        if (!canReadArchive(p)) return [];
+        const session = AsyncResult.getOrElse(get(sessions.sessionStateAtom(id)), () => null);
+        if (session === null || !sessionGrantsScope(session, AuthDiagnosticsReadScope)) return [];
+        return AsyncResult.getOrElse(
+          get(server.archiveReceipts({ environmentId: id, input: {} })),
+          () => [],
+        ).map((row) => ({ ...row, destinationId: id, destination: p.entry.target.label }));
+      }),
+  );
+  const disabledHistory = Atom.make<string | undefined>(undefined);
+  const history = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const selected = JSON.parse(key) as readonly EnvironmentId[] | null;
+      const { book } = get(payments.state);
+      return (
+        [
+          ...get(receipts).flatMap((row) =>
+            row.firstDay && (selected === null || selected.includes(row.environmentId))
+              ? [row.firstDay]
+              : [],
+          ),
+          ...Object.entries(book).flatMap(([month, payment]) =>
+            payment.cents === null ? [] : [month.slice(0, 7) + "-01"],
+          ),
+        ].sort()[0] ?? "1970-01-01"
+      );
+    }),
+  );
+  const request = (id: EnvironmentId) => {
+    const ids = registry.get(candidates);
+    if (ids.length < 2 || !ids.includes(id) || registry.get(status).get(id) === "pending") return;
+    setStatus(id, "pending");
+  };
+  return {
+    candidates,
+    environments,
+    receipts,
+    status,
+    setStatus,
+    request,
+    historyStart: (active: boolean, selected: ReadonlySet<EnvironmentId> | null) =>
+      active
+        ? history(JSON.stringify(selected === null ? null : [...selected].sort()))
+        : disabledHistory,
+  };
+}
+
 export function startUsageReplication(
   registry: AtomRegistry.AtomRegistry,
   presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
@@ -27,20 +122,19 @@ export function startUsageReplication(
     ReturnType<typeof createServerEnvironmentAtoms>,
     "archiveStatus" | "exportArchive" | "importArchive"
   >,
+  controls: ReturnType<typeof createUsageArchiveControls>,
 ) {
   let stopped = false,
     running = false;
   const pending = new Set<EnvironmentId>();
   const changed = new Set<EnvironmentId>();
+  const requested = new Set<EnvironmentId>();
+  const inProgress = new Set<EnvironmentId>();
   const watchers = new Map<EnvironmentId, () => void>();
   let timer: Fiber.Fiber<void> | undefined;
   const authorized = (id: EnvironmentId) => {
     const p = registry.get(presentations).get(id);
-    if (
-      p?.connection.phase !== "connected" ||
-      p.serverConfig?.environment.capabilities.usageArchive !== true
-    )
-      return false;
+    if (!canReadArchive(p)) return false;
     const state = registry.get(sessions.sessionStateAtom(id));
     const session = AsyncResult.getOrElse(state, () => null);
     return (
@@ -59,7 +153,14 @@ export function startUsageReplication(
     try {
       for (const origin of origins) {
         const targets = [...watchers.keys()].filter((id) => id !== origin && authorized(id));
-        if (!authorized(origin) || !targets.length) continue;
+        const manual = requested.delete(origin);
+        if (!authorized(origin) || !targets.length) {
+          if (manual) controls.setStatus(origin, "failed");
+          continue;
+        }
+        if (manual) inProgress.add(origin);
+        let confirmed = 0;
+        let incomplete = false;
         const donor = await runAtomCommand(
           registry,
           server.archiveStatus,
@@ -79,6 +180,7 @@ export function startUsageReplication(
             options,
           );
           if (status._tag !== "Success") {
+            incomplete = true;
             pending.add(origin);
             continue;
           }
@@ -94,6 +196,7 @@ export function startUsageReplication(
               .map((row) => row.environmentId),
           ]) {
             let cursor = status.value.find((row) => row.environmentId === source)?.cursor ?? 0;
+            let complete = false;
             while (authorized(origin) && authorized(target)) {
               if (stopped) break;
               const result = await runAtomCommand(
@@ -109,8 +212,10 @@ export function startUsageReplication(
                 pending.add(origin);
                 break;
               }
-              if (capture) registry.update(archiveRevision(origin), (v) => v + 1);
-              capture = false;
+              if (capture && source === origin) {
+                registry.update(archiveRevision(origin), (v) => v + 1);
+                capture = false;
+              }
               if (stopped || !authorized(target) || !authorized(origin)) break;
               const imported = await runAtomCommand(
                 registry,
@@ -123,7 +228,9 @@ export function startUsageReplication(
                 break;
               }
               if (!result.value.more || imported.value <= cursor) {
+                complete = !result.value.more && imported.value >= result.value.cursor;
                 if (
+                  (manual && complete) ||
                   imported.value > cursor ||
                   status.value.every((row) => row.environmentId !== source)
                 )
@@ -132,10 +239,22 @@ export function startUsageReplication(
               }
               cursor = imported.value;
             }
+            if (!complete) incomplete = true;
+            else if (source === origin) confirmed++;
           }
+        }
+        if (capture) changed.add(origin);
+        if (manual) {
+          inProgress.delete(origin);
+          controls.setStatus(
+            origin,
+            confirmed === 0 ? "failed" : incomplete ? "partial" : "success",
+          );
         }
       }
     } finally {
+      for (const id of inProgress) controls.setStatus(id, "failed");
+      inProgress.clear();
       running = false;
       if (pending.size && !stopped) schedule(5_000);
     }
@@ -200,6 +319,17 @@ export function startUsageReplication(
       for (const key of watchers.keys()) wake(key);
     }
   };
+  const stopManual = registry.subscribe(
+    controls.status,
+    (statuses) => {
+      for (const [id, status] of statuses) {
+        if (status !== "pending" || inProgress.has(id) || requested.has(id)) continue;
+        requested.add(id);
+        wake(id);
+      }
+    },
+    { immediate: true },
+  );
   const stop = registry.subscribe(presentations, reconcile, { immediate: true });
   const retry = Effect.runFork(
     Effect.forever(
@@ -218,6 +348,7 @@ export function startUsageReplication(
     Effect.runFork(Fiber.interrupt(retry));
     if (timer) Effect.runFork(Fiber.interrupt(timer));
     stop();
+    stopManual();
     for (const dispose of watchers.values()) dispose();
   };
 }

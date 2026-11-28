@@ -16,12 +16,12 @@ import {
 
 export type PaymentBook = Readonly<Record<string, UsagePayment>>;
 const DAY = 86_400_000;
-export function validUsageDay(text: string) {
+function validUsageDay(text: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const time = Date.parse(text + "T00:00:00Z");
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === text;
 }
-export function moveUsageDay(day: string, delta: number) {
+function moveUsageDay(day: string, delta: number) {
   const time = Date.parse(day + "T00:00:00Z") + delta * DAY;
   if (!Number.isFinite(time) || time < Date.parse("0001-01-01") || time > Date.parse("9999-12-31"))
     return "";
@@ -33,6 +33,44 @@ export function usagePeriod(preset: "7" | "30" | "90" | "year", now = new Date()
   const after = new Date(moveUsageDay(window.untilDay, 1) + "T00:00:00Z");
   after.setUTCFullYear(after.getUTCFullYear() - 1);
   return { ...window, sinceDay: UsageDay.make(after.toISOString().slice(0, 10)) };
+}
+
+export type UsagePeriodSelection = number | "year" | "custom";
+
+export function usagePresetWindow(
+  preset: Exclude<UsagePeriodSelection, "custom">,
+  now = new Date(),
+) {
+  return preset === "year"
+    ? usagePeriod(preset, now)
+    : makeWindow(preset, now, preset === 1 ? "hour" : "day");
+}
+
+export function usageDateRange(
+  from: string | undefined,
+  until: string | undefined,
+  now = new Date(),
+) {
+  const today = makeWindow(1, now);
+  if (
+    !from ||
+    !until ||
+    !validUsageDay(from) ||
+    !validUsageDay(until) ||
+    from > until ||
+    until > today.untilDay
+  ) {
+    return null;
+  }
+  return { ...today, sinceDay: UsageDay.make(from), untilDay: UsageDay.make(until) };
+}
+
+export function usageCalendarDay(date: Date) {
+  return [
+    String(date.getFullYear()).padStart(4, "0"),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
 }
 export function paymentPatch(month: string, values: Readonly<Record<string, string>>) {
   if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) return null;

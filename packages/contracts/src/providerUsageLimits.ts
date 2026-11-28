@@ -20,8 +20,30 @@ export const ServerProviderUsageWindow = Schema.Struct({
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   resetsAt: Schema.optional(IsoDateTime),
   windowDurationMins: Schema.optional(NonNegativeInt),
+  observedAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
+
+export const UsageLimitHistoryTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("provider"), instanceId: ProviderInstanceId }),
+  Schema.Struct({
+    kind: Schema.Literal("source"),
+    sourceId: UsageLimitSourceId,
+    accountId: TrimmedNonEmptyString,
+  }),
+]);
+export type UsageLimitHistoryTarget = typeof UsageLimitHistoryTarget.Type;
+export const UsageLimitHistoryInput = Schema.Struct({
+  target: UsageLimitHistoryTarget,
+  windowId: TrimmedNonEmptyString,
+  resetsAt: IsoDateTime,
+});
+export type UsageLimitHistoryInput = typeof UsageLimitHistoryInput.Type;
+export const UsageLimitHistorySample = Schema.Struct({
+  observedAt: IsoDateTime,
+  usedPercent: ServerProviderUsageWindow.fields.usedPercent,
+});
+export type UsageLimitHistorySample = typeof UsageLimitHistorySample.Type;
 
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({

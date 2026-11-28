@@ -103,3 +103,49 @@ describe("UsageLimitsPooled next refill", () => {
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
 });
+
+it("shows a weekly observation and pace in chart mode, then returns to bars", async () => {
+  const codex = {
+    ...managedChatGpt("codex", "Codex"),
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "weekly",
+          kind: "weekly" as const,
+          label: "Weekly",
+          usedPercent: 42,
+          resetsAt: "2026-10-28T16:00:00.000Z",
+          windowDurationMins: 10080,
+        },
+        {
+          id: "session",
+          kind: "session" as const,
+          label: "Session",
+          usedPercent: 24,
+          resetsAt: "2026-10-25T20:00:00.000Z",
+          windowDurationMins: 300,
+        },
+      ],
+    },
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [codex] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  const chart = screen.getByRole("img", { name: "42% used · 57% expected" });
+  await expect.element(chart).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Weekly chart" }).click();
+  await expect.element(chart).toBeVisible();
+  await expect.element(screen.getByText("Session", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Bars" }).click();
+  await expect.element(chart).not.toBeInTheDocument();
+});

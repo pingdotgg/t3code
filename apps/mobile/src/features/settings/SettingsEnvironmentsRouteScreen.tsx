@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { UsageSynchronizationSettings } from "./UsageSynchronizationSettings";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
@@ -154,6 +155,7 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        <UsageSynchronizationSettings />
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

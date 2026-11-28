@@ -55,7 +55,11 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    update.windows.length === 0 ||
+    previous?.unavailable?.reason === "unsupported" ||
+    previous?.needsUsageAccess
+  ) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
@@ -74,7 +78,10 @@ export function applyUsageLimitsUpdate(input: {
         : {}),
     };
     if (existing === undefined || !usageWindowEquals(existing, next)) {
-      merged.set(window.id, next);
+      merged.set(
+        window.id,
+        next.kind === "weekly" ? { ...next, observedAt: input.checkedAt } : next,
+      );
       changed = true;
     }
   }
@@ -84,7 +91,17 @@ export function applyUsageLimitsUpdate(input: {
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   return {
-    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+    ...makeUsageLimits({
+      checkedAt: input.checkedAt,
+      windows: [...merged.values()].map((window) =>
+        window.kind === "weekly" && !window.observedAt && previous
+          ? { ...window, observedAt: previous.checkedAt }
+          : window,
+      ),
+    }),
+    ...(previous?.credentialFingerprint !== undefined
+      ? { credentialFingerprint: previous.credentialFingerprint }
+      : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),

@@ -233,6 +233,7 @@ export const UsageArchiveState = Schema.Struct({
   cursor: NonNegativeInt,
   firstDay: Schema.optionalKey(UsageDay),
 });
+export type UsageArchiveState = typeof UsageArchiveState.Type;
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),
   detail: TrimmedNonEmptyString,

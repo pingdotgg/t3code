@@ -6,7 +6,32 @@ import {
   USAGE_CONTRACT_VERSION,
   type UsageSummary,
 } from "@t3tools/contracts";
-import { paymentPatch, subscriptionUsage, usagePeriod } from "./usagePayments.ts";
+import {
+  paymentPatch,
+  subscriptionUsage,
+  usageDateRange,
+  usagePeriod,
+  usagePresetWindow,
+} from "./usagePayments.ts";
+
+it("uses a full calendar day for a one-day selection and a rolling interval for 24 hours", () => {
+  const now = new Date("2024-03-11T12:34:59.000Z");
+  const range = usageDateRange("2024-02-29", "2024-02-29", now);
+  expect(range).toMatchObject({
+    sinceDay: "2024-02-29",
+    untilDay: "2024-02-29",
+    resolution: "day",
+  });
+  expect(range?.sinceTime).toBeUndefined();
+  expect(usageDateRange("2024-02-30", "2024-03-01", now)).toBeNull();
+  expect(usageDateRange("2024-03-05", "2024-03-04", now)).toBeNull();
+  expect(usageDateRange("2024-03-05", "2024-03-20", now)).toBeNull();
+  expect(usagePresetWindow(1, now)).toMatchObject({
+    resolution: "hour",
+    sinceTime: "2024-03-10T12:34:00.000Z",
+    untilTime: "2024-03-11T12:34:00.000Z",
+  });
+});
 const day = UsageDay.make("2026-11-21"),
   provider = "codex",
   first = EnvironmentId.make("a"),

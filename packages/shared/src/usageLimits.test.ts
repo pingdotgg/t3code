@@ -20,6 +20,8 @@ import {
   collectLimitAccounts,
   collectExternalUsageLinks,
   collectLimitPools,
+  weeklyLimitCycle,
+  weeklyLimitPlot,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -2117,4 +2119,34 @@ describe("ChatGPT sharing presentation", () => {
       }),
     ).toBe(false);
   });
+});
+
+it("uses the window observation time for the weekly comparison and leaves gaps between readings", () => {
+  const weekly = {
+    ...window,
+    kind: "weekly" as const,
+    windowDurationMins: 10080,
+    observedAt: "2026-09-03T12:00:00.000Z",
+  };
+  const cycle = weeklyLimitCycle(weekly, "2026-09-03T13:00:00.000Z")!;
+  const account: LimitAccount = {
+    key: "account",
+    driver: ProviderDriverKind.make("codex"),
+    email: undefined,
+    plan: undefined,
+    accentColor: undefined,
+    displayName: null,
+    sourceLabel: null,
+    environments: [],
+    redeem: null,
+    limits: { checkedAt: "2026-09-03T13:00:00.000Z", windows: [weekly] },
+  };
+  const plot = weeklyLimitPlot({ account, window: weekly, cycle, refillPercent: 0 }, [
+    { observedAt: "2026-08-01T12:00:00.000Z", usedPercent: 11 },
+    { observedAt: "2026-09-03T04:00:00.000Z", usedPercent: 15 },
+    { observedAt: "2026-09-03T12:30:00.000Z", usedPercent: 80 },
+  ]);
+  expect(plot).toMatchObject({ used: 40, expected: 99 });
+  expect(plot.segments.map((points) => points.map(({ y }) => y))).toEqual([[0.15], [0.4]]);
+  expect(weeklyLimitCycle({ ...weekly, kind: "monthly" }, weekly.observedAt)).toBeNull();
 });

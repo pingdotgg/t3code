@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import {
+  createUsageArchiveControls,
   createUsagePayments,
   startUsageReplication,
 } from "@t3tools/client-runtime/state/usage-archive";
@@ -16,6 +17,16 @@ export const usagePayments = createUsagePayments(
   serverEnvironment,
 );
 
+export const usageArchiveControls = createUsageArchiveControls(
+  appAtomRegistry,
+  environmentPresentations.presentationsAtom,
+  environmentSession,
+  serverEnvironment,
+  usagePayments,
+);
+
+export const usageHistoryStart = usageArchiveControls.historyStart;
+
 export function UsageArchiveCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the root owns the subscriptions to paired machines.
   useEffect(
@@ -26,6 +37,7 @@ export function UsageArchiveCoordinator() {
         environmentShell,
         environmentSession,
         serverEnvironment,
+        usageArchiveControls,
       ),
     [],
   );

@@ -137,6 +137,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Honors `modelCatalogOnly`; older servers drop the field and probe every provider. */
   modelCatalogRefresh: Schema.optionalKey(Schema.Boolean),
   usageArchive: Schema.optionalKey(Schema.Boolean),
+  usageLimitHistory: Schema.optionalKey(Schema.Boolean),
   usagePriceOverrides: Schema.optionalKey(Schema.Boolean),
   usageModelAliases: Schema.optionalKey(Schema.Boolean),
   threadPinning: Schema.optionalKey(Schema.Boolean),

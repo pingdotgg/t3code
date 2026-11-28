@@ -1,7 +1,16 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  type UsageProviderKind,
+  type UsageSummaryInput,
+} from "@t3tools/contracts";
+import { usagePresetWindow, type UsagePeriodSelection } from "@t3tools/shared/usagePayments";
+import { useAtomValue } from "@effect/atom-react";
+import { usageHistoryStart } from "../../state/UsageArchiveCoordinator";
+import { UsagePeriodControls } from "./UsagePeriodControls";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -21,7 +30,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
@@ -42,7 +50,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
-import { MobileUsageReport, MobileUsageSync, CumulativeChart, Action, Field } from "./UsageReport";
+import { MobileUsageReport, CumulativeChart } from "./UsageReport";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -51,12 +59,11 @@ import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits" | "subscription";
+type UsageView = UsageChartMetric | "subscription";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg("API cost") },
   { value: "subscription", label: msg("Subscription") },
   { value: "tokens", label: msg("Tokens", { $context: "usage view tab" }) },
-  { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
 
 const WINDOW_OPTIONS = [
@@ -100,9 +107,8 @@ function UsageScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [section, setSection] = useState<"summary" | "report" | "sync">("summary");
-  const [custom, setCustom] = useState(false),
-    [draftDays, setDraftDays] = useState("37");
+  const [view, setView] = useState<"summary" | "report">("summary");
+  const [metricChoice, setMetricChoice] = useState<UsageView>("cost");
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
     ...option,
@@ -111,39 +117,43 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const [selection, setSelection] = useState(() => ({
-    params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
+  const [entry, setEntry] = useState(() => ({
+    tab: props.tabParam,
+    section: props.tabParam === "limits" ? ("limits" as const) : ("calculation" as const),
   }));
-  if (selection.params !== props.tabParam) {
-    setSelection({
-      params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+  if (entry.tab !== props.tabParam) {
+    setEntry({
+      tab: props.tabParam,
+      section: props.tabParam === "limits" ? "limits" : "calculation",
     });
   }
-  const { view } = selection;
-  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const showingLimits = entry.section === "limits";
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
   const wide = width >= WIDE_WIDTH;
-  const [windowSelection, setWindowSelection] = useState(() => ({
-    days: 30,
-    window: makeWindow(30),
+  const [windowSelection, setWindowSelection] = useState<{
+    period: UsagePeriodSelection;
+    window: UsageSummaryInput;
+  }>(() => ({
+    period: 30,
+    window: usagePresetWindow(30),
   }));
-  const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const range = windowSelection.window;
+  const archived = !showingLimits && (view === "report" || metricChoice === "subscription");
+  const window = archived ? { ...range, savedHistory: true } : range;
+  const isPast24Hours = window.resolution === "hour";
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
-    window,
-    selectedEnvironmentIds,
-    !headerOnly,
+  const data = useUsage(window, selectedEnvironmentIds, !headerOnly);
+  const { merged, environments, selectedEnvironments, isPending, refresh } = data;
+  const firstDay = useAtomValue(
+    usageHistoryStart(view === "report" && !showingLimits, selectedEnvironmentIds),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
-    isFocused && section === "summary" && view === "limits" && !headerOnly,
+    isFocused && showingLimits && !headerOnly,
   );
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
@@ -176,8 +186,7 @@ function UsageScreen(props: {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = section === "summary" && view === "limits";
-  const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
+  const metric: UsageChartMetric = metricChoice === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
     {
@@ -186,27 +195,25 @@ function UsageScreen(props: {
     },
     m,
   );
-  const selectWindow = (days: number) => {
-    setCustom(false);
-    setWindowSelection({
-      days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-    });
-  };
+  const selectPreset = (period: Exclude<UsagePeriodSelection, "custom">) =>
+    setWindowSelection({ period, window: usagePresetWindow(period) });
+  const selectRange = (window: UsageSummaryInput) =>
+    setWindowSelection({ period: "custom", window });
   const refreshWindow = () => {
     if (refreshingRef.current) return;
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const { period } = windowSelection;
+    const nextWindow = period === "custom" ? range : usagePresetWindow(period);
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
       nextWindow.untilTime !== window.untilTime
     ) {
-      setWindowSelection({ days: windowDays, window: nextWindow });
+      setWindowSelection({ period, window: nextWindow });
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
-    void refresh(nextWindow).finally(() => {
+    void refresh(archived ? { ...nextWindow, savedHistory: true } : nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
     });
@@ -283,89 +290,63 @@ function UsageScreen(props: {
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             <SegmentedControl
               options={[
-                { value: "summary", label: gt("Summary") },
-                { value: "report", label: gt("Usage report") },
-                { value: "sync", label: gt("Synchronization") },
+                { value: "calculation", label: gt("Usage calculation") },
+                {
+                  value: "limits",
+                  label: gt("Limits", { $context: "usage view tab, subscription limits" }),
+                },
               ]}
-              selected={section}
-              onSelect={setSection}
+              selected={entry.section}
+              onSelect={(section) => setEntry({ tab: props.tabParam, section })}
+              role="tab"
             />
-            {section === "summary" &&
-              (wide ? (
-                <View className="flex-row items-center gap-3">
-                  {showingLimits ? (
-                    <View className="flex-1" />
-                  ) : (
-                    <SegmentedControl
-                      options={windowOptions}
-                      selected={windowDays}
-                      onSelect={selectWindow}
-                      size="compact"
-                      className="flex-1"
-                    />
-                  )}
+            {!showingLimits && (
+              <>
+                <View className={wide ? "flex-row items-center gap-3" : "gap-3"}>
                   <SegmentedControl
-                    options={viewOptions}
+                    options={[
+                      { value: "summary", label: gt("Summary") },
+                      { value: "report", label: gt("Usage report") },
+                    ]}
                     selected={view}
                     onSelect={setView}
-                    size="compact"
                     role="tab"
-                    className="flex-1"
+                    className={wide ? "flex-1" : undefined}
                   />
+                  {view === "summary" && (
+                    <SegmentedControl
+                      options={viewOptions}
+                      selected={metricChoice}
+                      onSelect={setMetricChoice}
+                      className={wide ? "flex-1" : undefined}
+                    />
+                  )}
                 </View>
-              ) : (
-                <SegmentedControl
-                  options={viewOptions}
-                  selected={view}
-                  onSelect={setView}
-                  role="tab"
+                <UsagePeriodControls
+                  window={range}
+                  period={windowSelection.period}
+                  options={windowOptions}
+                  report={view === "report"}
+                  firstDay={firstDay}
+                  selectPreset={selectPreset}
+                  selectRange={selectRange}
                 />
-              ))}
-            {section === "summary" && !showingLimits && (
-              <View className="gap-2">
-                {view === "subscription" && !wide && (
-                  <SegmentedControl
-                    options={windowOptions}
-                    selected={windowDays}
-                    onSelect={selectWindow}
-                  />
-                )}
-                <Action label={gt("Custom")} press={() => setCustom(!custom)} />
-                {custom && (
-                  <>
-                    <Field
-                      label={gt("Number of days")}
-                      numeric
-                      value={draftDays}
-                      change={setDraftDays}
-                    />
-                    <Action
-                      label={gt("Apply")}
-                      disabled={
-                        !/^\d+$/.test(draftDays) ||
-                        Number(draftDays) < 1 ||
-                        Number(draftDays) > 36525
-                      }
-                      press={() => selectWindow(Number(draftDays))}
-                    />
-                  </>
-                )}
-              </View>
+              </>
             )}
             <Animated.View
               key={showingLimits ? "limits" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-6"
             >
-              {section === "sync" ? (
-                <MobileUsageSync environments={environments} />
-              ) : accessPrompts.length > 0 ? (
+              {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
-              ) : section === "report" || view === "subscription" ? (
+              ) : !showingLimits && (view === "report" || metricChoice === "subscription") ? (
                 <MobileUsageReport
-                  report={section === "report"}
+                  key={view}
+                  report={view === "report"}
                   window={window}
                   selection={selectedEnvironmentIds}
+                  data={data}
                 />
               ) : showingLimits ? (
                 <UsageLimitsSection
@@ -376,14 +357,6 @@ function UsageScreen(props: {
                 />
               ) : (
                 <>
-                  {wide ? null : (
-                    <SegmentedControl
-                      options={windowOptions}
-                      selected={windowDays}
-                      onSelect={selectWindow}
-                      size="compact"
-                    />
-                  )}
                   <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   {merged.duplicateSources.length > 0 ? (
                     <Text className="text-sm text-foreground-muted">
@@ -561,6 +534,7 @@ function ChartCard(props: {
         <UsageSummary merged={merged} metric={metric} />
       )}
 
+      <Text className="text-xs text-foreground-muted">{gt("Chart type")}</Text>
       <SegmentedControl
         options={[
           { value: "interval", label: props.isPast24Hours ? gt("Hourly") : gt("Daily") },

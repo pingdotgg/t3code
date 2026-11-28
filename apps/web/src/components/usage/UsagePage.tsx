@@ -1,6 +1,11 @@
-import { usagePeriod } from "@t3tools/shared/usagePayments";
-import { Input } from "../ui/input";
-import { UsageReport, UsageSyncStatus } from "./UsageReport";
+import {
+  usageDateRange,
+  usagePresetWindow,
+  type UsagePeriodSelection,
+} from "@t3tools/shared/usagePayments";
+import { UsageReport } from "./UsageReport";
+import { UsagePeriodControls } from "./UsagePeriodControls";
+import { usageHistoryStart } from "../../state/UsageArchiveCoordinator";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -55,7 +60,6 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
@@ -69,7 +73,6 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -111,14 +114,6 @@ import {
   saveUsagePagePreferences,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
-
-function isUsageMetric(value: string | null | undefined): value is UsageMetric {
-  return METRIC_OPTIONS.some((option) => option.value === value);
-}
-
-function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
-  return Number.isInteger(value) && value >= 1 && value <= 36525;
-}
 
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
 
@@ -180,17 +175,17 @@ function UsageModelDialogHost({
 }
 
 export function UsagePage() {
-  const [section, setSection] = useState<"summary" | "report" | "sync">("summary");
-  const [reportWindow, setReportWindow] = useState(() => usagePeriod("year"));
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
-  const [customDays, setCustomDays] = useState(
-    String(
-      WINDOW_OPTIONS.some((o) => o.days === preferences.windowDays) ? 37 : preferences.windowDays,
-    ),
-  );
-  const [customOpen, setCustomOpen] = useState(
-    !WINDOW_OPTIONS.some((o) => o.days === preferences.windowDays),
-  );
+  const [view, setView] = useState<"summary" | "report">("summary");
+  const [windowSelection, setWindowSelection] = useState<{
+    period: UsagePeriodSelection;
+    window: UsageSummaryInput;
+  }>(() => {
+    const range = usageDateRange(preferences.dateRange?.sinceDay, preferences.dateRange?.untilDay);
+    if (preferences.period === "custom" && range) return { period: "custom", window: range };
+    const period = preferences.period === "year" ? "year" : preferences.windowDays;
+    return { period, window: usagePresetWindow(period) };
+  });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const gt = useGT();
@@ -207,16 +202,10 @@ export function UsagePage() {
       ? gt("{label} ({shortcut})", { label: m(option.label), shortcut })
       : m(option.label);
   };
-  const [windowSelection, setWindowSelection] = useState(() => ({
-    days: preferences.windowDays,
-    window: makeWindow(
-      preferences.windowDays,
-      undefined,
-      preferences.windowDays === 1 ? "hour" : "day",
-    ),
-  }));
-  const metric = preferences.metric;
-  const showingLimits = section === "summary" && metric === "limits";
+  const metric = preferences.metric === "limits" ? "cost" : preferences.metric;
+  const section =
+    preferences.section ?? (preferences.metric === "limits" ? "limits" : "calculation");
+  const showingLimits = section === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -225,11 +214,12 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
-  const { days: windowDays } = windowSelection;
-  const range = section === "report" ? reportWindow : windowSelection.window;
-  const archived = section === "report" || metric === "subscription";
+  const range = windowSelection.window;
+  const archived = !showingLimits && (view === "report" || metric === "subscription");
   const window = archived ? { ...range, savedHistory: true } : range;
-  const isPast24Hours = windowDays === 1;
+  const firstDay = useAtomValue(
+    usageHistoryStart(view === "report" && !showingLimits, selectedEnvironmentIds),
+  );
   const {
     merged: answeredUsage,
     environments,
@@ -269,18 +259,29 @@ export function UsagePage() {
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
-  const selectWindow = (days: number, custom = false) => {
-    setCustomOpen(custom);
-    if (!isUsageWindowDays(days)) return;
-    updatePreferences({ windowDays: days });
-    setWindowSelection({
-      days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-    });
+  const selectPreset = (period: Exclude<UsagePeriodSelection, "custom">) => {
+    updatePreferences(
+      period === "year"
+        ? { period, dateRange: undefined }
+        : { windowDays: period, period: undefined, dateRange: undefined },
+    );
+    setWindowSelection({ period, window: usagePresetWindow(period) });
   };
-  const selectMetric = (nextMetric: UsageMetric) => {
-    if (nextMetric === "limits") setLimitsNow(Date.now());
-    updatePreferences({ metric: nextMetric });
+  const selectRange = (nextWindow: UsageSummaryInput) => {
+    const { sinceDay, untilDay } = nextWindow;
+    updatePreferences({ period: "custom", dateRange: { sinceDay, untilDay } });
+    setWindowSelection({ period: "custom", window: nextWindow });
+  };
+  const selectSection = (next: "calculation" | "limits") => {
+    if (next === "limits") setLimitsNow(Date.now());
+    updatePreferences({ section: next });
+  };
+  const selectMetric = (next: UsageMetric) => {
+    if (next === "limits") {
+      selectSection("limits");
+      return;
+    }
+    updatePreferences({ metric: next, section: "calculation" });
   };
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
@@ -318,15 +319,18 @@ export function UsagePage() {
       modalActionsRef.current?.close();
       return;
     }
-    if (section !== "summary" || !command) return;
+    if (!command) return;
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
-    if (!metricOption && !periodOption) return;
+    if (!metricOption && (!periodOption || showingLimits)) return;
 
     event.preventDefault();
     event.stopPropagation();
-    if (metricOption) selectMetric(metricOption.value);
-    if (periodOption && !showingLimits) selectWindow(periodOption.days);
+    if (metricOption) {
+      if (metricOption.value !== "limits") setView("summary");
+      selectMetric(metricOption.value);
+    }
+    if (periodOption && !showingLimits) selectPreset(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -347,18 +351,19 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const period = windowSelection.period;
+    const nextWindow = period === "custom" ? range : usagePresetWindow(period);
     if (
-      nextWindow.sinceDay !== window.sinceDay ||
-      nextWindow.untilDay !== window.untilDay ||
-      nextWindow.sinceTime !== window.sinceTime ||
-      nextWindow.untilTime !== window.untilTime
+      nextWindow.sinceDay !== range.sinceDay ||
+      nextWindow.untilDay !== range.untilDay ||
+      nextWindow.sinceTime !== range.sinceTime ||
+      nextWindow.untilTime !== range.untilTime
     ) {
-      setWindowSelection({ days: windowDays, window: nextWindow });
+      setWindowSelection({ period, window: nextWindow });
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    void refresh(nextWindow).finally(() => {
+    void refresh(archived ? { ...nextWindow, savedHistory: true } : nextWindow).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
     });
@@ -404,8 +409,6 @@ export function UsagePage() {
           start: formatDayShort(shownWindow.sinceDay, locale),
           end: formatDayShort(shownWindow.untilDay, locale),
         });
-  const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
-  const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt("Usage breadcrumb")} className="min-w-0">
@@ -437,128 +440,17 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {section === "summary" && !showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-          {windowLabel}
-        </span>
-      ) : null}
-      {section === "summary" && (
-        <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-          {/* Limits are always current, so they have no period. The period sits before the metric
-            tabs so dropping it never moves them. */}
-          {showingLimits ? null : (
-            <ToggleGroup
-              aria-label={gt("Usage period")}
-              variant="segmented"
-              value={[customOpen ? "custom" : String(windowDays)]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value === "custom") setCustomOpen(true);
-                else if (value) selectWindow(Number(value));
-              }}
-            >
-              {WINDOW_OPTIONS.map((option) => (
-                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
-                  {m(option.label)}
-                </Toggle>
-              ))}
-              <Toggle value="custom">{gt("Custom")}</Toggle>
-            </ToggleGroup>
-          )}
-          <ToggleGroup
-            aria-label={gt("Usage metric")}
-            variant="segmented"
-            value={[metric]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (isUsageMetric(value)) selectMetric(value);
-            }}
-          >
-            {METRIC_OPTIONS.map((option) => (
-              <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-          <Button
-            onClick={refreshWindow}
-            aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
-            aria-busy={isRefreshing}
-            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <RefreshIcon size="sm" refreshing={isRefreshing} />
-          </Button>
-        </div>
-      )}
-      {section === "summary" && (
-        <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-          {showingLimits ? null : (
-            <Select
-              value={customOpen ? "custom" : String(windowDays)}
-              onValueChange={(value) =>
-                value === "custom" ? setCustomOpen(true) : selectWindow(Number(value))
-              }
-            >
-              <SelectTrigger
-                aria-label={gt("Usage period")}
-                size="compact"
-                variant="ghost"
-                className="w-auto min-w-0"
-              >
-                <SelectValue>
-                  {customOpen ? gt("Custom") : windowOptionLabel && m(windowOptionLabel)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {WINDOW_OPTIONS.map((option) => (
-                  <SelectItem
-                    key={option.days}
-                    value={String(option.days)}
-                    title={shortcutTitle(option)}
-                  >
-                    {m(option.label)}
-                  </SelectItem>
-                ))}
-                <SelectItem value="custom">{gt("Custom")}</SelectItem>
-              </SelectPopup>
-            </Select>
-          )}
-          <Select
-            value={metric}
-            onValueChange={(value) => {
-              if (isUsageMetric(value)) selectMetric(value);
-            }}
-          >
-            <SelectTrigger
-              aria-label={gt("Usage metric")}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {METRIC_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <Button
-            onClick={refreshWindow}
-            aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
-            aria-busy={isRefreshing}
-            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <RefreshIcon size="sm" refreshing={isRefreshing} />
-          </Button>
-        </div>
-      )}
+      <Button
+        className="ms-auto"
+        onClick={refreshWindow}
+        aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
+        aria-busy={isRefreshing}
+        disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+        size="icon-sm"
+        variant="ghost"
+      >
+        <RefreshIcon size="sm" refreshing={isRefreshing} />
+      </Button>
     </div>
   );
 
@@ -573,50 +465,72 @@ export function UsagePage() {
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             <ToggleGroup
-              variant="segmented"
               aria-label={gt("Usage sections")}
               value={[section]}
               onValueChange={([value]) => {
-                if (value === "summary" || value === "report" || value === "sync")
-                  setSection(value);
+                if (value === "calculation" || value === "limits") selectSection(value);
               }}
             >
-              <Toggle value="summary">{gt("Summary")}</Toggle>
-              <Toggle value="report">{gt("Usage report")}</Toggle>
-              <Toggle value="sync">{gt("Synchronization")}</Toggle>
+              <Toggle value="calculation">{gt("Usage calculation")}</Toggle>
+              <Toggle value="limits" title={shortcutTitle(METRIC_OPTIONS[3])}>
+                {m(METRIC_OPTIONS[3].label)}
+              </Toggle>
             </ToggleGroup>
-            {section === "summary" && !showingLimits && customOpen && (
-              <form
-                className="flex items-end gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (isUsageWindowDays(Number(customDays))) selectWindow(Number(customDays), true);
-                }}
-              >
-                <label>
-                  {gt("Number of days")}
-                  <Input
-                    nativeInput
-                    type="number"
-                    min="1"
-                    max="36525"
-                    value={customDays}
-                    onChange={(e) => setCustomDays(e.target.value)}
-                  />
-                </label>
-                <Button type="submit">{gt("Apply")}</Button>
-              </form>
+            {!showingLimits && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <ToggleGroup
+                    aria-label={gt("Usage view")}
+                    value={[view]}
+                    onValueChange={([value]) => {
+                      if (value === "summary" || value === "report") setView(value);
+                    }}
+                  >
+                    <Toggle value="summary">{gt("Summary")}</Toggle>
+                    <Toggle value="report">{gt("Usage report")}</Toggle>
+                  </ToggleGroup>
+                  {view === "summary" && (
+                    <ToggleGroup
+                      aria-label={gt("Usage metric")}
+                      value={[metric]}
+                      onValueChange={([value]) => {
+                        if (value === "cost" || value === "tokens" || value === "subscription")
+                          selectMetric(value);
+                      }}
+                    >
+                      {METRIC_OPTIONS.filter((option) => option.value !== "limits").map(
+                        (option) => (
+                          <Toggle
+                            key={option.value}
+                            value={option.value}
+                            title={shortcutTitle(option)}
+                          >
+                            {m(option.label)}
+                          </Toggle>
+                        ),
+                      )}
+                    </ToggleGroup>
+                  )}
+                </div>
+                <UsagePeriodControls
+                  period={windowSelection.period}
+                  window={range}
+                  windowLabel={windowLabel}
+                  report={view === "report"}
+                  firstDay={firstDay}
+                  shortcutTitle={shortcutTitle}
+                  selectPreset={selectPreset}
+                  selectRange={selectRange}
+                />
+              </>
             )}
-            {section === "sync" ? (
-              <UsageSyncStatus environments={environments} />
-            ) : accessPrompts.length > 0 ? (
+            {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
-            ) : section === "report" || metric === "subscription" ? (
+            ) : !showingLimits && (view === "report" || metric === "subscription") ? (
               <UsageReport
-                key={section}
-                report={section === "report"}
+                key={view}
+                report={view === "report"}
                 window={window}
-                setWindow={setReportWindow}
                 environments={environments}
                 selection={selectedEnvironmentIds}
                 hidden={hiddenProviders}
@@ -674,7 +588,7 @@ export function UsagePage() {
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {showingLimits ? null : (
+      {showingLimits || view === "report" ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={selectedEnvironments}

@@ -1,33 +1,18 @@
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useLocale } from "gt-react";
-import {
-  UsageDay,
-  EnvironmentId,
-  type UsageSummaryInput,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { EnvironmentId, type UsageSummaryInput, type UsageProviderKind } from "@t3tools/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
   formatUsd,
   formatTokens,
   formatPercent,
-  makeWindow,
 } from "@t3tools/shared/usageFormat";
-import {
-  moveUsageDay,
-  validUsageDay,
-  usagePeriod,
-  subscriptionUsage,
-  paymentPatch,
-} from "@t3tools/shared/usagePayments";
+import { subscriptionUsage, paymentPatch } from "@t3tools/shared/usagePayments";
 import { usagePieSlices, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { usagePayments } from "../../state/UsageArchiveCoordinator";
-import { environmentPresentations } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -135,110 +120,6 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
   );
 }
 
-function RangeControls({
-  window,
-  change,
-  first,
-}: {
-  window: UsageSummaryInput;
-  change: (w: UsageSummaryInput) => void;
-  first: string;
-}) {
-  const gt = useGT(),
-    [preset, setPreset] = useState<string>(
-      () =>
-        (["7", "30", "90", "year"] as const).find((v) => {
-          const range = usagePeriod(v);
-          return range.sinceDay === window.sinceDay && range.untilDay === window.untilDay;
-        }) ?? "custom",
-    ),
-    [from, setFrom] = useState<string>(window.sinceDay),
-    [to, setTo] = useState<string>(window.untilDay);
-  const labels = {
-    "7": gt("7 days"),
-    "30": gt("30 days"),
-    "90": gt("90 days"),
-    year: gt("Last year"),
-    custom: gt("Custom"),
-  };
-  const valid =
-    validUsageDay(from) && validUsageDay(to) && from <= to && to <= makeWindow(1).untilDay;
-  const days = valid ? (Date.parse(to) - Date.parse(from)) / 86400000 + 1 : "";
-  const apply = (a: string, b: string) =>
-    change({ ...makeWindow(1), sinceDay: UsageDay.make(a), untilDay: UsageDay.make(b) });
-  return (
-    <div className="flex flex-col items-start gap-3">
-      <ToggleGroup
-        variant="segmented"
-        aria-label={gt("Report period")}
-        value={[preset]}
-        onValueChange={([v]) => {
-          if (!v) return;
-          setPreset(v);
-          if (v === "7" || v === "30" || v === "90" || v === "year") {
-            const w = usagePeriod(v);
-            change(w);
-            setFrom(w.sinceDay);
-            setTo(w.untilDay);
-          }
-        }}
-      >
-        {Object.entries(labels).map(([v, label]) => (
-          <Toggle key={v} value={v}>
-            {label}
-          </Toggle>
-        ))}
-      </ToggleGroup>
-      {preset === "custom" && (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid) apply(from, to);
-          }}
-        >
-          <label>
-            {gt("Number of days")}
-            <Input
-              nativeInput
-              type="number"
-              min="1"
-              value={days}
-              onChange={(e) => {
-                const n = e.target.valueAsNumber;
-                setFrom(Number.isInteger(n) && n > 0 ? moveUsageDay(to, 1 - n) : "");
-              }}
-            />
-          </label>
-          <label>
-            {gt("From")}
-            <Input nativeInput type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          </label>
-          <label>
-            {gt("Until")}
-            <Input nativeInput type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </label>
-          <Button type="submit" disabled={!valid}>
-            {gt("Apply")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              const last = makeWindow(1).untilDay;
-              setFrom(first);
-              setTo(last);
-              apply(first, last);
-            }}
-          >
-            {gt("All history")}
-          </Button>
-        </form>
-      )}
-    </div>
-  );
-}
-
 type Share = { provider: UsageProviderKind; value: number };
 function Donut({
   title,
@@ -309,63 +190,9 @@ function Donut({
   );
 }
 
-const receiptsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)].flatMap(([id, p]) => {
-    if (
-      p.connection.phase !== "connected" ||
-      !p.serverConfig?.environment.capabilities.usageArchive
-    )
-      return [];
-    return AsyncResult.getOrElse(
-      get(serverEnvironment.archiveReceipts({ environmentId: id, input: {} })),
-      () => [],
-    ).map((r) => ({ ...r, destinationId: id, destination: p.entry.target.label }));
-  }),
-);
-export function UsageSyncStatus({
-  environments,
-}: {
-  environments: readonly EnvironmentUsageStatus[];
-}) {
-  const gt = useGT(),
-    locale = useLocale(),
-    receipts = useAtomValue(receiptsAtom);
-  return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{gt("Usage synchronization")}</h2>
-      <p className="text-sm text-muted-foreground">
-        {gt(
-          "Connected environments save usage after a turn ends. Saved copies are available when the source is offline.",
-        )}
-      </p>
-      {environments.map((env) => (
-        <div className="border-b py-2" key={env.environmentId}>
-          <div className="flex justify-between gap-4">
-            <b>{env.label}</b>
-            <span>{env.isConnected ? gt("Online") : gt("Offline")}</span>
-          </div>
-          {receipts
-            .filter(
-              (r) => r.environmentId === env.environmentId && r.destinationId !== env.environmentId,
-            )
-            .map((r) => (
-              <p className="text-xs text-muted-foreground" key={r.destination}>
-                {gt("Saved on {environment} · {date}", {
-                  environment: r.destination,
-                  date: new Date(r.readAt).toLocaleString(locale),
-                })}
-              </p>
-            ))}
-        </div>
-      ))}
-    </section>
-  );
-}
-
 interface ReportProps {
   report: boolean;
   window: UsageSummaryInput;
-  setWindow: (w: UsageSummaryInput) => void;
   environments: readonly EnvironmentUsageStatus[];
   selection: ReadonlySet<EnvironmentId> | null;
   hidden: ReadonlySet<UsageProviderKind>;
@@ -486,6 +313,21 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
           })}
         </p>
       )}
+      {bill.providers.size > 0 && (
+        <UsageProviderChart
+          providers={[...bill.providers.keys()]}
+          days={enumerateDays(range.sinceDay, range.untilDay)}
+          daily={bill.daily}
+          hours={hourly ? enumerateHourStarts(range.sinceTime!, range.untilTime!) : []}
+          hourly={bill.hourly}
+          metric="cost"
+          intervalTitle={hourly ? gt("Hourly cost") : gt("Daily cost")}
+          referenceTime={range.untilTime}
+          resolution={hourly ? "hour" : "day"}
+          timeZone={range.timeZone}
+          hour12={props.hour12}
+        />
+      )}
       {props.report ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -523,20 +365,6 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
         </>
       ) : (
         <>
-          {bill.providers.size > 0 && (
-            <UsageProviderChart
-              providers={[...bill.providers.keys()]}
-              days={enumerateDays(range.sinceDay, range.untilDay)}
-              daily={bill.daily}
-              hours={hourly ? enumerateHourStarts(range.sinceTime!, range.untilTime!) : []}
-              hourly={bill.hourly}
-              metric="cost"
-              referenceTime={range.untilTime}
-              resolution={hourly ? "hour" : "day"}
-              timeZone={range.timeZone}
-              hour12={props.hour12}
-            />
-          )}
           <h3>{gt("Subscription by model")}</h3>
           <table className="w-full text-sm">
             <thead>
@@ -629,20 +457,8 @@ function UsageReportBody(
     children: React.ReactNode;
   },
 ) {
-  const gt = useGT(),
-    { merged, report, window, basis } = props;
-  const receipts = useAtomValue(receiptsAtom);
-  const first =
-    [
-      ...receipts.flatMap((r) =>
-        r.firstDay && (!props.selection || props.selection.has(r.environmentId))
-          ? [r.firstDay]
-          : [],
-      ),
-      ...Object.entries(props.book).flatMap(([k, v]) =>
-        v.cents !== null ? [k.slice(0, 7) + "-01"] : [],
-      ),
-    ].sort()[0] ?? "1970-01-01";
+  const gt = useGT();
+  const { merged, report, basis } = props;
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -666,10 +482,6 @@ function UsageReportBody(
           {basis === "subscription" && props.payments}
         </div>
       </div>
-      {report && <RangeControls window={window} change={props.setWindow} first={first} />}
-      <p className="text-xs text-muted-foreground">
-        {window.sinceDay} – {window.untilDay}
-      </p>
       {!props.environments.some((e) => e.canReadDiagnostics) ? (
         <p>{gt("Connect an environment to see usage.")}</p>
       ) : !props.ready ? (

@@ -16,11 +16,11 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Historical reports and subscriptions
 
-Open **Usage → Usage report** and choose a period. **Last year** shows the trailing year. **Custom** accepts an inclusive date range, a number of days, or the entire recorded history. The two charts compare each provider’s share of tokens and cost. In **Summary**, switch a chart to **Cumulative** to stack the running total from each provider.
+Open **Usage → Usage calculation** and choose **Summary** or **Usage report**. Both use the same period. Choose **Custom** to pick inclusive start and end dates. The report also offers **Last year** and **All history**. Its charts show each provider’s share of tokens and cost. Above the historical chart, choose **Line** to see usage per day or hour (web and desktop) or **Cumulative** to see the running total.
 
 Choose **Subscription → Monthly payments** in Summary or the report to enter the amount actually paid per provider and calendar month in USD. Choose the payment environment to use the same ledger from different clients. Payments stay on that environment and are available to sessions with permission to edit its settings. An empty amount is unknown. Zero records a free month. **Full payments** includes each affected provider-month once across machines. **Period cost** includes the fraction of the calendar month selected. Each day’s cost is allocated by the provider’s token usage across models and environments. Days with no recorded tokens stay unattributed.
 
-**Synchronization** shows where a copy was saved and when. Clients copy usage among connected environments they can maintain and read diagnostics from. A server with a full-access link can also pull its peer’s archive while no client is open. The latest saved copy remains available when its source is offline. A machine that disconnects before a copy completes can reconcile when it reconnects.
+**Settings → Connections → Environments → Usage synchronization** shows where a copy was saved and when. Choose **Synchronize now** on a connected environment with an eligible destination to request a copy immediately. Clients copy usage among connected environments they can maintain and read diagnostics from. A server with a full-access link can also pull its peer’s archive while no client is open. The latest saved copy remains available when its source is offline. A machine that disconnects before a copy completes can reconcile when it reconnects.
 
 ## Inspect one thread
 
@@ -62,7 +62,7 @@ much of a subscription's quota an individual thread consumed.
 
 ## Subscription limits
 
-**Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
+**Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines). Choose **Weekly chart** to compare recorded quota use with the pace that would use the allowance by its reset. The chart follows the provider’s reset cycle. If T3 Code has just started collecting readings, the chart starts with a point for the current reading.
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop).
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
@@ -70,7 +70,7 @@ much of a subscription's quota an individual thread consumed.
   - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
   - **Cursor**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Grok**: Reports billing-period quotas for `grok login` (not `XAI_API_KEY`).
-  - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
+  - **Muse Code**: Reports session and weekly limits after running in a thread.
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
