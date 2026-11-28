@@ -26,6 +26,8 @@ import { environmentComposerContext, pullRequestComposerContext } from "../../li
 import { uuidv4 } from "../../lib/uuid";
 import {
   getComposerDraftSnapshot,
+  composerContextImportsAtom,
+  setComposerContextImporting,
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
@@ -583,6 +585,7 @@ export function useComposerCommandMenu({
         ownerKey !== input.ownerKey ||
         draftMessage !== input.prompt ||
         getComposerDraftSnapshot(input.ownerKey).text !== input.prompt ||
+        selection.start !== input.trigger.rangeEnd ||
         selection.end !== input.trigger.rangeEnd
       )
         return;
@@ -606,7 +609,9 @@ export function useComposerCommandMenu({
     if (!trigger) return;
     if (item.type === "skill" && draftMessage[trigger.rangeStart] === ":") {
       if (!environmentId || !projectCwd || !ownerKey) return;
+      if (appAtomRegistry.get(composerContextImportsAtom)[ownerKey]) return;
       const operation = startComposerDraftOperation(ownerKey);
+      setComposerContextImporting(ownerKey, true);
       void executeAtomQuery(
         appAtomRegistry,
         projectEnvironment.readFile({
@@ -614,16 +619,21 @@ export function useComposerCommandMenu({
           input: { cwd: projectCwd, relativePath: item.skill.path },
         }),
         { refresh: true, signal: operation.signal },
-      ).then((result) => {
-        operation.finish();
-        if (operation.signal.aborted) return;
-        insertSkillText({
-          ownerKey,
-          prompt: draftMessage,
-          trigger,
-          instructions: result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+      )
+        .then((result) => {
+          if (operation.signal.aborted) return;
+          insertSkillText({
+            ownerKey,
+            prompt: draftMessage,
+            trigger,
+            instructions:
+              result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+          });
+        })
+        .finally(() => {
+          operation.finish();
+          setComposerContextImporting(ownerKey, false);
         });
-      });
       return;
     }
     if (item.type === "environment") {

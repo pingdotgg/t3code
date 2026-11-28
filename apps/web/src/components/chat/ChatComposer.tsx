@@ -2127,6 +2127,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const insertSkillText = useStableCallback(
     (input: {
       sessionKey: string;
+      targetKey: string;
       prompt: string;
       trigger: ComposerTrigger;
       instructions: string | null;
@@ -2134,6 +2135,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         !composerEditorRef.current ||
         input.sessionKey !== `${environmentId}:${gitCwd}:${composerSessionKey}` ||
+        input.targetKey !== composerDraftTargetKey ||
         promptRef.current !== input.prompt
       )
         return;
@@ -2249,6 +2251,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "skill") {
       if (snapshot.value[trigger.rangeStart] === ":") {
         if (!environmentId || !gitCwd) return;
+        const workKey = attachmentTargetKey;
+        pendingDraftWork.begin(workKey);
         void executeAtomQuery(
           appAtomRegistry,
           projectEnvironment.readFile({
@@ -2256,15 +2260,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             input: { cwd: gitCwd, relativePath: item.skill.path },
           }),
           { refresh: true },
-        ).then((result) =>
-          insertSkillText({
-            sessionKey: `${environmentId}:${gitCwd}:${composerSessionKey}`,
-            prompt: snapshot.value,
-            trigger,
-            instructions:
-              result._tag === "Success" ? providerSkillInstructions(result.value) : null,
-          }),
-        );
+        )
+          .then((result) =>
+            insertSkillText({
+              sessionKey: `${environmentId}:${gitCwd}:${composerSessionKey}`,
+              targetKey: composerDraftTargetKey,
+              prompt: snapshot.value,
+              trigger,
+              instructions:
+                result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+            }),
+          )
+          .finally(() => pendingDraftWork.end(workKey));
         return;
       }
       const replacement = `$${item.skill.name} `;

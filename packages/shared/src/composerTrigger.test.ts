@@ -154,12 +154,15 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", "$1password", "$2fa", ":", ":2fa"])("still detects the skill prefix %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toMatchObject({
-      kind: "skill",
-      query: text.slice(1),
-    });
-  });
+  it.each(["$", "$1password", "$2fa", ":", ":2fa", ":123"])(
+    "still detects the skill prefix %j",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length)).toMatchObject({
+        kind: "skill",
+        query: text.slice(1),
+      });
+    },
+  );
 });
 
 describe("serializeComposerFileLink", () => {

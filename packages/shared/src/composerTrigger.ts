@@ -133,7 +133,8 @@ export function detectComposerTrigger(
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillPrefix = /^(?:\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u.exec(token);
   if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
+    if (skillPrefix[0] !== ":" && isCurrencyAmountQuery(token.slice(skillPrefix[0].length)))
+      return null;
     return {
       kind: "skill",
       query: token.slice(skillPrefix[0].length),
