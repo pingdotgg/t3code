@@ -7,6 +7,7 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+  EnvironmentId,
   makeTeamProviderInstanceId,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
@@ -19,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
@@ -85,6 +87,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     let pushStatus = null;
     let pushStderr = "";
     let ghTokenStatus = null;
+    let providerProxyStatus = null;
+    if (promptText.includes("PROBE_TEAM_PROVIDER")) {
+      const response = await fetch(process.env.T3_TEAM_PROXY_URL + "/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + process.env.T3_TEAM_PROXY_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ model: "default", messages: [{ role: "user", content: "scheduled runner" }] }),
+      });
+      providerProxyStatus = response.status;
+    }
     if (doGitPush) {
       const filePath = join(process.cwd(), "auto-turn-" + turnNum + ".txt");
       writeFileSync(filePath, "turn " + turnNum + " pid=" + process.pid + "\\n", "utf8");
@@ -126,6 +140,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         pushStatus,
         pushStderr,
         ghTokenStatus,
+        providerProxyStatus,
       }) + "\\n",
       "utf8",
     );
@@ -169,6 +184,7 @@ interface AutomationProbeRecord {
   readonly pushStatus: number | null;
   readonly pushStderr: string;
   readonly ghTokenStatus: number | null;
+  readonly providerProxyStatus: number | null;
 }
 
 function readProbeRecords(logPath: string): ReadonlyArray<AutomationProbeRecord> {
@@ -279,6 +295,7 @@ async function createInviteAndJoin(input: {
   readonly invitee: TeamMemberHandle;
   readonly roleLabel: string;
   readonly pseudo: string;
+  readonly verifySidebar?: boolean;
 }) {
   const { inviter, invitee, roleLabel, pseudo } = input;
   await openTeamInviteForm(inviter.page);
@@ -302,10 +319,14 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
-  await selectTeamWorkspace(invitee.page);
-  await invitee.page
-    .getByTestId("team-colleagues-toggle")
-    .waitFor({ state: "visible", timeout: 20_000 });
+  if (input.verifySidebar !== false) {
+    await selectTeamWorkspace(invitee.page);
+    await invitee.page
+      .getByTestId("team-colleagues-toggle")
+      .waitFor({ state: "visible", timeout: 20_000 });
+  } else {
+    await expect.poll(() => new URL(invitee.page.url()).pathname).not.toContain("/join");
+  }
 }
 
 async function issueMemberToken(member: TeamMemberHandle, origin: string) {
@@ -333,8 +354,14 @@ async function issueMemberToken(member: TeamMemberHandle, origin: string) {
 test("Milestone 8: team and member scheduled-task permissions, attribution, and offline GitHub", async ({
   app,
 }) => {
+  const viteUrl = app.baseUrl ?? "";
+  await checkSingleServer(viteUrl);
+  await checkAttachedRunner(viteUrl);
+});
+
+async function checkSingleServer(viteUrl: string) {
   await using topology = await startTeamTopology({
-    viteUrl: app.baseUrl ?? "",
+    viteUrl,
     members: [
       { pseudo: "alice", role: "owner" },
       { pseudo: "charlie", role: "modo" },
@@ -907,4 +934,233 @@ test("Milestone 8: team and member scheduled-task permissions, attribution, and 
       yield* owner["scheduledTasks.delete"]({ id: moderationTaskId });
     }).pipe(Effect.scoped),
   );
-});
+}
+
+async function checkAttachedRunner(viteUrl: string) {
+  await using topology = await startTeamTopology({
+    viteUrl,
+    teamHubOnly: true,
+    extraRemoteEnvironments: 1,
+    fakeGitHub: true,
+    fakeTeamLlm: true,
+    members: [
+      { pseudo: "alice", role: "owner" },
+      { pseudo: "charlie", role: "modo" },
+    ],
+  });
+  const hub = topology.teamServer;
+  const runner = topology.extraRemoteEnvironments[0]!;
+  const github = topology.fakeGitHub!;
+  const llm = topology.fakeTeamLlm!;
+  const alice = topology.member("alice");
+  const charlie = topology.member("charlie");
+  const projectDir = await runner.project(
+    "Runner schedule",
+    { "README.md": "# Runner\n" },
+    {
+      gitOriginUrl: github.repoUrl,
+    },
+  );
+  const probePath = NodePath.join(runner.home, "runner-acp.mjs");
+  NodeFS.writeFileSync(probePath, AUTOMATION_PROBE_ACP, "utf8");
+  const records = NodePath.join(projectDir, "automation-probe-turns.jsonl");
+  const probeInstanceId = ProviderInstanceId.make("scheduled-runner-probe");
+  await alice.pairWithRemoteServer({ host: hub.origin, pairingToken: hub.pairingToken });
+  await alice.open("/settings/teams");
+  await alice.page.getByTestId("team-server-select").click();
+  await alice.page.getByRole("option", { name: /Team Server/ }).click();
+  await alice.page.getByTestId("team-init-name").fill("Runner Hub");
+  await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible" });
+  await createInviteAndJoin({
+    inviter: alice,
+    invitee: charlie,
+    roleLabel: "Modo",
+    pseudo: "charlie",
+    verifySidebar: false,
+  });
+  const ownerToken = await issueMemberToken(alice, hub.origin);
+  const modoToken = await issueMemberToken(charlie, hub.origin);
+  const authority = await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      const worker = yield* rpcClient(runner.home, runner.origin);
+      yield* owner["team.attachEnvironment"]({
+        url: runner.origin,
+        pairingCode: runner.pairingToken,
+        teamServerUrl: hub.origin,
+      });
+      yield* owner["team.connectMyGitHub"]({
+        token: github.tokens.alice,
+        apiBaseUrl: github.origin,
+      });
+      const state = yield* owner["team.getState"]({});
+      if (!state.team || !state.currentMember) throw new Error("Missing runner schedule team.");
+      const instanceId = makeTeamProviderInstanceId(state.team.id, probeInstanceId);
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        displayName: "Attached runner probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "remote-only",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
+      });
+      const proxyProviderId = ProviderInstanceId.make("scheduled-runner-proxy");
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: proxyProviderId,
+        displayName: "Attached runner proxy probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "proxy",
+        upstreamBaseUrl: llm.origin,
+        apiKey: llm.expectedApiKey,
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
+      });
+      const projects = yield* worker[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+        Stream.runHead,
+      );
+      const snapshot = Option.getOrThrow(projects);
+      if (snapshot.kind !== "snapshot") throw new Error("Missing runner shell snapshot.");
+      const project = snapshot.snapshot.projects.find(
+        (candidate) => candidate.title === "Runner schedule",
+      );
+      if (!project) throw new Error("Missing runner schedule project.");
+      const scheduleInput = {
+        title: "Attached runner scheduled turn",
+        prompt: "Run on the attached runner DO_GIT_PUSH HOLD_TURN:runner",
+        projectId: project.id,
+        enabled: true,
+        schedule: { type: "webhook", signature: null },
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId, model: "default" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        teamMeta: { environmentId: EnvironmentId.make(runner.environmentId), ownerKind: "member" },
+      } as const;
+      const { task } = yield* owner["scheduledTasks.upsert"](scheduleInput);
+      const { task: teamTask } = yield* owner["scheduledTasks.upsert"]({
+        ...scheduleInput,
+        title: "Attached team automation",
+        prompt: "Run without a personal GitHub credential PROBE_TEAM_PROVIDER",
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        modelSelection: {
+          instanceId: makeTeamProviderInstanceId(state.team.id, proxyProviderId),
+          model: "default",
+        },
+        teamMeta: { ...scheduleInput.teamMeta, ownerKind: "team" },
+      });
+      return { task, teamTask };
+    }).pipe(Effect.scoped),
+  );
+  await alice.page.close();
+  const webhook = authority.task.webhook;
+  if (!webhook) throw new Error("The runner returned no webhook endpoint.");
+  const url = webhook.url ?? new URL(webhook.path, runner.origin);
+  const trigger = () =>
+    runPromise(
+      HttpClient.HttpClient.use((client) =>
+        client.execute(
+          HttpClientRequest.post(url.toString()).pipe(
+            HttpClientRequest.bodyText("{}", "application/json"),
+          ),
+        ),
+      ).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+  const readMemberTask = () =>
+    runPromise(
+      Effect.gen(function* () {
+        const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+        const list = yield* owner["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+        return Option.getOrThrow(list).tasks.find((task) => task.id === authority.task.id);
+      }).pipe(Effect.scoped),
+    );
+  expect((await trigger()).status).toBe(202);
+  await expect
+    .poll(
+      async () => {
+        const task = await readMemberTask();
+        return { status: task?.lastRunStatus, error: task?.lastRunError };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ status: "succeeded", error: null });
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 40_000 }).toBe(1);
+  const record = readProbeRecords(records)[0]!;
+  expect(record.gitAuthorName).toBe("Alice Owner");
+  expect(record.commitStatus).toBe(0);
+  expect(record.pushStatus, record.pushStderr).toBe(0);
+  expect(
+    NodeChildProcess.spawnSync("git", [
+      "--git-dir",
+      github.bareRepoPath,
+      "show-ref",
+      "--verify",
+      `refs/heads/auto-turn-${record.turnNum}`,
+    ]).status,
+  ).toBe(0);
+  expect(github.gitRequests().some((request) => request.token === github.tokens.alice)).toBe(true);
+  const mcp = await callMcpTool({
+    request: charlie.page.request,
+    endpoint: record.mcpEndpoint!,
+    authorization: record.mcpAuthorization!,
+    toolName: "t3_thread_read",
+    args: { threadId: record.t3ThreadId, limit: 1 },
+  });
+  expect(mcp.isError, mcp.text).toBe(false);
+  const release = NodePath.join(projectDir, "automation-probe-release-runner");
+  NodeFS.writeFileSync(release, "");
+  await expect
+    .poll(() => queryCapturedAskpass(record, github.origin).status, { timeout: 15_000 })
+    .not.toBe(0);
+  NodeFS.rmSync(release);
+  expect((await trigger()).status).toBe(202);
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 15_000 }).toBe(2);
+  const active = readProbeRecords(records)[1]!;
+  expect(queryCapturedAskpass(active, github.origin).status).toBe(0);
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      const modo = yield* rpcClientForToken(hub.origin, modoToken);
+      const list = yield* modo["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+      const visible = Option.getOrThrow(list).tasks.find((task) => task.id === authority.task.id);
+      expect(visible).toMatchObject({ id: authority.task.id, enabled: true });
+      expect(visible?.webhook).toBeUndefined();
+      const paused = yield* modo["scheduledTasks.setEnabled"]({
+        id: authority.task.id,
+        enabled: false,
+      });
+      expect(paused.task.enabled).toBe(false);
+      expect(paused.task.webhook).toBeUndefined();
+      expect(
+        (yield* Effect.result(
+          modo["scheduledTasks.setEnabled"]({ id: authority.task.id, enabled: true }),
+        ))._tag,
+      ).toBe("Failure");
+      expect(queryCapturedAskpass(active, github.origin).status).not.toBe(0);
+      NodeFS.writeFileSync(release, "");
+      expect(
+        (yield* owner["scheduledTasks.runNow"]({ id: authority.teamTask.id })).task.lastRunStatus,
+      ).toBe("succeeded");
+    }).pipe(Effect.scoped),
+  );
+  expect((await trigger()).status).toBe(409);
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 15_000 }).toBe(3);
+  expect(readProbeRecords(records)[2]?.gitAuthorName).not.toBe("Alice Owner");
+  expect(readProbeRecords(records)[2]?.providerProxyStatus).toBe(200);
+  expect(
+    llm.requests().some((request) => request.authorization === `Bearer ${llm.expectedApiKey}`),
+  ).toBe(true);
+  github.revokeToken(github.tokens.alice);
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      yield* owner["scheduledTasks.setEnabled"]({ id: authority.task.id, enabled: true });
+    }).pipe(Effect.scoped),
+  );
+  expect((await trigger()).status).toBe(202);
+  await expect.poll(readMemberTask, { timeout: 20_000 }).toMatchObject({
+    lastRunStatus: "failed",
+    lastRunError: expect.stringContaining("GitHub reconnect required"),
+  });
+  expect(readProbeRecords(records)).toHaveLength(3);
+}

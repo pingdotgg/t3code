@@ -16,6 +16,7 @@ import {
   ThreadId,
   type AuthEnvironmentScope,
   type AuthSessionId,
+  type ProviderInstanceId,
   type TeamAcceptedNoteRef,
   type TeamAccessRule,
   type TeamEnvironment,
@@ -940,7 +941,22 @@ export class TeamRepository extends Context.Service<
     }) => Effect.Effect<TeamEnvironment, TeamRepositoryError>;
     readonly createEnvironment: (
       environment: TeamEnvironment,
+      runnerSecretHash?: string,
     ) => Effect.Effect<void, TeamRepositoryError | TeamEnvironmentAlreadyAttachedError>;
+    readonly getRunnerSecretHash: (input: {
+      readonly teamId: TeamId;
+      readonly environmentId: EnvironmentId;
+    }) => Effect.Effect<string | null, TeamRepositoryError>;
+    readonly setRunnerSecretHash: (input: {
+      readonly teamId: TeamId;
+      readonly environmentId: EnvironmentId;
+      readonly hash: string;
+    }) => Effect.Effect<void, TeamRepositoryError>;
+    readonly readRunnerScheduledTaskVersion: (
+      taskId: ScheduledTaskId,
+      projectId: ProjectId,
+      providerInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<string | null, TeamRepositoryError>;
     readonly updateEnvironment: (input: {
       readonly teamId: TeamId;
       readonly environmentId: EnvironmentId;
@@ -1093,7 +1109,26 @@ export class TeamRepository extends Context.Service<
     }) => Effect.Effect<Option.Option<TeamMember>, TeamRepositoryError>;
     readonly upsertScheduledTaskMeta: (
       meta: TeamScheduledTaskMeta,
+      runner?: {
+        readonly projectId: ProjectId;
+        readonly enabled: boolean;
+        readonly providerInstanceId: ProviderInstanceId;
+      },
     ) => Effect.Effect<TeamScheduledTaskMeta, TeamRepositoryError>;
+    readonly getRunnerTaskTeam: (
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<TeamId | null, TeamRepositoryError>;
+    readonly registerRunnerTask: (
+      taskId: ScheduledTaskId,
+      teamId: TeamId,
+    ) => Effect.Effect<boolean, TeamRepositoryError>;
+    readonly setRunnerTaskEnabled: (
+      taskId: ScheduledTaskId,
+      enabled: boolean,
+    ) => Effect.Effect<void, TeamRepositoryError>;
+    readonly isRunnerTaskEnabled: (
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<boolean, TeamRepositoryError>;
     readonly isScheduledMemberTurnActive: (input: {
       readonly taskId?: ScheduledTaskId;
       readonly threadId: ThreadId;
@@ -3283,11 +3318,12 @@ const make = Effect.gen(function* () {
       },
     ),
 
-    createEnvironment: Effect.fn("TeamRepository.createEnvironment")(function* (environment) {
-      yield* sql`
+    createEnvironment: Effect.fn("TeamRepository.createEnvironment")(
+      function* (environment, runnerSecretHash) {
+        yield* sql`
         INSERT INTO team_environments (
           id, team_id, environment_id, name, is_default, peer_link_id,
-          access_roles_json, access_member_ids_json, created_at, updated_at
+          access_roles_json, access_member_ids_json, created_at, updated_at, runner_secret_hash
         )
         VALUES (
           ${environment.id},
@@ -3299,16 +3335,58 @@ const make = Effect.gen(function* () {
           ${encodeStringArrayJson(environment.accessRule.roles)},
           ${encodeStringArrayJson(environment.accessRule.memberIds)},
           ${environment.createdAt},
-          ${environment.updatedAt}
+          ${environment.updatedAt},
+          ${runnerSecretHash ?? null}
         )
       `.pipe(
-        Effect.mapError((cause) =>
-          isUniqueConstraintError(cause)
-            ? new TeamEnvironmentAlreadyAttachedError({ environmentId: environment.environmentId })
-            : new TeamRepositoryError({ operation: "createEnvironment", cause }),
-        ),
+          Effect.mapError((cause) =>
+            isUniqueConstraintError(cause)
+              ? new TeamEnvironmentAlreadyAttachedError({
+                  environmentId: environment.environmentId,
+                })
+              : new TeamRepositoryError({ operation: "createEnvironment", cause }),
+          ),
+        );
+      },
+    ),
+
+    getRunnerSecretHash: Effect.fn("TeamRepository.getRunnerSecretHash")(function* (input) {
+      const rows = yield* runSql(
+        "getRunnerSecretHash",
+        sql<{ readonly runner_secret_hash: string | null }>`
+          SELECT runner_secret_hash FROM team_environments
+          WHERE team_id = ${input.teamId} AND environment_id = ${input.environmentId}
+            AND is_default = 0 AND peer_link_id = environment_id
+        `,
+      );
+      return rows[0]?.runner_secret_hash ?? null;
+    }),
+
+    setRunnerSecretHash: Effect.fn("TeamRepository.setRunnerSecretHash")(function* (input) {
+      yield* runSql(
+        "setRunnerSecretHash",
+        sql`
+        UPDATE team_environments SET runner_secret_hash = ${input.hash}
+        WHERE team_id = ${input.teamId} AND environment_id = ${input.environmentId}
+          AND is_default = 0 AND peer_link_id IS NOT NULL
+      `,
       );
     }),
+
+    readRunnerScheduledTaskVersion: Effect.fn("TeamRepository.readRunnerScheduledTaskVersion")(
+      function* (taskId, projectId, providerInstanceId) {
+        const rows = yield* runSql(
+          "readRunnerScheduledTaskVersion",
+          sql<{ readonly version: string }>`
+            SELECT created_at || ':' || lease_generation AS version
+            FROM team_scheduled_task_meta
+            WHERE task_id = ${taskId} AND project_id = ${projectId}
+              AND runner_provider_id = ${providerInstanceId} AND enabled = 1
+          `,
+        );
+        return rows[0]?.version ?? null;
+      },
+    ),
 
     updateEnvironment: Effect.fn("TeamRepository.updateEnvironment")(function* (input) {
       return yield* runSql(
@@ -4102,13 +4180,57 @@ const make = Effect.gen(function* () {
       },
     ),
 
-    upsertScheduledTaskMeta: Effect.fn("TeamRepository.upsertScheduledTaskMeta")(function* (meta) {
-      yield* runSql(
-        "upsertScheduledTaskMeta",
-        sql`
+    getRunnerTaskTeam: Effect.fn("TeamRepository.getRunnerTaskTeam")(function* (taskId) {
+      const rows = yield* runSql(
+        "getRunnerTaskTeam",
+        sql<{ team_id: string }>`
+        SELECT team_id FROM team_runner_scheduled_tasks WHERE task_id = ${taskId}
+      `,
+      );
+      return rows[0] ? TeamId.make(rows[0].team_id) : null;
+    }),
+    registerRunnerTask: Effect.fn("TeamRepository.registerRunnerTask")(function* (taskId, teamId) {
+      const rows = yield* runSql(
+        "registerRunnerTask",
+        sql<{ task_id: string }>`
+        INSERT INTO team_runner_scheduled_tasks (task_id, team_id)
+        SELECT ${taskId}, ${teamId} WHERE NOT EXISTS (
+          SELECT 1 FROM scheduled_tasks WHERE task_id = ${taskId}
+        )
+        ON CONFLICT (task_id) DO NOTHING
+        RETURNING task_id
+      `,
+      );
+      return rows.length > 0;
+    }),
+    isRunnerTaskEnabled: Effect.fn("TeamRepository.isRunnerTaskEnabled")(function* (taskId) {
+      const rows = yield* runSql(
+        "isRunnerTaskEnabled",
+        sql<{ enabled: number }>`
+        SELECT enabled FROM team_scheduled_task_meta WHERE task_id = ${taskId}
+      `,
+      );
+      return rows[0]?.enabled === 1;
+    }),
+    setRunnerTaskEnabled: Effect.fn("TeamRepository.setRunnerTaskEnabled")(
+      function* (taskId, enabled) {
+        yield* runSql(
+          "setRunnerTaskEnabled",
+          sql`
+        UPDATE team_scheduled_task_meta SET enabled = ${enabled ? 1 : 0}
+        WHERE task_id = ${taskId}
+      `,
+        );
+      },
+    ),
+    upsertScheduledTaskMeta: Effect.fn("TeamRepository.upsertScheduledTaskMeta")(
+      function* (meta, runner) {
+        yield* runSql(
+          "upsertScheduledTaskMeta",
+          sql`
           INSERT INTO team_scheduled_task_meta (
             task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id, enabled,
-            created_by_member_id, updated_by_member_id, created_at, updated_at
+            created_by_member_id, updated_by_member_id, created_at, updated_at, project_id, runner_provider_id
           )
           VALUES (
             ${meta.taskId},
@@ -4119,33 +4241,42 @@ const make = Effect.gen(function* () {
             ${meta.mcpAccessLevel},
             ${meta.ownerKind},
             ${meta.ownerMemberId},
-            COALESCE((SELECT enabled FROM scheduled_tasks WHERE task_id = ${meta.taskId}), 1),
+            COALESCE(${runner === undefined ? null : Number(runner.enabled)},
+              (SELECT enabled FROM scheduled_tasks WHERE task_id = ${meta.taskId}), 1),
             ${meta.createdByMemberId},
             ${meta.updatedByMemberId},
             ${meta.createdAt},
-            ${meta.updatedAt}
+            ${meta.updatedAt},
+            COALESCE(${runner?.projectId ?? null},
+              (SELECT project_id FROM scheduled_tasks WHERE task_id = ${meta.taskId})),
+            ${runner?.providerInstanceId ?? null}
           )
           ON CONFLICT (task_id) DO UPDATE SET
             environment_id = excluded.environment_id,
+            project_id = COALESCE(excluded.project_id, team_scheduled_task_meta.project_id),
+            runner_provider_id = COALESCE(excluded.runner_provider_id, team_scheduled_task_meta.runner_provider_id),
+            enabled = CASE WHEN ${runner === undefined ? 0 : 1} = 1
+              THEN excluded.enabled ELSE team_scheduled_task_meta.enabled END,
             view_id = excluded.view_id,
             locked = excluded.locked,
             mcp_access_level = excluded.mcp_access_level,
             updated_by_member_id = excluded.updated_by_member_id,
             updated_at = excluded.updated_at
         `,
-      );
-      const rows = yield* runSql(
-        "upsertScheduledTaskMeta.select",
-        sql<ScheduledTaskMetaRow>`
+        );
+        const rows = yield* runSql(
+          "upsertScheduledTaskMeta.select",
+          sql<ScheduledTaskMetaRow>`
           SELECT task_id, team_id, environment_id, view_id, locked, mcp_access_level, owner_kind, owner_member_id,
                  created_by_member_id, updated_by_member_id, created_at, updated_at
           FROM team_scheduled_task_meta
           WHERE task_id = ${meta.taskId}
           LIMIT 1
         `,
-      );
-      return rows[0] ? mapScheduledTaskMetaRow(rows[0]) : meta;
-    }),
+        );
+        return rows[0] ? mapScheduledTaskMetaRow(rows[0]) : meta;
+      },
+    ),
 
     isScheduledMemberTurnActive: Effect.fn("TeamRepository.isScheduledMemberTurnActive")(
       function* (input) {

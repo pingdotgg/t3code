@@ -1320,6 +1320,16 @@ export const TeamGitHubScheduledLeaseIssueRequest = Schema.Struct({
 });
 export type TeamGitHubScheduledLeaseIssueRequest = typeof TeamGitHubScheduledLeaseIssueRequest.Type;
 
+export const TeamRunnerScheduledTurnPrepareRequest = Schema.Struct({
+  ...TeamGitHubScheduledLeaseIssueRequest.fields,
+  projectId: ProjectId,
+  providerInstanceId: ProviderInstanceId,
+  isNewThread: Schema.Boolean,
+  taskTitle: Schema.optional(TrimmedNonEmptyString),
+});
+export type TeamRunnerScheduledTurnPrepareRequest =
+  typeof TeamRunnerScheduledTurnPrepareRequest.Type;
+
 export const TeamGitHubRemoteLeaseIssueResponse = Schema.Struct({
   hasCredential: Schema.Boolean,
   leaseId: Schema.NullOr(TrimmedNonEmptyString),
@@ -1797,6 +1807,7 @@ export const TeamUnassignProjectResult = Schema.Struct({
 export type TeamUnassignProjectResult = typeof TeamUnassignProjectResult.Type;
 
 export const TeamAttachEnvironmentInput = Schema.Struct({
+  teamServerUrl: Schema.optionalKey(TrimmedNonEmptyString),
   /** Existing peer environment id when attaching an already-linked peer. */
   environmentId: Schema.optionalKey(EnvironmentId),
   /** Remote server URL + pairing code when linking and attaching a remote t3server in one step. */

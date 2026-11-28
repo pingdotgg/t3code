@@ -16,6 +16,7 @@ import {
   TeamScheduledTaskOwnerBadge,
   teamScheduledTaskActions,
 } from "../team/TeamScheduledTaskControls";
+import { scheduledTaskEnvironment } from "../team/scheduledTaskEnvironment";
 import { Button } from "../ui/button";
 import { confirmTeamDestructiveAction } from "../team/confirmTeamDestructiveAction";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -34,7 +35,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { readEnvironmentScope } from "../../state/session";
-import { useTeamEnvironmentState } from "../../state/team";
+import { useTeamEnvironmentState, useTeamStatesByEnvironment } from "../../state/team";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -84,26 +85,29 @@ export function ThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const teamState = useTeamEnvironmentState(props.environmentId);
+  const localState = useTeamEnvironmentState(props.environmentId);
+  const owner = scheduledTaskEnvironment(props.environmentId, useTeamStatesByEnvironment());
+  const teamState = owner.teamState ?? localState;
   if (
     teamState.team !== null &&
     (teamState.currentMember === null || teamState.currentMember.status !== "active")
   ) {
     return null;
   }
-  return <ThreadAutomationsPanelContent {...props} />;
+  return <ThreadAutomationsPanelContent {...props} rpcEnvironmentId={owner.rpcEnvironmentId} />;
 }
 
 function ThreadAutomationsPanelContent(props: {
   readonly environmentId: EnvironmentId;
+  readonly rpcEnvironmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
-  const teamState = useTeamEnvironmentState(props.environmentId);
+  const teamState = useTeamEnvironmentState(props.rpcEnvironmentId);
   const canOperate = useAtomValue(
-    serverEnvironment.runScheduledTaskNow.permissionAtom(props.environmentId),
+    serverEnvironment.runScheduledTaskNow.permissionAtom(props.rpcEnvironmentId),
   );
   const tasksQuery = useEnvironmentQuery(
-    serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
+    serverEnvironment.scheduledTasksLive({ environmentId: props.rpcEnvironmentId, input: {} }),
     useMessages(),
   );
   const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
@@ -141,12 +145,12 @@ function ThreadAutomationsPanelContent(props: {
     if (
       busyTaskId !== null ||
       !(enabled ? actionsFor(task).manage : actionsFor(task).pause) ||
-      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+      !readEnvironmentScope(props.rpcEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
     setBusyTaskId(task.id);
     const result = await setTaskEnabled({
-      environmentId: props.environmentId,
+      environmentId: props.rpcEnvironmentId,
       input: { id: task.id, enabled },
     });
     setBusyTaskId(null);
@@ -159,12 +163,12 @@ function ThreadAutomationsPanelContent(props: {
     if (
       busyTaskId !== null ||
       !actionsFor(task).run ||
-      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+      !readEnvironmentScope(props.rpcEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
     setBusyTaskId(task.id);
     const result = await runTaskNow({
-      environmentId: props.environmentId,
+      environmentId: props.rpcEnvironmentId,
       input: { id: task.id },
     });
     setBusyTaskId(null);
@@ -177,13 +181,16 @@ function ThreadAutomationsPanelContent(props: {
     if (
       busyTaskId !== null ||
       !actionsFor(task).delete ||
-      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+      !readEnvironmentScope(props.rpcEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
     if (!(await confirmTeamDestructiveAction(gt('Delete "{title}"?', { title: task.title }))))
       return;
     setBusyTaskId(task.id);
-    const result = await deleteTask({ environmentId: props.environmentId, input: { id: task.id } });
+    const result = await deleteTask({
+      environmentId: props.rpcEnvironmentId,
+      input: { id: task.id },
+    });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));

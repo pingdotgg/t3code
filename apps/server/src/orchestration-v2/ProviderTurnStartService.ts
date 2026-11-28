@@ -96,6 +96,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpTeamAutomationPrincipal } from "../mcp/McpInvocationContext.ts";
 import * as TeamAssetsRepository from "../team/TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "../team/TeamGitHubBroker.ts";
+import { claimScheduledRunnerTurn } from "../team/RunnerTurnStart.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import * as TeamService from "../team/TeamService.ts";
 import {
@@ -462,6 +464,7 @@ export const layer: Layer.Layer<
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
+    const teamRepositoryOption = yield* Effect.serviceOption(TeamRepository);
     const teamProviderManagerOption = yield* Effect.serviceOption(
       TeamProviderManager.TeamProviderManager,
     );
@@ -724,6 +727,7 @@ export const layer: Layer.Layer<
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       setPendingRemoteLease: (lease: PendingRemoteLeaseCleanup | null) => void,
+      setRunnerTurnCleanup: (cleanup: Effect.Effect<void>) => void,
     ) {
       const { runId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1234,6 +1238,34 @@ export const layer: Layer.Layer<
       let teamTurnPrincipal: TeamTurnPrincipal | null = null;
       let actingMemberId: TeamMemberId | undefined;
       let teamAutomation: McpTeamAutomationPrincipal | undefined;
+      const runner = yield* Effect.result(
+        claimScheduledRunnerTurn({
+          repository: Option.getOrUndefined(teamRepositoryOption),
+          store: Option.getOrUndefined(secretStoreOption),
+          taskId: scheduledAutomationTaskId,
+          projectId: projection.thread.projectId,
+          threadId: projection.thread.id,
+          runId,
+          messageId: run.userMessageId,
+          providerInstanceId: run.providerInstanceId,
+        }),
+      );
+      if (runner._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "team-turn-attribution-persist-failed",
+          title: "Scheduled task could not start",
+          error: runner.failure,
+          message: runner.failure.message,
+        });
+        return;
+      }
+      const runnerPlan = runner.success?.plan ?? null;
+      const onRunnerTurnClosed = runner.success?.release;
+      if (runner.success !== null) {
+        actingMemberId = runner.success.plan.authorMemberId ?? undefined;
+        teamAutomation = runner.success.teamAutomation;
+        setRunnerTurnCleanup(runner.success.release);
+      }
       if (isTeamConfigured && Option.isSome(teamServiceOption)) {
         const resolvedPrincipal =
           typeof teamServiceOption.value.resolveTurnPrincipal === "function"
@@ -1440,6 +1472,7 @@ export const layer: Layer.Layer<
             nativeThreadHasTurns: hasPriorTurnsOnProviderThread,
             ...(activeWarmSessionId === null ? {} : { providerSessionId: activeWarmSessionId }),
             ...(actingMemberId === undefined ? {} : { actingMemberId }),
+            ...(runnerPlan === null ? {} : { verifiedRunnerTeam: runnerPlan.teamId }),
           }),
         );
         if (prepResult._tag === "Failure") {
@@ -1469,18 +1502,27 @@ export const layer: Layer.Layer<
             .pipe(Effect.ignore);
         }
       }
-      const remoteAuthorKind: TeamGitHubTurnAuthorKind = isScheduledAutomationRun
-        ? "team_automation"
-        : "member";
-      let matchedRemoteTeamBinding = !isTeamConfigured && teamPrep.teamId !== null;
+      const remoteAuthorKind: TeamGitHubTurnAuthorKind =
+        runnerPlan?.authorKind ?? (isScheduledAutomationRun ? "team_automation" : "member");
+      let matchedRemoteTeamBinding =
+        runnerPlan !== null || (!isTeamConfigured && teamPrep.teamId !== null);
       let remoteGitHubLeasePlan: {
         readonly teamServerUrl: string;
         readonly environmentId: EnvironmentId;
         readonly authorKind: TeamGitHubTurnAuthorKind;
         readonly issued: TeamGitHubRemoteLeaseIssueResponse | null;
-      } | null = null;
+      } | null =
+        runnerPlan === null
+          ? null
+          : {
+              teamServerUrl: runnerPlan.teamServerUrl,
+              environmentId: runnerPlan.environmentId,
+              authorKind: runnerPlan.authorKind,
+              issued: runnerPlan.githubLease,
+            };
       if (
         !isTeamConfigured &&
+        runnerPlan === null &&
         Option.isSome(teamGitHubBrokerOption) &&
         Option.isSome(teamAssetsRepoOption)
       ) {
@@ -1555,6 +1597,9 @@ export const layer: Layer.Layer<
           runtimePolicy: resolvedRuntimePolicy,
           ...(actingMemberId === undefined ? {} : { actingMemberId }),
           ...(teamAutomation === undefined ? {} : { teamAutomation }),
+          ...(runnerPlan?.providerProxyToken == null
+            ? {}
+            : { runnerProviderProxyToken: runnerPlan.providerProxyToken }),
           ...(!matchedRemoteTeamBinding
             ? {}
             : {
@@ -1562,9 +1607,11 @@ export const layer: Layer.Layer<
                   authorKind: remoteAuthorKind,
                   identityOverride: remoteGitHubLeasePlan?.issued?.identity ?? null,
                   identityKey:
-                    remoteGitHubLeasePlan?.issued?.identity != null
-                      ? `${remoteAuthorKind}:${remoteGitHubLeasePlan.issued.identity.githubLogin}:${remoteGitHubLeasePlan.issued.identity.updatedAt}`
-                      : `${remoteAuthorKind}:none`,
+                    runnerPlan?.providerProxyToken != null
+                      ? `scheduled-proxy:${runnerPlan.turnId}`
+                      : remoteGitHubLeasePlan?.issued?.identity != null
+                        ? `${remoteAuthorKind}:${remoteGitHubLeasePlan.issued.identity.githubLogin}:${remoteGitHubLeasePlan.issued.identity.updatedAt}`
+                        : `${remoteAuthorKind}:none`,
                 },
               }),
           ...(existingSessionProjection === undefined
@@ -2973,7 +3020,8 @@ export const layer: Layer.Layer<
                   leaseToken: remoteGitHubLeasePlan.issued.leaseToken,
                   expiresAt: remoteGitHubLeasePlan.issued.expiresAt,
                   authorKind: remoteGitHubLeasePlan.authorKind,
-                  authorMemberId: null,
+                  authorMemberId: runnerPlan?.authorMemberId ?? null,
+                  ...(runnerPlan === null ? {} : { leaseTurnId: runnerPlan.turnId }),
                 })
                 .pipe(
                   Effect.tap(() => Effect.sync(() => setPendingRemoteLease(null))),
@@ -2982,80 +3030,83 @@ export const layer: Layer.Layer<
             : Effect.void;
       return activateGitHubTurnLease.pipe(
         Effect.andThen(
-          runExecution.startRootRun({
-            commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
-            appThread: projection.thread,
-            providerSessionId: activeProviderSessionId,
-            session: deliverySession,
-            run: runningRun,
-            rootNode: runningRootNode,
-            checkpointScope,
-            providerThread: runningProviderThread,
-            attempt: runningAttempt,
-            attemptId: attempt.id,
-            baseline,
-            loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
-            relatedThreadIds: routableSubagents.flatMap((subagent) =>
-              subagent.childThreadId === null ? [] : [subagent.childThreadId],
-            ),
-            relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
-              subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
-            ),
-            providerTurnOrdinal:
-              Math.max(
-                0,
-                ...projection.providerTurns
-                  .filter((turn) => turn.providerThreadId === providerThread.id)
-                  .map((turn) => turn.ordinal),
-              ) + 1,
-            resume: manualResume && unsentResumeMessage === undefined,
-            nativeThreadHasTurns:
-              nativeInputRunIds.size > 0 ||
-              (legacyInputRunIds.size > 0 &&
-                sameNativeThread &&
-                !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
-            shouldStartProviderTurn: runControls.shouldStartProviderTurn,
-            shouldFinalizeRun: runControls.shouldFinalizeRun,
-            hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
-            loadRunInterruptReason: runControls.loadRunInterruptReason,
-            hasWorkspaceMoved: runControls.hasWorkspaceMoved,
-            loadDroppedInlineHandoffs: () =>
-              inlineDeliveryLock.withPermits(1)(
-                Effect.sync(() => {
-                  promptDroppedOnTerminal = true;
-                  return inlineDeliveredHandoffs;
-                }),
+          runExecution
+            .startRootRun({
+              commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
+              appThread: projection.thread,
+              providerSessionId: activeProviderSessionId,
+              session: deliverySession,
+              run: runningRun,
+              rootNode: runningRootNode,
+              checkpointScope,
+              providerThread: runningProviderThread,
+              attempt: runningAttempt,
+              attemptId: attempt.id,
+              baseline,
+              loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
+              relatedThreadIds: routableSubagents.flatMap((subagent) =>
+                subagent.childThreadId === null ? [] : [subagent.childThreadId],
               ),
-            loadUnsettledWork: runControls.loadUnsettledWork,
-            message: {
-              messageId: message.id,
-              text: userText,
-              attachments: providerMessage.attachments,
-              createdBy: message.createdBy,
-              creationSource: message.creationSource,
-              ...(message.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: message.scheduledTaskId }),
-              ...(message.senderThreadId === undefined
-                ? {}
-                : { senderThreadId: message.senderThreadId }),
-            },
-            modelSelection: run.modelSelection,
-            runtimePolicy: resolvedRuntimePolicy,
-            ...(actingMemberId === undefined ? {} : { actingMemberId }),
-            recycleSession: () =>
-              providerSessions
-                .release({
-                  providerSessionId: activeProviderSessionId,
-                  threadId: projection.thread.id,
-                  ...(actingMemberId === undefined ? {} : { actingMemberId }),
-                  reason: "manual_shutdown",
-                  detail:
-                    "Team OAuth lease rotated during active turn; recycling warm provider session.",
-                  preserveTeamEphemeralTokens: true,
-                })
-                .pipe(Effect.ignore),
-          }),
+              relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
+                subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
+              ),
+              providerTurnOrdinal:
+                Math.max(
+                  0,
+                  ...projection.providerTurns
+                    .filter((turn) => turn.providerThreadId === providerThread.id)
+                    .map((turn) => turn.ordinal),
+                ) + 1,
+              resume: manualResume && unsentResumeMessage === undefined,
+              nativeThreadHasTurns:
+                nativeInputRunIds.size > 0 ||
+                (legacyInputRunIds.size > 0 &&
+                  sameNativeThread &&
+                  !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
+              shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+              shouldFinalizeRun: runControls.shouldFinalizeRun,
+              hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
+              loadRunInterruptReason: runControls.loadRunInterruptReason,
+              hasWorkspaceMoved: runControls.hasWorkspaceMoved,
+              loadDroppedInlineHandoffs: () =>
+                inlineDeliveryLock.withPermits(1)(
+                  Effect.sync(() => {
+                    promptDroppedOnTerminal = true;
+                    return inlineDeliveredHandoffs;
+                  }),
+                ),
+              loadUnsettledWork: runControls.loadUnsettledWork,
+              message: {
+                messageId: message.id,
+                text: userText,
+                attachments: providerMessage.attachments,
+                createdBy: message.createdBy,
+                creationSource: message.creationSource,
+                ...(message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: message.scheduledTaskId }),
+                ...(message.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: message.senderThreadId }),
+              },
+              modelSelection: run.modelSelection,
+              runtimePolicy: resolvedRuntimePolicy,
+              ...(actingMemberId === undefined ? {} : { actingMemberId }),
+              ...(onRunnerTurnClosed === undefined ? {} : { onTurnClosed: onRunnerTurnClosed }),
+              recycleSession: () =>
+                providerSessions
+                  .release({
+                    providerSessionId: activeProviderSessionId,
+                    threadId: projection.thread.id,
+                    ...(actingMemberId === undefined ? {} : { actingMemberId }),
+                    reason: "manual_shutdown",
+                    detail:
+                      "Team OAuth lease rotated during active turn; recycling warm provider session.",
+                    preserveTeamEphemeralTokens: true,
+                  })
+                  .pipe(Effect.ignore),
+            })
+            .pipe(Effect.tap(() => Effect.sync(() => setRunnerTurnCleanup(Effect.void)))),
         ),
         Effect.onError(() =>
           Option.isSome(teamGitHubBrokerOption)
@@ -3076,6 +3127,10 @@ export const layer: Layer.Layer<
       function* (input) {
         let startingRun: OrchestrationV2Run | undefined;
         let pendingRemoteLease: PendingRemoteLeaseCleanup | null = null;
+        let cleanupRunnerTurn: Effect.Effect<void> = Effect.void;
+        const setRunnerTurnCleanup = (cleanup: Effect.Effect<void>) => {
+          cleanupRunnerTurn = cleanup;
+        };
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
@@ -3099,12 +3154,19 @@ export const layer: Layer.Layer<
               .getById(thread.projectId, { includeDeleted: true })
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun, setPendingRemoteLease).pipe(
+          const startSettled = start(
+            input,
+            captureStartingRun,
+            setPendingRemoteLease,
+            setRunnerTurnCleanup,
+          ).pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
               () =>
                 releasePendingRemoteLease.pipe(
-                  Effect.andThen(start(input, captureStartingRun, setPendingRemoteLease)),
+                  Effect.andThen(
+                    start(input, captureStartingRun, setPendingRemoteLease, setRunnerTurnCleanup),
+                  ),
                 ),
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
@@ -3138,6 +3200,7 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.ensuring(releasePendingRemoteLease),
+          Effect.ensuring(Effect.suspend(() => cleanupRunnerTurn)),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

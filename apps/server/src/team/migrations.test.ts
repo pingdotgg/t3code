@@ -44,6 +44,7 @@ describe("team sidecar migrations", () => {
         "team_provider_usage",
         "team_providers",
         "team_relay_binding",
+        "team_runner_scheduled_tasks",
         "team_scheduled_task_meta",
         "team_schema_migrations",
         "team_session_meta",

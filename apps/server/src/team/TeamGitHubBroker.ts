@@ -1282,6 +1282,7 @@ type LocalTurnLeaseSource =
       readonly environmentId: EnvironmentId;
       readonly leaseId: string;
       readonly leaseToken: string;
+      readonly leaseTurnId?: string;
     };
 
 interface ActiveTurnLease {
@@ -1297,7 +1298,17 @@ interface ActiveTurnLease {
 }
 
 interface IssuedRemoteTurnLease {
-  readonly scheduledMemberTask?: { readonly id: ScheduledTaskId; readonly leaseVersion: string };
+  readonly runnerScheduledTurn?: {
+    readonly request: import("@t3tools/contracts").TeamRunnerScheduledTurnPrepareRequest;
+    readonly leaseVersion: string;
+    readonly runnerHash: string;
+    readonly isRunnerBindingActive: Effect.Effect<boolean>;
+  };
+  readonly scheduledMemberTask?: {
+    readonly id: ScheduledTaskId;
+    readonly leaseVersion: string;
+    readonly isRunnerBindingActive?: Effect.Effect<boolean>;
+  };
   readonly leaseId: string;
   readonly leaseTokenHash: string;
   readonly teamId: TeamId;
@@ -1420,6 +1431,7 @@ export interface ActivateLocalTurnLeaseInput {
 }
 
 export interface ActivateRemoteTurnLeaseInput {
+  readonly leaseTurnId?: string;
   readonly threadId: ThreadId;
   readonly turnId: string;
   readonly providerSessionId: ProviderSessionId | null;
@@ -1433,6 +1445,7 @@ export interface ActivateRemoteTurnLeaseInput {
 }
 
 export interface IssueRemoteTurnLeaseInput {
+  readonly runnerScheduledTurn?: NonNullable<IssuedRemoteTurnLease["runnerScheduledTurn"]>;
   readonly scheduledMemberTask?: NonNullable<IssuedRemoteTurnLease["scheduledMemberTask"]>;
   readonly teamId: TeamId;
   readonly environmentId: EnvironmentId;
@@ -1647,10 +1660,25 @@ const make = Effect.gen(function* () {
       | "authorMemberId"
       | "issuingSessionId"
       | "scheduledMemberTask"
+      | "runnerScheduledTurn"
     >,
   ) {
+    if (lease.runnerScheduledTurn !== undefined) {
+      if (Option.isNone(teamServiceOption)) return false;
+      if (!(yield* lease.runnerScheduledTurn.isRunnerBindingActive)) return false;
+      return yield* teamServiceOption.value.validateRunnerScheduledTurn(
+        lease.runnerScheduledTurn.request,
+        lease.runnerScheduledTurn.leaseVersion,
+        lease.runnerScheduledTurn.runnerHash,
+      );
+    }
     if (lease.scheduledMemberTask !== undefined) {
       if (Option.isNone(teamServiceOption)) return false;
+      if (
+        lease.scheduledMemberTask.isRunnerBindingActive !== undefined &&
+        !(yield* lease.scheduledMemberTask.isRunnerBindingActive)
+      )
+        return false;
       const result = yield* Effect.result(
         teamServiceOption.value.authorizeScheduledMemberLease(
           {
@@ -1856,7 +1884,7 @@ const make = Effect.gen(function* () {
             leaseToken: lease.source.leaseToken,
             environmentId: lease.source.environmentId,
             threadId: lease.threadId,
-            turnId: lease.turnId,
+            turnId: lease.source.leaseTurnId ?? lease.turnId,
           }),
           "application/json",
         ),
@@ -1967,7 +1995,7 @@ const make = Effect.gen(function* () {
 
   const revokeRemoteLeaseBestEffort = (lease: ActiveTurnLease) => {
     if (lease.source.kind !== "remote") return Effect.void;
-    const { teamServerUrl, leaseId, leaseToken, environmentId } = lease.source;
+    const { teamServerUrl, leaseId, leaseToken, environmentId, leaseTurnId } = lease.source;
     return Effect.gen(function* () {
       const client = Option.isSome(httpClientOption)
         ? httpClientOption.value
@@ -1981,7 +2009,7 @@ const make = Effect.gen(function* () {
             leaseToken,
             environmentId,
             threadId: lease.threadId,
-            turnId: lease.turnId,
+            turnId: leaseTurnId ?? lease.turnId,
           }),
           "application/json",
         ),
@@ -2967,6 +2995,7 @@ const make = Effect.gen(function* () {
             environmentId: input.environmentId,
             leaseId: input.leaseId,
             leaseToken: input.leaseToken,
+            ...(input.leaseTurnId === undefined ? {} : { leaseTurnId: input.leaseTurnId }),
           },
         };
         yield* Ref.update(activeTurnLeasesRef, (current) => {
@@ -3063,7 +3092,7 @@ const make = Effect.gen(function* () {
               leaseToken: lease.source.leaseToken,
               environmentId: lease.source.environmentId,
               threadId: lease.threadId,
-              turnId: lease.turnId,
+              turnId: lease.source.leaseTurnId ?? lease.turnId,
             }),
             "application/json",
           ),
@@ -3268,6 +3297,7 @@ const make = Effect.gen(function* () {
         leaseId,
         leaseTokenHash: sha256Hex(leaseToken),
         ...(input.scheduledMemberTask ? { scheduledMemberTask: input.scheduledMemberTask } : {}),
+        ...(input.runnerScheduledTurn ? { runnerScheduledTurn: input.runnerScheduledTurn } : {}),
         teamId: input.teamId,
         environmentId: input.environmentId,
         threadId: input.threadId,

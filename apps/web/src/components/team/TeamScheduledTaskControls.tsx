@@ -15,11 +15,11 @@ export function teamScheduledTaskActions(
 ) {
   const input = { teamState, environmentId, taskId: task.id, boundThreadId: task.threadId };
   const manage = canOperate && canCurrentMemberMutateTeamScheduledTask(input);
+  const ownerKind = teamState?.scheduledTaskMetaByTaskId.get(task.id)?.ownerKind;
+  const isAttached = teamState?.environmentById.get(environmentId)?.isDefault === false;
   return {
     manage,
-    run:
-      manage &&
-      (task.enabled || teamState?.scheduledTaskMetaByTaskId.get(task.id)?.ownerKind !== "member"),
+    run: manage && (task.enabled || (ownerKind !== "member" && !isAttached)),
     pause:
       task.enabled &&
       (manage ||

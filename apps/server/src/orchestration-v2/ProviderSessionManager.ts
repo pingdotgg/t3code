@@ -271,6 +271,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly actingMemberId?: TeamMemberId | null;
     /** Synthetic team-automation principal for scheduled-task turns; principal changes recycle warm sessions and rotate MCP tokens. */
     readonly teamAutomation?: McpTeamAutomationPrincipal | null;
+    readonly runnerProviderProxyToken?: string;
     /** Attached remote environment GitHub forwarding context (used when running on a non-Team-Server runner bound to a Team Server). */
     readonly teamGitHubRemoteContext?: {
       readonly authorKind?: TeamGitHubTurnAuthorKind;
@@ -3804,16 +3805,18 @@ export const layerWithOptions = (
                       .pipe(Effect.orElseSucceed(() => 0))
                   : undefined;
               const teamProxySessionEnv =
-                Option.isSome(teamProviderManagerOption) &&
-                isTeamProviderInstanceId(input.modelSelection.instanceId)
-                  ? yield* teamProviderManagerOption.value
-                      .issueInternalProxySessionToken({
-                        virtualInstanceId: input.modelSelection.instanceId,
-                        providerSessionId: effectiveProviderSessionId,
-                        memberId: input.actingMemberId ?? null,
-                      })
-                      .pipe(Effect.orElseSucceed(() => null))
-                  : null;
+                input.runnerProviderProxyToken !== undefined
+                  ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
+                  : Option.isSome(teamProviderManagerOption) &&
+                      isTeamProviderInstanceId(input.modelSelection.instanceId)
+                    ? yield* teamProviderManagerOption.value
+                        .issueInternalProxySessionToken({
+                          virtualInstanceId: input.modelSelection.instanceId,
+                          providerSessionId: effectiveProviderSessionId,
+                          memberId: input.actingMemberId ?? null,
+                        })
+                        .pipe(Effect.orElseSucceed(() => null))
+                    : null;
               const teamGitHubSessionEnv =
                 (teamConfiguredForSession || input.teamGitHubRemoteContext !== undefined) &&
                 Option.isSome(teamGitHubBrokerOption)

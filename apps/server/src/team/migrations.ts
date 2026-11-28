@@ -827,6 +827,33 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 16,
+    name: "scheduled_runner_project_binding",
+    up: Effect.fn("TeamMigrations.scheduledRunnerProjectBinding")(function* (sql) {
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN project_id TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN runner_provider_id TEXT`;
+      yield* sql`
+        CREATE TABLE team_runner_scheduled_tasks (
+          task_id TEXT PRIMARY KEY,
+          team_id TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TRIGGER team_runner_schedule_revoke_on_pause
+        AFTER UPDATE OF enabled ON team_scheduled_task_meta
+        WHEN OLD.enabled = 1 AND NEW.enabled = 0
+        BEGIN
+          UPDATE team_scheduled_task_meta SET lease_generation = lease_generation + 1
+          WHERE task_id = NEW.task_id AND lease_generation = OLD.lease_generation;
+        END
+      `;
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta SET project_id = task.project_id
+        FROM scheduled_tasks AS task WHERE task.task_id = meta.task_id
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

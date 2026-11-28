@@ -338,7 +338,11 @@ import {
   recordTeamThreadLaunch,
   withTeamShellAccessUpdates,
 } from "./team/wsHandlers.ts";
-import { makeScheduledTaskMutationHandlers } from "./team/scheduledTaskWsHandlers.ts";
+import { TeamRepository } from "./team/TeamRepository.ts";
+import {
+  subscribeScheduledTasks,
+  makeScheduledTaskMutationHandlers,
+} from "./team/scheduledTaskWsHandlers.ts";
 import {
   adaptThreadProjectionForUpstreamCompat,
   adaptThreadShellsForUpstreamCompat,
@@ -1694,6 +1698,7 @@ export const layerWsRpc = (
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
+      const teamRepository = Option.getOrUndefined(yield* Effect.serviceOption(TeamRepository));
       const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
       const projectionStoreOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -3126,41 +3131,23 @@ export const layerWsRpc = (
           teamService
             .assertCanUseWorkflows(currentSessionId)
             .pipe(Effect.andThen(workflowDefinitions.remove(input.name))),
-        [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const accessChanges = yield* teamService.openAccessChangeSubscription();
-              yield* teamService.assertActorIsActiveMember({
-                kind: "session",
-                sessionId: currentSessionId,
-              });
-              const filterTaskList = (result: ScheduledTaskListResult) =>
-                teamService
-                  .filterReadableScheduledTasks(currentSessionId, result.tasks)
-                  .pipe(Effect.map((tasks) => withVisibleWebhookUrls({ ...result, tasks })));
-              const baseStream = scheduledTasks
-                .subscribeList()
-                .pipe(Stream.mapEffect(filterTaskList));
-              const accessRefreshStream = accessChanges.pipe(
-                Stream.filter(
-                  (change) =>
-                    change.type === "workspace" ||
-                    change.type === "view" ||
-                    change.type === "member" ||
-                    change.type === "environment" ||
-                    change.type === "threadView" ||
-                    change.type === "scheduledTaskMeta",
-                ),
-                Stream.mapEffect(() => scheduledTasks.list().pipe(Effect.flatMap(filterTaskList))),
-              );
-              return Stream.merge(baseStream, accessRefreshStream, { haltStrategy: "left" });
-            }),
-          ),
+        [WS_METHODS.scheduledTasksSubscribe]: () =>
+          subscribeScheduledTasks({
+            repository: teamRepository,
+            peerLinks,
+            teamService,
+            scheduledTasks,
+            sessionId: currentSessionId,
+            withVisibleWebhookUrls,
+          }),
         ...makeScheduledTaskMutationHandlers({
           teamService,
           scheduledTasks,
           currentSessionId,
           assertTeamProviderAllowedForProject,
+          repository: teamRepository,
+          peerLinks,
+          localEnvironmentId: serverEnvironment.getEnvironmentId,
         }),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3182,38 +3169,6 @@ export const layerWsRpc = (
               teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
             ),
             Effect.andThen(feedbackStore.answer(input)),
-          ),
-        [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanReadScheduledTaskWebhooks(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                );
-                return yield* scheduledTasks.listWebhookDeliveries(input);
-              }),
-            ),
-          ),
-        [WS_METHODS.scheduledTasksGetWebhookDelivery]: (input) =>
-          Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const existing = (yield* scheduledTasks.list()).tasks.find(
-                  (candidate) => candidate.id === input.id,
-                );
-                yield* teamService.assertCanReadScheduledTaskWebhooks(
-                  currentSessionId,
-                  input.id,
-                  existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                );
-                return yield* scheduledTasks.getWebhookDelivery(input);
-              }),
-            ),
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),

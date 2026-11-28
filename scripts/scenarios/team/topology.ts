@@ -941,6 +941,7 @@ export async function startTeamTopology(input: {
   readonly fakeGitHub?: boolean;
   readonly isolateMemberHome?: boolean;
   readonly teamServerSettingsPatch?: Readonly<Record<string, unknown>>;
+  readonly teamHubOnly?: boolean;
 }): Promise<TeamTopology> {
   const stack = new AsyncDisposableStack();
   try {
@@ -1008,6 +1009,7 @@ export async function startTeamTopology(input: {
       allowedOrigins: allMemberOrigins,
       devAuthToken: `${teamRawToken}${teamRawToken}`,
       environmentLabel: "Team Server",
+      ...(input.teamHubOnly === true ? { extraArgs: ["--team-hub-only"] } : {}),
       ...(fakeGitHub === undefined
         ? {}
         : { extraEnv: { T3_TEAM_GITHUB_ALLOWED_API_ORIGINS: fakeGitHub.origin } }),

@@ -252,6 +252,7 @@ import * as ProjectHttp from "./project/http.ts";
 import * as TeamAssetsRepository from "./team/TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "./team/TeamGitHubBroker.ts";
 import * as TeamGitHubHttp from "./team/githubBrokerHttp.ts";
+import * as RunnerScheduledTaskHttp from "./team/runnerScheduledTaskHttp.ts";
 import * as TeamGitHubRepository from "./team/TeamGitHubRepository.ts";
 import * as TeamHttp from "./team/http.ts";
 import * as TeamProviderManager from "./team/TeamProviderManager.ts";
@@ -954,6 +955,8 @@ const layerMakeRoutes = Layer.mergeAll(
     PreviewTunnel.routeLayer,
     TeamProviderProxyHttp.layer,
     TeamGitHubHttp.layer,
+    TeamGitHubHttp.runnerLayer,
+    RunnerScheduledTaskHttp.layer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,
