@@ -1310,7 +1310,8 @@ async function readDiskSwarmMembersByConversationId(
     const role = member.role ?? "worker";
     if (role === "coordinator") continue;
     const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
-    const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
+    // "anything" is a worker blocked in swarm_wait mid-task; "mentions" is one that stopped.
+    const parked = member.wake_mode === "mentions";
     byConversation.set(convId, { name, role, killed, parked });
   }
   return byConversation;

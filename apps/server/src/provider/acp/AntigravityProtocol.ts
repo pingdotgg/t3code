@@ -1017,6 +1017,13 @@ export function antigravitySwarmAddChildSessionId(toolCall: AcpToolCallState): s
   return id.length > 0 ? id : null;
 }
 
+const CHILD_TOOL_CALL_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):/i;
+
+/** agy streams a swarm worker's own tool calls on the coordinator as `<conversationId>:<callId>`. */
+export function antigravityChildSessionIdOfToolCall(toolCallId: string): string | undefined {
+  return CHILD_TOOL_CALL_ID.exec(toolCallId)?.[1];
+}
+
 export function antigravitySwarmAddModel(toolCall: AcpToolCallState): string | null {
   const output = toolCall.data.rawOutput;
   if (Predicate.isObject(output) && typeof output.model === "string" && output.model.trim()) {

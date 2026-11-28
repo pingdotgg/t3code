@@ -3449,6 +3449,62 @@ describe("AntigravityAdapterV2 swarm workers", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  // A worker woken with post_message after the turn that launched it works again under the next.
+  it.effect("shows an idle swarm worker at work again when it streams a new tool call", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-" });
+      const worker = "685187bc-07cc-4047-bf4a-442ac15b2f93";
+      const workerToolCallId = `${worker}:call_2000005`;
+      const { send, startTurn, until, throughTerminal, releaseSteer } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_add",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "integrator", brief: "Review both files." },
+              rawOutput: { conversation_id: worker, name: "integrator" },
+            },
+          ],
+        });
+      yield* startTurn(1, false);
+      const firstTurn = yield* throughTerminal;
+      const idled = firstTurn.findLast((event) => event.type === "subagent.updated");
+      assert.equal(idled?.type === "subagent.updated" && idled.subagent.status, "idle");
+
+      yield* startTurn(2, false);
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: workerToolCallId,
+        kind: "edit",
+        title: "Edit notes.md",
+        status: "in_progress",
+        rawInput: { TargetFile: "notes.md" },
+      });
+      const resumed = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) === true,
+      );
+      const woken = resumed.findLast((event) => event.type === "subagent.updated");
+      assert.equal(woken?.type === "subagent.updated" && woken.subagent.status, "running");
+      assert.equal(
+        woken?.type === "subagent.updated" && woken.subagent.runId,
+        RunId.make("run-antigravity-wake-2"),
+      );
+      const edit = resumed.at(-1);
+      assert.equal(
+        edit?.type === "turn_item.updated" && edit.turnItem.threadId,
+        idled?.type === "subagent.updated" ? idled.subagent.childThreadId : undefined,
+      );
+      yield* releaseSteer;
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 executed model", () => {

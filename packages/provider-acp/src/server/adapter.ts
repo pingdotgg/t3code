@@ -700,6 +700,11 @@ export interface AcpAdapterV2Flavor {
     toolCall: AcpToolCallState,
   ) => AcpAdapterV2SubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
+  /**
+   * The child session behind a tool call the agent streams on the root session, for agents that
+   * report a child's calls there. Its subagent's thread takes the call when T3 knows that child.
+   */
+  readonly childSessionIdOfToolCall?: (toolCallId: string) => string | undefined;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
@@ -2179,6 +2184,8 @@ interface ActiveAcpSubagent {
   transcriptFollowerStarted: boolean;
   transcriptTrailingDrainStop: Deferred.Deferred<void> | undefined;
   transcriptTrailingDrainStarted: boolean;
+  // Its tool calls stream on its child session, so transcript tool entries would repeat them.
+  toolCallsStream: boolean;
 }
 
 interface AcpNativeChildSession {
@@ -2750,6 +2757,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
+        // Idle subagents of settled turns, by child session, so later child work can resume them.
+        const idleChildSubagents = new Map<string, ActiveAcpSubagent>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
             ? undefined
@@ -4333,6 +4342,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           subagent: ActiveAcpSubagent,
           entry: AcpSubagentTranscriptEntry,
         ) {
+          if (entry.kind === "tool" && subagent.toolCallsStream) return false;
           const fingerprint = acpSubagentTranscriptEntryFingerprint(entry);
           if (subagent.transcriptEntryFingerprints.get(entry.itemId) === fingerprint) {
             return false;
@@ -4751,7 +4761,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (stopped) break;
             }
-          }).pipe(Effect.ignoreCause, Effect.forkIn(sessionScope));
+          }).pipe(
+            Effect.ignoreCause,
+            // An idle subagent can resume; let emitSubagent start a new follower for it.
+            Effect.ensuring(
+              Effect.sync(() => {
+                subagent.transcriptFollowerStarted = false;
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
         });
 
         const emitSubagent = Effect.fnUntraced(function* (
@@ -4871,6 +4890,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             transcriptFollowerStarted: false,
             transcriptTrailingDrainStop: undefined,
             transcriptTrailingDrainStarted: false,
+            toolCallsStream: false,
           };
           subagent.task = task;
           context.subagents.set(nativeTaskId, subagent);
@@ -5064,6 +5084,50 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           } else {
             yield* startSubagentTranscriptFollower(subagent);
           }
+        });
+
+        // A new tool call on an idle subagent's session means it is at work again, even past its
+        // turn; subagentsOutlivingPrompt idles it again once it stops.
+        const childSessionToolSubagent = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          sessionId: string,
+          newToolCall: boolean,
+        ) {
+          const resumes = newToolCall && flavor.subagentsOutlivingPrompt !== undefined;
+          const subagent =
+            context.subagentsBySessionId.get(sessionId) ??
+            (resumes ? idleChildSubagents.get(sessionId) : undefined);
+          if (subagent === undefined || subagent.rootSessionId !== context.nativeThreadId) {
+            return undefined;
+          }
+          subagent.toolCallsStream = true;
+          if (!resumes || subagent.task.status !== "idle") return subagent;
+          idleChildSubagents.delete(sessionId);
+          const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+          if (subagent.providerTurnId !== context.providerTurnId) {
+            subagent.providerTurnId = context.providerTurnId;
+            subagent.turnItemOrdinal = yield* resolveItemOrdinal(context, nativeTaskId);
+          }
+          subagent.task = {
+            ...subagent.task,
+            runId: context.input.runId,
+            parentNodeId: context.input.rootNodeId,
+            status: "running",
+            completedAt: null,
+          };
+          subagent.terminalStatusProjected = false;
+          context.subagents.set(nativeTaskId, subagent);
+          context.subagentsBySessionId.set(sessionId, subagent);
+          yield* emitSubagent(context, {
+            nativeTaskId,
+            prompt: subagent.task.prompt,
+            title: subagent.task.title,
+            model: subagent.task.model,
+            status: "running",
+            childSessionId: sessionId,
+            result: null,
+          });
+          return subagent;
         });
 
         const nativeChild = (sessionId: string) => {
@@ -7137,10 +7201,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (context.finalized) return;
           const rootSessionId = yield* Ref.get(activeSessionId);
-          if (notification.sessionId !== rootSessionId) {
+          if (context.finalized) return;
+          const isToolUpdate =
+            update.sessionUpdate === "tool_call" ||
+            update.sessionUpdate === "tool_call_update" ||
+            update.sessionUpdate === "tool_call_content_chunk";
+          const toolChildSessionId =
+            isToolUpdate && notification.sessionId === rootSessionId
+              ? flavor.childSessionIdOfToolCall?.(update.toolCallId)
+              : undefined;
+          const toolSubagent =
+            isToolUpdate &&
+            flavor.extractSubagentUpdate !== undefined &&
+            (notification.sessionId !== rootSessionId ||
+              (toolChildSessionId !== undefined && toolChildSessionId !== rootSessionId))
+              ? yield* childSessionToolSubagent(
+                  context,
+                  toolChildSessionId ?? notification.sessionId,
+                  update.sessionUpdate === "tool_call",
+                )
+              : undefined;
+          // Only a known child takes the call; an unknown one stays on the root's timeline.
+          const updateSessionId =
+            toolChildSessionId !== undefined && toolSubagent !== undefined
+              ? toolChildSessionId
+              : notification.sessionId;
+          if (updateSessionId !== rootSessionId) {
             if (context.finalized) return;
             if (flavor.extractSubagentUpdate === undefined) return;
-            const subagent = context.subagentsBySessionId.get(notification.sessionId);
+            const subagent = isToolUpdate
+              ? toolSubagent
+              : context.subagentsBySessionId.get(updateSessionId);
             if (
               update.sessionUpdate === "tool_call" ||
               update.sessionUpdate === "tool_call_update"
@@ -7155,31 +7246,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (subagentUpdate !== undefined) {
                   if (
                     subagentUpdate.nativeTaskId === nativeTaskId ||
-                    subagentUpdate.childSessionId === notification.sessionId
+                    subagentUpdate.childSessionId === updateSessionId
                   ) {
                     yield* emitSubagent(context, subagentUpdate);
                   }
                   continue;
                 }
-                yield* projectSubagentTool(
-                  subagent,
-                  notification.sessionId,
-                  toolCall,
-                  undefined,
-                  context,
-                );
+                yield* projectSubagentTool(subagent, updateSessionId, toolCall, undefined, context);
               }
               return;
             }
             if (update.sessionUpdate === "tool_call_content_chunk") {
               if (subagent !== undefined)
-                yield* projectSubagentTool(
-                  subagent,
-                  notification.sessionId,
-                  update,
-                  undefined,
-                  context,
-                );
+                yield* projectSubagentTool(subagent, updateSessionId, update, undefined, context);
               return;
             }
             const isDisplayableAssistantUpdate =
@@ -9986,6 +10065,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const subagentsRequiringCarryover = [...context.subagents.values()].filter(
             acpSubagentHasPendingBackgroundWork,
           );
+          if (!directStopQuarantine) {
+            for (const subagent of context.subagents.values()) {
+              if (
+                subagent.childSessionId !== null &&
+                subagent.task.status === "idle" &&
+                !acpSubagentHasPendingBackgroundWork(subagent)
+              ) {
+                idleChildSubagents.set(subagent.childSessionId, subagent);
+              }
+            }
+          }
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {

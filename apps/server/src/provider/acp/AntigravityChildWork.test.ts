@@ -603,6 +603,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const workerOne = "11111111-1111-4000-8000-111111111111";
         const workerTwo = "22222222-2222-4000-8000-222222222222";
         const workerKilled = "33333333-3333-4000-8000-333333333333";
+        const workerWaiting = "44444444-4444-4000-8000-444444444444";
         const writeFile = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(profile, "antigravity-acp", "brain", ...segments);
           return fs
@@ -659,6 +660,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { action: "add", name: "retired", brief: "Old task" },
           "stopped",
         );
+        yield* writeWorker(
+          workerWaiting,
+          "integrator",
+          "call_integrator",
+          { action: "add", name: "integrator", brief: "Wait for the board" },
+          "waiting",
+        );
         yield* writeFile(
           [ROOT, ".system_generated", "swarm", "members.json"],
           JSON.stringify({
@@ -674,18 +682,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
                 phase: "KILLED",
                 wake_mode: "working",
               },
+              integrator: { conversation_id: workerWaiting, role: "worker", wake_mode: "anything" },
             },
           }),
         );
 
-        // shard-1 is parked on mentions and retired is killed; only shard-2 keeps call_batch active.
+        // shard-1 is parked on mentions and retired is killed; shard-2 keeps call_batch active and
+        // the integrator, blocked in swarm_wait, keeps call_integrator active.
         expect(
           yield* readAntigravityChildrenAtWork({
             profileDirectory: profile,
             rootSessionId: ROOT,
-            toolCallIds: ["call_batch", "call_retired"],
+            toolCallIds: ["call_batch", "call_retired", "call_integrator"],
           }),
-        ).toEqual(["call_batch"]);
+        ).toEqual(["call_batch", "call_integrator"]);
 
         const batchChildren = yield* read(profile, "call_batch");
         expect(batchChildren.map((child) => [child.role, child.prompt])).toEqual([
