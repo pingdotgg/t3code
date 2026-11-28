@@ -1,9 +1,11 @@
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -12,6 +14,7 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -31,6 +34,16 @@ export interface ProjectionMaintenanceV2Shape {
     },
     ProjectionMaintenanceError
   >;
+  /**
+   * Archived threads keep only what their timeline shows; their on-demand detail goes.
+   * Deleted threads that no fork shows lose their turn items and nodes.
+   */
+  readonly pruneInactiveThreads: (
+    betweenPages?: Effect.Effect<void>,
+  ) => Effect.Effect<
+    { readonly strippedItemCount: number; readonly deletedItemCount: number },
+    ProjectionMaintenanceError
+  >;
 }
 
 export class ProjectionMaintenanceV2 extends Context.Service<
@@ -43,6 +56,14 @@ const RETAINED_EVENT_HISTORY = Duration.days(1);
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
 const REFERENCE_SCAN_WINDOW = 1000;
+// Unarchiving within this window still finds every command output and diff.
+const INACTIVE_THREAD_RETENTION = Duration.days(7);
+// Stripped tool rows fall below this, so later passes skip them.
+const MAX_STRIPPED_TOOL_PAYLOAD_BYTES = 32_768;
+
+const decodeTurnItem = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2TurnItemJson),
+);
 
 type MetadataRow = {
   readonly projection_name: string;
@@ -314,6 +335,110 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    return ProjectionMaintenanceV2.of({ pruneEventStore });
+    const deleteThreadRows = Effect.fnUntraced(function* (
+      table: "orchestration_v2_projection_turn_items" | "orchestration_v2_projection_nodes",
+      threadId: string,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      let deleted = 0;
+      for (;;) {
+        const rows = yield* sql<{ readonly row_id: number }>`
+          DELETE FROM ${sql(table)} WHERE rowid IN (
+            SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${PAGE_SIZE}
+          ) RETURNING rowid AS row_id
+        `;
+        deleted += rows.length;
+        yield* betweenPages;
+        if (rows.length < PAGE_SIZE) return deleted;
+      }
+    });
+
+    const pruneInactiveThreads = Effect.fn("ProjectionMaintenance.pruneInactiveThreads")(
+      function* (betweenPages: Effect.Effect<void> = Effect.void) {
+        const cutoff = DateTime.formatIso(
+          DateTime.subtractDuration(yield* DateTime.now, INACTIVE_THREAD_RETENTION),
+        );
+        let deletedItemCount = 0;
+        // Deleted threads have no undelete; only a fork still shows a deleted thread's runs.
+        const deletedThreads = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE deleted_at < ${cutoff}
+            AND thread_id NOT IN (
+              SELECT json_extract(payload_json, '$.forkedFrom.threadId')
+              FROM orchestration_v2_projection_threads
+              WHERE json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
+            )
+        `.pipe(NodeSqliteClient.readOnly);
+        for (const { thread_id: threadId } of deletedThreads) {
+          deletedItemCount += yield* deleteThreadRows(
+            "orchestration_v2_projection_turn_items",
+            threadId,
+            betweenPages,
+          );
+          yield* sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId}`;
+          yield* deleteThreadRows("orchestration_v2_projection_nodes", threadId, betweenPages);
+        }
+
+        const inactiveThreads = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE deleted_at < ${cutoff} OR (deleted_at IS NULL AND archived_at < ${cutoff})
+        `.pipe(NodeSqliteClient.readOnly);
+        let strippedItemCount = 0;
+        for (const { thread_id: threadId } of inactiveThreads) {
+          // Selects only rows that still hold what projectTurnItemForWire leaves out.
+          for (let cursor = 0; ;) {
+            const rows = yield* sql<{ readonly row_id: number; readonly payload_json: string }>`
+              SELECT rowid AS row_id, payload_json
+              FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId}
+                AND rowid > ${cursor}
+                AND (
+                  (type = 'command_execution' AND json_type(payload_json, '$.output') IS NOT NULL)
+                  OR (type = 'handoff' AND json_type(payload_json, '$.summary') IS NOT NULL)
+                  OR (type = 'file_change' AND status <> 'failed' AND (
+                    json_type(payload_json, '$.diffStr') IS NOT NULL
+                    OR json_type(payload_json, '$.oldStr') IS NOT NULL
+                    OR json_type(payload_json, '$.newStr') IS NOT NULL))
+                  -- Inline rows render their full output in the timeline.
+                  OR (type = 'dynamic_tool' AND inline_work_output = 0
+                    AND length(payload_json) > ${MAX_STRIPPED_TOOL_PAYLOAD_BYTES})
+                )
+              ORDER BY rowid
+              LIMIT ${PAGE_SIZE}
+            `.pipe(NodeSqliteClient.readOnly);
+            for (const row of rows) {
+              const item = yield* decodeTurnItem(row.payload_json).pipe(Effect.option);
+              if (Option.isNone(item)) continue;
+              const projected = projectTurnItemForWire(item.value);
+              // The timeline must not offer to load detail that is gone.
+              const stripped =
+                projected.type === "command_execution"
+                  ? (({ outputOmitted: _, ...rest }) => rest)(projected)
+                  : projected.type === "dynamic_tool"
+                    ? (({ outputOmitted: _, ...rest }) => rest)(projected)
+                    : projected;
+              const payloadJson = yield* ProjectionStore.encodeTurnItemPayload(stripped);
+              if (payloadJson === row.payload_json) continue;
+              // A writer may have changed the row since it was read; that version wins.
+              const updated = yield* sql`
+                UPDATE orchestration_v2_projection_turn_items SET payload_json = ${payloadJson}
+                WHERE rowid = ${row.row_id} AND payload_json = ${row.payload_json}
+                RETURNING rowid
+              `;
+              strippedItemCount += updated.length;
+            }
+            yield* betweenPages;
+            if (rows.length < PAGE_SIZE) break;
+            cursor = rows.at(-1)?.row_id ?? cursor;
+          }
+        }
+        return { strippedItemCount, deletedItemCount };
+      },
+      Effect.mapError(
+        (cause) => new ProjectionMaintenanceError({ operation: "prune inactive threads", cause }),
+      ),
+    );
+
+    return ProjectionMaintenanceV2.of({ pruneEventStore, pruneInactiveThreads });
   }),
 );

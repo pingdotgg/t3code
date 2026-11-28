@@ -78,6 +78,7 @@ const compactionLayer = (
     Layer.provide(
       Layer.succeed(ProjectionMaintenance.ProjectionMaintenanceV2, {
         pruneEventStore,
+        pruneInactiveThreads: () => Effect.succeed({ strippedItemCount: 0, deletedItemCount: 0 }),
       }),
     ),
     Layer.provide(Sqlite.layerMemory),

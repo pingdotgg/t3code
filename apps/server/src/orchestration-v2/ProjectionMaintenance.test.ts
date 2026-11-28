@@ -383,3 +383,127 @@ it.effect("keeps an anchor that a row appended during the pass borrows from", ()
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("strips archived threads to their timeline and drops deleted threads no fork shows", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.UTC(2026, 10, 1));
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const longAgo = DateTime.subtract(now, { days: 8 });
+    const threads = {
+      archived: { archivedAt: longAgo, deletedAt: null },
+      recentlyArchived: { archivedAt: DateTime.subtract(now, { days: 1 }), deletedAt: null },
+      deleted: { archivedAt: null, deletedAt: longAgo },
+      forkedDeleted: { archivedAt: null, deletedAt: longAgo },
+    } as const;
+    const items = (threadId: ThreadId): ReadonlyArray<OrchestrationV2TurnItem> => {
+      const base = {
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      return [
+        {
+          ...base,
+          id: TurnItemId.make(`${threadId}:command`),
+          ordinal: 1,
+          type: "command_execution",
+          input: "ls",
+          output: "error: no such file",
+        },
+        {
+          ...base,
+          id: TurnItemId.make(`${threadId}:edit`),
+          ordinal: 2,
+          type: "file_change",
+          fileName: "a.ts",
+          diffStr: "+x",
+          oldStr: "",
+          newStr: "x",
+        },
+        {
+          ...base,
+          id: TurnItemId.make(`${threadId}:thinking`),
+          ordinal: 3,
+          type: "reasoning",
+          text: "kept",
+          streaming: false,
+        },
+      ];
+    };
+    for (const [key, dates] of Object.entries(threads)) {
+      const threadId = ThreadId.make(`thread:${key}`);
+      const thread = { ...makeThread(threadId, now), ...dates };
+      yield* sink.write({
+        events: [
+          { ...threadCreated(thread, now), id: EventId.make(`event:${key}:thread`) },
+          ...items(threadId).map((payload) => ({
+            id: EventId.make(`event:${payload.id}`),
+            type: "turn-item.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload,
+          })),
+        ],
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_nodes (node_id, thread_id, root_node_id, kind, status, payload_json)
+        VALUES (${`${threadId}:node`}, ${threadId}, ${`${threadId}:node`}, 'reasoning', 'completed', '{}')
+      `;
+    }
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.forkedFrom', json_object('threadId', 'thread:forkedDeleted'))
+      WHERE thread_id = 'thread:archived'
+    `;
+
+    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), {
+      strippedItemCount: 4,
+      deletedItemCount: 3,
+    });
+    const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
+      SELECT thread_id, payload_json FROM orchestration_v2_projection_turn_items ORDER BY rowid
+    `;
+    const payloads = (threadId: string) =>
+      rows.filter((row) => row.thread_id === threadId).map((row) => JSON.parse(row.payload_json));
+    for (const threadId of ["thread:archived", "thread:forkedDeleted"]) {
+      const [command, edit, thinking] = payloads(threadId);
+      assert.deepInclude(command, { input: "ls", outputIndicatesFailure: true });
+      assert.notProperty(command, "output");
+      assert.notProperty(command, "outputOmitted");
+      assert.deepInclude(edit, { fileName: "a.ts" });
+      assert.notProperty(edit, "diffStr");
+      assert.notProperty(edit, "newStr");
+      assert.deepInclude(thinking, { text: "kept" });
+    }
+    assert.deepInclude(payloads("thread:recentlyArchived")[0], { output: "error: no such file" });
+    assert.deepEqual(payloads("thread:deleted"), []);
+    assert.deepEqual(
+      yield* sql`SELECT thread_id FROM orchestration_v2_projection_nodes ORDER BY thread_id`,
+      [
+        { thread_id: "thread:archived" },
+        { thread_id: "thread:forkedDeleted" },
+        { thread_id: "thread:recentlyArchived" },
+      ],
+    );
+    assert.deepEqual(
+      yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_turn_item_positions WHERE thread_id = 'thread:deleted'`,
+      [{ count: 0 }],
+    );
+    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), {
+      strippedItemCount: 0,
+      deletedItemCount: 0,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);

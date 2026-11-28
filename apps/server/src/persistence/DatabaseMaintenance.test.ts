@@ -180,6 +180,43 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       }),
     );
 
+    it.effect("switches an existing database to incremental auto_vacuum once, at start", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dbPath = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-enable-vacuum-" }),
+          "userdata",
+          "statev2.sqlite",
+        );
+        const files = DatabaseMaintenance.reclaimFiles(path, dbPath);
+        yield* DatabaseMaintenance.enableIncrementalVacuum(dbPath);
+        assert.isFalse(yield* fs.exists(dbPath), "a fresh install has nothing to convert");
+        yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA auto_vacuum = NONE`;
+          yield* sql`VACUUM`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        const autoVacuum = Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
+        ).pipe(
+          Effect.map((rows) => rows[0]?.auto_vacuum),
+          Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+        );
+
+        // After a failure only Settings retries, so a broken repair cannot slow every start.
+        yield* fs.writeFileString(files.failure, "an earlier failure");
+        yield* DatabaseMaintenance.enableIncrementalVacuum(dbPath);
+        assert.equal(yield* autoVacuum, 0);
+
+        yield* fs.remove(files.failure);
+        yield* DatabaseMaintenance.enableIncrementalVacuum(dbPath);
+        assert.equal(yield* autoVacuum, 2);
+      }),
+    );
+
     it.effect("refuses a repair whose copies would not fit on disk", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

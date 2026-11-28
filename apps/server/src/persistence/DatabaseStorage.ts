@@ -150,10 +150,16 @@ const make = Effect.gen(function* () {
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
     const result = yield* maintenance.pruneEventStore(betweenPages);
+    const inactive = yield* maintenance.pruneInactiveThreads(betweenPages);
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
-    if (result.deletedEventCount > 0 || result.deletedReceiptCount > 0) {
-      yield* Effect.logInfo("Compacted orchestration history", result);
+    if (
+      result.deletedEventCount > 0 ||
+      result.deletedReceiptCount > 0 ||
+      inactive.strippedItemCount > 0 ||
+      inactive.deletedItemCount > 0
+    ) {
+      yield* Effect.logInfo("Compacted orchestration history", { ...result, ...inactive });
     }
   }).pipe(
     Effect.catch((cause) =>

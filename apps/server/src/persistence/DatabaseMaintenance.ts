@@ -245,6 +245,7 @@ const make = Effect.gen(function* () {
         const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
         yield* onStep("prune-events");
         const summary = yield* maintenance.pruneEventStore();
+        yield* maintenance.pruneInactiveThreads();
         yield* onStep("vacuum");
         // VACUUM is required to enable incremental auto_vacuum on existing databases.
         yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
@@ -326,6 +327,38 @@ export const reclaimFiles = (path: Path.Path, databasePath: string) => ({
   failure: path.join(path.dirname(databasePath), "reclaim-failed"),
 });
 
+const reclaim = Effect.fn("DatabaseMaintenance.reclaim")(function* (
+  databasePath: string,
+  files: ReturnType<typeof reclaimFiles>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* Effect.logInfo("Reclaiming database space. This can take minutes.");
+  const maintenance = yield* DatabaseMaintenance;
+  yield* maintenance.compact(databasePath).pipe(
+    // Worker threads and agent processes can hold the file for a moment after the server stops.
+    Effect.retry({
+      times: 10,
+      while: (error) => error._tag === "DatabaseInUseError",
+      schedule: Schedule.spaced("1 second"),
+    }),
+    Effect.matchEffect({
+      onSuccess: (result) =>
+        fs
+          .remove(files.failure, { force: true })
+          .pipe(Effect.andThen(Effect.logInfo("Reclaimed database space", result))),
+      onFailure: (error) =>
+        fs
+          .writeFileString(
+            files.failure,
+            error._tag === "DatabaseInUseError"
+              ? "Another program kept the database open. Close other D3 Code apps and t3 commands on this machine, then try again."
+              : error.message,
+          )
+          .pipe(Effect.andThen(Effect.logWarning("Database space reclamation failed", { error }))),
+    }),
+  );
+});
+
 /** Runs a repair that Settings requested. The server calls this on exit, once its database is closed. */
 export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")(
   function* (databasePath: string) {
@@ -334,33 +367,34 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
     if (!(yield* fs.exists(files.request))) return;
     // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
     yield* fs.remove(files.request, { force: true });
-    yield* Effect.logInfo("Reclaiming database space before the restart. This can take minutes.");
+    yield* reclaim(databasePath, files);
+  },
+  Effect.catchCause((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
+);
+
+/**
+ * Databases created before incremental auto_vacuum need one VACUUM to switch. The server runs it
+ * before opening its database; after a failure only Settings' Reclaim retries it.
+ */
+export const enableIncrementalVacuum = Effect.fn("DatabaseMaintenance.enableIncrementalVacuum")(
+  function* (databasePath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const files = reclaimFiles(yield* Path.Path, databasePath);
+    if (!(yield* fs.exists(databasePath)) || (yield* fs.exists(files.failure))) return;
     const maintenance = yield* DatabaseMaintenance;
-    yield* maintenance.compact(databasePath).pipe(
-      // Worker threads and agent processes can hold the file for a moment after the server stops.
-      Effect.retry({
-        times: 10,
-        while: (error) => error._tag === "DatabaseInUseError",
-        schedule: Schedule.spaced("1 second"),
-      }),
-      Effect.matchEffect({
-        onSuccess: (result) =>
-          fs
-            .remove(files.failure, { force: true })
-            .pipe(Effect.andThen(Effect.logInfo("Reclaimed database space", result))),
-        onFailure: (error) =>
-          fs
-            .writeFileString(
-              files.failure,
-              error._tag === "DatabaseInUseError"
-                ? "Another program kept the database open. Close other D3 Code apps and t3 commands on this machine, then try again."
-                : error.message,
-            )
-            .pipe(
-              Effect.andThen(Effect.logWarning("Database space reclamation failed", { error })),
-            ),
-      }),
+    const storage = yield* maintenance.inspect(databasePath);
+    if (storage.incrementalVacuumEnabled) return;
+    const shortfall = yield* reclaimSpaceShortfall(
+      databasePath,
+      storage.databaseBytes - storage.reclaimableBytes,
     );
+    if (shortfall !== null) {
+      return yield* Effect.logWarning(
+        "Not enough free disk space to compact the database",
+        shortfall,
+      );
+    }
+    yield* reclaim(databasePath, files);
   },
   Effect.catchCause((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
 );
