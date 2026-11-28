@@ -435,6 +435,14 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/thread-list": {
+      "types": "./src/state/threadList.ts",
+      "default": "./src/state/threadList.ts"
+    },
+    "./state/thread-order": {
+      "types": "./src/state/threadOrder.ts",
+      "default": "./src/state/threadOrder.ts"
+    },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",
       "default": "./src/state/threadRelationships.ts"

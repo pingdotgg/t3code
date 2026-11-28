@@ -13052,5 +13052,21 @@
   "cdb4f5dccb6476c3": "{completed}/{total} completados",
   "75aaf70eabf15f4b": "Búsqueda de archivos",
   "f52ba39ee41bba93": "Herramienta",
-  "1c5ef2320090a15c": "Trabajo anterior"
+  "1c5ef2320090a15c": "Trabajo anterior",
+  "0e4d162ff3844aab": "Cancelar posposición",
+  "23e68869d3ff3576": "<1 min",
+  "3659688609fb2010": "Quitar de resueltos",
+  "4a7db165528f9309": "regenerando título",
+  "4aa6f8d0d5800dca": "{count, plural, one {Mostrar {count} hilo resuelto más} other {Mostrar {count} hilos resueltos más}}",
+  "5caf3ae1d7016537": "Organizar",
+  "6381890cd0827180": "{count} h",
+  "67e93fad069186be": "mensajes en cola para enviar",
+  "766c55d0ec4954da": "{count} d",
+  "95c5caae5b3e208a": "Reactivado",
+  "bb58e9ed3a2d0e54": "Resolver",
+  "c49aa86c0d55101b": "Fijar",
+  "c74e51763d26bd1d": "{count} min",
+  "cd625fe969e84626": "Más",
+  "e4c22e8809f2f431": "Desfijar",
+  "e7361a2ca81a2178": "Reordenar"
 }

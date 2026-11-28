@@ -13057,5 +13057,21 @@
   "cdb4f5dccb6476c3": "{completed}/{total} concluídos",
   "75aaf70eabf15f4b": "Pesquisa de arquivos",
   "f52ba39ee41bba93": "Ferramenta",
-  "1c5ef2320090a15c": "Trabalho anterior"
+  "1c5ef2320090a15c": "Trabalho anterior",
+  "0e4d162ff3844aab": "Cancelar adiamento",
+  "23e68869d3ff3576": "<1min",
+  "3659688609fb2010": "Reabrir",
+  "4a7db165528f9309": "regenerando título",
+  "4aa6f8d0d5800dca": "{count, plural, one {Mostrar mais {count} thread concluída} other {Mostrar mais {count} threads concluídas}}",
+  "5caf3ae1d7016537": "Organizar",
+  "6381890cd0827180": "{count}h",
+  "67e93fad069186be": "mensagens na fila para envio",
+  "766c55d0ec4954da": "{count}d",
+  "95c5caae5b3e208a": "Despertou",
+  "bb58e9ed3a2d0e54": "Concluir",
+  "c49aa86c0d55101b": "Fixar",
+  "c74e51763d26bd1d": "{count}min",
+  "cd625fe969e84626": "Mais",
+  "e4c22e8809f2f431": "Desafixar",
+  "e7361a2ca81a2178": "Reordenar"
 }

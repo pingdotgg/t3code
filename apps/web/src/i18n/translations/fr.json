@@ -13057,5 +13057,21 @@
   "cdb4f5dccb6476c3": "{completed}/{total} terminées",
   "75aaf70eabf15f4b": "Recherche de fichiers",
   "f52ba39ee41bba93": "Outil",
-  "1c5ef2320090a15c": "Travail antérieur"
+  "1c5ef2320090a15c": "Travail antérieur",
+  "0e4d162ff3844aab": "Annuler le report",
+  "23e68869d3ff3576": "<1 min",
+  "3659688609fb2010": "Rouvrir",
+  "4a7db165528f9309": "régénération du titre",
+  "4aa6f8d0d5800dca": "{count, plural, one {Afficher {count} autre fil clos} other {Afficher {count} autres fils clos}}",
+  "5caf3ae1d7016537": "Organiser",
+  "6381890cd0827180": "{count} h",
+  "67e93fad069186be": "messages en file d’attente d’envoi",
+  "766c55d0ec4954da": "{count} j",
+  "95c5caae5b3e208a": "Réveillé",
+  "bb58e9ed3a2d0e54": "Clore",
+  "c49aa86c0d55101b": "Épingler",
+  "c74e51763d26bd1d": "{count} min",
+  "cd625fe969e84626": "Plus",
+  "e4c22e8809f2f431": "Désépingler",
+  "e7361a2ca81a2178": "Réordonner"
 }
