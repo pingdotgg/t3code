@@ -81,4 +81,27 @@ it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
       }
     }),
   );
+
+  it.effect("ships web icons at 8 bits per channel", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const brand of ["development", "nightly", "production"] as const) {
+        const targetDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "apply-web-brand-assets-",
+        });
+        yield* applyWebBrandAssets(brand, targetDirectory);
+        for (const filename of WEB_ICON_FILENAMES) {
+          const contents = Buffer.from(yield* fs.readFile(path.join(targetDirectory, filename)));
+          const pngs = filename.endsWith(".ico")
+            ? Array.from({ length: contents.readUInt16LE(4) }, (_, index) =>
+                contents.subarray(contents.readUInt32LE(6 + index * 16 + 12)),
+              )
+            : [contents];
+          // IHDR bit depth sits after the signature, chunk header, width and height.
+          for (const png of pngs) assert.strictEqual(png.readUInt8(24), 8, `${brand} ${filename}`);
+        }
+      }
+    }),
+  );
 });

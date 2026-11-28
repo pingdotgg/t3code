@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import sharp from "sharp";
 
 import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
 import {
@@ -596,22 +597,41 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     (size) => render("iOS", size).pipe(Effect.map((contents) => ({ size, contents }))),
     { concurrency: 1 },
   );
-  const encodeIco = (sizes: ReadonlyArray<number>) =>
+  const encodeIco = (renditions: ReadonlyArray<{ size: number; contents: Buffer }>) =>
     Effect.try({
-      try: () => encodePngIco(icoRenditions.filter((rendition) => sizes.includes(rendition.size))),
+      try: () => encodePngIco(renditions),
       catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
     });
-  const ico = yield* encodeIco(WINDOWS_ICON_SIZES);
-  const webFaviconIco = yield* encodeIco(WEB_FAVICON_ICON_SIZES);
+  // Icon Composer renders 16 bits per channel. Browsers draw icons at 8, and every visit
+  // downloads the web set, so those copies keep only 8 (and the ICC profile, so pixels match).
+  const toWebPng = (contents: Buffer) =>
+    Effect.tryPromise({
+      try: () =>
+        sharp(contents)
+          .keepIccProfile()
+          .png({ compressionLevel: 9, adaptiveFiltering: true })
+          .toBuffer(),
+      catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
+    });
+  const webRender = (size: number) => render("iOS", size).pipe(Effect.flatMap(toWebPng));
+  const webSizes: ReadonlyArray<number> = WEB_FAVICON_ICON_SIZES;
+  const ico = yield* encodeIco(icoRenditions);
+  const webFaviconIco = yield* encodeIco(
+    yield* Effect.forEach(
+      icoRenditions.filter((rendition) => webSizes.includes(rendition.size)),
+      ({ size, contents }) =>
+        toWebPng(contents).pipe(Effect.map((png) => ({ size, contents: png }))),
+    ),
+  );
 
   return new Map<string, Buffer>([
     [variant.outputs.ios, ios],
     [variant.outputs.universal, ios],
-    [variant.outputs.appleTouch, yield* render("iOS", 180)],
-    [variant.outputs.webIcon192, yield* render("iOS", 192)],
-    [variant.outputs.webIcon512, yield* render("iOS", 512)],
-    [variant.outputs.favicon16, yield* render("iOS", 16)],
-    [variant.outputs.favicon32, yield* render("iOS", 32)],
+    [variant.outputs.appleTouch, yield* webRender(180)],
+    [variant.outputs.webIcon192, yield* webRender(192)],
+    [variant.outputs.webIcon512, yield* webRender(512)],
+    [variant.outputs.favicon16, yield* webRender(16)],
+    [variant.outputs.favicon32, yield* webRender(32)],
     [variant.outputs.faviconIco, webFaviconIco],
     [variant.outputs.windowsIco, ico],
   ]);
