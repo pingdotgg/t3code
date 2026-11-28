@@ -28,6 +28,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { TandemRightPanelSurface } from "../../tandem/TandemRightPanelSurfaces";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -37,12 +38,6 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const ProjectBoardPanel = lazy(() =>
-  import("../ProjectBoardPanel").then((module) => ({ default: module.ProjectBoardPanel })),
-);
-const TandemWorkersPanel = lazy(() =>
-  import("../../tandem/TandemWorkersPanel").then((m) => ({ default: m.TandemWorkersPanel })),
-);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -259,34 +254,17 @@ export function RightPanelSurfaceContent(props: {
           visible={visible && props.activeSurfaceId === surface.id}
         />
       );
-    case "workers": {
-      const boardProjectId =
-        props.projectId ?? props.files.projectId ?? props.pullRequest.projectId;
-      if (!boardProjectId) return null;
+    case "board":
+    case "workers":
       return (
-        <Suspense fallback={null}>
-          <TandemWorkersPanel
-            environmentId={props.environmentId}
-            projectId={boardProjectId}
-            bossThreadId={threadRef.threadId}
-          />
-        </Suspense>
+        <TandemRightPanelSurface
+          kind={surface.kind}
+          environmentId={props.environmentId}
+          projectId={props.projectId ?? props.files.projectId ?? props.pullRequest.projectId}
+          composerTarget={props.composerDraftTarget}
+          bossThreadId={threadRef.threadId}
+        />
       );
-    }
-    case "board": {
-      const boardProjectId =
-        props.projectId ?? props.files.projectId ?? props.pullRequest.projectId;
-      if (!boardProjectId) return null;
-      return (
-        <Suspense fallback={null}>
-          <ProjectBoardPanel
-            environmentId={props.environmentId}
-            projectId={boardProjectId}
-            composerTarget={props.composerDraftTarget}
-          />
-        </Suspense>
-      );
-    }
     case "device":
       return (
         <Suspense fallback={null}>
