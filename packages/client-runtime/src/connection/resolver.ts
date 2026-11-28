@@ -245,7 +245,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
     });
     if (prepared.bearerToken !== savedToken) {
-      yield* credentials.put(
+      yield* credentials.putIfRegistered(
         target.connectionId,
         new BearerConnectionCredential({ token: prepared.bearerToken }),
       );

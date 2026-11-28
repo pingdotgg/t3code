@@ -6,6 +6,9 @@ import {
   ConnectionTransientError,
   DpopConnectionCredential,
   PrimaryConnectionTarget,
+  SshConnectionProfile,
+  SshConnectionRegistration,
+  SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
@@ -41,22 +44,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const removedEnvironmentId = EnvironmentId.make("removed");
-const removedRegistration = new BearerConnectionRegistration({
+const bearerEnvironmentId = EnvironmentId.make("bearer");
+const bearerRegistration = new BearerConnectionRegistration({
   target: new BearerConnectionTarget({
-    environmentId: removedEnvironmentId,
-    label: "Removed",
-    connectionId: "removed-connection",
+    environmentId: bearerEnvironmentId,
+    label: "Bearer",
+    connectionId: "bearer-connection",
   }),
   profile: new BearerConnectionProfile({
-    connectionId: "removed-connection",
-    environmentId: removedEnvironmentId,
-    label: "Removed",
-    httpBaseUrl: "https://removed.example/",
-    wsBaseUrl: "wss://removed.example/",
+    connectionId: "bearer-connection",
+    environmentId: bearerEnvironmentId,
+    label: "Bearer",
+    httpBaseUrl: "https://bearer.example/",
+    wsBaseUrl: "wss://bearer.example/",
   }),
   credential: new DpopConnectionCredential({ accessToken: "issued", expiresAtEpochMs: 0 }),
 });
+const sshEnvironmentId = EnvironmentId.make("ssh");
+const sshRegistration = new SshConnectionRegistration({
+  target: new SshConnectionTarget({
+    environmentId: sshEnvironmentId,
+    label: "SSH",
+    connectionId: "ssh-connection",
+  }),
+  profile: new SshConnectionProfile({
+    connectionId: "ssh-connection",
+    environmentId: sshEnvironmentId,
+    label: "SSH",
+    target: {
+      alias: "development",
+      hostname: "development.example.test",
+      username: "developer",
+      port: 22,
+    },
+  }),
+  credential: new BearerConnectionCredential({ token: "paired" }),
+});
+const renewedDpop = new DpopConnectionCredential({ accessToken: "renewed", expiresAtEpochMs: 1 });
+const renewedBearer = new BearerConnectionCredential({ token: "renewed" });
+const renewedCredentials = [
+  { kind: "DPoP", credential: renewedDpop },
+  { kind: "bearer", credential: renewedBearer },
+];
 
 /** One stored catalog that several store instances (tabs) read and write. */
 function sharedCatalog(initial: ConnectionCatalogDocument) {
@@ -91,45 +120,72 @@ class TestBroadcastChannel {
 }
 
 describe("ConnectionStorage.makeCatalogStore across tabs", () => {
-  it.effect("a stale tab's credential renewal does not bring back a removed environment", () =>
-    Effect.gen(function* () {
-      const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, removedRegistration));
-      const removing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
-      const renewing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
-      expect((yield* renewing.read).targets).toHaveLength(1);
+  it.effect.each(renewedCredentials)(
+    "a stale tab's $kind write does not bring back a removed environment",
+    ({ credential }) =>
+      Effect.gen(function* () {
+        const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, bearerRegistration));
+        const removing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+        const renewing = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+        expect((yield* renewing.read).targets).toHaveLength(1);
 
-      yield* removing.update((document) =>
-        removeConnectionFromCatalog(document, removedEnvironmentId),
-      );
-      yield* renewing.update((document) =>
-        ConnectionStorage.putCredentialInCatalog(
-          document,
-          removedRegistration.target.connectionId,
-          new DpopConnectionCredential({ accessToken: "renewed", expiresAtEpochMs: 1 }),
-        ),
-      );
+        yield* removing.update((document) =>
+          removeConnectionFromCatalog(document, bearerEnvironmentId),
+        );
+        yield* renewing.update((document) =>
+          ConnectionStorage.putRegisteredCredentialInCatalog(
+            document,
+            bearerRegistration.target.connectionId,
+            credential,
+          ),
+        );
 
-      const persisted = shared.persisted();
-      expect(persisted.targets).toEqual([]);
-      expect(persisted.profiles).toEqual([]);
-      expect(persisted.credentials).toEqual([]);
-    }),
+        const persisted = shared.persisted();
+        expect(persisted.targets).toEqual([]);
+        expect(persisted.profiles).toEqual([]);
+        expect(persisted.credentials).toEqual([]);
+      }),
   );
 
-  it.effect("stores a platform bearer credential that has no catalog target", () =>
-    Effect.gen(function* () {
-      const shared = sharedCatalog(emptyCatalog);
-      const store = yield* ConnectionStorage.makeCatalogStore(shared.backend);
-      const credential = new BearerConnectionCredential({ token: "platform" });
+  it.effect.each([
+    { kind: "bearer", registration: bearerRegistration, credential: renewedDpop },
+    { kind: "SSH", registration: sshRegistration, credential: renewedBearer },
+  ])(
+    "stores a credential for a $kind connection that is still registered",
+    ({ registration, credential }) =>
+      Effect.gen(function* () {
+        const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, registration));
+        const store = yield* ConnectionStorage.makeCatalogStore(shared.backend);
 
-      yield* store.update((document) =>
-        ConnectionStorage.putCredentialInCatalog(document, "desktop-local:secondary", credential),
-      );
+        yield* store.update((document) =>
+          ConnectionStorage.putRegisteredCredentialInCatalog(
+            document,
+            registration.target.connectionId,
+            credential,
+          ),
+        );
 
-      expect(shared.persisted().credentials).toEqual([
-        { connectionId: "desktop-local:secondary", credential },
-      ]);
-    }),
+        expect(shared.persisted().credentials).toEqual([
+          { connectionId: registration.target.connectionId, credential },
+        ]);
+      }),
+  );
+
+  it.effect.each(renewedCredentials)(
+    "an unguarded put stores a $kind credential that has no catalog target",
+    ({ credential }) =>
+      Effect.gen(function* () {
+        const shared = sharedCatalog(emptyCatalog);
+        const store = yield* ConnectionStorage.makeCatalogStore(shared.backend);
+
+        yield* store.update((document) =>
+          ConnectionStorage.putCredentialInCatalog(document, "desktop-local:secondary", credential),
+        );
+
+        expect(shared.persisted().credentials).toEqual([
+          { connectionId: "desktop-local:secondary", credential },
+        ]);
+      }),
   );
 
   it.effect("an update waits for another tab's update before reading", () =>
@@ -166,7 +222,7 @@ describe("ConnectionStorage.makeCatalogStore across tabs", () => {
   it.effect("cached reads follow another tab's writes, even one that lands mid-read", () =>
     Effect.gen(function* () {
       vi.stubGlobal("BroadcastChannel", TestBroadcastChannel);
-      const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, removedRegistration));
+      const shared = sharedCatalog(registerConnectionInCatalog(emptyCatalog, bearerRegistration));
       const releaseRead = yield* Deferred.make<void>();
       let gated = true;
 
@@ -182,7 +238,7 @@ describe("ConnectionStorage.makeCatalogStore across tabs", () => {
 
           const racedRead = yield* viewer.read.pipe(Effect.forkChild({ startImmediately: true }));
           yield* writer.update((document) =>
-            removeConnectionFromCatalog(document, removedEnvironmentId),
+            removeConnectionFromCatalog(document, bearerEnvironmentId),
           );
           gated = false;
           yield* Deferred.succeed(releaseRead, undefined);
@@ -190,7 +246,7 @@ describe("ConnectionStorage.makeCatalogStore across tabs", () => {
           expect((yield* viewer.read).targets).toEqual([]);
 
           yield* writer.update((document) =>
-            registerConnectionInCatalog(document, removedRegistration),
+            registerConnectionInCatalog(document, bearerRegistration),
           );
           expect((yield* viewer.read).targets).toHaveLength(1);
         }),

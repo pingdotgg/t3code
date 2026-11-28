@@ -11,6 +11,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as CommandLine from "effect/process/CommandLine";
 
 import type { ShellEnvironmentPatch } from "@t3tools/contracts";
 import * as HostProcess from "./HostProcess.ts";
@@ -66,6 +68,13 @@ function escapeWindowsShellArg(arg: string): string {
   return escaped.replace(WINDOWS_SHELL_META_CHARS, "^$1");
 }
 
+// cmd shims reparse %* after escaping is gone; newlines and quotes can expose shell operators.
+const WINDOWS_SHIM_UNSAFE_ARG_PATTERN = /[\u0000-\u001f\u007f"]/;
+
+/** Whether an argument cannot reach a `.cmd`/`.bat` launcher (a `shell: true` spawn) intact. */
+export const isUnsafeWindowsShimArgument = (arg: string): boolean =>
+  WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg);
+
 export interface ResolvedSpawnCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -116,7 +125,9 @@ async function resolveSpawnExecutableWithNode(
     // A raw empty component of a nonempty POSIX PATH is the current directory.
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
-    if (normalizedPathEntry.length === 0) continue;
+    if (normalizedPathEntry.length === 0 || isRelativeWindowsPathEntry(normalizedPathEntry, platform)) {
+      continue;
+    }
     const names =
       platform === "win32"
         ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
@@ -495,6 +506,11 @@ function normalizePathEntry(entry: string, platform: NodeJS.Platform): string {
   return platform === "win32" ? entry.trim().replace(/^"+|"+$/g, "") : entry;
 }
 
+// Windows resolves a relative entry against whatever cwd the command later runs in.
+function isRelativeWindowsPathEntry(entry: string, platform: NodeJS.Platform): boolean {
+  return platform === "win32" && !NodePath.win32.isAbsolute(entry);
+}
+
 function pathDelimiterForPlatform(platform: NodeJS.Platform): string {
   return platform === "win32" ? WINDOWS_PATH_DELIMITER : POSIX_PATH_DELIMITER;
 }
@@ -785,7 +801,13 @@ function pathEntriesForPlatform(pathValue: string, platform: NodeJS.Platform): s
       entry === "" && pathValue !== "" && platform !== "win32"
         ? "."
         : normalizePathEntry(entry, platform);
-    if (pathEntry.length === 0 || seenPathEntries.has(pathEntry)) continue;
+    if (
+      pathEntry.length === 0 ||
+      seenPathEntries.has(pathEntry) ||
+      isRelativeWindowsPathEntry(pathEntry, platform)
+    ) {
+      continue;
+    }
 
     seenPathEntries.add(pathEntry);
     pathEntries.push(pathEntry);
@@ -1158,11 +1180,30 @@ export function runsGitWithoutConsole(
   );
 }
 
+// The spawner's own ENOENT shape, so callers that detect a missing command keep working.
+const missingWindowsExecutable = (command: string, args: ReadonlyArray<string>) => {
+  const syscall = `spawn ${command}`;
+  return PlatformError.systemError({
+    _tag: "NotFound",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: CommandLine.display([command, ...args], { format: "windows" }),
+    syscall,
+    cause: Object.assign(new Error(`${syscall} ENOENT`), {
+      errno: -4058,
+      code: "ENOENT",
+      syscall,
+      path: command,
+      spawnargs: [...args],
+    }),
+  });
+};
+
 export const resolveSpawnCommand = Effect.fnUntraced(function* (
   command: string,
   args: ReadonlyArray<string>,
   options: SpawnCommandOptions = {},
-): Effect.fn.Return<ResolvedSpawnCommand> {
+): Effect.fn.Return<ResolvedSpawnCommand, PlatformError.PlatformError> {
   const platform = yield* HostProcess.Platform;
   const isMacosGit = platform === "darwin" && command === "git";
   if (platform !== "win32" && !isMacosGit) {
@@ -1208,6 +1249,10 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     if (!explicitPath && resolvedExecutable !== null) {
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);
     }
+  }
+  // Spawning the bare name would let Windows search the child's cwd, often a workspace, first.
+  if (resolvedExecutable === null && !explicitPath) {
+    return yield* missingWindowsExecutable(command, args);
   }
   const resolvedCommand = resolvedExecutable ?? command;
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();

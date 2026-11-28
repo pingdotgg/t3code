@@ -16,7 +16,11 @@ import {
 } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import {
+  isCommandAvailable,
+  isUnsafeWindowsShimArgument,
+  resolveSpawnCommand,
+} from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -65,8 +69,6 @@ interface TargetPathAndPosition {
   readonly column: Option.Option<string>;
 }
 
-// cmd shims reparse %* after escaping is gone; newlines and quotes can expose shell operators.
-const WINDOWS_SHIM_UNSAFE_ARG_PATTERN = /[\u0000-\u001f\u007f"]/;
 const TARGET_WITH_POSITION_PATTERN = /^(.*?):(\d+)(?::(\d+))?$/;
 const POWERSHELL_ARGUMENTS_PREFIX = [
   "-NoProfile",
@@ -950,8 +952,19 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
     });
   }
 
-  const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, { env });
-  if (spawnCommand.shell && launch.args.some((arg) => WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg))) {
+  const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, { env }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ExternalLauncherEditorSpawnError({
+          editor: launch.editor,
+          target: launch.target,
+          command: launch.command,
+          args: launch.args,
+          cause,
+        }),
+    ),
+  );
+  if (spawnCommand.shell && launch.args.some(isUnsafeWindowsShimArgument)) {
     return yield* new ExternalLauncherUnsupportedTargetError({ editor: launch.editor });
   }
   yield* launchProcess(

@@ -1,5 +1,16 @@
+import {
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+  CredentialStore,
+  DpopConnectionCredential,
+} from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
@@ -13,6 +24,7 @@ vi.mock("expo-secure-store", () => ({
 }));
 
 import { CONNECTION_CATALOG_KEY, LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";
+import { layer } from "./storage";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
 function makeStorage(initial: Readonly<Record<string, string>>) {
@@ -92,6 +104,53 @@ describe("mobile connection catalog storage", () => {
       yield* catalog.update((document) => document);
       expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(true);
       expect(memory.values.has(LEGACY_CONNECTIONS_KEY)).toBe(false);
+    }),
+  );
+});
+
+function bearerRegistration(name: string) {
+  const environmentId = EnvironmentId.make(name);
+  const connectionId = `${name}-connection`;
+  return new BearerConnectionRegistration({
+    target: new BearerConnectionTarget({ environmentId, label: name, connectionId }),
+    profile: new BearerConnectionProfile({
+      connectionId,
+      environmentId,
+      label: name,
+      httpBaseUrl: `https://${name}.example/`,
+      wsBaseUrl: `wss://${name}.example/`,
+    }),
+    credential: new DpopConnectionCredential({ accessToken: "issued", expiresAtEpochMs: 0 }),
+  });
+}
+
+describe("mobile connection credential store", () => {
+  it.effect("putIfRegistered stores a credential only while its connection is saved", () =>
+    Effect.gen(function* () {
+      const memory = makeStorage({});
+      const saved = bearerRegistration("saved");
+      const removed = bearerRegistration("removed");
+      const renewed = new DpopConnectionCredential({ accessToken: "renewed", expiresAtEpochMs: 1 });
+
+      yield* Effect.gen(function* () {
+        const registrations = yield* Persistence.ConnectionRegistrationStore;
+        const credentials = yield* CredentialStore.ConnectionCredentialStore;
+        yield* registrations.register(saved, [saved.target]);
+        yield* registrations.register(removed, [removed.target]);
+        yield* registrations.remove(removed.target.environmentId);
+
+        yield* credentials.putIfRegistered(removed.target.connectionId, renewed);
+        yield* credentials.putIfRegistered(saved.target.connectionId, renewed);
+
+        expect(yield* credentials.get(removed.target.connectionId)).toEqual(Option.none());
+        expect(yield* credentials.get(saved.target.connectionId)).toEqual(Option.some(renewed));
+      }).pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, memory.storage)),
+          ),
+        ),
+      );
     }),
   );
 });

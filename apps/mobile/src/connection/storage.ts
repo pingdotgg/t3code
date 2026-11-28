@@ -8,9 +8,11 @@ import {
   replaceCatalogValue,
   Persistence,
   ThreadTriageOutboxStore,
+  type ConnectionCatalogDocument,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
+  type ConnectionCredential,
   ConnectionTransientError,
   CredentialStore,
   ProfileStore,
@@ -24,6 +26,20 @@ import * as Option from "effect/Option";
 
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 import * as CatalogStore from "./catalog-store";
+
+function withCredential(
+  document: ConnectionCatalogDocument,
+  connectionId: string,
+  credential: ConnectionCredential,
+): ConnectionCatalogDocument {
+  return {
+    ...document,
+    credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
+      connectionId,
+      credential,
+    }),
+  };
+}
 
 function targetPersistenceError(
   operation:
@@ -123,13 +139,16 @@ export const layer = Layer.effectContext(
           ),
         ),
       put: (connectionId, credential) =>
-        catalog.update((document) => ({
-          ...document,
-          credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
-            connectionId,
-            credential,
-          }),
-        })),
+        catalog.update((document) => withCredential(document, connectionId, credential)),
+      putIfRegistered: (connectionId, credential) =>
+        catalog.update((document) =>
+          document.targets.some(
+            (target) =>
+              target._tag !== "RelayConnectionTarget" && target.connectionId === connectionId,
+          )
+            ? withCredential(document, connectionId, credential)
+            : document,
+        ),
       remove: (connectionId) =>
         catalog.update((document) => ({
           ...document,

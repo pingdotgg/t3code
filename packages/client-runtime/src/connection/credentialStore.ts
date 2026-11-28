@@ -16,6 +16,11 @@ export class ConnectionCredentialStore extends Context.Service<
       connectionId: string,
       credential: ConnectionCredential,
     ) => Effect.Effect<void, ConnectionAttemptError>;
+    /** Skips removed connections, so a stale tab's renewal or connect cannot re-store a secret. */
+    readonly putIfRegistered: (
+      connectionId: string,
+      credential: ConnectionCredential,
+    ) => Effect.Effect<void, ConnectionAttemptError>;
     readonly remove: (connectionId: string) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/connection/credentialStore/ConnectionCredentialStore") {}
@@ -31,6 +36,9 @@ export const layerMemory = (initial: Iterable<readonly [string, ConnectionCreden
       get: (connectionId) => Effect.sync(() => Option.fromNullishOr(stored.get(connectionId))),
       put: (connectionId, credential) =>
         Effect.sync(() => void stored.set(connectionId, credential)),
+      // With no catalog here, a connection counts as registered while it still holds a credential.
+      putIfRegistered: (connectionId, credential) =>
+        Effect.sync(() => void (stored.has(connectionId) && stored.set(connectionId, credential))),
       remove: (connectionId) => Effect.sync(() => void stored.delete(connectionId)),
     });
   });

@@ -75,7 +75,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   });
   const credentialStore = ConnectionCredentialStore.ConnectionCredentialStore.of({
     get: (connectionId) => Effect.succeed(Option.fromNullishOr(credentials.get(connectionId))),
-    put: (connectionId, credential) =>
+    // Connecting must never re-store a secret for a connection that may have been removed.
+    put: () => Effect.die("the resolver must store credentials with putIfRegistered"),
+    putIfRegistered: (connectionId, credential) =>
       Effect.sync(() => void credentials.set(connectionId, credential)),
     remove: (connectionId) => Effect.sync(() => void credentials.delete(connectionId)),
   });

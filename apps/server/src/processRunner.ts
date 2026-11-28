@@ -9,7 +9,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { isUnsafeWindowsShimArgument, resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   collectUint8StreamText,
   decodeUtf8,
@@ -274,18 +274,30 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
   const extendEnv = input.env !== undefined;
+  const invocation = {
+    command: input.command,
+    argumentCount: input.args.length,
+    cwd: input.cwd,
+    spawnCwd: input.spawnCwd,
+  };
   const spawnCommand = yield* resolveSpawnCommand(
     input.command,
     input.args,
     input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  ).pipe(Effect.mapError((cause) => new ProcessSpawnError({ ...invocation, cause })));
+  if (spawnCommand.shell && input.args.some(isUnsafeWindowsShimArgument)) {
+    return yield* new ProcessSpawnError({
+      ...invocation,
+      shell: true,
+      cause: new Error(
+        "An argument contains a quote, newline or control character, so it cannot be passed safely through a .cmd/.bat launcher.",
+      ),
+    });
+  }
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
-      command: input.command,
-      argumentCount: input.args.length,
-      cwd: input.cwd,
-      spawnCwd: input.spawnCwd,
+      ...invocation,
       resolvedCommand: spawnCommand.command,
       resolvedArgumentCount: spawnCommand.args.length,
       shell: spawnCommand.shell,

@@ -565,16 +565,6 @@ export function putCredentialInCatalog(
   connectionId: string,
   credential: ConnectionCredential,
 ): ConnectionCatalogDocumentType {
-  // A stale tab's renewal must not keep secret material for a removed connection. Platform
-  // bearer credentials have no catalog target, so only DPoP credentials need one.
-  if (
-    credential._tag === "DpopConnectionCredential" &&
-    !document.targets.some(
-      (target) => target._tag !== "RelayConnectionTarget" && target.connectionId === connectionId,
-    )
-  ) {
-    return document;
-  }
   return {
     ...document,
     credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
@@ -582,6 +572,18 @@ export function putCredentialInCatalog(
       credential,
     }),
   };
+}
+
+export function putRegisteredCredentialInCatalog(
+  document: ConnectionCatalogDocumentType,
+  connectionId: string,
+  credential: ConnectionCredential,
+): ConnectionCatalogDocumentType {
+  return document.targets.some(
+    (target) => target._tag !== "RelayConnectionTarget" && target.connectionId === connectionId,
+  )
+    ? putCredentialInCatalog(document, connectionId, credential)
+    : document;
 }
 
 const CATALOG_COORDINATION_NAME = `${DATABASE_NAME}:${CATALOG_STORE_NAME}:${CATALOG_KEY}`;
@@ -916,6 +918,10 @@ export const layer = Layer.effectContext(
         ),
       put: (connectionId, credential) =>
         catalog.update((document) => putCredentialInCatalog(document, connectionId, credential)),
+      putIfRegistered: (connectionId, credential) =>
+        catalog.update((document) =>
+          putRegisteredCredentialInCatalog(document, connectionId, credential),
+        ),
       remove: (connectionId) =>
         catalog.update((document) => ({
           ...document,

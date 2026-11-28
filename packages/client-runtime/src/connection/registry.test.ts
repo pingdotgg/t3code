@@ -335,21 +335,23 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         return next;
       }),
   });
+  const putCredential = (connectionId: string, credential: ConnectionCredential) =>
+    (options?.beforeCredentialPut?.(connectionId) ?? Effect.void).pipe(
+      Effect.andThen(
+        Ref.update(storedCredentials, (current) => {
+          const next = new Map(current);
+          next.set(connectionId, credential);
+          return next;
+        }),
+      ),
+    );
   const credentialStore = ConnectionCredentialStore.ConnectionCredentialStore.of({
     get: (connectionId) =>
       Ref.get(storedCredentials).pipe(
         Effect.map((current) => Option.fromUndefinedOr(current.get(connectionId))),
       ),
-    put: (connectionId, credential) =>
-      (options?.beforeCredentialPut?.(connectionId) ?? Effect.void).pipe(
-        Effect.andThen(
-          Ref.update(storedCredentials, (current) => {
-            const next = new Map(current);
-            next.set(connectionId, credential);
-            return next;
-          }),
-        ),
-      ),
+    put: putCredential,
+    putIfRegistered: putCredential,
     remove: (connectionId) =>
       Ref.update(storedCredentials, (current) => {
         const next = new Map(current);

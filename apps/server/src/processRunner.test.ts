@@ -155,6 +155,67 @@ describe("runProcess", () => {
     }),
   );
 
+  it.effect("types an unresolved bare Windows command as a missing executable", () =>
+    Effect.gen(function* () {
+      let spawns = 0;
+      const spawner = makeSpawner(() =>
+        Effect.sync(() => {
+          spawns += 1;
+          return makeHandle({});
+        }),
+      );
+
+      const error = yield* runWith(spawner)({
+        command: "claude",
+        args: ["--version"],
+        cwd: "C:\\workspace",
+      }).pipe(
+        Effect.flip,
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(SpawnExecutableResolution, () => undefined),
+      );
+
+      expect(spawns).toBe(0);
+      expect(error).toMatchObject({
+        _tag: "ProcessSpawnError",
+        command: "claude",
+        argumentCount: 1,
+        cwd: "C:\\workspace",
+      });
+      if (error._tag !== "ProcessSpawnError") return expect.fail("Expected ProcessSpawnError");
+      expect(PlatformError.isPlatformError(error.cause)).toBe(true);
+      expect((error.cause as PlatformError.PlatformError).reason._tag).toBe("NotFound");
+    }),
+  );
+
+  it.effect("refuses arguments a Windows command shim cannot carry", () =>
+    Effect.gen(function* () {
+      const spawned: Array<string> = [];
+      const spawner = makeSpawner((command) =>
+        Effect.sync(() => {
+          spawned.push(command.command);
+          return makeHandle({});
+        }),
+      );
+      const run = (resolved: string, args: ReadonlyArray<string>) =>
+        runWith(spawner)({ command: "vp", args }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(SpawnExecutableResolution, () => resolved),
+        );
+
+      for (const unsafe of ['say "hi" & calc', "line\nbreak", "tab\there"]) {
+        const error = yield* run("C:\\tools\\vp.cmd", ["run", unsafe]).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "ProcessSpawnError", command: "vp", shell: true });
+        if (error._tag !== "ProcessSpawnError") return expect.fail("Expected ProcessSpawnError");
+        expect(String(error.cause)).toContain("cannot be passed safely through a .cmd/.bat launcher");
+      }
+      expect(spawned).toEqual([]);
+
+      yield* run("C:\\tools\\vp.exe", ["run", 'say "hi"']);
+      expect(spawned).toEqual(["C:\\tools\\vp.exe"]);
+    }),
+  );
+
   it.effect("reports child startup before delivering cancellation during acquisition", () =>
     Effect.gen(function* () {
       let started = false;
