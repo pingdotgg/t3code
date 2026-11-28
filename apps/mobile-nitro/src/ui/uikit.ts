@@ -66,3 +66,30 @@ export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();
   native.setComposeTabHidden(hidden);
 }
+
+/** A native alert with Cancel and `actionTitle`; resolves whether the action was chosen. */
+export function confirmAction(input: {
+  readonly title: string;
+  readonly message?: string;
+  readonly actionTitle: string;
+  readonly destructive?: boolean;
+}): Promise<boolean> {
+  native ??= new T3UIKit();
+  return native.confirm(
+    input.title,
+    input.message ?? "",
+    input.actionTitle,
+    input.destructive === true,
+  );
+}
+
+export function copyText(text: string): void {
+  native ??= new T3UIKit();
+  native.copyText(text);
+}
+
+/** The system share sheet for a link. */
+export function shareUrl(url: string): void {
+  native ??= new T3UIKit();
+  native.shareURL(url);
+}

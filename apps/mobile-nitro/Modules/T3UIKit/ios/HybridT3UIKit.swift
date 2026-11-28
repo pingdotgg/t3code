@@ -135,6 +135,43 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       }
     }
   }
+
+  func confirm(title: String, message: String, actionTitle: String, destructive: Bool) throws
+    -> any Promise<Bool>
+  {
+    return .async { @MainActor in
+      guard let presenter = topViewController() else { return false }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+          continuation.resume(returning: false)
+        })
+        alert.addAction(
+          UIAlertAction(title: actionTitle, style: destructive ? .destructive : .default) { _ in
+            continuation.resume(returning: true)
+          })
+        presenter.present(alert, animated: true)
+      }
+    }
+  }
+
+  func copyText(text: String) throws {
+    DispatchQueue.main.async { UIPasteboard.general.string = text }
+  }
+
+  func shareURL(url: String) throws {
+    DispatchQueue.main.async {
+      guard let target = URL(string: url), let presenter = topViewController() else { return }
+      let share = UIActivityViewController(activityItems: [target], applicationActivities: nil)
+      // iPad and the iPhone Duo's wide layout present it as a popover.
+      share.popoverPresentationController?.sourceView = presenter.view
+      share.popoverPresentationController?.sourceRect = CGRect(
+        x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+      share.popoverPresentationController?.permittedArrowDirections = []
+      presenter.present(share, animated: true)
+    }
+  }
 }
 
 @MainActor

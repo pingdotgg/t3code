@@ -79,4 +79,21 @@ export declare class T3UIKit extends HybridObject {
 
   /** Asks for the camera when undetermined; resolves whether it is granted. */
   requestCameraPermission(): Promise<boolean>;
+
+  /**
+   * A native alert with Cancel and one action (red when `destructive`); resolves whether the
+   * action was chosen.
+   */
+  confirm(
+    title: string,
+    message: string,
+    actionTitle: string,
+    destructive: boolean,
+  ): Promise<boolean>;
+
+  /** Puts `text` on the general pasteboard. */
+  copyText(text: string): void;
+
+  /** The system share sheet for a link. */
+  shareURL(url: string): void;
 }

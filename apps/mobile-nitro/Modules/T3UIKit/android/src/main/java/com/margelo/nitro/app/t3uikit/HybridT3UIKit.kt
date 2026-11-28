@@ -37,6 +37,17 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun alert(title: String, message: String, buttons: Array<AlertButton>): Promise<Double> =
     Promise.resolved(-1.0)
 
+  override fun confirm(
+    title: String,
+    message: String,
+    actionTitle: String,
+    destructive: Boolean,
+  ): Promise<Boolean> = Promise.resolved(false)
+
+  override fun copyText(text: String) = Unit
+
+  override fun shareURL(url: String) = Unit
+
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()
   }
