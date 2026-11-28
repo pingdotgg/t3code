@@ -51,10 +51,7 @@ export interface KinSessionPlan {
   /** Kin tools listed in full; the rest are found by name where the provider supports lookup. */
   readonly kinUpFront: ReadonlySet<string>;
   readonly thread: ThreadId;
-  /**
-   * The whole system prompt for `owner` and `confined`; the provider's own otherwise.
-   * Stable across sessions of the same seat and driver, so the provider may cache it across sessions.
-   */
+  /** The whole system prompt for `owner` and `confined`; the provider's own otherwise. */
   readonly instructions: string | undefined;
   /**
    * The provider can defer tools behind lookup; false where the model can't look a tool up,

@@ -1,8 +1,4 @@
-import {
-  SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
-  type HookCallback,
-  type HookCallbackMatcher,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -176,13 +172,7 @@ const apply = (
     settingSources: [],
     ...(plan.instructions === undefined
       ? {}
-      : {
-          systemPrompt: {
-            type: "custom" as const,
-            prompt: [plan.instructions, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
-            snapshot: false,
-          },
-        }),
+      : { systemPrompt: { type: "custom" as const, prompt: plan.instructions, snapshot: false } }),
     ...(tools === undefined ? {} : { tools }),
     ...(confined
       ? {

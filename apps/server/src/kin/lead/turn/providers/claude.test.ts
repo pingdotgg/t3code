@@ -1,4 +1,4 @@
-import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY, type HookInput } from "@anthropic-ai/claude-agent-sdk";
+import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -219,16 +219,6 @@ it.effect("every seat's options match Kin byte for byte", () =>
           subscribeForViewer: Option.none(),
         }),
       );
-      if (!seat.startsWith("delegated") && seat !== "dream") {
-        const system = options?.systemPrompt;
-        assert.strictEqual(
-          typeof system === "object" && "prompt" in system && Array.isArray(system.prompt)
-            ? system.prompt.at(-1)
-            : undefined,
-          SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
-          seat,
-        );
-      }
       const bytes = JSON.stringify(options, (_key, value: unknown) => {
         if (typeof value === "string") return value.replaceAll(stateDir, "<stateDir>");
         if (typeof value === "function") return "[Function]";
@@ -451,7 +441,7 @@ it.effect.each([
         // The instructions alone: no coding-agent preset, no T3 thread guidance.
         systemPrompt: {
           type: "custom",
-          prompt: [kinInstructions("confined", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+          prompt: kinInstructions("confined", "claudeAgent"),
           snapshot: false,
         },
         // No settings file: user settings carry hooks, plugins and env a lead must not inherit.
@@ -499,7 +489,7 @@ it.effect.each([
           ...confinedBaseline,
           systemPrompt: {
             type: "custom",
-            prompt: [expectedPrompt, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+            prompt: expectedPrompt,
             snapshot: false,
           },
           tools: ["ToolSearch"],
@@ -570,7 +560,7 @@ it.effect.each([
       // An outsider's pull request's review: its own short system prompt, and no web search.
       assert.deepStrictEqual(reviewOpened?.systemPrompt, {
         type: "custom",
-        prompt: [REVIEW_SEAT_INSTRUCTIONS, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+        prompt: REVIEW_SEAT_INSTRUCTIONS,
         snapshot: false,
       });
       assert.deepStrictEqual(reviewOpened?.tools, ["ToolSearch"]);
@@ -582,7 +572,7 @@ it.effect.each([
       // Bills from outside: the bills seat's own short instructions, and no built-in.
       assert.deepStrictEqual(billsOpened?.systemPrompt, {
         type: "custom",
-        prompt: [BILLS_SEAT_INSTRUCTIONS, SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+        prompt: BILLS_SEAT_INSTRUCTIONS,
         snapshot: false,
       });
       assert.deepStrictEqual(billsOpened?.tools, ["ToolSearch"]);
@@ -721,7 +711,7 @@ it.effect(
         ...leadRequest,
         systemPrompt: {
           type: "custom",
-          prompt: [kinInstructions("owner", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+          prompt: kinInstructions("owner", "claudeAgent"),
           snapshot: false,
         },
         settingSources: [],
@@ -814,7 +804,7 @@ it.effect(
       assert.deepStrictEqual(full?.settingSources, []);
       assert.deepStrictEqual(full?.systemPrompt, {
         type: "custom",
-        prompt: [kinInstructions("owner", "claudeAgent"), SYSTEM_PROMPT_DYNAMIC_BOUNDARY],
+        prompt: kinInstructions("owner", "claudeAgent"),
         snapshot: false,
       });
       const allows = (tool: string, input: unknown) =>
@@ -1036,12 +1026,9 @@ it.effect(
         // resumed sessions only).
         assert.strictEqual(first?.env?.MCP_CONNECTION_NONBLOCKING, "0", threadId);
         const system = first?.systemPrompt;
-        const blocks =
-          typeof system === "object" && "prompt" in system && Array.isArray(system.prompt)
-            ? system.prompt
-            : [];
-        assert.deepStrictEqual(blocks.slice(1), [SYSTEM_PROMPT_DYNAMIC_BOUNDARY], threadId);
-        prompts.push(blocks[0] ?? "");
+        prompts.push(
+          typeof system === "object" && "prompt" in system ? [system.prompt].flat().join("") : "",
+        );
       }
       assert.deepStrictEqual(prompts, [
         kinInstructions("owner", "claudeAgent"),
