@@ -30,6 +30,7 @@ export interface CarryFacts {
   readonly marked: boolean;
   readonly foreignRun: boolean;
   readonly gapMs: number | null;
+  readonly companyGapMs: number | null;
   readonly contextTokens?: number | null;
   readonly compactAtTokens?: number;
   readonly compactedSince?: boolean;
@@ -49,8 +50,12 @@ export interface CarryFacts {
   readonly missed: boolean;
 }
 
-export const CARRY_LIFETIME_MS = 55 * 60_000;
+// Queue 80: the longest gap with at least 97.5% cache reads, minus five minutes, capped at 55.
+export const CARRY_LIFETIME_MS = 30 * 60_000;
 const CARRY_INDEX_LINES = 40;
+
+const expired = (gapMs: number | null) =>
+  gapMs === null || !Number.isFinite(gapMs) || gapMs < 0 || gapMs > CARRY_LIFETIME_MS;
 
 export function decideCarry(facts: CarryFacts) {
   const reason = !facts.enabled
@@ -61,13 +66,13 @@ export function decideCarry(facts: CarryFacts) {
         ? "thread"
         : !facts.sameChat
           ? "chat"
-          : !facts.previousCompleted
-            ? "ended"
-            : facts.marked
-              ? "marked"
+          : facts.marked
+            ? "marked"
+            : !facts.previousCompleted
+              ? "ended"
               : facts.foreignRun
                 ? "foreign_run"
-                : facts.gapMs === null || facts.gapMs < 0 || facts.gapMs > CARRY_LIFETIME_MS
+                : expired(facts.gapMs) || expired(facts.companyGapMs)
                   ? "expired"
                   : facts.contextTokens != null &&
                       facts.compactAtTokens !== undefined &&
@@ -145,6 +150,7 @@ const Fingerprint = Schema.Struct({
 const decodeFingerprint = Schema.decodeUnknownOption(Schema.fromJsonString(Fingerprint));
 const decodeIndex = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CarryStamp = Schema.Struct({
+  ageClock: Schema.optional(Schema.Number),
   bootId: Schema.String,
   sessionStart: KinWakeupId,
   toolListSha: Schema.NullOr(Schema.String),
@@ -244,6 +250,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly prompt: PromptFingerprint;
     readonly enabled: boolean;
     readonly now: number;
+    readonly wallNow: number;
     readonly stopRevision: number;
     readonly compactAtTokens?: number;
   },
@@ -300,6 +307,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     standing: input.prompt.standing,
     stop: input.stopRevision,
   };
+  // Even a released or unstamped wake may already have sent text to the provider.
   const [previous] = yield* sql<{
     wakeupId: KinWakeupId;
     status: string;
@@ -314,13 +322,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
       w.standing_key AS fingerprint, w.prompt_index AS "promptIndex", w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
-      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
-        THEN 1 ELSE 0 END AS ended
+      CASE WHEN w.aborted_at IS NOT NULL OR t.ended_at IS NOT NULL
+        OR t.thread_id IS NULL OR t.chat_id IS NOT NULL THEN 1 ELSE 0 END AS ended
     FROM kin_wakeups w
     LEFT JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
     LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = w.run_id AND r.thread_id = w.thread_id
     WHERE w.org_id = ${orgId} AND w.agent_id = ${agentId} AND w.thread_id = ${threadId}
-      AND w.wakeup_id <> ${wakeupId} AND w.kind = 'turn' AND w.status <> 'released'
+      AND w.wakeup_id <> ${wakeupId} AND w.kind = 'turn'
     ORDER BY w.started_at DESC, w.wakeup_id DESC LIMIT 1`;
   const prior = Option.getOrUndefined(decodeStamp(previous?.stamp));
   const cursor =
@@ -342,38 +350,53 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       SELECT 1 FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId} AND run_id = ${wakeup.runId}
         AND provider_thread_id = ${previous.providerThreadId} LIMIT 1`;
+  // Provider run history can still identify a member whose carry stamp was never recorded.
   const history =
-    previous === undefined || prior === undefined
+    previous === undefined || (prior === undefined && previous.providerThreadId === null)
       ? []
       : yield* sql<{
           wakeupId: KinWakeupId;
           lastRequest: number | null;
+          lastRequestKin: number | null;
           contextTokens: number | null;
           draft: number;
           compactedAfterPrevious: number;
         }>`
       SELECT w.wakeup_id AS "wakeupId", w.last_request_at AS "lastRequest",
+        CASE WHEN json_extract(w.carry_json, '$.ageClock') = 2
+          AND json_type(w.carry_json, '$.lastRequestKinAt') IN ('integer', 'real')
+          THEN json_extract(w.carry_json, '$.lastRequestKinAt') END AS "lastRequestKin",
         w.context_tokens AS "contextTokens",
         CASE WHEN w.kind = 'upkeep' AND (w.started_at, w.wakeup_id) > (${previous.startedAt}, ${previous.wakeupId})
           AND json_extract(w.carry_json, '$.compacted') = 1 THEN 1 ELSE 0 END AS "compactedAfterPrevious",
-        EXISTS (SELECT 1 FROM kin_events e WHERE e.org_id = w.org_id AND e.agent_id = w.agent_id
-          AND e.wakeup_id = w.wakeup_id AND json_type(e.json, '$.subject.approved') IS NOT NULL) AS draft
+        CASE WHEN json_extract(w.carry_json, '$.approvedDraft') = 1
+          OR EXISTS (SELECT 1 FROM kin_events e WHERE e.org_id = w.org_id AND e.agent_id = w.agent_id
+            AND e.wakeup_id = w.wakeup_id AND json_type(e.json, '$.subject.approved') IS NOT NULL)
+          THEN 1 ELSE 0 END AS draft
       FROM kin_wakeups w
+      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = w.run_id AND r.thread_id = w.thread_id
       WHERE w.org_id = ${orgId} AND w.agent_id = ${agentId} AND w.thread_id = ${threadId}
         AND w.wakeup_id <> ${wakeupId}
-        AND json_extract(w.carry_json, '$.sessionStart') = ${prior.sessionStart}
+        AND (json_extract(w.carry_json, '$.sessionStart') = ${sessionStart ?? null}
+          OR r.provider_thread_id = ${previous.providerThreadId})
       ORDER BY w.last_request_at DESC NULLS LAST, w.started_at DESC, w.wakeup_id DESC
       LIMIT ${SESSION_HISTORY_LIMIT + 1}`;
-  let marked = false;
-  for (const member of [...history, { wakeupId, draft: 0 }]) {
-    if (member.draft === 1 || (yield* outsideRead({ orgId, wakeupId: member.wakeupId }))) {
-      marked = true;
+  let markSource: "earlier_outside" | "approved_draft" | undefined;
+  for (const member of history) {
+    if (member.draft === 1) {
+      markSource = "approved_draft";
+      break;
+    }
+    if (yield* outsideRead({ orgId, wakeupId: member.wakeupId })) {
+      markSource = "earlier_outside";
       break;
     }
   }
   const [approved] = yield* sql`SELECT 1 FROM kin_events WHERE org_id = ${orgId}
     AND agent_id = ${agentId} AND wakeup_id = ${wakeupId}
     AND json_type(json, '$.subject.approved') IS NOT NULL LIMIT 1`;
+  const approvedDraft = approved !== undefined;
+  if (approvedDraft) markSource = "approved_draft";
   const [foreign] =
     previous?.providerThreadId == null
       ? []
@@ -385,7 +408,9 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
         AND w.thread_id = r.thread_id AND w.run_id = r.run_id AND w.wakeup_id <> ${wakeupId})
     LIMIT 1`;
   const last = history[0];
-  const gapMs = last?.lastRequest == null ? null : input.now - last.lastRequest;
+  const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
+  const companyGapMs =
+    prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
@@ -400,12 +425,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       previous.providerThreadId !== null &&
       sessionStart !== undefined &&
       history.some((member) => member.wakeupId === sessionStart),
-    marked: marked || approved !== undefined,
+    marked: markSource !== undefined,
     foreignRun:
       foreign !== undefined ||
       history.length > SESSION_HISTORY_LIMIT ||
       (wakeup.runId != null && adoptedInSession === undefined),
     gapMs,
+    companyGapMs,
     contextTokens: last?.contextTokens ?? null,
     ...(input.compactAtTokens === undefined ? {} : { compactAtTokens: input.compactAtTokens }),
     compactedSince:
@@ -434,6 +460,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   } satisfies CarryFacts;
   return {
     facts,
+    approvedDraft,
+    markSource,
     fingerprint,
     sessionStart: adoptedInSession === undefined ? wakeupId : (sessionStart ?? wakeupId),
     carriedFrom: sessionStart ?? null,

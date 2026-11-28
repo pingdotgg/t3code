@@ -56,6 +56,7 @@ import { KinRefreshHub, KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import * as HostBackup from "../hostBackup.ts";
 import { ServerConfig } from "../../config.ts";
+import { KinDevClock } from "../DevClock.ts";
 import * as Floor from "../floor/KinFloor.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
 import * as Memory from "../memory/Memory.ts";
@@ -237,6 +238,13 @@ const decodeTaskIds = Schema.decodeUnknownOption(
 const make = Effect.gen(function* () {
   const boot = yield* Effect.serviceOption(KinBoot);
   const bootId = Option.isSome(boot) ? boot.value : yield* ulid;
+  const devClock = Option.getOrUndefined(yield* Effect.serviceOption(KinDevClock));
+  const realClock =
+    devClock?.onRealClock({ now: Clock.currentTimeMillis }).now ?? Clock.currentTimeMillis;
+  const carryClocks = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return { now, wallNow: realClock === Clock.currentTimeMillis ? now : yield* realClock };
+  });
   const sessionContext = Option.getOrUndefined(yield* Effect.serviceOption(KinSessionContext));
   const workspace = Option.getOrUndefined(yield* Effect.serviceOption(KinWorkspace));
   const agentSessions = Option.getOrUndefined(yield* Effect.serviceOption(KinAgentSessions));
@@ -862,7 +870,7 @@ const make = Effect.gen(function* () {
     if (row.threadId === null) return;
     const threadId = row.threadId;
     const unread = sessionContext?.take(threadId) !== undefined;
-    // A released turn can leave the previous row eligible but its snapshot is no longer valid.
+    // Never leave the older snapshot active if capturing this turn fails.
     if (snapshot !== undefined && sessionContext !== undefined)
       yield* sessionContext.forget(threadId);
     if (row.runId === null) return;
@@ -909,7 +917,10 @@ const make = Effect.gen(function* () {
       );
       const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
       const contextTokens = last?.tokenUsage?.usedTokens ?? null;
-      const lastRequestAt = last?.startedAt == null ? null : DateTime.toEpochMillis(last.startedAt);
+      const lastRequest = last?.completedAt ?? last?.startedAt;
+      const lastRequestAt = lastRequest == null ? null : DateTime.toEpochMillis(lastRequest);
+      const { now, wallNow } = yield* carryClocks;
+      const lastRequestKinAt = lastRequestAt === null ? null : lastRequestAt + (now - wallNow);
       const [shadow] = yield* sql<{
         background: number | null;
         carry: number | null;
@@ -923,7 +934,8 @@ const make = Effect.gen(function* () {
         previousContext: number | null;
       }>`
         UPDATE kin_wakeups SET context_tokens = ${contextTokens}, last_request_at = ${lastRequestAt},
-          carry_json = json_set(carry_json, '$.toolListSha', ${toolListSha})
+          carry_json = json_set(carry_json, '$.toolListSha', ${toolListSha},
+            '$.lastRequestKinAt', ${lastRequestKinAt})
         WHERE org_id = ${row.orgId} AND wakeup_id = ${row.wakeupId}
         RETURNING json_extract(carry_json, '$.background') AS background,
           json_extract(carry_json, '$.carry') AS carry,
@@ -2381,7 +2393,7 @@ const make = Effect.gen(function* () {
                 toolListSha,
                 prompt: promptFingerprint,
                 enabled: hostSettings.kinSessionCarry,
-                now: yield* Clock.currentTimeMillis,
+                ...(yield* carryClocks),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
                 compactAtTokens: hostSettings.kinSessionCompactAtTokens,
               });
@@ -2461,7 +2473,11 @@ const make = Effect.gen(function* () {
                 sent,
                 sessionStart: sent === "fresh" ? facts.sessionStart : facts.carriedFrom,
                 carriedFrom: facts.carriedFrom,
+                ageClock: 2,
                 gapMs: facts.facts.gapMs,
+                companyGapMs: facts.facts.companyGapMs,
+                markSource: facts.markSource,
+                ...(facts.approvedDraft ? { approvedDraft: true } : {}),
                 contextTokens: facts.contextTokens,
                 bootId,
                 toolListSha,

@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type CarryFacts, decideCarry } from "./sessionCarry.ts";
+import { CARRY_LIFETIME_MS, type CarryFacts, decideCarry } from "./sessionCarry.ts";
 
 const clean: CarryFacts = {
   enabled: true,
@@ -12,7 +12,8 @@ const clean: CarryFacts = {
   previousCompleted: true,
   marked: false,
   foreignRun: false,
-  gapMs: 55 * 60_000,
+  gapMs: CARRY_LIFETIME_MS,
+  companyGapMs: CARRY_LIFETIME_MS,
   sameBoot: true,
   sameModel: true,
   sameInstructions: true,
@@ -35,10 +36,10 @@ describe("decides carry only when every condition holds", () => {
     ["provider", { provider: "codex", ownerThread: false }],
     ["thread", { ownerThread: false, sameChat: false }],
     ["chat", { sameChat: false, previousCompleted: false }],
-    ["ended", { previousCompleted: false, marked: true }],
-    ["marked", { marked: true, foreignRun: true }],
+    ["marked", { marked: true, previousCompleted: false }],
+    ["ended", { previousCompleted: false, foreignRun: true }],
     ["foreign_run", { foreignRun: true, gapMs: null }],
-    ["expired", { gapMs: 55 * 60_000 + 1, sameBoot: false }],
+    ["expired", { gapMs: CARRY_LIFETIME_MS + 1, sameBoot: false }],
     ["boot", { sameBoot: false, sameModel: false }],
     ["model", { sameModel: false, sameInstructions: false }],
     ["instructions", { sameInstructions: false, sameToolList: false }],
@@ -54,6 +55,35 @@ describe("decides carry only when every condition holds", () => {
     "%s wins over later failures",
     (reason, patch) => {
       expect(decideCarry({ ...clean, ...patch })).toEqual({ carry: false, reason });
+    },
+  );
+
+  it("a session started under the system layout starts fresh for instructions under the block layout", () => {
+    const systemStamp = { instructions: "a".repeat(64) };
+    const blockStamp = { instructions: "b".repeat(64) };
+    const nextWake = (previous: { instructions: string }) =>
+      decideCarry({
+        ...clean,
+        sameInstructions: previous.instructions === blockStamp.instructions,
+      });
+
+    expect(nextWake(systemStamp)).toEqual({ carry: false, reason: "instructions" });
+    expect(nextWake(blockStamp)).toEqual({ carry: true });
+  });
+
+  const limit = CARRY_LIFETIME_MS;
+  it.each([
+    ["wall time over", limit + 1, limit - 1, { carry: false, reason: "expired" }],
+    ["company time over", limit - 1, limit + 1, { carry: false, reason: "expired" }],
+    ["both under", limit - 1, limit - 1, { carry: true }],
+  ] as const)(
+    "a session idle past the limit by either clock starts fresh for expired (%s)",
+    (_, gapMs, companyGapMs, expected) => {
+      const facts = { ...clean, gapMs, companyGapMs };
+      expect(decideCarry(facts)).toEqual(expected);
+      expect(decideCarry({ ...facts, compactedSince: true })).toEqual(
+        expected.carry ? { carry: true, refill: true } : expected,
+      );
     },
   );
 
