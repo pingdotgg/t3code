@@ -430,6 +430,11 @@ it("retries an incorrect password and renders the encrypted PDF", async () => {
   await expect.element(screen.getByText("Incorrect password. Try again.")).toBeVisible();
   await expect.element(password).toHaveFocus();
   await password.fill("open me");
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+  );
+  const input = password.element() as HTMLInputElement;
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, "open me".length]);
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Unlocked PDF")).toBeVisible();
 });
