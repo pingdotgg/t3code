@@ -1,16 +1,33 @@
 # Voice server
 
-Transcribes recordings from the Android app on this computer's GPU with whisper.cpp. It runs next to T3 Code and changes nothing in it: messages go out through the `t3` CLI, so a busy thread gets them as its next turn.
+Transcribes recordings from the Android app and sends them into T3 Code threads. It runs next to T3 Code on every host and changes nothing in it: messages go out through the `t3` CLI, so a busy thread gets them as its next turn.
 
-Needs Node 24, ffmpeg, a whisper.cpp build and a model such as `ggml-large-v3-turbo-q5_0.bin`. Pass a Silero model with `-VadModel` (for example `ggml-silero-v6.2.0.bin`) so a recording without speech is not turned into invented text and sent.
+## Engines
 
-## Install (Windows)
+`engines` in `config.json` sets the order (default `["cloud", "local"]`); a failing engine hands the recording to the next.
 
-```powershell
-.\scripts\install.ps1 -WhisperDirectory C:\path\to\whisper -Model C:\path\to\model.bin -Ffmpeg C:\path\to\ffmpeg.exe
+- `cloud`: Workers AI `whisper-large-v3-turbo` through the `gils-voice` Worker ([cloud/](cloud/README.md)), with the vocabulary prompt as initial prompt and VAD on. The Worker holds a daily cap below Workers AI's free neurons, shared by all hosts; once it is reached, that host skips the cloud until 00:00 UTC. The bearer token is the host's gils-hosts token (`~/.gils-hosts/token`, `cloud.tokenFile` overrides it), so no Cloudflare credential sits on a host.
+- `local`: whisper.cpp on this host (PC: CUDA, Linux hosts: CPU). Used when the cloud is unreachable, errors, or the cap is reached, and always for the live preview: a preview runs its window again and again, which on Workers AI would cost several times the recording.
+
+The quality gates are the same for every engine: the Silero gate runs first (a recording without speech reaches no engine, so no invented text and no cloud minutes), then the "mostly guessed" check on the segment scores.
+
+Needs Node 24, ffmpeg with libopus, a whisper.cpp build, a model such as `ggml-large-v3-turbo-q5_0.bin` and the Silero model `ggml-silero-v6.2.0.bin`.
+
+## Install and update
+
+Linux (systemd user service `t3-voice`; builds whisper.cpp for the CPU and downloads both models on the first run):
+
+```sh
+tools/voice-server/scripts/install.sh
 ```
 
-This copies the service to `~/.t3-voice/app`, writes `~/.t3-voice/config.json` once, and starts a scheduled task at logon. Logs go to `~/.t3-voice/service.log`.
+Windows (scheduled task `T3VoiceServer`):
+
+```powershell
+.\scripts\install.ps1 -WhisperDirectory C:\path\to\whisper -Model C:\path\to\model.bin -Ffmpeg C:\path\to\ffmpeg.exe -VadModel C:\path\to\ggml-silero-v6.2.0.bin
+```
+
+Both copy the service to `~/.t3-voice/app`, write `~/.t3-voice/config.json` once and log to `~/.t3-voice/service.log`. **To update, rerun the same script without arguments** from a fresh checkout of `main`: config, vocabulary and jobs stay, and the restart waits while `~/.t3-voice/live` holds a recording in progress (`--now` / `-Now` skips that). An existing config gets no new keys; without `engines` it uses the default order.
 
 ## How the phone reaches it
 
@@ -31,7 +48,16 @@ The name in `[Voice message from Nils]` is the author name set on the phone. Cli
 
 ## Vocabulary
 
-Whisper has no real dictionary, so `~/.t3-voice/vocabulary.json` works in two steps. It is read for every recording, so changes need no restart.
+One shared vocabulary for all hosts lives in `gils-voice` (revisioned, last 50 kept). Each host pulls it into `~/.t3-voice/vocabulary.json` at start and every 5 minutes and reads that file for every recording, so a host keeps transcribing with its last copy when the Worker is out of reach. Edit it from any host with the `voice-vocabulary` skill:
+
+```sh
+node ~/.t3-voice/app/src/main.ts vocabulary pull      # fetch the shared copy into vocabulary.json
+# edit ~/.t3-voice/vocabulary.json
+node ~/.t3-voice/app/src/main.ts vocabulary push --author Nils   # exit 2: someone saved in between, pull and redo
+node ~/.t3-voice/app/src/main.ts vocabulary show
+```
+
+Whisper has no real dictionary, so the vocabulary works in two steps.
 
 - `prompt` is text whisper continues from. Write a sentence that uses the names: it works clearly better than a bare list. Keep it short, whisper reads at most 224 tokens.
 - `corrections` maps a right spelling to what whisper writes instead, for names the prompt does not fix. Only whole words are replaced, in any case.
