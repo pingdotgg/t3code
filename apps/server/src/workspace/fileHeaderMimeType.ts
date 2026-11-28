@@ -14,7 +14,16 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   if (!shebang) return undefined;
   const [, command = "", args = ""] = shebang;
   const executable = command.slice(command.lastIndexOf("/") + 1);
-  const interpreter = executable === "env" ? args : executable;
+  let interpreter = executable;
+  if (executable === "env") {
+    // env runs its first operand; options (with their separate values) and NAME=value come before it.
+    const words = args.split(/[ \t]+/).filter(Boolean);
+    let index = 0;
+    while (index < words.length && (words[index]!.startsWith("-") || words[index]!.includes("="))) {
+      index += /^(?:-[uCP]|--unset|--chdir)$/.test(words[index]!) ? 2 : 1;
+    }
+    interpreter = words[index] ?? "";
+  }
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
   if (/\b(?:node|nodejs)\b/.test(interpreter)) return "text/javascript";
   if (/\bruby\b/.test(interpreter)) return "text/x-ruby";
