@@ -336,11 +336,8 @@ function deriveToastBodyDescriptor(toast: {
     hasAdditionalActions ||
     hasSecondaryAction;
   const contentLayoutClassName = stackedActionLayout
-    ? "flex flex-col gap-2 py-2.5 pr-3.5 pointer-coarse:gap-y-5"
-    : cn(
-        "flex flex-wrap items-center gap-1.5 py-3 pointer-coarse:gap-y-5",
-        hasTrailingControls ? "pr-6" : "pr-3.5",
-      );
+    ? "flex flex-col gap-2 py-2.5 pr-3.5"
+    : cn("flex flex-wrap items-center gap-1.5 py-3", hasTrailingControls ? "pr-6" : "pr-3.5");
   return {
     Icon,
     stackedActionLayout,
@@ -417,7 +414,7 @@ function ToastBodyContent({
       {hasTrailingControls ? (
         <div
           className={cn(
-            "flex flex-wrap items-center justify-end gap-1.5 pointer-coarse:gap-y-5",
+            "flex flex-wrap items-center justify-end gap-1.5",
             stackedActionLayout ? "w-full" : "ms-auto max-w-full shrink-0",
           )}
         >

@@ -87,7 +87,7 @@ function Alert({
     >
       <div
         className={cn(
-          "flex flex-wrap gap-2 pointer-coarse:gap-y-5",
+          "flex flex-wrap gap-2",
           controlAlignment === "first-line" ? "items-start" : "items-center",
           controlAlignment === "first-line" &&
             action.length > 0 &&
@@ -143,10 +143,7 @@ function AlertDescription({ className, ...props }: React.ComponentProps<"div">) 
 function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn(
-        "flex flex-wrap justify-end gap-1 pointer-coarse:gap-x-3 pointer-coarse:gap-y-5",
-        className,
-      )}
+      className={cn("flex flex-wrap justify-end gap-1", className)}
       data-slot="alert-action"
       {...props}
     />

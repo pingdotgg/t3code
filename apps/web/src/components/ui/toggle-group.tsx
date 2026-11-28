@@ -6,15 +6,6 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Toggle as ToggleComponent, type toggleVariants } from "~/components/ui/toggle";
 
-const wrappedRowGap = {
-  compact: "pointer-coarse:gap-y-4",
-  default: "pointer-coarse:gap-y-3",
-  lg: "pointer-coarse:gap-y-2",
-  segmented: "pointer-coarse:gap-y-5",
-  sm: "pointer-coarse:gap-y-4",
-  xs: "pointer-coarse:gap-y-5",
-} satisfies Record<NonNullable<VariantProps<typeof toggleVariants>["size"]>, string>;
-
 const ToggleGroupContext = React.createContext<VariantProps<typeof toggleVariants>>({
   size: "default",
   variant: "default",
@@ -39,7 +30,7 @@ function ToggleGroup({
           ? cn(
               "*:pointer-coarse:after:min-w-auto",
               (variant === "segmented" || variant === "default" || variant === "outline") &&
-                cn("flex-wrap", size && wrappedRowGap[size]),
+                "flex-wrap",
             )
           : "*:pointer-coarse:after:min-h-auto",
         variant === "segmented"

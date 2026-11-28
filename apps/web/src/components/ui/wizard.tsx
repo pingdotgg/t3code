@@ -123,7 +123,7 @@ export function WizardSteps({
             </span>
             <span
               className={cn(
-                "min-w-0 text-sm font-medium hyphens-auto max-sm:hidden",
+                "min-w-0 truncate text-sm font-medium max-sm:hidden",
                 index === currentStep ? "text-foreground" : "text-muted-foreground",
               )}
             >

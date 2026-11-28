@@ -760,7 +760,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background-color: var(--app-chrome-background);
   }
   body {
-    @apply text-foreground relative wrap-break-word;
+    @apply text-foreground relative;
   }
 }
 
