@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -524,5 +525,66 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
       },
     });
     assert.deepEqual(new Set(yield* ids()), new Set([child, orphan]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a delegated child is a candidate an hour after its delivered tasks end", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* createThread("delegating-parent");
+    const child = yield* createThread("delegated-child", {
+      createdBy: "agent",
+      creationSource: "mcp",
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    });
+    const ids = () =>
+      store
+        .getSettlementCandidates()
+        .pipe(Effect.map((rows) => new Set(rows.map((row) => row.id))));
+    const task = (
+      status: "running" | "completed",
+      completedAt: DateTime.Utc | null,
+      delivered: boolean,
+    ) =>
+      store.apply({
+        id: EventId.make(
+          `event:delegated-task:${status}:${completedAt === null ? "open" : DateTime.formatIso(completedAt)}`,
+        ),
+        type: "subagent.updated",
+        threadId: parent,
+        occurredAt: now,
+        payload: {
+          id: NodeId.make("node:delegated-task"),
+          threadId: parent,
+          runId: null,
+          parentNodeId: NodeId.make("node:delegating-root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: child,
+          nativeTaskRef: null,
+          prompt: "Fix the bug",
+          title: null,
+          model: null,
+          ...(delivered
+            ? { completionDelivery: { state: "delivered", observedByRunId: null } }
+            : {}),
+          status,
+          result: status === "completed" ? "Fixed" : null,
+          startedAt: old,
+          completedAt,
+          updatedAt: completedAt ?? old,
+        },
+      });
+
+    yield* task("running", null, false);
+    assert.deepEqual(yield* ids(), new Set([parent]));
+    yield* task("completed", DateTime.subtract(now, { minutes: 30 }), true);
+    assert.deepEqual(yield* ids(), new Set([parent]));
+    yield* task("completed", DateTime.subtract(now, { hours: 2 }), true);
+    assert.deepEqual(yield* ids(), new Set([parent, child]));
   }).pipe(Effect.provide(layerSql)),
 );

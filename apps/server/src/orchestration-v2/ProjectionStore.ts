@@ -8829,6 +8829,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       sql
         .withTransaction(
           Effect.gen(function* () {
+            const quietSince = DateTime.formatIso(
+              DateTime.subtract(yield* DateTime.now, { hours: 1 }),
+            );
             const rows = yield* sql<SettlementThreadRow>`
             SELECT t.thread_id, t.payload_json,
               r.run_id AS latest_run_id,
@@ -8874,6 +8877,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND parent.deleted_at IS NULL
                     AND json_extract(parent.payload_json, '$.archivedAt') IS NULL
                     AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                )
+                -- A delegated child whose tasks all ended and reached the parent an hour ago is
+                -- done even while the parent stays open; a later message unsettles it.
+                OR (
+                  EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_subagents task
+                    WHERE task.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                      AND task.child_thread_id = t.thread_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_subagents task
+                    WHERE task.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                      AND task.child_thread_id = t.thread_id
+                      AND (
+                        NOT ${settledSubagent(sql`task`)}
+                        OR julianday(COALESCE(task.completed_at, task.updated_at)) > julianday(${quietSince})
+                      )
+                  )
                 )
               )
               AND NOT EXISTS (
