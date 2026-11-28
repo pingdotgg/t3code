@@ -1,5 +1,8 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { toastManager } from "~/components/ui/toast";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
@@ -91,7 +94,9 @@ export default function LargeTextViewer(props: {
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
   const [error, setError] = useState<string | null>(null);
   const worker = useRef<Worker | null>(null);
+  const workerReady = useRef(false);
   const copyPending = useRef<{
+    waitingForIndex: boolean;
     resolve: (text: string) => void;
     reject: (cause: Error) => void;
   } | null>(null);
@@ -122,6 +127,7 @@ export default function LargeTextViewer(props: {
       });
       worker.current = engine;
       engine.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+        if (controller.signal.aborted) return;
         const result = event.data;
         if (result.type === "copy") {
           copyPending.current?.resolve(result.text);
@@ -132,6 +138,10 @@ export default function LargeTextViewer(props: {
           if (result.operation !== "copy") setError(previewFailureText(result));
         } else if (result.type === "meta") {
           indexed = true;
+          if (result.complete && !workerReady.current) {
+            workerReady.current = true;
+            if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
+          }
           if (prefetched) {
             // Keeps the painted first screen until the worker's own pages replace it.
             prefetched = false;
@@ -165,6 +175,7 @@ export default function LargeTextViewer(props: {
         }
       });
       engine.addEventListener("error", () => {
+        if (controller.signal.aborted) return;
         copyPending.current?.reject(new Error(m(msg("The text viewer stopped."))));
         copyPending.current = null;
         setError(m(msg("Could not load the text viewer. Close the file and try again.")));
@@ -230,26 +241,44 @@ export default function LargeTextViewer(props: {
       copyPending.current = null;
       worker.current?.terminate();
       worker.current = null;
+      workerReady.current = false;
       pending.current.clear();
     };
   }, [props.src, props.text, props.delimiter, props.sizeBytes]);
-  useImperativeHandle(
-    props.copyContents,
-    () => () =>
-      new Promise<string>((resolve, reject) => {
-        if (!worker.current) {
-          reject(new Error(m(msg("The file is unavailable."))));
-          return;
-        }
-        if (copyPending.current) {
-          reject(new Error(m(msg("Another copy is in progress."))));
-          return;
-        }
-        copyPending.current = { resolve, reject };
-        worker.current.postMessage({ type: "copy" }, []);
-      }),
-    [],
-  );
+  const readContents = (waitForIndex: boolean) =>
+    new Promise<string>((resolve, reject) => {
+      if (!worker.current && !waitForIndex) {
+        reject(new Error(m(msg("The file is unavailable."))));
+        return;
+      }
+      if (copyPending.current) {
+        reject(new Error(m(msg("Another copy is in progress."))));
+        return;
+      }
+      const waitingForIndex = waitForIndex && !workerReady.current;
+      copyPending.current = { resolve, reject, waitingForIndex };
+      if (!waitingForIndex) worker.current?.postMessage({ type: "copy" }, []);
+    });
+  useImperativeHandle(props.copyContents, () => () => readContents(false), [readContents]);
+  const copyTable = async () => {
+    if (copyPending.current) return;
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+        await writeTextToClipboard(await readContents(true));
+        return;
+      }
+      // Start the write within the copy gesture while the worker reads the full file.
+      const data = readContents(true).then((text) => new Blob([text], { type: "text/plain" }));
+      void data.catch(() => undefined);
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not copy file"),
+        description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+      });
+    }
+  };
   if (error)
     return (
       <FileSurfaceFailure message={error} {...(props.onRetry ? { onRetry: props.onRetry } : {})} />
@@ -298,6 +327,7 @@ export default function LargeTextViewer(props: {
           name={props.name}
           count={meta.count}
           indexing={!meta.complete}
+          {...(props.delimiter ? { onCopyAll: copyTable } : {})}
           columns={meta.columns}
           header={header}
           source={!props.delimiter}
