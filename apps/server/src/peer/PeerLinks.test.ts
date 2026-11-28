@@ -406,6 +406,27 @@ it.effect("never sends a link's token to an address that stops answering as that
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a peer that answers the listing again no longer shows the failed call from before", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+      // One call fails while the peer's address does not answer as that peer.
+      yield* Ref.set(b.descriptor, descriptorOf("environment-impostor", "Impostor"));
+      const failed = yield* probe(a).pipe(Effect.flip);
+      expect(failed.message).toContain("Box did not answer");
+
+      // The peer is back, and the listing's own probe reaches it.
+      yield* Ref.set(b.descriptor, box);
+      const listed = yield* a.links.list;
+      expect(listed.map((link) => [link.status, link.lastError])).toEqual([["reachable", null]]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("lists a peer asleep at every address as unreachable within one probe budget", () =>
   Effect.scoped(
     Effect.gen(function* () {
