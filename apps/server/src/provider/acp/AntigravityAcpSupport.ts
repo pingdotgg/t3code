@@ -101,6 +101,11 @@ export const antigravityAppendsSystemPrompt = (
   );
 };
 
+export const antigravitySupportsQuota = (initializeResult: EffectAcpSchema.InitializeResponse) => {
+  const extension = initializeResult.agentCapabilities?._meta?.antigravity;
+  return Predicate.isObject(extension) && extension.quota === true;
+};
+
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,

@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   RuntimeMode,
+  type ServerProviderUsageLimits,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -13,6 +14,7 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@t3tools/shared/nodeRuntime";
+import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -53,13 +55,20 @@ import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravitySupportsQuota,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
+import {
+  readAntigravityQuota,
+  type AntigravityQuotaReadResult,
+  type AntigravityQuotaRuntime,
+} from "../acp/AntigravityQuota.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
@@ -544,13 +553,54 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    let quotaUnsupportedVersion: string | undefined;
+    let quotaUnsupportedExternal: ExternalExecutableIdentity | undefined;
+    const activeQuotaRuntimes = new Set<AntigravityQuotaRuntime>();
+
+    const clearUnsupportedQuotaCache = () => {
+      quotaUnsupportedVersion = undefined;
+      quotaUnsupportedExternal = undefined;
+    };
+
+    const handleQuotaReadResult: (
+      result: AntigravityQuotaReadResult,
+      version?: string | null,
+      externalIdentity?: ExternalExecutableIdentity,
+    ) => Effect.Effect<ServerProviderUsageLimits | undefined> = Effect.fn(
+      "AntigravityDriver.handleQuotaReadResult",
+    )(function* (
+      result: AntigravityQuotaReadResult,
+      version?: string | null,
+      externalIdentity?: ExternalExecutableIdentity,
+    ) {
+      if (result._tag === "limits") return result.limits;
+      if (result._tag === "unauthenticated") {
+        yield* provider.onAuthRequired;
+        return undefined;
+      }
+      if (result._tag === "unadvertised") {
+        if (version) quotaUnsupportedVersion = version;
+        if (externalIdentity) quotaUnsupportedExternal = externalIdentity;
+        yield* provider.onUsageUnadvertised;
+      }
+      return undefined;
+    });
+
     const publishCatalog = Effect.fn("AntigravityDriver.publishCatalog")(function* (
       started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
       runtime: Pick<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
-        "getEvents" | "drainEvents" | "setModel"
+        "getEvents" | "drainEvents" | "setModel" | "request"
       >,
+      catalogOptions?: { readonly refreshQuota?: boolean },
     ) {
+      const version = started.initializeResult.agentInfo?.version;
+      const supportsQuota = antigravitySupportsQuota(started.initializeResult);
+      if (supportsQuota) {
+        clearUnsupportedQuotaCache();
+      } else if (version) {
+        quotaUnsupportedVersion = version;
+      }
       yield* provider.onSessionStarted(started);
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
@@ -573,12 +623,25 @@ export const AntigravityDriver: ProviderDriver<
         }
       }
       yield* runtime.drainEvents;
+      if (supportsQuota) {
+        yield* provider.readUsage(
+          readAntigravityQuota(runtime, { refresh: catalogOptions?.refreshQuota === true }).pipe(
+            Effect.flatMap((result) => handleQuotaReadResult(result, version)),
+          ),
+        );
+      } else {
+        yield* provider.onUsageUnadvertised;
+      }
     }, Effect.scoped);
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
-      onAuthenticated: publishCatalog,
+      // A new sign-in may be another account; clear and cancel any previous quota read first.
+      onAuthenticated: (started, runtime) =>
+        Effect.suspend(() => provider.onSignedIn).pipe(
+          Effect.andThen(publishCatalog(started, runtime)),
+        ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
@@ -650,10 +713,101 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    // Reads quota through ACP only: reuses a live session when one is open, else performs a
+    // sessionless `initialize` + `_antigravity/quota` call without touching saved credentials.
+    const probeUsage: Effect.Effect<ServerProviderUsageLimits | undefined> = Effect.gen(
+      function* () {
+        if (authConfigIssue !== null) return undefined;
+        if (!antigravityAuthUsesBrowser(auth.authMethod)) {
+          return makeUnavailableUsageLimits({
+            checkedAt: DateTime.formatIso(yield* DateTime.now),
+            reason: "unsupported",
+          });
+        }
+        for (const live of [...activeQuotaRuntimes].toReversed()) {
+          const result = yield* readAntigravityQuota(live, { refresh: true, ignoreClosed: true });
+          if (result._tag !== "closed") {
+            return yield* handleQuotaReadResult(result);
+          }
+        }
+        const resolved = yield* installation
+          .resolve(settings.binaryPath, processEnvironment)
+          .pipe(Effect.option);
+        if (Option.isNone(resolved)) return undefined;
+        const externalIdentity =
+          resolved.value.version === null
+            ? yield* externalExecutableIdentity(resolved.value.executablePath)
+            : undefined;
+        if (
+          (resolved.value.version !== null && resolved.value.version === quotaUnsupportedVersion) ||
+          (quotaUnsupportedExternal !== undefined &&
+            Equal.equals(quotaUnsupportedExternal, externalIdentity))
+        ) {
+          return undefined;
+        }
+        const processScope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+        return yield* authFlow
+          .withProcess(
+            Scope.close(processScope, Exit.void),
+            Effect.gen(function* () {
+              const cwd = yield* fileSystem
+                .makeTempDirectoryScoped({ prefix: "t3-antigravity-quota-" })
+                .pipe(Effect.option);
+              if (Option.isNone(cwd)) return undefined;
+              const prepared = yield* prepareSpawn(cwd.value, processEnvironment).pipe(
+                Effect.option,
+              );
+              if (Option.isNone(prepared)) return undefined;
+              const runtime = yield* makeAntigravityAcpRuntime({
+                cwd: cwd.value,
+                mcpServers: [],
+                authMethod: auth.authMethod,
+                childProcessSpawner: spawner,
+                spawn: prepared.value.spawn,
+              }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+              const initializeResult = yield* runtime.initialize();
+              const version = initializeResult.agentInfo?.version;
+              const cacheVersion = prepared.value.executable.version ?? version;
+              if (yield* runtimeIncompatibility(prepared.value.executable, version)) {
+                return undefined;
+              }
+              if (!antigravitySupportsQuota(initializeResult)) {
+                if (cacheVersion) quotaUnsupportedVersion = cacheVersion;
+                if (externalIdentity) quotaUnsupportedExternal = externalIdentity;
+                yield* provider.onUsageUnadvertised;
+                return undefined;
+              }
+              clearUnsupportedQuotaCache();
+              const result = yield* readAntigravityQuota(runtime, { refresh: true });
+              return yield* handleQuotaReadResult(result, cacheVersion, externalIdentity);
+            }),
+          )
+          .pipe(
+            Effect.provideService(Scope.Scope, processScope),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                if (isAntigravitySignInRequiredError(error)) {
+                  yield* provider.onAuthRequired;
+                  return undefined;
+                }
+                if (isProviderSetupError(error)) return undefined;
+                return makeUnavailableUsageLimits({
+                  checkedAt: DateTime.formatIso(yield* DateTime.now),
+                  reason: "probeFailed",
+                  message: "Could not read Antigravity limits. Refresh limits to retry.",
+                });
+              }),
+            ),
+          );
+      },
+    ).pipe(Effect.scoped);
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       probe,
+      probeUsage,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -695,9 +849,38 @@ export const AntigravityDriver: ProviderDriver<
       ),
       profileDirectory,
       onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+        Effect.sync(() => {
+          const version = started.initializeResult.agentInfo?.version;
+          if (antigravitySupportsQuota(started.initializeResult)) {
+            clearUnsupportedQuotaCache();
+          } else if (version) {
+            quotaUnsupportedVersion = version;
+          }
+        }).pipe(
+          Effect.andThen(provider.onSessionStarted(started, cwd, session)),
+          Effect.andThen(authFlow.onSignedInElsewhere),
+        ),
+      registerQuotaRuntime: (runtime, runtimeScope) =>
+        Effect.sync(() => {
+          activeQuotaRuntimes.add(runtime);
+        }).pipe(
+          Effect.andThen(
+            Scope.addFinalizer(
+              runtimeScope,
+              Effect.sync(() => {
+                activeQuotaRuntimes.delete(runtime);
+              }),
+            ),
+          ),
+        ),
+      onRefreshQuota: (runtime, refreshOptions) =>
+        provider.readUsageInBackground(
+          readAntigravityQuota(runtime, {
+            refresh: refreshOptions?.refresh === true,
+            ignoreClosed: true,
+          }).pipe(Effect.flatMap((result) => handleQuotaReadResult(result))),
+        ),
+      onQuotaUnadvertised: provider.onUsageUnadvertised,
       onSessionEvent: (event, cwd) => {
         if (event._tag === "ConfigOptionsUpdated") {
           return provider.onConfigOptionsUpdated(event.configOptions);
@@ -735,7 +918,7 @@ export const AntigravityDriver: ProviderDriver<
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
-              yield* publishCatalog(started, runtime);
+              yield* publishCatalog(started, runtime, { refreshQuota: true });
             }),
           )
           .pipe(Effect.provideService(Scope.Scope, processScope));

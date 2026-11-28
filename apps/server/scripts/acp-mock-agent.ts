@@ -18,6 +18,8 @@ import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
+const antigravityQuota = process.env.T3_ACP_ANTIGRAVITY_QUOTA;
+const decodeUnknownJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
@@ -594,6 +596,9 @@ const program = Effect.gen(function* () {
         info: { name: "t3-acp-mock-agent", version: agentVersion },
         ...(omitInitializeModelState ? {} : { _meta: { modelState: modelState() } }),
         capabilities: {
+          ...(antigravityProfile && antigravityQuota !== undefined
+            ? { _meta: { antigravity: { quota: true } } }
+            : {}),
           session: {
             ...(supportsSessionLifecycle ? { fork: {}, additionalDirectories: {} } : {}),
             ...(supportsV2Management ? { delete: {} } : {}),
@@ -646,6 +651,33 @@ const program = Effect.gen(function* () {
   );
   if (antigravityProfile) {
     yield* agent.handleLogout(() => Effect.succeed({}));
+    if (antigravityQuota !== undefined) {
+      const parsed = decodeUnknownJson(antigravityQuota);
+      let quotaCalls = 0;
+      yield* agent.handleExtRequest("_antigravity/quota", Schema.Unknown, () =>
+        Effect.gen(function* () {
+          const entry: unknown = Array.isArray(parsed)
+            ? parsed[Math.min(quotaCalls, parsed.length - 1)]
+            : parsed;
+          quotaCalls += 1;
+          if (
+            typeof entry === "object" &&
+            entry !== null &&
+            "rpcErrorCode" in entry &&
+            typeof entry.rpcErrorCode === "number"
+          ) {
+            return yield* new AcpError.AcpRequestError({
+              code: entry.rpcErrorCode,
+              errorMessage:
+                "rpcErrorMessage" in entry && typeof entry.rpcErrorMessage === "string"
+                  ? entry.rpcErrorMessage
+                  : "Quota error",
+            });
+          }
+          return entry;
+        }),
+      );
+    }
   }
 
   yield* agent.handleLogout(() =>

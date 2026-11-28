@@ -23,6 +23,43 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+const ANTIGRAVITY_WINDOW_SUFFIX = /-(?:\d+h|daily|weekly|monthly|quota)$/u;
+
+function antigravityWindowPool(id: string): string | undefined {
+  if (!ANTIGRAVITY_WINDOW_SUFFIX.test(id)) return undefined;
+  return id.replace(ANTIGRAVITY_WINDOW_SUFFIX, "");
+}
+
+function hasSubfamilySegment(model: string, subfamily: string): boolean {
+  return /^[a-z0-9]+$/u.test(subfamily) && model.split("-").includes(subfamily);
+}
+
+function antigravityWindowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  allWindows: readonly Pick<ServerProviderUsageWindow, "id">[],
+  model: string,
+): boolean {
+  const pool = antigravityWindowPool(window.id);
+  if (pool === undefined || pool === "gemini-enterprise") return true;
+  const family = /^(gemini|claude|gpt)-/u.exec(model)?.[1];
+  if (family === undefined) return true;
+  if (pool === "3p") return family === "claude" || family === "gpt";
+  if (pool === "claude" || pool === "gpt") return pool === family;
+  if (pool === "gemini") {
+    if (family !== "gemini") return false;
+    // Dedicated sub-family buckets (gemini-<subfamily>-<window>) meter their own models apart.
+    const dedicated = allWindows.some((candidate) => {
+      const other = antigravityWindowPool(candidate.id);
+      if (!other || !other.startsWith("gemini-") || other === "gemini-enterprise") return false;
+      return hasSubfamilySegment(model, other.slice("gemini-".length));
+    });
+    return !dedicated;
+  }
+  if (pool.startsWith("gemini-")) {
+    return family === "gemini" && hasSubfamilySegment(model, pool.slice("gemini-".length));
+  }
+  return true;
+}
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -48,6 +85,8 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
+    case "antigravity":
+      return exhausted.find((window) => antigravityWindowLimitsModel(window, windows, model));
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
@@ -543,6 +582,17 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
 }
 
 export function displayLimitWindows(pool: LimitPool) {
+  if (pool.driver === "antigravity") {
+    return [...pool.windows].sort(
+      (left, right) =>
+        Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||
+        left.id
+          .replace(ANTIGRAVITY_WINDOW_SUFFIX, "")
+          .localeCompare(right.id.replace(ANTIGRAVITY_WINDOW_SUFFIX, "")) ||
+        WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind] ||
+        left.id.localeCompare(right.id),
+    );
+  }
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
   const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");

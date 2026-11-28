@@ -131,6 +131,13 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "claude-opus-4-6", false, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "claude-opus-4-6", true, undefined, undefined],
+    ["antigravity", ["3p-5h"], "gpt-oss-120b", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "antigravity-default", true, undefined, undefined],
+    ["antigravity", ["gemini-special-weekly"], "gemini-3.1-pro", false, undefined, undefined],
+    ["antigravity", ["gemini-special-weekly"], "gemini-4-special", true, undefined, undefined],
+    ["antigravity", ["gemini-enterprise-weekly"], "claude-opus-4-6", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
@@ -1241,6 +1248,31 @@ describe("pooled account columns", () => {
     expect(visible.map((window) => window.id)).toEqual(ids);
     expect(visible.map((window) => window.remainingPercent)).toEqual(remaining);
     expect(cursorUsageWindowDetails(ids.at(-1)!, pool)?.label).toBe(label);
+  });
+
+  it("orders Antigravity windows with Gemini families ahead of third-party windows and isolates dedicated pools", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const windows = [
+      { ...weekly, id: "3p-weekly", label: "Claude & GPT (shared) · Weekly", usedPercent: 10 },
+      { ...weekly, id: "gemini-special-weekly", label: "Gemini Special · Weekly", usedPercent: 20 },
+      { ...window, id: "3p-5h", label: "Claude & GPT (shared) · 5-hour", usedPercent: 30 },
+      { ...weekly, id: "gemini-weekly", label: "Gemini · Weekly", usedPercent: 100 },
+      { ...window, id: "gemini-5h", label: "Gemini · 5-hour", usedPercent: 40 },
+    ];
+    const pool = collectLimitPools([{ ...account("ag", windows), driver: antigravity }], now)[0]!;
+    expect(displayLimitWindows(pool).map((entry) => entry.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "gemini-special-weekly",
+      "3p-5h",
+      "3p-weekly",
+    ]);
+    const agProvider = provider({
+      driver: antigravity,
+      usageLimits: { checkedAt: "2026-09-03T12:00:00.000Z", windows },
+    });
+    expect(exhaustedUsageWindow(agProvider, now, "gemini-3.1-pro")?.id).toBe("gemini-weekly");
+    expect(exhaustedUsageWindow(agProvider, now, "gemini-4-special")).toBeUndefined();
   });
 
   // regression: #20349 sessions stay visible while the weekly quota is exhausted

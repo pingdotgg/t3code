@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -25,10 +26,12 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravitySupportsQuota,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
+import type { AntigravityQuotaRuntime } from "../../provider/acp/AntigravityQuota.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
@@ -107,6 +110,15 @@ export interface AntigravityAdapterV2Options {
     cwd: string,
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
+  readonly registerQuotaRuntime?: (
+    runtime: AntigravityQuotaRuntime,
+    scope: Scope.Scope,
+  ) => Effect.Effect<void>;
+  readonly onRefreshQuota?: (
+    runtime: AntigravityQuotaRuntime,
+    options?: { readonly refresh?: boolean },
+  ) => Effect.Effect<void>;
+  readonly onQuotaUnadvertised?: Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
@@ -175,7 +187,16 @@ export function makeAntigravityAcpAdapterFlavor(
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
+      const supportsQuota = yield* Ref.make(false);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const refreshRuntimeQuota = (refresh: boolean) =>
+        Ref.get(supportsQuota).pipe(
+          Effect.flatMap((enabled) =>
+            enabled && options.onRefreshQuota
+              ? options.onRefreshQuota(runtime, { refresh })
+              : Effect.void,
+          ),
+        );
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -200,7 +221,19 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           ),
         prompt: (payload, promptOptions) =>
-          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
+          Effect.scoped(
+            Effect.gen(function* () {
+              reads.reset();
+              if ((yield* Ref.get(supportsQuota)) && options.onRefreshQuota) {
+                yield* Effect.sleep("60 seconds").pipe(
+                  Effect.andThen(refreshRuntimeQuota(true)),
+                  Effect.forever,
+                  Effect.forkScoped,
+                );
+              }
+              return yield* runtime.prompt(payload, promptOptions);
+            }),
+          ).pipe(Effect.ensuring(refreshRuntimeQuota(true))),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
@@ -210,13 +243,24 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
-                options.onSessionStarted?.(started, input.cwd, {
-                  resumed:
-                    input.resumeSessionId !== undefined &&
-                    started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
+            Effect.tap((started) =>
+              Effect.gen(function* () {
+                const quotaSupported = antigravitySupportsQuota(started.initializeResult);
+                yield* Ref.set(supportsQuota, quotaSupported);
+                yield* (
+                  options.onSessionStarted?.(started, input.cwd, {
+                    resumed:
+                      input.resumeSessionId !== undefined &&
+                      started.sessionId === input.resumeSessionId,
+                  }) ?? Effect.void
+                );
+                if (quotaSupported) {
+                  yield* options.registerQuotaRuntime?.(runtime, scope) ?? Effect.void;
+                  yield* refreshRuntimeQuota(false);
+                } else if (options.onQuotaUnadvertised) {
+                  yield* options.onQuotaUnadvertised;
+                }
+              }),
             ),
           ),
       } satisfies typeof runtime;

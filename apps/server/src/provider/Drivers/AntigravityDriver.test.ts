@@ -100,6 +100,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
       readonly agentVersion?: string;
+      readonly quota?: unknown;
     } = {},
   ) {
     const directory = path.join(root, name);
@@ -122,6 +123,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.initialMode === undefined
           ? []
           : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
+        ...(options.quota === undefined
+          ? []
+          : [`export T3_ACP_ANTIGRAVITY_QUOTA=${shellQuote(JSON.stringify(options.quota))}`]),
         `export T3_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
@@ -890,5 +894,211 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
       }),
+  );
+
+  it.effect(
+    "reads usage limits over ACP without opening a session, skips older runtimes, and updates live sessions",
+    () =>
+      Effect.gen(function* () {
+        const quotaPayload = (geminiRemaining: number) => ({
+          supported: true,
+          checkedAt: "2026-11-28T20:00:00Z",
+          groups: [
+            {
+              displayName: "Gemini Models",
+              buckets: [
+                {
+                  bucketId: "gemini-5h",
+                  displayName: "Five Hour Limit",
+                  window: "5h",
+                  remainingFraction: geminiRemaining,
+                  resetTime: "2026-11-28T23:00:00Z",
+                },
+              ],
+            },
+            {
+              displayName: "Claude and GPT models",
+              buckets: [
+                {
+                  bucketId: "3p-weekly",
+                  displayName: "Weekly Limit",
+                  window: "weekly",
+                  remainingFraction: 0.9,
+                  resetTime: "2026-12-03T08:00:00Z",
+                },
+              ],
+            },
+          ],
+        });
+
+        const h = yield* makeHarness();
+        yield* h.instance.snapshot.refresh;
+
+        // Older runtimes without `_meta.antigravity.quota` never receive `_antigravity/quota` and
+        // are not re-spawned on repeated limit refreshes.
+        yield* h.instance.snapshot.refreshUsage!;
+        yield* h.instance.snapshot.refreshUsage!;
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect(h.acquisitions).toHaveLength(1);
+        expect((yield* h.readRequests).map((request) => request.method)).toEqual(["initialize"]);
+
+        // A quota-capable runtime serves sessionless limit refreshes and live session updates.
+        h.controls.selected = yield* h.makeExecutable("1.6.0", {
+          agentVersion: "1.6.0",
+          quota: quotaPayload(0.8),
+        });
+        yield* h.instance.snapshot.refreshUsage!;
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits?.windows).toEqual([
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 20,
+            resetsAt: "2026-11-28T23:00:00.000Z",
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 10,
+            resetsAt: "2026-12-03T08:00:00.000Z",
+            windowDurationMins: 10_080,
+          },
+        ]);
+        expect((yield* h.readRequests).map((request) => request.method)).not.toContain(
+          "session/new",
+        );
+
+        h.controls.selected = yield* h.makeExecutable("1.6.1", {
+          agentVersion: "1.6.1",
+          quota: [quotaPayload(0.6), quotaPayload(0.4), quotaPayload(0.25)],
+        });
+        const acquisitionsBeforeSession = h.acquisitions.length;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-quota-" });
+            const threadId = ThreadId.make("thread-antigravity-quota");
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: workspace,
+            });
+            const modelSelection = {
+              provider: ProviderDriverKind.make("antigravity"),
+              instanceId: h.instance.instanceId,
+              model: ANTIGRAVITY_DEFAULT_MODEL,
+            } as const;
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-antigravity-quota"),
+              modelSelection,
+              runtimePolicy,
+            });
+            const waitForUsedPercent = (usedPercent: number) =>
+              Stream.toPull(
+                h.instance.snapshot.streamChanges.pipe(
+                  Stream.filter(
+                    (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === usedPercent,
+                  ),
+                ),
+              );
+            const afterStart = yield* waitForUsedPercent(40);
+            const providerThread = yield* session.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* afterStart;
+
+            const afterTurn = yield* waitForUsedPercent(60);
+            const now = yield* DateTime.now;
+            yield* session.startTurn({
+              appThread: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId: ProjectId.make("project-antigravity-quota"),
+                title: "Antigravity quota",
+                providerInstanceId: h.instance.instanceId,
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                activeProviderThreadId: providerThread.id,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+                deletedAt: null,
+              },
+              threadId,
+              runId: RunId.make("run-antigravity-quota"),
+              runOrdinal: 1,
+              providerTurnOrdinal: 1,
+              attemptId: RunAttemptId.make("attempt-antigravity-quota"),
+              rootNodeId: NodeId.make("node-antigravity-quota"),
+              providerThread,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make("message-antigravity-quota"),
+                text: "Say ok.",
+                attachments: [],
+              },
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+            yield* afterTurn;
+
+            // Refreshing while a session is live reuses its ACP process instead of spawning another.
+            yield* h.instance.snapshot.refreshUsage!;
+            expect(h.acquisitions).toHaveLength(acquisitionsBeforeSession + 1);
+            expect(
+              (yield* h.instance.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent,
+            ).toBe(75);
+          }),
+        );
+
+        // An unauthenticated quota response clears limits and prompts for sign-in.
+        h.controls.selected = yield* h.makeExecutable("1.6.2", {
+          agentVersion: "1.6.2",
+          quota: { rpcErrorCode: -32000, rpcErrorMessage: "Authentication required" },
+        });
+        yield* h.instance.snapshot.refreshUsage!;
+        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
+          auth: { status: "unauthenticated" },
+        });
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect("marks non-browser Antigravity auth methods as unsupported without spawning", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        config: { authMethod: "gemini-api-key", apiKey: "test-api-key" },
+      });
+      yield* h.instance.snapshot.refresh;
+      yield* h.instance.snapshot.refreshUsage!;
+      expect((yield* h.instance.snapshot.getSnapshot).usageLimits?.unavailable).toEqual({
+        reason: "unsupported",
+      });
+      expect(h.acquisitions).toHaveLength(0);
+      yield* h.assertClosed;
+    }),
   );
 });

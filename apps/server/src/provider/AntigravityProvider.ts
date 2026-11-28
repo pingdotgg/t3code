@@ -8,15 +8,22 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -38,6 +45,7 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
@@ -47,6 +55,10 @@ const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
+const ActiveUsageReadId = Context.Reference<symbol | null>(
+  "t3/provider/AntigravityActiveUsageReadId",
+  { defaultValue: () => null },
+);
 
 type SessionSetupResult = Pick<
   AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
@@ -189,6 +201,8 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  /** Increments on sign-in and sign-out so a previous account's in-flight quota read never lands. */
+  readonly accountEpoch: number;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -203,6 +217,7 @@ interface AntigravityProviderOptions {
     EffectAcpSchema.InitializeResponse & { readonly invalidatedVersion?: string },
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
+  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
   readonly auth?: { readonly type: string; readonly label: string };
@@ -269,6 +284,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    accountEpoch: 0,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -305,6 +321,154 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
+  const providerScope = yield* Effect.scope;
+  const usageChanges = yield* Effect.acquireRelease(
+    PubSub.unbounded<ServerProvider>(),
+    PubSub.shutdown,
+  );
+  const backgroundUsageRead = yield* FiberHandle.make();
+  const usageRefreshSemaphore = yield* Semaphore.make(1);
+  const usageRefreshQueued = yield* Ref.make<symbol | null>(null);
+  const activeUsageFibers = new Map<symbol, Fiber.Fiber<void>>();
+
+  const publishUsageSnapshot = getSnapshot.pipe(
+    Effect.flatMap((snapshot) => PubSub.publish(usageChanges, snapshot)),
+    Effect.asVoid,
+  );
+
+  const applyProbedUsage = Effect.fn("AntigravityProvider.applyProbedUsage")(function* (
+    probed: ServerProviderUsageLimits | undefined,
+    startedEpoch: number,
+  ) {
+    if (!settings.enabled || probed === undefined) return;
+    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
+      if (
+        state.accountEpoch !== startedEpoch ||
+        !state.draft.installed ||
+        state.draft.auth.status === "unauthenticated"
+      ) {
+        return [false, state] as const;
+      }
+      const next = resolveUsageLimitsAfterProbe({
+        published: state.draft.usageLimits,
+        probed,
+      });
+      if (Equal.equals(state.draft.usageLimits, next)) {
+        return [false, state] as const;
+      }
+      const { usageLimits: _previous, ...draft } = state.draft;
+      return [
+        true,
+        {
+          ...state,
+          draft: next === undefined ? draft : { ...draft, usageLimits: next },
+        },
+      ] as const;
+    });
+    if (changed) yield* publishUsageSnapshot;
+  });
+
+  const runUsageRead = Effect.fn("AntigravityProvider.runUsageRead")(function* (
+    read: Effect.Effect<ServerProviderUsageLimits | undefined>,
+  ) {
+    if (!settings.enabled) return;
+    const { accountEpoch } = yield* SubscriptionRef.get(metadata);
+    const readId = Symbol();
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const fiber = yield* read.pipe(
+          Effect.provideService(ActiveUsageReadId, readId),
+          Effect.flatMap((probed) => applyProbedUsage(probed, accountEpoch)),
+          Effect.ignoreCause({ log: true }),
+          Effect.forkIn(providerScope),
+        );
+        activeUsageFibers.set(readId, fiber);
+        yield* restore(Fiber.await(fiber)).pipe(
+          Effect.onInterrupt(() => Fiber.interrupt(fiber).pipe(Effect.asVoid)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              activeUsageFibers.delete(readId);
+            }),
+          ),
+        );
+      }),
+    );
+  });
+
+  const cancelUsageReads = Effect.gen(function* () {
+    const currentId = yield* ActiveUsageReadId;
+    const running: Array<Fiber.Fiber<void>> = [];
+    for (const [id, fiber] of activeUsageFibers) {
+      if (id === currentId) continue;
+      activeUsageFibers.delete(id);
+      running.push(fiber);
+    }
+    if (running.length > 0) {
+      yield* Fiber.interruptAll(running);
+    }
+    if (currentId === null) {
+      yield* FiberHandle.clear(backgroundUsageRead);
+    }
+  });
+
+  const clearUsageLimits = Effect.fn("AntigravityProvider.clearUsageLimits")(function* (
+    bumpEpoch: boolean,
+  ) {
+    yield* cancelUsageReads;
+    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
+      const hadLimits = state.draft.usageLimits !== undefined;
+      if (!hadLimits && !bumpEpoch) return [false, state] as const;
+      const { usageLimits: _previous, ...draft } = state.draft;
+      return [
+        hadLimits,
+        {
+          ...state,
+          accountEpoch: bumpEpoch ? state.accountEpoch + 1 : state.accountEpoch,
+          draft,
+        },
+      ] as const;
+    });
+    if (changed) yield* publishUsageSnapshot;
+  });
+
+  const readUsageInBackground = Effect.fn("AntigravityProvider.readUsageInBackground")(function* (
+    read: Effect.Effect<ServerProviderUsageLimits | undefined>,
+  ) {
+    if (!settings.enabled) return;
+    yield* FiberHandle.run(backgroundUsageRead, runUsageRead(read), {
+      onlyIfMissing: true,
+      startImmediately: false,
+    });
+  });
+
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {
+    const probeUsage = options.probeUsage;
+    if (!settings.enabled || !probeUsage) return;
+    const { draft } = yield* SubscriptionRef.get(metadata);
+    if (!draft.installed || draft.auth.status === "unauthenticated") return;
+    const claim = Symbol();
+    const release = Ref.update(usageRefreshQueued, (queued) => (queued === claim ? null : queued));
+    yield* Effect.uninterruptibleMask((restore) =>
+      Ref.modify(usageRefreshQueued, (queued) => [queued !== null, queued ?? claim]).pipe(
+        Effect.flatMap((held) =>
+          held
+            ? Effect.void
+            : restore(
+                usageRefreshSemaphore.withPermits(1)(
+                  release.pipe(
+                    Effect.andThen(SubscriptionRef.get(metadata)),
+                    Effect.flatMap(({ draft: current }) =>
+                      current.installed && current.auth.status !== "unauthenticated"
+                        ? runUsageRead(probeUsage)
+                        : Effect.void,
+                    ),
+                  ),
+                ),
+              ).pipe(Effect.onInterrupt(() => release)),
+        ),
+      ),
+    );
+  });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
     if (!settings.enabled) return yield* getSnapshot;
@@ -337,7 +501,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-      const { message: _previousMessage, ...draft } = state.draft;
+      const { message: _previousMessage, usageLimits: previousUsageLimits, ...draft } = state.draft;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -357,6 +521,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
+          ...(!missingInstallation && previousUsageLimits !== undefined
+            ? { usageLimits: previousUsageLimits }
+            : {}),
           ...(missingInstallation
             ? {
                 models: [],
@@ -435,6 +602,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
+        ...state,
         authRevision: state.authRevision + 1,
         draft: {
           ...draft,
@@ -532,30 +700,35 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
+    yield* cancelUsageReads;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
+      const { usageLimits: _previousUsageLimits, ...draft } = state.draft;
+      return [
+        draft.supportedRuntimeModes,
+        {
+          authRevision: state.authRevision + 1,
+          accountEpoch: state.accountEpoch + 1,
+          draft: {
+            ...draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
+        } satisfies AntigravityProviderState,
+      ];
+    });
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     discoveredSkills.clear();
     workspaceCommands.clear();
@@ -594,11 +767,34 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : { ...snapshot, skills: resolvedSkills };
   });
 
+  const syncSnapshotUsageLimits = (snapshot: ServerProvider) =>
+    SubscriptionRef.get(metadata).pipe(
+      Effect.map(({ draft: { usageLimits } }): ServerProvider => {
+        if (Equal.equals(snapshot.usageLimits, usageLimits)) return snapshot;
+        const { usageLimits: _previous, ...rest } = snapshot;
+        return usageLimits === undefined ? rest : { ...rest, usageLimits };
+      }),
+    );
+
+  const streamChanges = Stream.merge(
+    managed.streamChanges.pipe(Stream.mapEffect(syncSnapshotUsageLimits)),
+    Stream.fromPubSub(usageChanges),
+  );
+
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      getSnapshot,
+      streamChanges,
+      ...(options.probeUsage ? { refreshUsage: refreshUsage() } : {}),
+    },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
+    readUsage: runUsageRead,
+    readUsageInBackground,
+    onUsageUnadvertised: clearUsageLimits(false),
+    onSignedIn: clearUsageLimits(true),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
     snapshotForCwd,
