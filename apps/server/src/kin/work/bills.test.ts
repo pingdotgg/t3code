@@ -983,13 +983,15 @@ describe("Fix bills by talking", () => {
         clientRequestId: "typed-after-talk",
         entered: { vendor: "Harbor Cafe", date: "2026-11-04", amount: "125", currency: "INR" },
       });
-      assert.isDefined(kept.expense);
       const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ key: string; minor: number; state: string; confirmed: number }>`
+        SELECT key, amount_minor AS minor, state, confirmed FROM kin_records
+        WHERE org_id = ${orgId} AND register_id = 'expenses' AND confirmed = 1`;
       assert.deepStrictEqual(
-        yield* sql`SELECT key, amount_minor AS minor, state, confirmed FROM kin_records
-          WHERE org_id = ${orgId} AND register_id = 'expenses' AND confirmed = 1`,
-        [{ key: kept.expense, minor: 12_500, state: "done", confirmed: 1 }],
+        rows.map(({ minor, state, confirmed }) => ({ minor, state, confirmed })),
+        [{ minor: 12_500, state: "done", confirmed: 1 }],
       );
+      assert.deepStrictEqual(kept, { expense: rows[0]!.key });
     }).pipe(Effect.provide(layer)),
   );
 
