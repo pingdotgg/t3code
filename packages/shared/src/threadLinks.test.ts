@@ -163,6 +163,9 @@ describe("thread links", () => {
   });
 
   it.each([
+    ["Release [draft]\nnotes", "https://app.t3.codes/threads/there/t1", "t1"],
+    ["Release [draft]", " https://app.t3.codes/threads/there/t1 ", "t1"],
+    ["Release `[` notes", "https://app.t3.codes/threads/there/t1", "t1"],
     ["Release [draft] notes", "https://app.t3.codes/threads/there/t1", "t1"],
     [String.raw`Release [[draft]] \[notes\]`, "<t3-thread://v2/there/t1>", "t1"],
     ["Release [draft]", "t3-thread://v2/there/task(a)", "task(a)"],
@@ -173,9 +176,20 @@ describe("thread links", () => {
     ).toBe(`See {${threadId}: ${label}}.`);
   });
 
-  it("keeps a thread URL inside an ordinary link with a nested label", () => {
-    const markdown = "[Read [draft] https://app.t3.codes/threads/there/t1](https://example.com)";
+  it.each(["", "!"])("keeps a thread URL inside an ordinary destination (%j)", (prefix) => {
+    const markdown = `${prefix}[Read [draft] https://app.t3.codes/threads/there/t1](https://example.com)`;
     expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+  });
+
+  it("rewrites a thread destination on a nested-bracket image like a flat image", () => {
+    const markdown = "![Release [draft]](https://app.t3.codes/threads/there/t1)";
+    expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe("!{Release [draft]}");
+  });
+
+  it("rewrites a nested label when Markdown nesting exceeds GFM's stack", () => {
+    const quotes = ">".repeat(6000);
+    const markdown = `${quotes} [Release [draft]](https://app.t3.codes/threads/there/t1)`;
+    expect(replaceThreadLinks(markdown, () => "linked")).toBe(`${quotes} linked`);
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
