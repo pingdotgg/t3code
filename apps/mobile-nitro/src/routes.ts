@@ -69,6 +69,9 @@ export type DetailRoutes = {
     readonly issueKey: string;
     readonly title: string;
   };
+  IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
+  IssueLabels: Omit<DetailRoutes["Issue"], "title">;
+  IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
 };
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";

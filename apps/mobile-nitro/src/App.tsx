@@ -10,6 +10,8 @@ import {
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
+import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
+import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
@@ -110,6 +112,23 @@ function detailScreens() {
         name="Issue"
         component={IssueScreen}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <TabStack.Screen
+        name="IssueEdit"
+        component={IssueEditScreen}
+        options={({ route }) => ({
+          title: route.params.field === "title" ? "Edit title" : "Edit description",
+        })}
+      />
+      <TabStack.Screen
+        name="IssueLabels"
+        component={IssueLabelsScreen}
+        options={{ title: "Labels" }}
+      />
+      <TabStack.Screen
+        name="IssueAssignees"
+        component={IssueAssigneesScreen}
+        options={{ title: "Assignees" }}
       />
     </>
   );

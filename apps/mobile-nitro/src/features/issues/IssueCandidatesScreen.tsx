@@ -1,0 +1,183 @@
+import type { ReactNode } from "react";
+import { Text, View } from "react-nitro-renderer";
+
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { TextButton } from "../forge/ForgeUI.tsx";
+
+export interface IssueCandidate {
+  readonly key: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly leading: ReactNode;
+  readonly selected: boolean;
+}
+
+function CandidateRow(props: {
+  readonly candidate: IssueCandidate;
+  readonly last: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const { candidate } = props;
+  const row = (
+    <View>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          minHeight: 56,
+          paddingLeft: 16,
+          paddingRight: 16,
+          paddingTop: 8,
+          paddingBottom: 8,
+        }}
+      >
+        {candidate.leading}
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text
+            fontSize={16}
+            color={props.disabled ? theme.tertiary : theme.foreground}
+            numberOfLines={1}
+          >
+            {candidate.title}
+          </Text>
+          {candidate.subtitle === undefined ? null : (
+            <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
+              {candidate.subtitle}
+            </Text>
+          )}
+        </View>
+        <Icon
+          name={candidate.selected ? "checkmark.circle.fill" : "circle"}
+          size={22}
+          color={candidate.selected ? theme.primary : theme.iconMuted}
+        />
+      </View>
+      {props.last ? null : (
+        <View layout={{ height: 1, marginLeft: 16 }} style={{ background: theme.separator }} />
+      )}
+    </View>
+  );
+  return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
+}
+
+/** apps/mobile's IssueCandidatesSheet: the searchable checklist behind the label and assignee pickers. */
+export function IssueCandidatesScreen(props: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly noun: "labels" | "people";
+  readonly query: string;
+  readonly onQueryChange: (query: string) => void;
+  readonly candidates: ReadonlyArray<IssueCandidate>;
+  readonly allowed: boolean;
+  readonly notice: string | null;
+  readonly pending: boolean;
+  readonly loadError: string | null;
+  readonly onRetry: () => void;
+  readonly truncated: boolean;
+  readonly onToggle: (key: string) => void;
+}) {
+  const theme = useTheme();
+  const labels = props.noun === "labels";
+  const searching = props.query.trim().length > 0;
+  const count = props.candidates.length;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{ text: props.title, subtitle: props.subtitle }}
+        search={{
+          placeholder: labels ? "Search labels" : "Search people",
+          onChange: props.onQueryChange,
+        }}
+      />
+      <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        {props.notice ? (
+          <View key="notice" layout={{ gap: 8, paddingBottom: 12, alignItems: "flex-start" }}>
+            <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+              {props.notice}
+            </Text>
+            {props.loadError && count > 0 ? (
+              <TextButton label="Retry" onPress={props.onRetry} />
+            ) : null}
+          </View>
+        ) : null}
+        {count === 0 ? (
+          props.pending ? (
+            <View
+              key="pending"
+              layout={{ height: 224 }}
+              style={{ background: theme.groupedCard, cornerRadius: 20, opacity: 0.6 }}
+            />
+          ) : (
+            <View
+              key="empty"
+              layout={{
+                alignItems: "center",
+                gap: 8,
+                paddingTop: 48,
+                paddingLeft: 16,
+                paddingRight: 16,
+              }}
+            >
+              <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
+                {props.loadError
+                  ? labels
+                    ? "Couldn't load labels"
+                    : "Couldn't load people"
+                  : searching
+                    ? labels
+                      ? "No matching labels"
+                      : "No matching people"
+                    : labels
+                      ? "This tracker has no labels"
+                      : "Nobody can be assigned here"}
+              </Text>
+              <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
+                {props.loadError ??
+                  (searching ? "Try another name." : "Add them on the tracker to use them here.")}
+              </Text>
+              {props.loadError ? <TextButton label="Retry" onPress={props.onRetry} /> : null}
+            </View>
+          )
+        ) : null}
+        {count > 0 ? (
+          // One card: a candidate list is short, and alpha.17 rounds all four corners or none.
+          <View
+            key="candidates"
+            layout={{ overflow: "hidden" }}
+            style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          >
+            {props.candidates.map((candidate, index) => (
+              <CandidateRow
+                key={candidate.key}
+                candidate={candidate}
+                last={index === count - 1}
+                disabled={!props.allowed}
+                onPress={() => props.onToggle(candidate.key)}
+              />
+            ))}
+          </View>
+        ) : null}
+        {props.truncated ? (
+          <Text
+            key="truncated"
+            fontSize={13}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingTop: 16 }}
+          >
+            {labels
+              ? "More labels exist than are listed here."
+              : "More people exist than are listed here."}
+          </Text>
+        ) : null}
+      </ScrollPage>
+    </View>
+  );
+}
