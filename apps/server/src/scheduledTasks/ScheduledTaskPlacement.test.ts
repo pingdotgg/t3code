@@ -24,7 +24,7 @@ import * as ScheduledTaskPlacement from "./ScheduledTaskPlacement.ts";
 const REPOSITORY = "github.com/acme/app";
 const GiB = 1024 ** 3;
 
-const task = Schema.decodeUnknownSync(ScheduledTask)({
+const task = Schema.decodeSync(ScheduledTask)({
   id: "scheduled-task:auto-dead-code",
   title: "auto: Dead code",
   prompt: "Find dead code.",
@@ -67,7 +67,7 @@ interface Peer {
   readonly environmentId: string;
   readonly resources: HostResourcesSnapshot | undefined;
   readonly projects?: ReadonlyArray<{ id: string; canonicalKey: string }>;
-  readonly launch?: "ok" | "fail";
+  readonly launch?: "ok" | "refuse" | "drop";
   readonly access?: "read-only" | "full-access";
   readonly status?: "reachable" | "unreachable";
 }
@@ -188,7 +188,7 @@ const placement = (input: {
                       },
                     };
                   case "t3_thread_launch":
-                    if (peer.launch === "fail") return undefined;
+                    if (peer.launch !== undefined && peer.launch !== "ok") return peer.launch;
                     return {
                       threadId: `thread-on-${environmentId}`,
                       projectId: `project-${environmentId}`,
@@ -202,17 +202,22 @@ const placement = (input: {
                 }
                 throw new Error(`unexpected tool ${tool}`);
               })();
-              if (result === undefined)
+              if (result === "refuse")
+                return yield* new OrchestratorMcpFailure({
+                  code: "model_unavailable",
+                  message: "That model is not available there.",
+                });
+              if (result === "drop")
                 return yield* new OrchestratorMcpFailure({
                   code: "orchestration_error",
-                  message: "The machine there is restarting.",
+                  message: "The linked environment stopped answering.",
                 });
-              return yield* Schema.decodeUnknownEffect(success)(result).pipe(Effect.orDie);
+              return yield* Schema.decodeEffect(success)(result).pipe(Effect.orDie);
             }),
         }),
         Layer.mock(HostResources.HostResources)({ read: Effect.succeed(input.here) }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeed(Option.some({ workspaceRoot: "/home/user/app" } as never)),
+          getById: () => Effect.succeedSome({ workspaceRoot: "/home/user/app" } as never),
         }),
         Layer.mock(RepositoryIdentityResolver)({
           resolve: () => Effect.succeed({ canonicalKey: REPOSITORY } as never),
@@ -344,24 +349,24 @@ it.effect("leaves out machines that cannot take the run, and runs here if none c
   }),
 );
 
-it.effect("runs here when the launch there fails, and when linked environments are off", () =>
+it.effect("runs here when the machine there refuses, and when linked environments are off", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<
       ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
     >([]);
-    const failed = yield* place.pipe(
+    const refused = yield* place.pipe(
       Effect.provide(
         placement({
           here: load(0.9, 10),
-          peers: [{ environmentId: "box-2", resources: load(0.1, 100), launch: "fail" }],
+          peers: [{ environmentId: "box-2", resources: load(0.1, 100), launch: "refuse" }],
           calls,
         }),
       ),
     );
-    assert.isTrue(Option.isNone(failed));
-    // Retried once with the same key before giving up.
+    assert.isTrue(Option.isNone(refused));
+    // A refusal started nothing there, so it is not retried.
     const launches = (yield* Ref.get(calls)).filter((call) => call.tool === "t3_thread_launch");
-    assert.equal(launches.length, 2);
+    assert.equal(launches.length, 1);
 
     const off = yield* place.pipe(
       Effect.provide(
@@ -374,5 +379,35 @@ it.effect("runs here when the launch there fails, and when linked environments a
       ),
     );
     assert.isTrue(Option.isNone(off));
+  }),
+);
+
+it.effect("fails the fire rather than run it twice when the launch there may have started", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<
+      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
+    >([]);
+    const failure = yield* place.pipe(
+      Effect.provide(
+        placement({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.1, 100), launch: "drop" }],
+          calls,
+        }),
+      ),
+      Effect.flip,
+    );
+    assert.equal(
+      failure.message,
+      "Could not confirm the run started on box-2; it may be running there.",
+    );
+    // Retried once with the same key, which replays the launch there if it did start.
+    const launches = (yield* Ref.get(calls)).filter((call) => call.tool === "t3_thread_launch");
+    assert.equal(launches.length, 2);
+    assert.equal(
+      new Set(launches.map((call) => (call.args as { clientRequestId: string }).clientRequestId))
+        .size,
+      1,
+    );
   }),
 );

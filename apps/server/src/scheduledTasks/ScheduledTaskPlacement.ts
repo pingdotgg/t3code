@@ -1,11 +1,13 @@
-import type {
-  EnvironmentId,
-  PeerLinkSummary,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTask,
-  ThreadId,
+import {
+  ScheduledTaskError,
+  type EnvironmentId,
+  type OrchestratorMcpFailure,
+  type PeerLinkSummary,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ScheduledTask,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import * as Cause from "effect/Cause";
@@ -15,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
@@ -34,6 +37,13 @@ import * as HostResources from "../resourceTelemetry/HostResources.ts";
 const PROBE_TIMEOUT = Duration.seconds(15);
 const LAUNCH_TIMEOUT = Duration.minutes(1);
 
+/**
+ * Whether a failed launch may still have started the chat there. Transport trouble and server
+ * errors come back as `orchestration_error`; every other code is a refusal that started nothing.
+ */
+const mayHaveStarted = (failure: OrchestratorMcpFailure) =>
+  failure.code === "orchestration_error" || failure.code === "environment_unavailable";
+
 export interface PlacedRun {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -50,9 +60,9 @@ export class ScheduledTaskPlacement extends Context.Reference<{
     readonly task: ScheduledTask;
     readonly prompt: string;
     readonly fireKey: string;
-  }) => Effect.Effect<Option.Option<PlacedRun>>;
+  }) => Effect.Effect<Option.Option<PlacedRun>, ScheduledTaskError>;
 }>("t3/scheduledTasks/ScheduledTaskPlacement", {
-  defaultValue: () => ({ launchElsewhere: () => Effect.succeed(Option.none()) }),
+  defaultValue: () => ({ launchElsewhere: () => Effect.succeedNone }),
 }) {}
 
 interface Offer {
@@ -60,7 +70,6 @@ interface Offer {
   readonly resources: NonNullable<
     Tool.Success<typeof EnvironmentToolkit.tools.t3_environment_read>["resources"]
   >;
-  readonly receivedAt: number;
   readonly projectId: ProjectId;
   readonly instanceId: ProviderInstanceId;
 }
@@ -161,17 +170,11 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.flatMap(([environment, projectId, instanceId]) =>
-        Clock.currentTimeMillis.pipe(
-          Effect.map((receivedAt) =>
-            // An older server reports no load, so it never takes a fire.
-            environment.resources === undefined ||
-            projectId === undefined ||
-            instanceId === undefined
-              ? undefined
-              : { link, resources: environment.resources, receivedAt, projectId, instanceId },
-          ),
-        ),
+      Effect.map(([environment, projectId, instanceId]) =>
+        // An older server reports no load, so it never takes a fire.
+        environment.resources === undefined || projectId === undefined || instanceId === undefined
+          ? undefined
+          : { link, resources: environment.resources, projectId, instanceId },
       ),
       Effect.timeoutOption(PROBE_TIMEOUT),
       Effect.map(Option.getOrUndefined),
@@ -185,29 +188,27 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const launchElsewhere = Effect.fn("ScheduledTaskPlacement.launchElsewhere")(
-    function* (input: {
-      readonly task: ScheduledTask;
-      readonly prompt: string;
-      readonly fireKey: string;
-    }) {
-      const { task } = input;
-      if (!(yield* links.enabled)) return Option.none<PlacedRun>();
+  /** The linked machine to run this fire on, or nothing when it should run here. */
+  const choose = Effect.fn("ScheduledTaskPlacement.choose")(
+    function* (task: ScheduledTask) {
+      // A worktree path on this machine means nothing on another one.
+      if (task.workspaceStrategy.type === "existing_worktree") return undefined;
+      if (!(yield* links.enabled)) return undefined;
       const usable = (yield* links.list).filter(
         (link) =>
           link.status === "reachable" &&
           link.access !== "read-only" &&
           runtimeModeRank(task.runtimeMode) <= runtimeModeRank(link.access),
       );
-      if (usable.length === 0) return Option.none<PlacedRun>();
+      if (usable.length === 0) return undefined;
       const project = yield* projects.getById(task.projectId);
-      if (Option.isNone(project)) return Option.none<PlacedRun>();
+      if (Option.isNone(project)) return undefined;
       const repositoryKey = (yield* repositoryIdentities.resolve(project.value.workspaceRoot))
         ?.canonicalKey;
       const driver = (yield* providerRegistry.getProviders).find(
         (provider) => provider.instanceId === task.modelSelection.instanceId,
       )?.driver;
-      if (repositoryKey === undefined || driver === undefined) return Option.none<PlacedRun>();
+      if (repositoryKey === undefined || driver === undefined) return undefined;
 
       const [here, offered] = yield* Effect.all(
         [
@@ -219,6 +220,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
       const offers = offered.filter((offer) => offer !== undefined);
+      // Every reading was taken during this fire, so all count as fresh.
       const now = yield* Clock.currentTimeMillis;
       const chosen = chooseLoadBalancedEnvironment(
         [
@@ -226,56 +228,86 @@ const make = Effect.gen(function* () {
           ...offers.map((offer) => ({
             environmentId: offer.link.environmentId,
             resources: offer.resources,
-            receivedAt: offer.receivedAt,
+            receivedAt: now,
             weight: 1,
           })),
         ],
         now,
       );
-      const offer = offers.find((candidate) => candidate.link.environmentId === chosen);
-      if (offer === undefined) return Option.none<PlacedRun>();
-
-      // The fire's key makes a retry, or a reply lost on the way back, replay the same launch.
-      const launched = yield* call(
-        task,
-        offer.link.environmentId,
-        "t3_thread_launch",
-        {
-          projectId: offer.projectId,
-          title: task.title,
-          modelSelection: { ...task.modelSelection, instanceId: offer.instanceId },
-          runtimeMode: task.runtimeMode,
-          interactionMode: task.interactionMode,
-          workspaceStrategy: task.workspaceStrategy,
-          message: input.prompt,
-          clientRequestId: `scheduled-task:${input.fireKey}`,
-        },
-        ProjectToolkit.tools.t3_thread_launch.successSchema,
-      ).pipe(Effect.retry({ times: 1 }), Effect.timeout(LAUNCH_TIMEOUT));
-      yield* Effect.logInfo("scheduled-task-placement.launched", {
-        taskId: task.id,
-        environmentId: offer.link.environmentId,
-        threadId: launched.threadId,
-      });
-      return Option.some<PlacedRun>({
-        environmentId: offer.link.environmentId,
-        label: offer.link.label,
-        threadId: launched.threadId,
-      });
+      return offers.find((candidate) => candidate.link.environmentId === chosen);
     },
-    // Anything that goes wrong leaves the fire to run here, so a fire is never lost.
-    (effect, input) =>
+    (effect, task) =>
       effect.pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("scheduled-task-placement.failed", {
-                taskId: input.task.id,
+            : Effect.logWarning("scheduled-task-placement.choose-failed", {
+                taskId: task.id,
                 cause,
-              }).pipe(Effect.as(Option.none<PlacedRun>())),
+              }).pipe(Effect.as(undefined)),
         ),
       ),
   );
+
+  const launchElsewhere = Effect.fn("ScheduledTaskPlacement.launchElsewhere")(function* (input: {
+    readonly task: ScheduledTask;
+    readonly prompt: string;
+    readonly fireKey: string;
+  }) {
+    const { task } = input;
+    const offer = yield* choose(task);
+    if (offer === undefined) return Option.none<PlacedRun>();
+
+    // The fire's key makes a retry, or a reply lost on the way back, replay the same launch.
+    const launched = yield* call(
+      task,
+      offer.link.environmentId,
+      "t3_thread_launch",
+      {
+        projectId: offer.projectId,
+        title: task.title,
+        modelSelection: { ...task.modelSelection, instanceId: offer.instanceId },
+        runtimeMode: task.runtimeMode,
+        interactionMode: task.interactionMode,
+        workspaceStrategy: task.workspaceStrategy,
+        message: input.prompt,
+        clientRequestId: `scheduled-task:${input.fireKey}`,
+      },
+      ProjectToolkit.tools.t3_thread_launch.successSchema,
+    ).pipe(
+      Effect.retry({ times: 1, while: mayHaveStarted }),
+      Effect.timeoutOption(LAUNCH_TIMEOUT),
+      Effect.result,
+    );
+    if (Result.isSuccess(launched) && Option.isSome(launched.success)) {
+      const { threadId } = launched.success.value;
+      yield* Effect.logInfo("scheduled-task-placement.launched", {
+        taskId: task.id,
+        environmentId: offer.link.environmentId,
+        threadId,
+      });
+      return Option.some<PlacedRun>({
+        environmentId: offer.link.environmentId,
+        label: offer.link.label,
+        threadId,
+      });
+    }
+    // A refusal there started nothing, so the fire runs here instead.
+    if (Result.isFailure(launched) && !mayHaveStarted(launched.failure)) {
+      yield* Effect.logWarning("scheduled-task-placement.refused", {
+        taskId: task.id,
+        environmentId: offer.link.environmentId,
+        failure: launched.failure,
+      });
+      return Option.none<PlacedRun>();
+    }
+    // A timeout or dropped reply may hide a chat that did start there, and starting one here
+    // as well would run the task twice.
+    return yield* new ScheduledTaskError({
+      taskId: task.id,
+      message: `Could not confirm the run started on ${offer.link.label}; it may be running there.`,
+    });
+  });
 
   return { launchElsewhere };
 });

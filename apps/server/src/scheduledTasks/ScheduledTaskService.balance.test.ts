@@ -1,6 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ScheduledTaskError,
+  ScheduledTaskUpsertInput,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,7 +41,7 @@ const taskInput = (title: string, extra: Record<string, unknown> = {}) =>
 const serviceWith = (input: {
   readonly launchedHere: Ref.Ref<ReadonlyArray<string>>;
   readonly placed: Ref.Ref<ReadonlyArray<{ title: string; prompt: string; fireKey: string }>>;
-  readonly elsewhere: boolean;
+  readonly elsewhere: boolean | "uncertain";
 }) =>
   ScheduledTaskService.layer.pipe(
     Layer.provide(
@@ -63,14 +68,24 @@ const serviceWith = (input: {
               ...calls,
               { title: task.title, prompt, fireKey },
             ]).pipe(
-              Effect.as(
-                input.elsewhere
-                  ? Option.some({
-                      environmentId: EnvironmentId.make("environment-box-2"),
-                      label: "box 2",
-                      threadId: ThreadId.make("thread-there"),
-                    })
-                  : Option.none(),
+              Effect.andThen(
+                input.elsewhere === "uncertain"
+                  ? Effect.fail(
+                      new ScheduledTaskError({
+                        taskId: task.id,
+                        message:
+                          "Could not confirm the run started on box 2; it may be running there.",
+                      }),
+                    )
+                  : Effect.succeed(
+                      input.elsewhere
+                        ? Option.some({
+                            environmentId: EnvironmentId.make("environment-box-2"),
+                            label: "box 2",
+                            threadId: ThreadId.make("thread-there"),
+                          })
+                        : Option.none(),
+                    ),
               ),
             ),
         }),
@@ -163,6 +178,31 @@ it.effect("keeps load balancing only on a task that starts a new chat here each 
       assert.equal(oneChat.task.loadBalance, false);
     }).pipe(
       Effect.provide(serviceWith({ launchedHere, placed, elsewhere: true })),
+      Effect.provide(SqlitePersistence.layerMemory),
+    );
+  }),
+);
+
+it.effect("fails a balanced fire that may have started elsewhere instead of starting it here", () =>
+  Effect.gen(function* () {
+    const launchedHere = yield* Ref.make<ReadonlyArray<string>>([]);
+    const placed = yield* Ref.make<
+      ReadonlyArray<{ title: string; prompt: string; fireKey: string }>
+    >([]);
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const balanced = (yield* service.upsert(taskInput("balanced", { loadBalance: true }))).task;
+      const settled = settledRun(service, balanced.id);
+      yield* service.runNow({ id: balanced.id });
+      const run = yield* settled;
+      assert.equal(run?.lastRunStatus, "failed");
+      assert.equal(
+        run?.lastRunError,
+        "Could not confirm the run started on box 2; it may be running there.",
+      );
+      assert.deepEqual(yield* Ref.get(launchedHere), []);
+    }).pipe(
+      Effect.provide(serviceWith({ launchedHere, placed, elsewhere: "uncertain" })),
       Effect.provide(SqlitePersistence.layerMemory),
     );
   }),
