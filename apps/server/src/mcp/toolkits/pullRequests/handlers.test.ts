@@ -1279,6 +1279,33 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
+    Effect.gen(function* () {
+      const opened: Array<string> = [];
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          trackedFolders: [{ path: "/workspace/project/site", name: "site", discovered: true }],
+        },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => opened.push(input.cwd)).pipe(
+              Effect.as({
+                status: "created" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+            ),
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(opened).toEqual(["/workspace/project/site"]);
+    }),
+  );
+
   describe("pull_request_create and the repository's push hooks", () => {
     const opened = (title: string) => ({
       status: "created" as const,
