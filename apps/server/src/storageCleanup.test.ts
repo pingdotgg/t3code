@@ -3192,6 +3192,34 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect("deletes a removed worktree's T3 branch only once the default branch holds it", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const { service, fs, repo, worktree, command, setThreads } = yield* cleanupFixture();
+        const branch = "t3/read-only-child";
+        const branches = () =>
+          command(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).pipe(
+            Effect.map((result) => result.stdout.trim().split("\n")),
+          );
+        yield* command(worktree, ["branch", "-m", branch]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "unmerged\n");
+        yield* command(worktree, ["commit", "-am", "unmerged"]);
+        setThreads([shell({ branch, worktreePath: worktree, archivedAt: at(-DAY_MS) })]);
+
+        const unmerged = yield* service.runNow;
+        expect(unmerged.entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* branches()).toEqual(["main", branch]);
+
+        yield* command(repo, ["merge", "--ff-only", branch]);
+        yield* command(repo, ["worktree", "add", worktree, branch]);
+        const merged = yield* service.runNow;
+        expect(merged.entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* branches()).toEqual(["main"]);
+      }),
+    ),
+  );
   it.effect("removes an idle No project thread's scratch folder past the retention", () =>
     runCleanupTest(
       Effect.gen(function* () {

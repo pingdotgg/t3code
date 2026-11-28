@@ -69,6 +69,7 @@ import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -838,6 +839,35 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to reconcile worktree branch", { cwd: worktreePath, cause }),
+        ),
+      ),
+  );
+
+  // `git branch -d` compares with the main checkout's HEAD, which can lag the default branch,
+  // so the check names the default itself; Git still refuses a branch another worktree holds.
+  const deleteMergedT3Branch = Effect.fn("StorageCleanup.deleteMergedT3Branch")(
+    function* (repository: string, branch: string, defaultRef: string | null) {
+      if (!branch.startsWith(`${WORKTREE_BRANCH_PREFIX}/`) && !isTemporaryWorktreeBranch(branch))
+        return;
+      const base =
+        defaultRef ??
+        (yield* git.resolvePrimaryRemoteName(repository).pipe(
+          Effect.map((remote) => `refs/remotes/${remote}/HEAD`),
+          Effect.orElseSucceed(() => "HEAD"),
+        ));
+      const merged = yield* git.execute({
+        operation: "StorageCleanup.deleteMergedT3Branch",
+        cwd: repository,
+        args: ["merge-base", "--is-ancestor", `refs/heads/${branch}`, base],
+        allowNonZeroExit: true,
+      });
+      if (merged.exitCode !== 0) return;
+      yield* git.deleteLocalBranch({ cwd: repository, refName: branch, force: true });
+    },
+    (effect, _repository, branch) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("storage cleanup kept a worktree branch", { branch, cause }),
         ),
       ),
   );
@@ -1766,6 +1796,7 @@ const make = Effect.gen(function* () {
           return keep("repository or branch changed");
         }
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        let defaultRef: string | null = null;
         if (!eligible) {
           const repositoryCwd = path.resolve(project.workspaceRoot);
           const remotes = yield* git.execute({
@@ -1778,7 +1809,6 @@ const make = Effect.gen(function* () {
               ? null
               : yield* git.resolvePrimaryRemoteName(repositoryCwd);
           let branch: string | null | undefined;
-          let defaultRef: string;
           if (remote === null) {
             if (!unchangedApplies)
               return keep(
@@ -1964,6 +1994,9 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
+            // Only a branch whose commits the default holds goes; resume starts it again from there.
+            if (thread.branch !== null)
+              yield* deleteMergedT3Branch(repository, thread.branch, defaultRef);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
