@@ -1730,9 +1730,14 @@ dependencies = [
  "conn-image-cache",
  "conn-laravel-toolbar",
  "conn-mcp-client",
+ "conn-panel-api",
+ "conn-panel-database",
+ "conn-panel-laravel-toolbar",
+ "conn-panel-mcp",
  "conn-preview-driver",
  "conn-state",
  "conn-theme",
+ "conn-ui",
  "conn-web",
  "conn-wire",
  "core-foundation 0.10.0",
@@ -1903,6 +1908,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "conn-panel-api"
+version = "0.1.0"
+dependencies = [
+ "conn-api-client",
+ "conn-panel-laravel-toolbar",
+ "conn-theme",
+ "conn-ui",
+ "conn-web",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "conn-panel-database"
+version = "0.1.0"
+dependencies = [
+ "conn-contract",
+ "conn-database",
+ "conn-desktop",
+ "conn-state",
+ "conn-theme",
+ "conn-ui",
+ "gpui-kit",
+ "gpui-pre-apple",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "conn-panel-laravel-toolbar"
+version = "0.1.0"
+dependencies = [
+ "conn-api-client",
+ "conn-desktop",
+ "conn-laravel-toolbar",
+ "conn-theme",
+ "conn-ui",
+ "conn-web",
+ "gpui-kit",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "conn-panel-mcp"
+version = "0.1.0"
+dependencies = [
+ "conn-contract",
+ "conn-image-cache",
+ "conn-mcp-client",
+ "conn-theme",
+ "conn-ui",
+ "gpui-kit",
+ "image",
+ "markdown 1.0.0",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "conn-preview-driver"
 version = "0.1.0"
 dependencies = [
@@ -1942,6 +2015,18 @@ dependencies = [
  "serde_json",
  "syntect",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "conn-ui"
+version = "0.1.0"
+dependencies = [
+ "conn-contract",
+ "conn-state",
+ "conn-theme",
+ "gpui-kit",
+ "image",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,22 @@
+[package]
+name = "conn-ui"
+description = "Shared GPUI UI helpers, chrome controls, icons, accessibility, and color utilities for Conn."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+conn-contract.workspace = true
+conn-state.workspace = true
+conn-theme.workspace = true
+gpui-kit.workspace = true
+image.workspace = true
+tokio.workspace = true
+
+[features]
+test-support = []
+
+[lints]
+workspace = true

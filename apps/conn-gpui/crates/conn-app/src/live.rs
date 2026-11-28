@@ -7,23 +7,9 @@
 //!   --token-only`). Else `CONN_GPUI_PAIRING_URL` (`http://host:port/pair#token=CODE`).
 //! - `CONN_GPUI_THEME`: a built-in theme id (default `dark-mono`, Nick's dark theme).
 
-use std::sync::LazyLock;
-
 use conn_client::{Credential, ServerConfig};
 use conn_theme::{ThemeDefinition, Tokens};
-
-#[expect(
-    clippy::expect_used,
-    reason = "without its runtime the app can reach no server, so it stops with why"
-)]
-pub(crate) static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("conn-client")
-        .enable_all()
-        .build()
-        .expect("a tokio runtime")
-});
+pub(crate) use conn_ui::RT;
 
 /// Returns `true` when `CONN_GPUI_DEMO=1` explicitly forces the offline demo fixture.
 pub(crate) fn demo_mode_enabled() -> bool {

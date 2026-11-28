@@ -16,7 +16,8 @@ use gpui_kit::{
 use super::header::render_unavailable_state;
 use super::inbox::{InboxNotice, PullRequestInbox, inbox_notice, notice_state};
 use super::logic::{CLI_MISSING_MESSAGE, SIGNED_OUT_MESSAGE, unavailable_notice};
-use crate::panels::empty_state::{render_empty_state, shots};
+use crate::panels::empty_state::render_empty_state;
+use crate::panels::shots;
 
 const WIDTH_PX: f32 = 520.0;
 const HEIGHT_PX: f32 = 700.0;

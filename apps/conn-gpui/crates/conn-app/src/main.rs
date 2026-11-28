@@ -1,6 +1,6 @@
 //! Conn native desktop application entry point (GPUI).
 
-mod a11y;
+pub(crate) use conn_ui::a11y;
 mod app;
 #[cfg(feature = "automation")]
 mod automation;
@@ -12,7 +12,7 @@ mod file_icons;
 mod fixture;
 mod fonts;
 mod header;
-mod icons;
+pub(crate) use conn_ui::icons;
 mod live;
 mod menus;
 mod orbit_sync;

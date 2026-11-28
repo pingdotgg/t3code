@@ -4,30 +4,107 @@
 mod address;
 pub(crate) mod annotations;
 #[cfg(feature = "panel-api")]
-mod api;
+use conn_panel_api as api;
 mod browser;
 mod browser_context_menu;
 mod browser_inline_logins;
 mod browser_passkeys;
-pub(crate) mod chrome;
-mod color;
 #[cfg(feature = "panel-database")]
-mod database;
+use conn_panel_database as database;
+pub(crate) use conn_ui::chrome;
+use conn_ui::color;
 mod device;
 mod diff;
 use conn_state::diff_parser;
-pub(crate) mod empty_state;
+pub(crate) use conn_ui::empty_state;
+#[cfg(test)]
+pub(crate) mod shots {
+    use std::path::Path;
+
+    use conn_theme::Tokens;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Bounds, Context, Entity, HeadlessAppContext, Point,
+        Render, Window, WindowBounds, WindowOptions, px, size,
+    };
+
+    /// The two themes every screenshot is taken in: (theme id, file label).
+    pub(crate) const THEMES: [(&str, &str); 2] =
+        [("dark-ocean", "dark"), ("t3-code-light", "light")];
+
+    pub(crate) fn tokens_for(theme: &str) -> Tokens {
+        Tokens::derive(&conn_theme::theme_by_id(theme).expect("a built-in theme"))
+    }
+
+    /// A headless app that draws into a texture: no window on screen, no focus taken.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn context() -> HeadlessAppContext {
+        HeadlessAppContext::with_platform(
+            // `current_platform(true)` needs the main thread, which libtest does not give a test.
+            std::sync::Arc::new(gpui_apple::AppleTextSystem::new()),
+            std::sync::Arc::new(crate::superhero::AppAssets),
+            gpui_kit::platform::current_headless_renderer,
+        )
+    }
+
+    /// Opens a hidden window `width` by `height` showing the view `build` makes.
+    pub(crate) fn open<V: Render + 'static>(
+        ctx: &mut HeadlessAppContext,
+        tokens: &Tokens,
+        (width, height): (f32, f32),
+        build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
+    ) -> (AnyWindowHandle, Entity<V>) {
+        ctx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::fonts::register(cx);
+            crate::theme::apply_kit_theme(tokens, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        size(px(width), px(height)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| build(window, cx)),
+            )
+            .expect("a window")
+        })
+    }
+
+    /// Renders the window to `<dir>/<name>-<label>.png`.
+    pub(crate) fn shoot(
+        ctx: &mut HeadlessAppContext,
+        window: AnyWindowHandle,
+        dir: &Path,
+        name: &str,
+        label: &str,
+    ) {
+        for _ in 0..3 {
+            ctx.update_window(window, |_, w, c| w.render_frame(c))
+                .expect("a frame");
+            ctx.run_until_parked();
+        }
+        let image = ctx.capture_screenshot(window).expect("a screenshot");
+        image
+            .save(dir.join(format!("{name}-{label}.png")))
+            .expect("a saved PNG");
+    }
+}
 mod file_kind;
 pub(crate) mod file_path;
 mod files;
 mod files_definition;
 pub(crate) mod header;
-use conn_theme::highlight;
 #[cfg(feature = "panel-laravel-toolbar")]
-mod laravel_toolbar;
+use conn_panel_laravel_toolbar as laravel_toolbar;
+use conn_theme::highlight;
 pub(crate) mod linked_items;
 #[cfg(feature = "panel-mcp")]
-mod mcp;
+use conn_panel_mcp as mcp;
 mod pull_request;
 mod tasks;
 pub(crate) mod terminal;

@@ -19,10 +19,15 @@ conn-desktop = { path = "crates/conn-desktop" }
 conn-laravel-toolbar = { path = "crates/conn-laravel-toolbar" }
 conn-mcp-client = { path = "../../crates/conn-mcp-client" }
 conn-orbit = { path = "../../crates/conn-orbit" }
+conn-panel-api = { path = "crates/conn-panel-api" }
+conn-panel-database = { path = "crates/conn-panel-database" }
+conn-panel-laravel-toolbar = { path = "crates/conn-panel-laravel-toolbar" }
+conn-panel-mcp = { path = "crates/conn-panel-mcp" }
 conn-preview-driver = { path = "crates/conn-preview-driver" }
 conn-process = { path = "../../crates/conn-process" }
 conn-state = { path = "../../crates/conn-state" }
 conn-theme = { path = "../../crates/conn-theme" }
+conn-ui = { path = "crates/conn-ui" }
 conn-web = { path = "crates/conn-web" }
 
 # Shared wire and contract crates from the sibling conn-server app in this monorepo.

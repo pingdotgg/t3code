@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{ListLoadState, TasksPanel};
-use crate::panels::empty_state::shots;
+use crate::panels::shots;
 
 const WIDTH_PX: f32 = 520.0;
 const HEIGHT_PX: f32 = 700.0;

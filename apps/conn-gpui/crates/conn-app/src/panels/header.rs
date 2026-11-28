@@ -12,7 +12,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    Svg, Window, WindowControlArea, deferred, div, px, svg,
+    Window, WindowControlArea, deferred, div, px,
 };
 
 use super::color::to_hsla;
@@ -32,7 +32,7 @@ const TAB_MAX_WIDTH_PX: f32 = 160.0;
 /// Tab pill corner radius (`rounded-lg`, 8px).
 const TAB_RADIUS_PX: f32 = 8.0;
 /// Right-panel control button corner radius (`--control-radius: 6px`).
-pub(crate) const CONTROL_RADIUS_PX: f32 = 6.0;
+pub(crate) use conn_ui::chrome::CONTROL_RADIUS_PX;
 /// Add-panel `+` trigger button size (`size="icon-xs"` -> `sm:size-6`, 24px).
 const ADD_BUTTON_SIZE_PX: f32 = 24.0;
 /// Far-right layout toggle button size (`size="sm"` -> `sm:h-7 sm:min-w-7`, 28px).
@@ -65,14 +65,7 @@ const MENU_DISABLED_OPACITY: f32 = 0.64;
 const MENU_SHORTCUT_FONT_PX: f32 = 12.0;
 
 /// Renders a superheroicons 16/solid SVG tinted with `color`.
-#[must_use]
-pub(crate) fn superhero_icon(path: &'static str, size_px: f32, color: Hsla) -> Svg {
-    svg()
-        .path(path)
-        .size(px(size_px))
-        .text_color(color)
-        .flex_none()
-}
+pub(crate) use conn_ui::icons::superhero_icon;
 
 /// Human-readable label for a right-panel tab (Conn's `surfaceTitle` / menu labels).
 #[must_use]

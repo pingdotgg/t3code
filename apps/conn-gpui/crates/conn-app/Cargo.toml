@@ -30,10 +30,15 @@ conn-database = { workspace = true, optional = true }
 conn-desktop.workspace = true
 conn-laravel-toolbar = { workspace = true, optional = true }
 conn-mcp-client = { workspace = true, optional = true }
+conn-panel-api = { workspace = true, optional = true }
+conn-panel-database = { workspace = true, optional = true }
+conn-panel-laravel-toolbar = { workspace = true, optional = true }
+conn-panel-mcp = { workspace = true, optional = true }
 conn-preview-driver.workspace = true
 conn-contract.workspace = true
 conn-state.workspace = true
 conn-theme = { workspace = true, features = ["highlight"] }
+conn-ui.workspace = true
 conn-web.workspace = true
 fancy-regex = "0.16"
 gpui-kit.workspace = true
@@ -76,6 +81,7 @@ libc = "0.2"
 
 [dev-dependencies]
 conn-state = { workspace = true, features = ["testkit"] }
+conn-ui = { workspace = true, features = ["test-support"] }
 conn-wire.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 tokio-tungstenite.workspace = true
@@ -94,10 +100,10 @@ default = [
     "panel-laravel-toolbar",
 ]
 zed-files = ["dep:zed_util", "dep:zed_editor", "dep:zed_language", "dep:zed_settings", "dep:zed_theme", "dep:zed_theme_settings", "dep:zed_text", "dep:tree-sitter-php"]
-panel-api = ["dep:conn-api-client"]
-panel-database = ["dep:conn-database"]
-panel-mcp = ["dep:conn-mcp-client"]
-panel-laravel-toolbar = ["dep:conn-laravel-toolbar", "dep:conn-api-client"]
+panel-api = ["dep:conn-api-client", "dep:conn-panel-api"]
+panel-database = ["dep:conn-database", "dep:conn-panel-database"]
+panel-mcp = ["dep:conn-mcp-client", "dep:conn-panel-mcp"]
+panel-laravel-toolbar = ["dep:conn-laravel-toolbar", "dep:conn-api-client", "dep:conn-panel-laravel-toolbar", "conn-panel-api?/panel-laravel-toolbar"]
 # Scripted UI automation and screenshot capture hook for visual verification in nick-vm
 # (modeled on .refs/threadbear/desktop/gpui/src/automation.rs). Never enabled in release builds.
 automation = ["gpui-kit/test-support"]
