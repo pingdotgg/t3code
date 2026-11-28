@@ -1,4 +1,9 @@
-import { type NavigationAction, NavigationBarItems, type NavigationFilter } from "app-t3uikit";
+import {
+  type NavigationAction,
+  NavigationBarItems,
+  type NavigationFilter,
+  type NavigationMenuItem,
+} from "app-t3uikit";
 import { useEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
 
@@ -6,6 +11,8 @@ interface NativeProps extends SharedViewProps {
   searchPlaceholder?: string;
   filters?: NavigationFilter[];
   actions?: NavigationAction[];
+  menuItems?: NavigationMenuItem[];
+  menuTitle?: string;
   leadingTitle?: string;
   leadingTitleBrand?: boolean;
   leadingSubtitle?: string;
@@ -30,6 +37,12 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   actions: (view, value) => {
     view.actions = value ?? [];
   },
+  menuItems: (view, value) => {
+    view.menuItems = value ?? [];
+  },
+  menuTitle: (view, value) => {
+    view.menuTitle = value;
+  },
   leadingTitle: (view, value) => {
     view.leadingTitle = value;
   },
@@ -48,6 +61,18 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
 });
 
 export type { NavigationAction, NavigationFilter };
+
+/** One row of the bar's "more" menu; `onPress` runs when it is chosen. */
+export type MenuItem = {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly subtitle?: string;
+  readonly destructive?: boolean;
+  readonly disabled?: boolean;
+  readonly selected?: boolean;
+  readonly onPress: () => void;
+};
 
 /**
  * The screen's native navigation bar, like apps/mobile's headers: inline title, a search field
@@ -82,10 +107,17 @@ export function NavigationBar(props: {
     readonly items: ReadonlyArray<NavigationAction>;
     readonly onSelect: (id: string) => void;
   };
+  /** An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. */
+  readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
   /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs. */
   readonly railCompose?: boolean;
 }) {
-  const { search, filters, actions, title } = props;
+  const { search, filters, actions, title, menu } = props;
+  const onAction = (id: string) => {
+    const item = menu?.items.find((entry) => entry.id === id);
+    if (item !== undefined) item.onPress();
+    else actions?.onSelect(id);
+  };
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drops a pending search when the screen leaves.
   useEffect(
@@ -108,6 +140,20 @@ export function NavigationBar(props: {
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
       actions={actions === undefined ? [] : [...actions.items]}
+      menuItems={
+        menu === undefined
+          ? []
+          : menu.items.map((item) => ({
+              id: item.id,
+              title: item.title,
+              systemImage: item.icon,
+              ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
+              destructive: item.destructive === true,
+              disabled: item.disabled === true,
+              on: item.selected === true,
+            }))
+      }
+      {...(menu === undefined ? {} : { menuTitle: menu.title })}
       {...(title === undefined ? {} : { leadingTitle: title.text })}
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
@@ -117,7 +163,9 @@ export function NavigationBar(props: {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);
         view.setOnFilterSelected(filters?.onSelect);
-        view.setOnActionSelected(actions?.onSelect);
+        view.setOnActionSelected(
+          actions === undefined && menu === undefined ? undefined : onAction,
+        );
         view.setOnTitleMenuSelected(title?.menu?.onSelect);
         return () => {
           view.setOnSearchTextChanged(undefined);

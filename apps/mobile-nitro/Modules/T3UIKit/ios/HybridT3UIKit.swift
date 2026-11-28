@@ -144,13 +144,15 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
         let alert = UIAlertController(
           title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+        alert.addAction(UIAlertAction(title: actionTitle.isEmpty ? "OK" : "Cancel", style: .cancel) { _ in
           continuation.resume(returning: false)
         })
-        alert.addAction(
-          UIAlertAction(title: actionTitle, style: destructive ? .destructive : .default) { _ in
-            continuation.resume(returning: true)
-          })
+        if !actionTitle.isEmpty {
+          alert.addAction(
+            UIAlertAction(title: actionTitle, style: destructive ? .destructive : .default) { _ in
+              continuation.resume(returning: true)
+            })
+        }
         presenter.present(alert, animated: true)
       }
     }

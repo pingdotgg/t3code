@@ -24,6 +24,18 @@ export interface NavigationAction {
   readonly systemImage: string;
 }
 
+/** A row in the bar's "more" menu, reported by id through `setOnActionSelected`. */
+export interface NavigationMenuItem {
+  readonly id: string;
+  readonly title: string;
+  readonly systemImage: string;
+  readonly subtitle?: string;
+  readonly destructive: boolean;
+  readonly disabled: boolean;
+  /** Draws a checkmark, for toggles. */
+  readonly on: boolean;
+}
+
 /**
  * Configures the navigation bar of the screen it is rendered in, as apps/mobile's headers do:
  * an inline title (never large), a native search field (iOS 26 integrated search button, allowed
@@ -37,6 +49,10 @@ export declare class NavigationBarItems extends View {
   searchPlaceholder: string | undefined;
   filters: NavigationFilter[];
   actions: NavigationAction[];
+  /** When non-empty, an ellipsis button right of `actions` opens these as a native menu. */
+  menuItems: NavigationMenuItem[];
+  /** The menu's header, e.g. "Pull request actions". */
+  menuTitle: string | undefined;
   /** A leading-aligned title in place of the centred one, like apps/mobile's tab roots. */
   leadingTitle: string | undefined;
   /** Draws `leadingTitle` as the T3 Code wordmark: the first word bold, the rest secondary. */

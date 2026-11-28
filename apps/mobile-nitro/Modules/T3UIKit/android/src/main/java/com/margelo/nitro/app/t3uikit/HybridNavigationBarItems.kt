@@ -15,6 +15,8 @@ private constructor(
   override var searchPlaceholder: String? = null
   override var filters: Array<NavigationFilter> = emptyArray()
   override var actions: Array<NavigationAction> = emptyArray()
+  override var menuItems: Array<NavigationMenuItem> = emptyArray()
+  override var menuTitle: String? = null
   override var leadingTitle: String? = null
   override var leadingTitleBrand: Boolean = false
   override var leadingSubtitle: String? = null

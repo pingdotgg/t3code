@@ -22,6 +22,14 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.actions = actions }
   }
 
+  var menuItems: [NavigationMenuItem] = [] {
+    didSet { view.menuItems = menuItems }
+  }
+
+  var menuTitle: String? {
+    didSet { view.menuTitle = menuTitle }
+  }
+
   var leadingTitle: String? {
     didSet { view.leadingTitle = leadingTitle }
   }
@@ -65,6 +73,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var filters: [NavigationFilter] = [] { didSet { apply() } }
   var onSearchTextChanged: (any Callback<(String), Void>)?
   var actions: [NavigationAction] = [] { didSet { apply() } }
+  var menuItems: [NavigationMenuItem] = [] { didSet { apply() } }
+  var menuTitle: String? { didSet { apply() } }
   var onFilterSelected: (any Callback<(String), Void>)?
   var onActionSelected: (any Callback<(String), Void>)?
   var leadingTitle: String? { didSet { apply() } }
@@ -167,6 +177,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       button.accessibilityLabel = action.title
       return button
     }
+    if !menuItems.isEmpty {
+      let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
+      button.accessibilityLabel = menuTitle ?? "More"
+      actionButtons.append(button)
+    }
     item.rightBarButtonItems = actionButtons.reversed() + others
 
     if filters.isEmpty {
@@ -245,6 +260,24 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     search.searchResultsUpdater = self
     searchController = search
     return search
+  }
+
+  private func moreMenu() -> UIMenu {
+    UIMenu(
+      title: menuTitle ?? "",
+      children: menuItems.map { entry in
+        var attributes: UIMenuElement.Attributes = []
+        if entry.destructive { attributes.insert(.destructive) }
+        if entry.disabled { attributes.insert(.disabled) }
+        let action = UIAction(
+          title: entry.title, subtitle: entry.subtitle,
+          image: UIImage(systemName: entry.systemImage), attributes: attributes,
+          state: entry.on ? .on : .off
+        ) { [weak self] _ in
+          self?.onActionSelected?.callAndForget(entry.id)
+        }
+        return action
+      })
   }
 
   private func filterMenu() -> UIMenu {

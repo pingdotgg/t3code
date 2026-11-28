@@ -82,7 +82,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * A native alert with Cancel and one action (red when `destructive`); resolves whether the
-   * action was chosen.
+   * action was chosen. An empty `actionTitle` shows a plain alert with only OK.
    */
   confirm(
     title: string,

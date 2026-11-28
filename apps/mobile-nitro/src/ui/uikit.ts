@@ -83,6 +83,12 @@ export function confirmAction(input: {
   );
 }
 
+/** A native alert with only OK, for failures the person should read. */
+export function showAlert(title: string, message: string): void {
+  native ??= new T3UIKit();
+  void native.confirm(title, message, "", false);
+}
+
 export function copyText(text: string): void {
   native ??= new T3UIKit();
   native.copyText(text);
