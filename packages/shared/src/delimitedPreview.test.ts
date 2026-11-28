@@ -59,6 +59,12 @@ describe("delimited file previews", () => {
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
   });
   it.each([
+    ["inside the header", "Name;Role", ["Name;Role"]],
+    ["inside the second record", "Name, full;Role;Team\nDoe", ["Name, full", "Role", "Team"]],
+  ])("uses only complete records when a CSV prefix ends %s", (_label, text, header) => {
+    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
+  });
+  it.each([
     ["incomplete", "", ["Name", " full;Role"]],
     ["complete", "\n", ["Name, full", "Role"]],
   ])("uses only a complete third record in a CSV prefix (%s)", (_label, ending, header) => {
