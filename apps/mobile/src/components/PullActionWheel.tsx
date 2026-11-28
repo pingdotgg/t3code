@@ -1,39 +1,29 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
-  cancelAnimation,
   interpolate,
   runOnJS,
   useAnimatedProps,
   useAnimatedReaction,
-  useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
   useEvent,
   useSharedValue,
   withSpring,
   withTiming,
-  type ScrollEvent,
   type SharedValue,
 } from "react-native-reanimated";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
-import {
-  SCROLL_PULL_FEED_EVENTS,
-  SCROLL_PULL_SWING_FROM_FEED_TOUCHES,
-  type ScrollPullEvent,
-  type ScrollPullFingerEvent,
-} from "../native/T3ScrollPull";
+import { SCROLL_PULL_DISTANCE_SCALE, type ScrollPullEvent } from "../native/T3ScrollPull";
 import {
   PULL_THRESHOLD as THRESHOLD,
   isPullActionEnabled,
-  overscrollPastEnd,
   pointPullAction,
-  pullFromStretch,
   pullNeedleAngle,
   pullSlotAngle,
   selectedPullAction,
@@ -85,14 +75,6 @@ const selectionHaptic =
     ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Segment_Tick)
     : () => void Haptics.selectionAsync();
 
-interface RegisteredEventHandler {
-  readonly workletEventHandler: {
-    registerForEvents(viewTag: number): void;
-    unregisterFromEvents(viewTag: number): void;
-  };
-}
-
-// Wire scrollRef to the scroll view, plus stretchEvents (Android) or fingerEvents (iOS).
 export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIndex: number) {
   const enabled = actions.length > 0;
   const count = actions.length;
@@ -111,7 +93,6 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     if (action?.enabled) action.run();
   });
 
-  const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const distance = useSharedValue(0);
   const lift = useSharedValue(0);
   const armedAt = useSharedValue<number | null>(null);
@@ -119,21 +100,11 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
   const needle = useSharedValue(0);
   const pointed = useSharedValue(-1);
   const selected = useSharedValue(-1);
-  const aimDx = useSharedValue(0);
-  const aimDy = useSharedValue(0);
-  const fingerX = useSharedValue(0);
-  const fingerY = useSharedValue(0);
-  const downX = useSharedValue(0);
-  const downY = useSharedValue(0);
-  const pullStartX = useSharedValue<number | null>(null);
-  const pullStartY = useSharedValue(0);
   const { progress: keyboard } = useReanimatedKeyboardAnimation();
 
-  const steer = (tick: boolean) => {
+  const steer = (dx: number, dy: number, tick: boolean) => {
     "worklet";
     const options = choices.get();
-    const dx = aimDx.get();
-    const dy = aimDy.get();
     needle.set(pullNeedleAngle(dx, dy, options.count, options.defaultIndex));
     const nextPointed = pointPullAction(
       dx,
@@ -149,62 +120,27 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     selected.set(next);
     if (tick && next >= 0) runOnJS(selectionHaptic)();
   };
-  const aim = (dx: number, dy: number) => {
-    "worklet";
-    aimDx.set(dx);
-    aimDy.set(dy);
-  };
-  const aimFrom = (x: number, y: number) => {
-    "worklet";
-    pullStartX.set(x);
-    pullStartY.set(y);
-    aim(fingerX.get() - x, y - fingerY.get());
-  };
   const reset = () => {
     "worklet";
     armedAt.set(null);
-    pullStartX.set(null);
-    aim(0, 0);
     pointed.set(-1);
     selected.set(-1);
-    steer(false);
+    steer(0, 0, false);
   };
-  const pullTo = (next: number) => {
+  const pull = (next: number, dx: number, dy: number) => {
     "worklet";
-    if (next === 0) {
-      pullStartX.set(null);
-      aim(0, 0);
-    } else if (SCROLL_PULL_SWING_FROM_FEED_TOUCHES && pullStartX.get() === null) {
-      aimFrom(fingerX.get(), fingerY.get());
+    if (drag.get() === "idle") {
+      reset();
+      drag.set(keyboard.get() < 0.01 ? "pulling" : "keyboard");
     }
+    lift.set(next);
+    if (drag.get() !== "pulling") return;
     distance.set(next);
     const nextArmedAt = trackPull(armedAt.get(), next, THRESHOLD, Date.now());
     const arming = nextArmedAt !== null && armedAt.get() === null;
     armedAt.set(nextArmedAt);
-    steer(!arming);
+    steer(dx, dy, !arming);
     if (arming && selected.get() >= 0) runOnJS(armedHaptic)();
-  };
-  // A drag can start while the feed still bounces back from the last pull, already past the end.
-  // That pull starts where the finger came down, from the bounce's distance.
-  const begin = (overscroll: number) => {
-    "worklet";
-    reset();
-    drag.set(keyboard.get() < 0.01 ? "pulling" : "keyboard");
-    if (drag.get() !== "pulling" || overscroll <= 0) return;
-    cancelAnimation(distance);
-    if (SCROLL_PULL_SWING_FROM_FEED_TOUCHES) aimFrom(downX.get(), downY.get());
-    pullTo(overscroll);
-  };
-  const update = (next: number) => {
-    "worklet";
-    if (drag.get() !== "pulling" || next === distance.get()) return;
-    pullTo(next);
-  };
-  const swing = (dx: number, dy: number) => {
-    "worklet";
-    if (drag.get() !== "pulling") return;
-    aim(dx, dy);
-    steer(true);
   };
   const release = (released: boolean, velocity: number) => {
     "worklet";
@@ -215,7 +151,6 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
       shouldRunPullAction(armedAt.get(), Date.now(), released, velocity);
     drag.set("idle");
     armedAt.set(null);
-    pullStartX.set(null);
     distance.set(
       withTiming(0, SETTLE, (finished) => {
         "worklet";
@@ -226,60 +161,18 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     if (run) runOnJS(runAction)(index);
   };
 
-  const scrollEvents = useEvent<ScrollEvent>((event) => {
-    "worklet";
-    if (event.eventName.endsWith("onScrollBeginDrag")) begin(overscrollPastEnd(event));
-    else {
-      update(overscrollPastEnd(event));
-      if (event.eventName.endsWith("onScrollEndDrag")) release(true, event.velocity?.y ?? 0);
-    }
-  }, SCROLL_PULL_FEED_EVENTS) as unknown as RegisteredEventHandler;
-  const stretchEvents = useEvent<ScrollPullEvent>(
+  const pullEvents = useEvent<ScrollPullEvent>(
     (event) => {
       "worklet";
-      if ("released" in event) {
-        release(event.released, event.velocity);
-        return;
-      }
-      lift.set(pullFromStretch(event.distance));
-      if (drag.get() === "idle") begin(0);
-      aim(event.dx, event.dy);
-      update(pullFromStretch(event.distance));
-      swing(event.dx, event.dy);
+      if ("released" in event) release(event.released, event.velocity);
+      else pull(event.distance * SCROLL_PULL_DISTANCE_SCALE, event.dx, event.dy);
     },
     ["onPull", "onPullEnd"],
   );
-  const fingerEvents = useEvent<ScrollPullFingerEvent>(
-    (event) => {
-      "worklet";
-      fingerX.set(event.x);
-      fingerY.set(event.y);
-      if (event.down) {
-        downX.set(event.x);
-        downY.set(event.y);
-        return;
-      }
-      const startX = pullStartX.get();
-      if (startX !== null) swing(event.x - startX, pullStartY.get() - event.y);
-    },
-    ["onFinger"],
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList owns the scroll view's event props, so the pull listens on its view tag the way Reanimated's useScrollOffset does
-  useEffect(
-    () =>
-      scrollRef.observe((tag) => {
-        if (!tag || !enabled) return;
-        scrollEvents.workletEventHandler.registerForEvents(tag);
-        return () => scrollEvents.workletEventHandler.unregisterFromEvents(tag);
-      }),
-    [scrollRef, scrollEvents, enabled],
-  );
 
   return {
-    scrollRef,
     lift,
-    stretchEvents: enabled ? stretchEvents : undefined,
-    fingerEvents: enabled && SCROLL_PULL_SWING_FROM_FEED_TOUCHES ? fingerEvents : undefined,
+    pullEvents: enabled ? pullEvents : undefined,
     wheel: enabled ? { actions, defaultIndex, distance, armedAt, needle, selected } : null,
   };
 }

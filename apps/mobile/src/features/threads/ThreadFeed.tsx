@@ -3865,10 +3865,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [],
   );
   const {
-    scrollRef: pullScrollRef,
     lift: pullLift,
-    stretchEvents: pullStretchEvents,
-    fingerEvents: pullFingerEvents,
+    pullEvents,
     wheel: pullWheel,
   } = usePullActionWheel(props.pullActions ?? NO_PULL_ACTIONS, props.pullDefaultAction ?? 0);
   const oneUiPullWheel = useAndroidFloatingTabs();
@@ -4355,8 +4353,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             rows at their old offsets until their measurements came back. */}
         <T3ScrollPull
           style={splitLayout && viewportWidth > 0 ? { flex: 1, width: viewportWidth } : { flex: 1 }}
-          onPull={pullStretchEvents}
-          onFinger={pullFingerEvents}
+          onPull={pullEvents}
           lift={pullLift}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
@@ -4365,7 +4362,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
           <KeyboardAwareLegendList
             ref={attachList}
-            refScrollView={pullScrollRef}
             dataKey={feedThreadKey}
             style={settling ? { flex: 1, opacity: 0 } : { flex: 1 }}
             // RN 0.81+ drops inset-area touches (facebook/react-native#54123), making blank post-send space unscrollable.

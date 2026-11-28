@@ -3,11 +3,6 @@ export const PULL_THRESHOLD = 72;
 // Android finger travel in dp that iOS rubber-banding turns into its 72 pt of bounce.
 export const STRETCH_PULL_TRAVEL = 140;
 
-export function pullFromStretch(travel: number) {
-  "worklet";
-  return (travel * PULL_THRESHOLD) / STRETCH_PULL_TRAVEL;
-}
-
 interface ScrollMetrics {
   readonly contentOffset: { readonly y: number };
   readonly contentSize: { readonly height: number };

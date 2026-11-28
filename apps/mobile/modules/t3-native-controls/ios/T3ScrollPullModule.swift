@@ -1,88 +1,90 @@
 import ExpoModulesCore
 import UIKit
-import UIKit.UIGestureRecognizerSubclass
 
 public final class T3ScrollPullModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3ScrollPull")
 
     View(T3ScrollPullView.self) {
-      Events("onFinger")
+      Events("onPull", "onPullEnd")
     }
   }
 }
 
-/// Reports the first finger's window position on the main thread, so a Reanimated worklet reads
-/// it the moment UIKit does, even while the feed inside scrolls and JS is busy.
 final class T3ScrollPullView: ExpoView {
-  let onFinger = EventDispatcher()
+  let onPull = EventDispatcher()
+  let onPullEnd = EventDispatcher()
+  private weak var scrollView: UIScrollView?
+  private var pullStart: CGPoint?
+  private var pulling = false
 
-  required init(appContext: AppContext? = nil) {
-    super.init(appContext: appContext)
-    addGestureRecognizer(T3FingerWatcher())
-  }
-
-  fileprivate func report(_ touch: UITouch, down: Bool) {
-    let point = touch.location(in: nil)
-    onFinger(["x": Double(point.x), "y": Double(point.y), "down": down])
-  }
-}
-
-/// Watches touches and never recognizes, so nothing under it waits for it or loses its touches,
-/// and the scroll view's pan cannot fail it once the feed starts scrolling.
-private final class T3FingerWatcher: UIGestureRecognizer {
-  private weak var finger: UITouch?
-
-  init() {
-    super.init(target: nil, action: nil)
-    cancelsTouchesInView = false
-    delaysTouchesBegan = false
-    delaysTouchesEnded = false
-  }
-
-  override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
-    false
-  }
-
-  override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
-    false
-  }
-
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    super.touchesBegan(touches, with: event)
-    guard finger == nil, let touch = touches.first else { return }
-    finger = touch
-    (view as? T3ScrollPullView)?.report(touch, down: true)
-  }
-
-  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-    super.touchesMoved(touches, with: event)
-    guard let finger, touches.contains(finger) else { return }
-    (view as? T3ScrollPullView)?.report(finger, down: false)
-  }
-
-  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    super.touchesEnded(touches, with: event)
-    finish(touches, event: event)
-  }
-
-  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-    super.touchesCancelled(touches, with: event)
-    finish(touches, event: event)
-  }
-
-  override func reset() {
-    super.reset()
-    finger = nil
-  }
-
-  private func finish(_ touches: Set<UITouch>, event: UIEvent) {
-    if let finger, touches.contains(finger) {
-      self.finger = nil
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    if scrollView?.isDescendant(of: self) != true {
+      watch(firstScrollView())
     }
-    let lifted = event.allTouches?.allSatisfy { $0.phase == .ended || $0.phase == .cancelled } ?? true
-    if lifted {
-      state = .failed
+    return super.hitTest(point, with: event)
+  }
+
+  private func watch(_ next: UIScrollView?) {
+    scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+    scrollView = next
+    next?.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+  }
+
+  private func firstScrollView() -> UIScrollView? {
+    var level = subviews
+    while !level.isEmpty {
+      if let found = level.lazy.compactMap({ $0 as? UIScrollView }).first {
+        return found
+      }
+      level = level.flatMap(\.subviews)
     }
+    return nil
+  }
+
+  @objc private func panned(_ pan: UIPanGestureRecognizer) {
+    switch pan.state {
+    case .began, .changed:
+      track(pan)
+    case .ended:
+      end(pan, released: true)
+    case .cancelled, .failed:
+      end(pan, released: false)
+    default:
+      break
+    }
+  }
+
+  private func track(_ pan: UIPanGestureRecognizer) {
+    guard let scrollView else { return }
+    let inset = scrollView.adjustedContentInset
+    let end = max(-inset.top, scrollView.contentSize.height + inset.bottom - scrollView.bounds.height)
+    let distance = max(0, scrollView.contentOffset.y - end)
+    let finger = pan.location(in: nil)
+    guard distance > 0 else {
+      if pullStart != nil {
+        pullStart = nil
+        emit(distance: 0, dx: 0, dy: 0)
+      }
+      return
+    }
+    let translation = pan.translation(in: nil)
+    let start = pullStart
+      ?? (pan.state == .began ? CGPoint(x: finger.x - translation.x, y: finger.y - translation.y) : finger)
+    pullStart = start
+    emit(distance: distance, dx: finger.x - start.x, dy: start.y - finger.y)
+  }
+
+  private func emit(distance: CGFloat, dx: CGFloat, dy: CGFloat) {
+    pulling = true
+    onPull(["distance": Double(distance), "dx": Double(dx), "dy": Double(dy)])
+  }
+
+  private func end(_ pan: UIPanGestureRecognizer, released: Bool) {
+    if pulling {
+      onPullEnd(["released": released, "velocity": Double(pan.velocity(in: nil).y / 1000)])
+    }
+    pulling = false
+    pullStart = nil
   }
 }

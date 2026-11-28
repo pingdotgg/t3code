@@ -2,15 +2,12 @@ import { requireNativeView } from "expo";
 import type { PropsWithChildren } from "react";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
+import { PULL_THRESHOLD, STRETCH_PULL_TRAVEL } from "../components/pull-action-wheel";
 import type { T3ScrollPullProps } from "./T3ScrollPull";
 
-export type { ScrollPullEvent, ScrollPullFingerEvent } from "./T3ScrollPull";
+export type { ScrollPullEvent } from "./T3ScrollPull";
 
-/** The native view reports the pull, so the feed's own events only mark where a drag starts. */
-export const SCROLL_PULL_FEED_EVENTS = ["onScrollBeginDrag"];
-
-/** The native view reports the sideways swing as `dx`. */
-export const SCROLL_PULL_SWING_FROM_FEED_TOUCHES = false;
+export const SCROLL_PULL_DISTANCE_SCALE = PULL_THRESHOLD / STRETCH_PULL_TRAVEL;
 
 const NativeScrollPull = Animated.createAnimatedComponent(
   requireNativeView<PropsWithChildren<T3ScrollPullProps>>("T3ScrollPull"),

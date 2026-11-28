@@ -321,7 +321,7 @@ vi.mock("../features/layout/adaptive-workspace-context", () => ({
 }));
 vi.mock("../components/PullActionWheel", () => ({
   PullActionWheel: () => null,
-  usePullActionWheel: () => ({ scrollRef: { current: null }, wheel: null }),
+  usePullActionWheel: () => ({ wheel: null }),
 }));
 vi.mock("../components/PullActionComposeWheel", () => ({ PullActionComposeWheel: () => null }));
 vi.mock("../components/PullActionGlassWheel", () => ({ PullActionGlassWheel: () => null }));
