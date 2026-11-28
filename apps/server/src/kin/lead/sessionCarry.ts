@@ -54,7 +54,7 @@ export interface CarryFacts {
 }
 
 // Queue 80: the longest gap with at least 97.5% cache reads, minus five minutes, capped at 55.
-export const CARRY_LIFETIME_MS = 30 * 60_000;
+export const CARRY_LIFETIME_MS = 49 * 60_000;
 const CARRY_INDEX_LINES = 40;
 
 const expired = (gap: number | null) =>
