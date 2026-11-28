@@ -457,13 +457,20 @@ const readCarryHook = (threadId: ThreadId) => {
     Effect.orDie,
   );
 };
+type CacheWeights = {
+  input: number;
+  read: number;
+  write5m: number;
+  write1h: number;
+  output: number;
+};
+// The shape `provider.ts` exports on `fix/kin-cache-instructions-boundary`, the change this one joins after.
 const pricing = vi.hoisted(() => ({
-  cacheWeights: (_model: string): { read: number; write: number; output: number } | undefined =>
-    undefined,
+  cacheWeights: (_driver: string, _model: string): CacheWeights | undefined => undefined,
 }));
 vi.mock("./turn/providers/provider.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./turn/providers/provider.ts")>()),
-  cacheWeights: (model: string) => pricing.cacheWeights(model),
+  cacheWeights: (driver: string, model: string) => pricing.cacheWeights(driver, model),
 }));
 
 const carryServices = (boot = "fixture-boot") =>
@@ -2897,7 +2904,11 @@ describe("WakeupRunner", () => {
       const unknown = (yield* carryRows).at(-1)!;
       assert.strictEqual(unknown.sent, "carried");
       yield* sql`UPDATE kin_wakeups SET tokens_json = ${carriedUsage} WHERE wakeup_id = ${unknown.wakeupId}`;
-      mockWeights.mockReturnValue({ read: 0.25, write: 2, output: 3 });
+      mockWeights.mockImplementation((driver) =>
+        driver === "claudeAgent"
+          ? { input: 1, read: 0.25, write5m: 1.25, write1h: 2, output: 3 }
+          : undefined,
+      );
       yield* wake("tidewater-reprice");
       assert.include((yield* carryRows).at(-1), { reason: "cost", sent: "fresh" });
       assert.isTrue(carriedSend(yield* carryProjection).run.freshContext);
