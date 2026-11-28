@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the fleet lives in the user's home, which Effect's Path does not expose.
 import * as NodeOS from "node:os";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -82,6 +83,7 @@ const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const home = NodeOS.homedir();
   const fleetHome = path.join(home, ".fleet");
   const cli = process.env.T3CODE_FLEET_CLI ?? path.join(fleetHome, "app", "src", "cli.ts");
@@ -96,7 +98,7 @@ const make = Effect.gen(function* () {
     if (fromConfig) return fromConfig;
     // A node without the controller still has its fleet root, named after the machine.
     const isNode = yield* fs
-      .exists(process.platform === "win32" ? "C:\\fleet" : path.join(home, "fleet"))
+      .exists(platform === "win32" ? "C:\\fleet" : path.join(home, "fleet"))
       .pipe(Effect.orElseSucceed(() => false));
     return isNode ? NodeOS.hostname().toLowerCase() : undefined;
   });

@@ -32,7 +32,7 @@ export type LoadScore =
   | { readonly score: number; readonly skip?: undefined }
   | { readonly score?: undefined; readonly skip: LoadSkipReason };
 
-export const LOAD_SAMPLE_FRESH_MS = 15_000;
+const LOAD_SAMPLE_FRESH_MS = 15_000;
 
 /** RAM fleet holds on `node`, as any of the samples reports it. */
 export function fleetReservationFor(

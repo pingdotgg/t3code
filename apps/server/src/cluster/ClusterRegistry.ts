@@ -88,7 +88,7 @@ export class ClusterRegistry extends Context.Service<
 
 const REQUEST_TIMEOUT = Duration.seconds(10);
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;

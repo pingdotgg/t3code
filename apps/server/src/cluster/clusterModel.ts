@@ -2,7 +2,6 @@ import {
   CLUSTER_REPORT_KIND,
   ClusterHostReport,
   type ClusterMove,
-  type ClusterStatus,
   type ClusterThreadReport,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
@@ -37,9 +36,9 @@ export interface ClusterHost {
 const TASK_CHARS = 6_000;
 const LATEST_CHARS = 2_000;
 const MAX_THREADS = 40;
-export const MAX_MOVES = 20;
+const MAX_MOVES = 20;
 /** Threads of a host lost longer ago are history, not work to pick up. */
-export const RESUME_HORIZON_MS = 24 * 3_600_000;
+const RESUME_HORIZON_MS = 24 * 3_600_000;
 /** The best-placed survivor tries first; the others wait this long past the registry's verdict. */
 export const RESUME_FALLBACK_DELAY_MS = 90_000;
 
@@ -144,18 +143,6 @@ export function nextPlacement(hosts: ReadonlyArray<ClusterHost>, now: number) {
   );
   const host = alive.find((candidate) => candidate.report.environmentId === environmentId);
   return host ? { environmentId: host.report.environmentId, label: host.report.label } : null;
-}
-
-export function clusterStatus(hosts: ReadonlyArray<ClusterHost>, now: number): ClusterStatus {
-  return {
-    now,
-    hosts: hosts.map(({ host, alive, lastSeen, report }) => ({ host, alive, lastSeen, report })),
-    next: nextPlacement(hosts, now),
-    moves: hosts
-      .flatMap((host) => host.report.moves)
-      .toSorted((a, b) => b.at - a.at)
-      .slice(0, MAX_MOVES),
-  };
 }
 
 export interface ResumeCandidate {

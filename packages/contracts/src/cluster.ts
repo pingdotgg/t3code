@@ -81,19 +81,3 @@ export const ClusterHostReport = Schema.Struct({
   next: Schema.NullOr(ClusterPlacement),
 });
 export type ClusterHostReport = typeof ClusterHostReport.Type;
-
-/** `t3 cluster status --json`: every T3 host the registry knows. */
-export const ClusterStatus = Schema.Struct({
-  now: Schema.Number,
-  hosts: Schema.Array(
-    Schema.Struct({
-      host: Schema.String,
-      alive: Schema.Boolean,
-      lastSeen: Schema.Number,
-      report: ClusterHostReport,
-    }),
-  ),
-  next: Schema.NullOr(ClusterPlacement),
-  moves: Schema.Array(ClusterMove),
-});
-export type ClusterStatus = typeof ClusterStatus.Type;
