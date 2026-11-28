@@ -283,25 +283,27 @@ export default function LargeTextViewer(props: {
         void data.catch(() => undefined);
         try {
           await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          session.writing = false;
           return;
         } catch {
           // A fresh native copy gesture can write the text if this async write is rejected.
         }
       }
       const staged = await text;
-      if (clipboardSession.current !== session) return;
-      session.staged = staged;
-      toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
+      if (clipboardSession.current === session) {
+        session.staged = staged;
+        toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
+      }
     } catch (cause) {
-      if (clipboardSession.current !== session) return;
-      toastManager.add({
-        type: "error",
-        title: gt("Could not copy file"),
-        description: thrownErrorMessage(cause, m) ?? gt("Try again."),
-      });
-    } finally {
-      session.writing = false;
+      if (clipboardSession.current === session) {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not copy file"),
+          description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+        });
+      }
     }
+    session.writing = false;
   };
   if (error)
     return (
