@@ -63,6 +63,69 @@ export async function confirmAlert(input: {
   return index === 1;
 }
 
+/** An alert with only OK. */
+export function alert(title: string, message: string): void {
+  void showAlert(title, message);
+}
+
+/** Resolves whether the user confirmed. */
+export function confirm(input: {
+  readonly title: string;
+  readonly message: string;
+  readonly confirmText: string;
+  readonly destructive?: boolean;
+}): Promise<boolean> {
+  native ??= new T3UIKit();
+  return native.confirm(input.title, input.message, input.confirmText, input.destructive ?? false);
+}
+
+/** Resolves the entered text, or undefined when cancelled. */
+export function prompt(input: {
+  readonly title: string;
+  readonly initialValue: string;
+  readonly confirmText: string;
+}): Promise<string | undefined> {
+  native ??= new T3UIKit();
+  return native.prompt(input.title, input.initialValue, input.confirmText);
+}
+
+/** A date and time picker sheet; resolves the chosen ISO time, or undefined when cancelled. */
+export function pickDate(input: {
+  readonly title: string;
+  readonly confirmText: string;
+  readonly initial: Date;
+  readonly minimum: Date;
+}): Promise<string | undefined> {
+  native ??= new T3UIKit();
+  return native.pickDate(
+    input.title,
+    input.confirmText,
+    input.initial.toISOString(),
+    input.minimum.toISOString(),
+  );
+}
+
+/** See T3UIKit.showToast. */
+export function showToast(input: {
+  readonly message: string;
+  readonly actionTitle: string;
+  readonly onAction: () => void;
+  readonly onDismiss: () => void;
+}): void {
+  native ??= new T3UIKit();
+  native.showToast(input.message, input.actionTitle, input.onAction, input.onDismiss);
+}
+
+export function hideToast(): void {
+  native ??= new T3UIKit();
+  native.hideToast();
+}
+
+export function impactHaptic(): void {
+  native ??= new T3UIKit();
+  native.impactHaptic();
+}
+
 /** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
 export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();

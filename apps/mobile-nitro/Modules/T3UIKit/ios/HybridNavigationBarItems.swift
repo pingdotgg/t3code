@@ -50,6 +50,26 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.railCompose = railCompose }
   }
 
+  var statusTitle: String? {
+    didSet { view.statusTitle = statusTitle }
+  }
+
+  var statusProgress: Bool = false {
+    didSet { view.statusProgress = statusProgress }
+  }
+
+  var statusColor: String = "" {
+    didSet { view.statusColor = cssColor(statusColor) }
+  }
+
+  var statusIconColor: String = "" {
+    didSet { view.statusIconColor = cssColor(statusIconColor) }
+  }
+
+  func setOnStatusTitlePressed(listener: (any Callback<(), Void>)?) throws {
+    view.onStatusTitlePressed = listener
+  }
+
   func setOnTitleMenuSelected(listener: (any Callback<(String), Void>)?) throws {
     view.onTitleMenuSelected = listener
   }
@@ -83,6 +103,12 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var leadingSubtitle: String? { didSet { apply() } }
   var railCompose = false { didSet { apply() } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
+  var statusTitle: String? { didSet { apply() } }
+  var statusProgress = false { didSet { apply() } }
+  var statusColor: UIColor? { didSet { apply() } }
+  var statusIconColor: UIColor? { didSet { apply() } }
+  var onStatusTitlePressed: (any Callback<(), Void>)?
+  private var statusButton: UIBarButtonItem?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
@@ -119,7 +145,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func removeItems() {
     guard let item = configuredItem else { return }
     let mine: [UIBarButtonItem] =
-      actionButtons + [filterButton, composeButton].compactMap { $0 }
+      actionButtons + [filterButton, composeButton, statusButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
@@ -132,6 +158,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     actionButtons = []
     filterButton = nil
     composeButton = nil
+    statusButton = nil
     configuredItem = nil
   }
 
@@ -226,6 +253,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   /// CompactBrandTitle: the T3 wordmark, "Code" and the stage badge.
   private func applyTitle(_ item: UINavigationItem) {
     item.largeTitleDisplayMode = .never
+    applyStatus(item)
+    if statusTitle != nil { return }
     guard let leadingTitle else {
       item.titleMenuProvider = nil
       if item.titleView is BrandTitleView { item.titleView = nil }
@@ -250,6 +279,82 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
             }
           })
       }
+  }
+
+  private var hidesTitle = false
+  private var hiddenTitle: String?
+
+  /// apps/mobile's WorkspaceConnectionTitle. It is a leftBarButtonItem with a custom view, because
+  /// on iOS 26 the inline title can't hold a spinner and bar items are the slot that stays
+  /// leading-aligned; `hidesSharedBackground` drops the glass capsule so it reads as a title.
+  private func applyStatus(_ item: UINavigationItem) {
+    guard let statusTitle else {
+      guard let statusButton else { return }
+      item.leftBarButtonItems = item.leftBarButtonItems?.filter { $0 !== statusButton }
+      self.statusButton = nil
+      if hidesTitle {
+        item.title = hiddenTitle
+        hidesTitle = false
+        hiddenTitle = nil
+      }
+      return
+    }
+    if !hidesTitle {
+      hiddenTitle = item.title
+      hidesTitle = true
+    }
+    item.title = ""
+    if item.titleView is BrandTitleView { item.titleView = nil }
+    if #available(iOS 26.0, *) {
+      item.subtitle = nil
+      item.attributedTitle = nil
+    }
+    item.largeTitleDisplayMode = .never
+    item.titleMenuProvider = nil
+
+    let appearing = statusButton == nil
+    let barButton = statusButton ?? makeStatusButton()
+    statusButton = barButton
+    guard let button = barButton.customView as? UIButton else { return }
+    let labelColor = statusColor ?? .secondaryLabel
+    let iconColor = statusIconColor ?? labelColor
+    var configuration = UIButton.Configuration.plain()
+    configuration.contentInsets = .zero
+    configuration.imagePadding = 8
+    configuration.image = UIImage(
+      systemName: "wifi.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
+    configuration.showsActivityIndicator = statusProgress
+    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in iconColor }
+    configuration.activityIndicatorColorTransformer = UIConfigurationColorTransformer { _ in iconColor }
+    var title = AttributedString(statusTitle)
+    title.uiKit.font = UIFont.systemFont(ofSize: 16, weight: .bold)
+    title.uiKit.foregroundColor = labelColor
+    configuration.attributedTitle = title
+    configuration.titleLineBreakMode = .byTruncatingTail
+    button.configuration = configuration
+    button.accessibilityLabel = statusTitle
+
+    if item.leftBarButtonItems?.contains(barButton) != true {
+      item.leftItemsSupplementBackButton = true
+      item.leftBarButtonItems = [barButton] + (item.leftBarButtonItems ?? [])
+    }
+    if appearing {
+      button.alpha = 0
+      UIView.animate(withDuration: 0.25) { button.alpha = 1 }
+    }
+  }
+
+  private func makeStatusButton() -> UIBarButtonItem {
+    let button = UIButton(configuration: .plain())
+    button.accessibilityHint = "Opens environment settings"
+    button.titleLabel?.numberOfLines = 1
+    button.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
+    button.addAction(
+      UIAction { [weak self] _ in self?.onStatusTitlePressed?.callAndForget(()) },
+      for: .primaryActionTriggered)
+    let item = UIBarButtonItem(customView: button)
+    if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
+    return item
   }
 
   private func makeSearchController() -> UISearchController {

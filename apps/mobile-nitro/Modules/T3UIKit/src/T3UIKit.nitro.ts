@@ -93,4 +93,36 @@ export declare class T3UIKit extends HybridObject {
 
   /** The system share sheet for a link. */
   shareURL(url: string): void;
+
+  /** An alert with a text field; resolves the text, or undefined when cancelled. */
+  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+
+  /**
+   * A sheet with an inline date and time picker starting at `initialIso`, no earlier than
+   * `minimumIso`; resolves the chosen time as ISO 8601, or undefined when cancelled.
+   */
+  pickDate(
+    title: string,
+    confirmTitle: string,
+    initialIso: string,
+    minimumIso: string,
+  ): Promise<string | undefined>;
+
+  /**
+   * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
+   * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
+   * time, so showing another replaces it without calling the old `onDismiss`.
+   */
+  showToast(
+    message: string,
+    actionTitle: string,
+    onAction: () => void,
+    onDismiss: () => void,
+  ): void;
+
+  /** Removes the toast, if any, without calling its callbacks. */
+  hideToast(): void;
+
+  /** A light impact haptic, like apps/mobile's on list actions. */
+  impactHaptic(): void;
 }

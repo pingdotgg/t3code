@@ -22,6 +22,10 @@ private constructor(
   override var leadingSubtitle: String? = null
   override var titleMenu: Array<NavigationFilter> = emptyArray()
   override var railCompose: Boolean = false
+  override var statusTitle: String? = null
+  override var statusProgress: Boolean = false
+  override var statusColor: String = ""
+  override var statusIconColor: String = ""
 
   override fun setOnTitleMenuSelected(listener: Callback<(id: String) -> Unit>?) = Unit
 
@@ -30,6 +34,8 @@ private constructor(
   override fun setOnFilterSelected(listener: Callback<(id: String) -> Unit>?) = Unit
 
   override fun setOnActionSelected(listener: Callback<(id: String) -> Unit>?) = Unit
+
+  override fun setOnStatusTitlePressed(listener: Callback<() -> Unit>?) = Unit
 
   init {
     nativeState.bind(this)

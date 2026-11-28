@@ -46,6 +46,27 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
 
   override fun shareURL(url: String) = Unit
 
+  override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
+    Promise.resolved(null)
+
+  override fun pickDate(
+    title: String,
+    confirmTitle: String,
+    initialIso: String,
+    minimumIso: String,
+  ): Promise<String?> = Promise.resolved(null)
+
+  override fun showToast(
+    message: String,
+    actionTitle: String,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+  ) {}
+
+  override fun hideToast() {}
+
+  override fun impactHaptic() {}
+
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()
   }

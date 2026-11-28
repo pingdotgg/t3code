@@ -63,8 +63,17 @@ export declare class NavigationBarItems extends View {
   titleMenu: NavigationFilter[];
   /** Puts the tab bar's compose button in this bar while the iPhone Duo's rail holds the tabs. */
   railCompose: boolean;
+  /** Replaces the leading title with a tappable connection status, like apps/mobile's headers. */
+  statusTitle: string | undefined;
+  /** Shows a spinner beside `statusTitle` instead of the offline symbol. */
+  statusProgress: boolean;
+  /** The status label's color as a CSS string; "" uses UIKit's secondary label color. */
+  statusColor: string;
+  /** The status symbol's and spinner's color as a CSS string; "" uses `statusColor`. */
+  statusIconColor: string;
   setOnTitleMenuSelected(listener: ((id: string) => void) | undefined): void;
   setOnSearchTextChanged(listener: ((text: string) => void) | undefined): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
   setOnActionSelected(listener: ((id: string) => void) | undefined): void;
+  setOnStatusTitlePressed(listener: (() => void) | undefined): void;
 }

@@ -7,7 +7,13 @@ import {
 import { useEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
 
+import { useTheme } from "./theme.ts";
+
 interface NativeProps extends SharedViewProps {
+  statusTitle?: string;
+  statusProgress?: boolean;
+  statusColor?: string;
+  statusIconColor?: string;
   searchPlaceholder?: string;
   filters?: NavigationFilter[];
   actions?: NavigationAction[];
@@ -58,6 +64,18 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   railCompose: (view, value) => {
     view.railCompose = value ?? false;
   },
+  statusTitle: (view, value) => {
+    view.statusTitle = value;
+  },
+  statusProgress: (view, value) => {
+    view.statusProgress = value ?? false;
+  },
+  statusColor: (view, value) => {
+    view.statusColor = value ?? "";
+  },
+  statusIconColor: (view, value) => {
+    view.statusIconColor = value ?? "";
+  },
 });
 
 export type { NavigationAction, NavigationFilter };
@@ -101,6 +119,15 @@ export function NavigationBar(props: {
       readonly items: ReadonlyArray<NavigationFilter>;
       readonly onSelect: (id: string) => void;
     };
+    /**
+     * apps/mobile's workspace connection status, shown in the title's place (fading in when it
+     * appears); `progress` shows a spinner instead of the offline symbol.
+     */
+    readonly status?: {
+      readonly label: string;
+      readonly progress: boolean;
+      readonly onPress: () => void;
+    };
   };
   /** Header buttons, left to right. */
   readonly actions?: {
@@ -118,6 +145,7 @@ export function NavigationBar(props: {
     if (item !== undefined) item.onPress();
     else actions?.onSelect(id);
   };
+  const theme = useTheme();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drops a pending search when the screen leaves.
   useEffect(
@@ -159,6 +187,10 @@ export function NavigationBar(props: {
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
+      {...(title?.status === undefined ? {} : { statusTitle: title.status.label })}
+      statusProgress={title?.status?.progress ?? false}
+      statusColor={theme.muted}
+      statusIconColor={theme.iconMuted}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);
@@ -167,11 +199,13 @@ export function NavigationBar(props: {
           actions === undefined && menu === undefined ? undefined : onAction,
         );
         view.setOnTitleMenuSelected(title?.menu?.onSelect);
+        view.setOnStatusTitlePressed(title?.status?.onPress);
         return () => {
           view.setOnSearchTextChanged(undefined);
           view.setOnFilterSelected(undefined);
           view.setOnActionSelected(undefined);
           view.setOnTitleMenuSelected(undefined);
+          view.setOnStatusTitlePressed(undefined);
         };
       }}
     />

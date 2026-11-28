@@ -170,6 +170,147 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       presenter.present(share, animated: true)
     }
   }
+
+  func prompt(title: String, initialValue: String, confirmTitle: String) throws
+    -> any Promise<String?>
+  {
+    return .async { @MainActor in
+      guard let presenter = topViewController() else { return nil }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+          field.text = initialValue
+          field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+          continuation.resume(returning: nil)
+        })
+        let confirm = UIAlertAction(title: confirmTitle, style: .default) { [weak alert] _ in
+          continuation.resume(returning: alert?.textFields?.first?.text ?? "")
+        }
+        alert.addAction(confirm)
+        alert.preferredAction = confirm
+        presenter.present(alert, animated: true)
+      }
+    }
+  }
+
+  func pickDate(title: String, confirmTitle: String, initialIso: String, minimumIso: String) throws
+    -> any Promise<String?>
+  {
+    return .async { @MainActor in
+      guard let presenter = topViewController() else { return nil }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+        let picker = DatePickerController(
+          title: title, confirmTitle: confirmTitle, initial: parseIsoDate(initialIso) ?? Date(),
+          minimum: parseIsoDate(minimumIso)
+        ) { date in
+          continuation.resume(returning: date.map { isoFormatter.string(from: $0) })
+        }
+        let navigation = UINavigationController(rootViewController: picker)
+        navigation.presentationController?.delegate = picker
+        if let sheet = navigation.sheetPresentationController {
+          sheet.detents = [.medium(), .large()]
+          sheet.prefersGrabberVisible = true
+        }
+        presenter.present(navigation, animated: true)
+      }
+    }
+  }
+
+  func showToast(
+    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    onDismiss: any Callback<(), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard let host = topViewController()?.view else { return }
+        ToastView.show(
+          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
+          onDismiss: onDismiss)
+      }
+    }
+  }
+
+  func hideToast() throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { ToastView.hide() }
+    }
+  }
+
+  func impactHaptic() throws {
+    DispatchQueue.main.async {
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+  }
+}
+
+private let isoFormatter: ISO8601DateFormatter = {
+  let formatter = ISO8601DateFormatter()
+  formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return formatter
+}()
+
+private func parseIsoDate(_ value: String) -> Date? {
+  isoFormatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+}
+
+/// An inline date and time picker with Cancel and a confirm button; reports once.
+@MainActor
+private final class DatePickerController: UIViewController,
+  UIAdaptivePresentationControllerDelegate
+{
+  private let picker = UIDatePicker()
+  private let confirmTitle: String
+  private var onFinish: ((Date?) -> Void)?
+
+  init(
+    title: String, confirmTitle: String, initial: Date, minimum: Date?,
+    onFinish: @escaping (Date?) -> Void
+  ) {
+    self.confirmTitle = confirmTitle
+    self.onFinish = onFinish
+    super.init(nibName: nil, bundle: nil)
+    self.title = title
+    picker.datePickerMode = .dateAndTime
+    picker.preferredDatePickerStyle = .inline
+    picker.minimumDate = minimum
+    picker.date = max(initial, minimum ?? initial)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    picker.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(picker)
+    NSLayoutConstraint.activate([
+      picker.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      picker.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+      picker.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+    ])
+    navigationItem.leftBarButtonItem = UIBarButtonItem(
+      systemItem: .cancel,
+      primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      title: confirmTitle, style: .done, target: self, action: #selector(confirm))
+  }
+
+  @objc private func confirm() { finish(picker.date) }
+
+  private func finish(_ date: Date?) {
+    onFinish?(date)
+    onFinish = nil
+    dismiss(animated: true)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    onFinish?(nil)
+    onFinish = nil
+  }
 }
 
 @MainActor
