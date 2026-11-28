@@ -236,8 +236,12 @@ const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
+// `cacheWeights` arrives with the instructions-boundary change; until then no turn is priced.
 const pricing: typeof cachePricing & {
-  readonly cacheWeights?: (model: string) => Parameters<typeof carryFacts>[1]["cacheWeights"];
+  readonly cacheWeights?: (
+    driver: string,
+    model: string,
+  ) => { readonly read: number; readonly write1h: number; readonly output: number } | undefined;
 } = cachePricing;
 
 const make = Effect.gen(function* () {
@@ -2382,9 +2386,14 @@ const make = Effect.gen(function* () {
             const ownerClaude = alone && confined === undefined && driver === claude.driver;
             const send = yield* Effect.gen(function* () {
               const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
-              const cacheWeights = ownerClaude
-                ? pricing.cacheWeights?.(modelSelection.model)
+              const weights = ownerClaude
+                ? pricing.cacheWeights?.(claude.driver, modelSelection.model)
                 : undefined;
+              // The owner seat writes its prompt cache for an hour.
+              const cacheWeights =
+                weights === undefined
+                  ? undefined
+                  : { read: weights.read, write: weights.write1h, output: weights.output };
               const factsEffect = carryFacts(row, {
                 threadId,
                 ownerThread: alone && confined === undefined,
