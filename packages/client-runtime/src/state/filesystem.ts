@@ -247,6 +247,19 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       tag: WS_METHODS.filesystemGetMetadata,
     }),
     browse,
+    /** Home folders and mounted volumes; volumes come and go, so this refreshes after a while. */
+    places: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:places",
+      tag: WS_METHODS.filesystemPlaces,
+      idleTtlMs: 60_000,
+      staleTimeMs: 30_000,
+    }),
+    searchDirectories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:search-directories",
+      tag: WS_METHODS.filesystemSearchDirectories,
+      idleTtlMs: 10_000,
+      staleTimeMs: 5_000,
+    }),
     createDirectory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:filesystem:create-directory",
       tag: WS_METHODS.filesystemCreateDirectory,

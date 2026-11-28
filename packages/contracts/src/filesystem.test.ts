@@ -5,15 +5,28 @@ import {
   FilesystemBrowseError,
   FilesystemCreateDirectoryError,
   FilesystemCreateDirectoryInput,
+  FilesystemSearchDirectoriesInput,
 } from "./filesystem.ts";
 import { ProjectCreateNewInput } from "./project.ts";
-import { WsFilesystemCreateDirectoryRpc } from "./index.ts";
+import {
+  WsFilesystemCreateDirectoryRpc,
+  WsFilesystemPlacesRpc,
+  WsFilesystemSearchDirectoriesRpc,
+} from "./index.ts";
 
 const createDirectoryRpcError = WsFilesystemCreateDirectoryRpc.errorSchema;
 const encodeCreateDirectoryRpcError = Schema.encodeSync(createDirectoryRpcError);
 const decodeCreateDirectoryRpcError = Schema.decodeSync(createDirectoryRpcError);
 const encodeCreateDirectoryError = Schema.encodeSync(FilesystemCreateDirectoryError);
 const decodeCreateDirectoryError = Schema.decodeSync(FilesystemCreateDirectoryError);
+const placesCodec = WsFilesystemPlacesRpc.successSchema;
+const encodePlaces = Schema.encodeSync(placesCodec);
+const decodePlaces = Schema.decodeUnknownSync(placesCodec);
+const searchCodec = WsFilesystemSearchDirectoriesRpc.successSchema;
+const encodeSearch = Schema.encodeSync(searchCodec);
+const decodeSearch = Schema.decodeUnknownSync(searchCodec);
+const encodeSearchError = Schema.encodeSync(WsFilesystemSearchDirectoriesRpc.errorSchema);
+const decodeSearchError = Schema.decodeUnknownSync(WsFilesystemSearchDirectoriesRpc.errorSchema);
 
 describe("FilesystemBrowseError", () => {
   it("derives a stable message from browse context while retaining the cause", () => {
@@ -100,4 +113,72 @@ it("accepts named project creation with or without a bounded destination path", 
     parentPath: "~/Code",
   });
   expect(() => decode({ name: "Project", parentPath: "a".repeat(513) })).toThrow();
+});
+
+describe("FilesystemSearchDirectoriesInput", () => {
+  const decode = Schema.decodeUnknownSync(FilesystemSearchDirectoriesInput);
+
+  it("trims the root and query and leaves limits optional", () => {
+    expect(decode({ rootPath: " ~/Code ", query: " docs/work " })).toEqual({
+      rootPath: "~/Code",
+      query: "docs/work",
+    });
+    expect(decode({ rootPath: "/", query: "t3", limit: 100, maxDepth: 6 })).toMatchObject({
+      limit: 100,
+      maxDepth: 6,
+    });
+  });
+
+  it.each([
+    { rootPath: " ", query: "t3" },
+    { rootPath: "/", query: " " },
+    { rootPath: "a".repeat(513), query: "t3" },
+    { rootPath: "/", query: "a".repeat(129) },
+    { rootPath: "/", query: "t3", limit: 0 },
+    { rootPath: "/", query: "t3", limit: 101 },
+    { rootPath: "/", query: "t3", limit: 1.5 },
+    { rootPath: "/", query: "t3", maxDepth: 7 },
+  ])("rejects blank, oversized, and out-of-range input", (input) => {
+    expect(() => decode(input)).toThrow();
+  });
+});
+
+it("round-trips places and directory search results over their RPCs", () => {
+  const places = {
+    homePath: "/Users/me",
+    places: [
+      { id: "home", label: "Home", path: "/Users/me", kind: "home", group: "favorites" },
+      {
+        id: "volume:/Volumes/Secret",
+        label: "Secret",
+        path: "/Volumes/Secret",
+        kind: "volume",
+        group: "locations",
+      },
+    ],
+  } as const;
+  expect(decodePlaces(encodePlaces(places))).toEqual(places);
+  expect(() =>
+    decodePlaces({
+      ...places,
+      places: [{ ...places.places[0], kind: "trash" }],
+    }),
+  ).toThrow();
+
+  const search = {
+    rootPath: "/Users/me",
+    entries: [{ name: "work", fullPath: "/Users/me/docs/work", relativePath: "docs/work" }],
+    truncated: true,
+  };
+  expect(decodeSearch(encodeSearch(search))).toEqual(search);
+  expect(
+    decodeSearchError(
+      encodeSearchError(
+        new FilesystemBrowseError({
+          partialPath: "./src",
+          failure: "current_project_required",
+        }),
+      ),
+    ),
+  ).toMatchObject({ _tag: "FilesystemBrowseError", failure: "current_project_required" });
 });

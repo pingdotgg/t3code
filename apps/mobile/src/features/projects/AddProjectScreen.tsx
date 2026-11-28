@@ -15,9 +15,6 @@ import {
   buildProjectCreateCommand,
   canCreateProjectInEnvironment,
   findExistingAddProject,
-  getAddProjectInitialQuery,
-  getCloneDestinationBrowsePath,
-  getCloneDestinationPath,
   getCloneDirectoryPath,
   getCloneDirectoryName,
   getDefaultCloneUrl,
@@ -39,24 +36,12 @@ import {
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
 import {
-  canPreloadBrowsePath,
-  createBrowseNavigationCoordinator,
-  filterFilesystemBrowseEntries,
-  getFilesystemBrowsePath,
-  resolveFilesystemReadAccess,
-} from "@t3tools/client-runtime/state/filesystem";
-import {
-  appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   inferProjectTitleFromPath,
-  isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
   CommandId,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -73,8 +58,8 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -83,11 +68,9 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
-import { filesystemEnvironment } from "../../state/filesystem";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -101,7 +84,6 @@ import { suggestAppAccessForRemote } from "./suggestAppAccess";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   useRemoteConnectionStatus,
-  useRemoteEnvironmentRuntime,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import {
@@ -110,8 +92,13 @@ import {
   resolveAddProjectEnvironment,
   isWholeHostLocationPath,
   resolveNewProjectLocation,
-  willCreateBrowsedFolder,
 } from "./AddProjectScreen.logic";
+import {
+  FolderBrowser,
+  useBrowsePathInput,
+  useFolderBrowse,
+  type FolderBrowserEnvironment,
+} from "./FolderBrowser";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
@@ -120,12 +107,9 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 
-interface EnvironmentOption {
-  readonly environmentId: EnvironmentId;
+interface EnvironmentOption extends FolderBrowserEnvironment {
   readonly label: string;
-  readonly platform: string;
   readonly machine: EnvironmentMachineKind;
-  readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
@@ -133,8 +117,6 @@ interface EnvironmentOption {
   readonly connectionErrorTraceId: string | null;
   readonly ghqCloneLayout: boolean;
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
-  /** Older servers have no filesystem.createDirectory RPC. */
-  readonly supportsCreateDirectory: boolean;
   /** Older servers drop createNew's parentPath and create in the default root instead. */
   readonly supportsNewProjectParentPath: boolean;
 }
@@ -197,6 +179,9 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
     <SettingsScreen title={props.title}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        // Dragging the list drops the keyboard, and the keyboard never covers search results.
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        automaticallyAdjustKeyboardInsets
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingHorizontal: Platform.OS === "android" ? 16 : 20,
@@ -327,267 +312,14 @@ function ListRow(props: {
   );
 }
 
-/** A quiet line inside a list card, for a list that has loaded with nothing to show. */
-function ListNote(props: { readonly children: string; readonly isFirst: boolean }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "min-h-14 justify-center px-4 py-3"
-          : cn("px-3.5 py-3", !props.isFirst && "border-t border-border-subtle")
-      }
-    >
-      <Text className="text-sm leading-snug text-foreground-muted">{props.children}</Text>
-    </View>
-  );
-}
-
 function PrimaryActionButton(props: {
   readonly label: string;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly onPress: () => void;
 }) {
-  return <Button {...props} tone="primary" fullWidth />;
-}
-
-function ProjectPathInput(props: {
-  readonly value: string;
-  readonly onChangeText: (value: string) => void;
-  readonly onSubmit?: () => void;
-  readonly placeholder?: string;
-}) {
-  return (
-    <TextInput
-      className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
-      value={props.value}
-      onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
-      autoCapitalize="none"
-      autoCorrect={false}
-      placeholder={props.placeholder ?? "~/projects/my-app"}
-      returnKeyType="done"
-      onSubmitEditing={props.onSubmit}
-    />
-  );
-}
-
-function useBrowsePathInput(
-  environment: EnvironmentOption | null,
-  options: {
-    readonly pinnedDirectoryName?: string;
-    readonly cloneDirectoryPath?: string;
-    /** Shown until a path is typed, in place of the host's add-project folder. */
-    readonly defaultDirectoryPath?: string | null;
-  } = {},
-) {
-  const pinnedDirectoryName = options.pinnedDirectoryName ?? "";
-  const environmentId = environment?.environmentId ?? null;
-  const environmentBaseDirectory = environment?.baseDirectory ?? null;
-  const clonePathCaseSensitive = !isWindowsPlatform(environment?.platform ?? "");
-  const seedPath = getCloneDestinationPath(
-    options.defaultDirectoryPath ?? getAddProjectInitialQuery(environmentBaseDirectory),
-    options.cloneDirectoryPath ?? pinnedDirectoryName,
-  );
-  // Each host keeps the path last typed or browsed for it, and shows its own default until then,
-  // so switching hosts and back loses nothing. With no host selected (one dropping out briefly),
-  // the field keeps the last path typed anywhere.
-  const [paths, setPaths] = useState<{
-    readonly byHost: ReadonlyMap<EnvironmentId, string>;
-    readonly last: string;
-  }>(() => ({ byHost: new Map(), last: seedPath }));
-  const pathInput =
-    environmentId === null ? paths.last : (paths.byHost.get(environmentId) ?? seedPath);
-  const commitPathInput = (path: string) =>
-    setPaths((current) => {
-      const byHost = new Map(current.byHost);
-      if (environmentId !== null) {
-        byHost.set(environmentId, path);
-      }
-      return { byHost, last: path };
-    });
-  const environmentRuntime = useRemoteEnvironmentRuntime(environmentId);
-  const loadBrowsePath = useAtomQueryRunner(filesystemEnvironment.browse, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const [browseNavigation] = useState(createBrowseNavigationCoordinator);
-  const [navigatingEnvironmentId, setNavigatingEnvironmentId] = useState<
-    EnvironmentId | null | undefined
-  >(undefined);
-  const isBrowseNavigating = navigatingEnvironmentId === environmentId;
-  // Bumped by every edit, reset, tap, and host change as it starts, before the path itself
-  // updates, so work begun earlier (a folder create) can tell a newer interaction took over.
-  const interactionRef = useRef({ generation: 0, environmentId });
-  const readBrowseInteractionGeneration = () => interactionRef.current.generation;
-  const bumpInteraction = () => {
-    interactionRef.current = {
-      ...interactionRef.current,
-      generation: interactionRef.current.generation + 1,
-    };
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a host change supersedes work started on the previous host
-  useLayoutEffect(() => {
-    if (interactionRef.current.environmentId !== environmentId) {
-      interactionRef.current = { generation: interactionRef.current.generation + 1, environmentId };
-    }
-  });
-  const setPathInput = (path: string) => {
-    bumpInteraction();
-    browseNavigation.invalidate();
-    setNavigatingEnvironmentId(undefined);
-    commitPathInput(path);
-  };
-  const resetPathInput = () => {
-    bumpInteraction();
-    browseNavigation.invalidate();
-    setNavigatingEnvironmentId(undefined);
-    setPaths((current) => {
-      const byHost = new Map(current.byHost);
-      if (environmentId !== null) {
-        byHost.delete(environmentId);
-      }
-      return { byHost, last: seedPath };
-    });
-  };
-  const navigateToBrowsePath = async (input: {
-    readonly browseDirectoryPath: string;
-    readonly selectedDirectoryName?: string;
-  }) => {
-    const selectedDirectoryPath = input.selectedDirectoryName
-      ? appendBrowsePathSegment(input.browseDirectoryPath, input.selectedDirectoryName)
-      : input.browseDirectoryPath;
-    const nextPathInput =
-      pinnedDirectoryName && input.selectedDirectoryName
-        ? getCloneDestinationBrowsePath({
-            browseDirectoryPath: input.browseDirectoryPath,
-            selectedDirectoryName: input.selectedDirectoryName,
-            cloneDirectoryName: pinnedDirectoryName,
-            caseSensitive: clonePathCaseSensitive,
-          })
-        : getCloneDestinationPath(selectedDirectoryPath, pinnedDirectoryName);
-    bumpInteraction();
-    setNavigatingEnvironmentId(environmentId);
-    const committed = await browseNavigation.run(
-      async () => {
-        if (
-          environment &&
-          readEnvironmentScope(environment.environmentId, AuthFilesystemReadScope) &&
-          canPreloadBrowsePath(environmentRuntime?.connectionState)
-        ) {
-          await loadBrowsePath({
-            environmentId: environment.environmentId,
-            input: { partialPath: selectedDirectoryPath },
-          });
-        }
-      },
-      () => commitPathInput(nextPathInput),
-    );
-    if (committed) {
-      setNavigatingEnvironmentId(undefined);
-    }
-    return committed;
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates the browse navigation coordinator on unmount so in-flight browses do not commit
-  useEffect(
-    () => () => {
-      browseNavigation.invalidate();
-    },
-    [browseNavigation],
-  );
-
-  // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
-  const resolveHomePath = async (path: string): Promise<string> => {
-    if (
-      !/^~(?:[\\/]|$)/.test(path) ||
-      !environment ||
-      !readEnvironmentScope(environment.environmentId, AuthFilesystemReadScope) ||
-      !canPreloadBrowsePath(environmentRuntime?.connectionState)
-    ) {
-      return path;
-    }
-    const home = await loadBrowsePath({
-      environmentId: environment.environmentId,
-      input: { partialPath: "~" },
-    });
-    return AsyncResult.isSuccess(home) && home.value
-      ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${path.slice(1)}`
-      : path;
-  };
-
-  return {
-    isBrowseNavigating,
-    pathInput,
-    setPathInput,
-    resetPathInput,
-    navigateToBrowsePath,
-    readBrowseInteractionGeneration,
-    resolveHomePath,
-  };
-}
-
-/** The folder listing behind a typed path; screens read it to label what submitting will do. */
-function useFolderBrowse(
-  environment: EnvironmentOption | null,
-  pathInput: string,
-  options: {
-    readonly pinnedDirectoryName?: string;
-    /** False while the browser is closed, so its folder is not listed for nothing. */
-    readonly lists?: boolean;
-  } = {},
-) {
-  const pinnedDirectoryName = options.pinnedDirectoryName ?? "";
-  const messages = useMessages();
-  const environmentId = environment?.environmentId ?? null;
-  const platform = environment?.platform ?? "";
-  const browsePath = getFilesystemBrowsePath(pathInput, platform, environmentId !== null);
-  const fileAccessSession = useEnvironmentQuery(
-    environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
-  );
-  const fileEnvironment = useEnvironmentPresentation(environmentId);
-  const fileAccess = resolveFilesystemReadAccess(
-    {
-      isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
-      session: fileAccessSession.data,
-      sessionError: fileAccessSession.error,
-    },
-    messages,
-  );
-  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-  const browseState = useEnvironmentQuery(
-    environmentId === null ||
-      options.lists === false ||
-      !fileAccess.canReadFiles ||
-      browsePath.directoryPath.length === 0
-      ? null
-      : filesystemEnvironment.browse({
-          environmentId,
-          input: { partialPath: browsePath.directoryPath },
-        }),
-  );
-  const pinnedDirectoryMatches = isWindowsPlatform(platform)
-    ? browsePath.filterQuery.toLowerCase() === pinnedDirectoryName.toLowerCase()
-    : browsePath.filterQuery === pinnedDirectoryName;
-  const filterQuery = pinnedDirectoryMatches ? "" : browsePath.filterQuery;
-  const entries = browseState.data?.entries ?? null;
-  const { visibleEntries } = filterFilesystemBrowseEntries(entries ?? [], filterQuery);
-
-  return {
-    browsePath,
-    fileAccess,
-    canWriteFiles,
-    browseState,
-    filterQuery,
-    visibleEntries,
-    willCreateFolder: willCreateBrowsedFolder({
-      isPending: fileAccess.isPending || browseState.isPending,
-      failure: browseState.failure,
-      entryNames: entries?.map((entry) => entry.name) ?? null,
-      filterQuery,
-      caseSensitive: platform === "Linux",
-    }),
-  };
+  // One line: a label naming a long folder truncates instead of growing the button.
+  return <Button {...props} tone="primary" fullWidth numberOfLines={1} />;
 }
 
 function useEnvironmentOptions(
@@ -623,6 +355,9 @@ function useEnvironmentOptions(
           config?.environment.capabilities.filesystemCreateDirectory === true,
         supportsNewProjectParentPath:
           config?.environment.capabilities.newProjectParentPath === true,
+        supportsPlaces: config?.environment.capabilities.filesystemPlaces === true,
+        supportsSearchDirectories:
+          config?.environment.capabilities.filesystemSearchDirectories === true,
       };
     });
     return Arr.sort(
@@ -1233,241 +968,6 @@ export function AddProjectRepositoryScreen(props: {
   );
 }
 
-interface CreateFolderContext {
-  readonly environmentId: EnvironmentId;
-  readonly directoryPath: string;
-  readonly interactionGeneration: number;
-}
-
-function FolderBrowser(props: {
-  readonly environment: EnvironmentOption;
-  readonly browse: ReturnType<typeof useFolderBrowse>;
-  readonly navigateToBrowsePath: (input: {
-    readonly browseDirectoryPath: string;
-    readonly selectedDirectoryName?: string;
-  }) => Promise<boolean>;
-  /** Moves on with every path edit, tap, or host change, even before the path updates. */
-  readonly readBrowseInteractionGeneration: () => number;
-  readonly isBrowseNavigating: boolean;
-  /** Replaces the browse error when the typed folder is one that submitting will create. */
-  readonly missingFolderHint?: string | null;
-  /** Lets the screen hold its submit while a folder is being created. */
-  readonly onCreatingFolderChange?: (creating: boolean) => void;
-}) {
-  const { browsePath, browseState, fileAccess, filterQuery, visibleEntries } = props.browse;
-  const { canReadFiles } = fileAccess;
-  const environmentId = props.environment.environmentId;
-  const createDirectory = useAtomCommand(filesystemEnvironment.createDirectory, {
-    reportFailure: false,
-  });
-  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
-  // State lags a render behind, so a double confirm could start a second create.
-  const creatingFolderRef = useRef(false);
-  const mountedRef = useRef(true);
-  // A create that finishes after the host or folder changed must not navigate the new one.
-  const activeRef = useRef({
-    environmentId,
-    directoryPath: browsePath.directoryPath,
-    onCreatingFolderChange: props.onCreatingFolderChange,
-  });
-  const [createFolderFailure, setCreateFolderFailure] = useState<{
-    readonly environmentId: EnvironmentId;
-    readonly directoryPath: string;
-    readonly message: string;
-  } | null>(null);
-  const gt = useGT();
-
-  const isMissingFolder = isMissingBrowsePathFailure(browseState.failure);
-  const canCreateFolder =
-    props.environment.supportsCreateDirectory &&
-    canReadFiles &&
-    props.browse.canWriteFiles &&
-    browsePath.directoryPath.length > 0 &&
-    browseState.data !== null &&
-    browseState.error === null &&
-    !isMissingFolder;
-  // The failure belongs to the folder it happened in; browsing elsewhere leaves it behind.
-  const createFolderError =
-    createFolderFailure?.environmentId === environmentId &&
-    createFolderFailure.directoryPath === browsePath.directoryPath
-      ? createFolderFailure.message
-      : null;
-  const isLoading = fileAccess.isPending || (browseState.isPending && browseState.data === null);
-  // The hint already says the typed folder is new; a second "nothing here" line would repeat it.
-  const isEmpty =
-    canReadFiles &&
-    !isLoading &&
-    !props.missingFolderHint &&
-    browseState.data !== null &&
-    visibleEntries.length === 0;
-  const hidesBrowseError = Boolean(props.missingFolderHint) && isMissingFolder;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed host and folder so a finishing create can tell it is stale
-  useLayoutEffect(() => {
-    activeRef.current = {
-      environmentId,
-      directoryPath: browsePath.directoryPath,
-      onCreatingFolderChange: props.onCreatingFolderChange,
-    };
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the screen's submit when the browser unmounts mid-create
-  useLayoutEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (creatingFolderRef.current) activeRef.current.onCreatingFolderChange?.(false);
-    };
-  }, []);
-
-  // A tapped folder is still loading when the path has not moved yet; the generation catches it.
-  const isActiveContext = (context: CreateFolderContext) =>
-    activeRef.current.environmentId === context.environmentId &&
-    activeRef.current.directoryPath === context.directoryPath &&
-    props.readBrowseInteractionGeneration() === context.interactionGeneration;
-
-  const createFolder = async (name: string, context: CreateFolderContext) => {
-    const trimmedName = name.trim();
-    if (trimmedName.length === 0 || creatingFolderRef.current || !isActiveContext(context)) {
-      return;
-    }
-    creatingFolderRef.current = true;
-    setIsCreatingFolder(true);
-    props.onCreatingFolderChange?.(true);
-    setCreateFolderFailure(null);
-    const result = await createDirectory({
-      environmentId: context.environmentId,
-      input: { parentPath: context.directoryPath, name: trimmedName },
-    });
-    creatingFolderRef.current = false;
-    if (!mountedRef.current) return;
-    setIsCreatingFolder(false);
-    activeRef.current.onCreatingFolderChange?.(false);
-    if (!isActiveContext(context)) return;
-    if (AsyncResult.isFailure(result)) {
-      setCreateFolderFailure({
-        environmentId: context.environmentId,
-        directoryPath: context.directoryPath,
-        message: errorMessage(Cause.squash(result.cause)),
-      });
-      return;
-    }
-    // Land inside the new folder: it can be added, cloned into, or used as a parent right away.
-    await props.navigateToBrowsePath({
-      browseDirectoryPath: context.directoryPath,
-      selectedDirectoryName: result.value.name,
-    });
-  };
-
-  const promptNewFolder = () => {
-    const context: CreateFolderContext = {
-      environmentId,
-      directoryPath: browsePath.directoryPath,
-      interactionGeneration: props.readBrowseInteractionGeneration(),
-    };
-    Dialog.prompt({
-      title: gt("New folder"),
-      message: gt("Create a folder in {path}", { path: context.directoryPath }),
-      placeholder: gt("Folder name"),
-      initialValue: "",
-      confirmText: gt("Create", { $context: "verb, creates a new folder" }),
-      onConfirm: (name) => void createFolder(name, context),
-    });
-  };
-
-  return (
-    <>
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="min-w-0 flex-1">
-          <SectionTitle quiet={canCreateFolder}>{gt("Browse folders")}</SectionTitle>
-        </View>
-        {canCreateFolder ? (
-          <Button
-            label={gt("New folder")}
-            icon="folder.badge.plus"
-            size="compact"
-            loading={isCreatingFolder}
-            disabled={isCreatingFolder || props.isBrowseNavigating}
-            onPress={promptNewFolder}
-          />
-        ) : null}
-      </View>
-      {!canReadFiles && !fileAccess.isPending ? (
-        <ErrorBanner
-          message={fileAccess.error ?? gt("This connection cannot browse host folders.")}
-        />
-      ) : null}
-      {createFolderError ? <ErrorBanner message={createFolderError} /> : null}
-      {props.missingFolderHint ? (
-        <Text className="px-1 text-sm leading-snug text-foreground-muted android:px-4">
-          {props.missingFolderHint}
-        </Text>
-      ) : null}
-      {browseState.error !== null && !hidesBrowseError ? (
-        <ErrorBanner message={browseState.error} />
-      ) : null}
-      {isLoading || browsePath.canBrowseUp || visibleEntries.length > 0 || isEmpty ? (
-        <ListSection>
-          {isLoading ? (
-            <View className="items-center py-5">
-              <AppActivityIndicator colorClassName="accent-icon-muted" />
-            </View>
-          ) : null}
-          {browsePath.canBrowseUp ? (
-            <ListRow
-              title=".."
-              icon={
-                <SymbolView
-                  name="arrow.turn.left.up"
-                  size={Platform.OS === "android" ? 24 : 17}
-                  tintColorClassName="accent-icon-muted"
-                  type="monochrome"
-                />
-              }
-              isFirst
-              right={null}
-              onPress={() => {
-                if (browsePath.parentPath) {
-                  void props.navigateToBrowsePath({
-                    browseDirectoryPath: browsePath.parentPath,
-                  });
-                }
-              }}
-            />
-          ) : null}
-          {visibleEntries.map((entry, index) => (
-            <ListRow
-              key={entry.fullPath}
-              title={entry.name}
-              icon={
-                <SymbolView
-                  name="folder"
-                  size={Platform.OS === "android" ? 24 : 17}
-                  tintColorClassName="accent-icon-muted"
-                  type="monochrome"
-                />
-              }
-              isFirst={index === 0 && !browsePath.canBrowseUp}
-              right={null}
-              onPress={() => {
-                void props.navigateToBrowsePath({
-                  browseDirectoryPath: browsePath.directoryPath,
-                  selectedDirectoryName: entry.name,
-                });
-              }}
-            />
-          ))}
-          {isEmpty ? (
-            <ListNote isFirst={!browsePath.canBrowseUp}>
-              {filterQuery.length > 0 ? gt("No matching folders") : gt("No subfolders")}
-            </ListNote>
-          ) : null}
-        </ListSection>
-      ) : null}
-    </>
-  );
-}
-
 export function AddProjectNewScreen(props: { readonly environmentId?: string | string[] }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const navigation = useNavigation();
@@ -1749,7 +1249,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                       type="monochrome"
                     />
                   }
-                  onPress={() => setLocationOpen((open) => !open)}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setLocationOpen((open) => !open);
+                  }}
                 />
                 {locationOpen && location.customParentPath !== null ? (
                   <ListRow
@@ -1770,31 +1273,6 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                 ) : null}
               </ListSection>
               {customLocationError !== null ? <ErrorBanner message={customLocationError} /> : null}
-              {locationOpen ? (
-                <>
-                  <ProjectPathInput
-                    value={pathInput}
-                    onChangeText={setPathInput}
-                    placeholder="~/projects"
-                  />
-                  <FolderBrowser
-                    environment={environment}
-                    browse={browse}
-                    navigateToBrowsePath={navigateToBrowsePath}
-                    readBrowseInteractionGeneration={readBrowseInteractionGeneration}
-                    isBrowseNavigating={isBrowseNavigating}
-                    onCreatingFolderChange={setIsCreatingFolder}
-                    missingFolderHint={
-                      customLocationMissing
-                        ? gt("This folder does not exist yet. Create it with New folder first.")
-                        : location.customParentPath === null &&
-                            isMissingBrowsePathFailure(browse.browseState.failure)
-                          ? gt("This folder does not exist yet. Creating the project creates it.")
-                          : null
-                    }
-                  />
-                </>
-              ) : null}
             </>
           ) : null}
           {publishTarget !== null ? (
@@ -1860,6 +1338,8 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                 : null}
             </ListSection>
           ) : null}
+          {/* Above the browser, as on Local folder and Clone destination: a long folder list
+              never pushes the action out of reach. */}
           <PrimaryActionButton
             label={gt("Create project")}
             disabled={
@@ -1872,6 +1352,30 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             onPress={() => void submit()}
             loading={isSubmitting}
           />
+          {location !== null && canChooseLocation && locationOpen ? (
+            <FolderBrowser
+              environment={environment}
+              browse={browse}
+              pathField={{
+                value: pathInput,
+                onChangeText: setPathInput,
+                placeholder: "~/projects",
+              }}
+              revealsPathField={customLocationError !== null}
+              navigateToBrowsePath={navigateToBrowsePath}
+              readBrowseInteractionGeneration={readBrowseInteractionGeneration}
+              isBrowseNavigating={isBrowseNavigating}
+              onCreatingFolderChange={setIsCreatingFolder}
+              missingFolderHint={
+                customLocationMissing
+                  ? gt("This folder does not exist yet. Create it with New folder first.")
+                  : location.customParentPath === null &&
+                      isMissingBrowsePathFailure(browse.browseState.failure)
+                    ? gt("This folder does not exist yet. Creating the project creates it.")
+                    : null
+              }
+            />
+          ) : null}
           <ListSection>
             <ListRow
               title={gt("Add existing project")}
@@ -1960,9 +1464,15 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
           {!canCreateProject ? (
             <ErrorBanner message={gt("This connection cannot add projects.")} />
           ) : null}
-          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
-            label={browse.willCreateFolder ? gt("Create & add project") : gt("Add project")}
+            label={
+              browse.willCreateFolder
+                ? gt("Create & add project")
+                : // With the path tucked away, the button names the folder it adds.
+                  browse.finderMode && browse.folderName !== null
+                  ? gt("Add “{folder}”", { folder: browse.folderName })
+                  : gt("Add project")
+            }
             disabled={!canCreateProject || isBrowseNavigating || isCreatingFolder || isSubmitting}
             onPress={submitPath}
             loading={isSubmitting}
@@ -1970,6 +1480,8 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
           <FolderBrowser
             environment={environment}
             browse={browse}
+            pathField={{ value: pathInput, onChangeText: setPathInput, onSubmit: submitPath }}
+            revealsPathField={error !== null}
             navigateToBrowsePath={navigateToBrowsePath}
             readBrowseInteractionGeneration={readBrowseInteractionGeneration}
             isBrowseNavigating={isBrowseNavigating}
@@ -2143,7 +1655,6 @@ export function AddProjectDestinationScreen(props: {
       ) : null}
       {environment ? (
         <>
-          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
             label={gt("Clone project")}
             disabled={
@@ -2160,10 +1671,21 @@ export function AddProjectDestinationScreen(props: {
             <Text className="text-sm text-foreground-muted">
               {gt("This connection cannot clone projects.")}
             </Text>
+          ) : browse.finderMode ? (
+            // The browser shows the parent; the repository's own folder is only named here.
+            <Text
+              className="px-1 text-sm leading-snug text-foreground-muted"
+              numberOfLines={1}
+              ellipsizeMode="middle"
+            >
+              {gt("Clones into {path}", { path: pathInput })}
+            </Text>
           ) : null}
           <FolderBrowser
             environment={environment}
             browse={browse}
+            pathField={{ value: pathInput, onChangeText: setPathInput, onSubmit: submitPath }}
+            revealsPathField={error !== null}
             navigateToBrowsePath={navigateToBrowsePath}
             readBrowseInteractionGeneration={readBrowseInteractionGeneration}
             isBrowseNavigating={isBrowseNavigating}

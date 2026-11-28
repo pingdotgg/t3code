@@ -49,6 +49,7 @@ const state = vi.hoisted(() => ({
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
+  dismissKeyboard: vi.fn(),
   navigationState: undefined as NavigationState | undefined,
   environments: [{ environmentId: "environment", environmentLabel: "Environment" }],
   /** Capabilities every mocked host advertises. */
@@ -58,6 +59,17 @@ const state = vi.hoisted(() => ({
   >,
   /** The OS every mocked host reports. */
   os: "linux",
+  /** The host's filesystem.places answer. */
+  places: null as null | {
+    homePath: string;
+    places: { id: string; label: string; path: string; kind: string; group: string }[];
+  },
+  /** filesystem.searchDirectories answers by query, and the requests made. */
+  searchResults: {} as Record<
+    string,
+    { entries: { name: string; fullPath: string; relativePath: string }[]; truncated: boolean }
+  >,
+  searchRequests: [] as { rootPath: string; query: string }[],
 }));
 
 // Mocked UI primitives render a DOM node that keeps their props, so a mounted screen's rows,
@@ -120,6 +132,7 @@ vi.mock("react-native", async () => {
     Platform: { OS: "ios" },
     ActivityIndicator: hosts.component(react, "ActivityIndicator"),
     Alert: { alert: state.alert, prompt: state.prompt },
+    Keyboard: { dismiss: state.dismissKeyboard },
     Pressable: hosts.component(react, "Pressable"),
     ScrollView: hosts.component(react, "ScrollView"),
     View: hosts.component(react, "View"),
@@ -239,6 +252,13 @@ vi.mock("../../state/query", () => ({
     if (atom?.kind === "session") {
       return { ...idle, data: { authenticated: true, permissions: [...state.scopes] } };
     }
+    if (atom?.kind === "places") return { ...idle, data: state.places };
+    if (atom?.kind === "search") {
+      const input = atom.input as unknown as { rootPath: string; query: string };
+      state.searchRequests.push(input);
+      const result = state.searchResults[input.query];
+      return result ? { ...idle, data: { rootPath: input.rootPath, ...result } } : idle;
+    }
     if (atom?.kind !== "browse" || !atom.input) return idle;
     const { partialPath } = atom.input;
     const listing = state.browse[partialPath] ?? [];
@@ -258,9 +278,13 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/filesystem", () => ({
   filesystemEnvironment: {
     browse: (request: object) => ({ kind: "browse", ...request }),
+    places: (request: object) => ({ kind: "places", ...request }),
+    searchDirectories: (request: object) => ({ kind: "search", ...request }),
     createDirectory: state.createDirectory,
   },
 }));
+// Typing settles at once, so a search runs on the render that typed it.
+vi.mock("../../state/queries", () => ({ useDebouncedValue: (value: unknown) => value }));
 vi.mock("../../state/sourceControl", () => ({
   sourceControlEnvironment: {
     discovery: (input: unknown) => input,
@@ -961,16 +985,18 @@ describe("local folder path", () => {
     }
     if (
       !isValidElement<{
-        value?: string;
-        onChangeText?: (value: string) => void;
-        onSubmit?: () => void;
+        pathField?: {
+          value: string;
+          onChangeText: (value: string) => void;
+          onSubmit?: () => void;
+        };
         children?: ReactNode;
       }>(node)
     ) {
       return null;
     }
-    const { value, onChangeText, onSubmit } = node.props;
-    if (typeof value === "string" && onChangeText && onSubmit) return { value, onChangeText };
+    const field = node.props.pathField;
+    if (field?.onSubmit) return { value: field.value, onChangeText: field.onChangeText };
     return findPathInput(node.props.children);
   }
 
@@ -1066,6 +1092,7 @@ async function mountScreen(element: ReactNode) {
       ),
     );
   return {
+    nodes,
     render: (next: ReactNode) => act(async () => root.render(next)),
     unmount: () => act(async () => root.unmount()),
     text: () => container.textContent ?? "",
@@ -1078,8 +1105,29 @@ async function mountScreen(element: ReactNode) {
     pressRow: (title: string) => act(async () => (row(title)!.hostProps.onPress as () => void)()),
     input: (placeholder: string) =>
       nodes("TextInput").find((node) => node.hostProps.placeholder === placeholder)?.hostProps as
-        | { value: string; onChangeText: (value: string) => void }
+        | { value: string; onChangeText: (value: string) => void; autoFocus?: boolean }
         | undefined,
+    /** A control known by its accessibility label, such as an icon button or a place chip. */
+    control: (label: string) =>
+      nodes("Pressable").find((node) => node.hostProps.accessibilityLabel === label)?.hostProps as
+        | { onPress: () => void; accessibilityState?: { selected?: boolean } }
+        | undefined,
+    pressControl: (label: string) =>
+      act(async () =>
+        (
+          nodes("Pressable").find((node) => node.hostProps.accessibilityLabel === label)!.hostProps
+            .onPress as () => void
+        )(),
+      ),
+    /** Lays the browser out at `width`, as its onLayout would on a device. */
+    layOut: (width: number) =>
+      act(async () =>
+        (
+          nodes("View").find((node) => node.hostProps.onLayout)!.hostProps.onLayout as (event: {
+            nativeEvent: { layout: { width: number } };
+          }) => void
+        )({ nativeEvent: { layout: { width } } }),
+      ),
   };
 }
 
@@ -1093,6 +1141,9 @@ function resetFolderState(scopes: readonly string[]) {
   state.os = "linux";
   state.browse = {};
   state.browseLoad = null;
+  state.places = null;
+  state.searchResults = {};
+  state.searchRequests = [];
   state.createDirectory.mockReset();
   state.prompt.mockReset();
   state.dispatch.mockReset();
@@ -1454,6 +1505,20 @@ describe("new project location", () => {
     state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
   });
 
+  it("keeps Create project above the opened folder browser", async () => {
+    const screen = await newProject();
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+
+    const create = screen
+      .nodes("Button")
+      .find((node) => node.hostProps.label === "Create project")!;
+    const firstFolder = screen.row("client")!;
+    expect(create.compareDocumentPosition(firstFolder) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("creates in the host's default folder without sending a parent path", async () => {
     const screen = await newProject();
     await screen.name("new-project");
@@ -1673,5 +1738,282 @@ describe("new project location", () => {
     await act(async () => opening.resolve());
     expect(screen.button("Create project")?.disabled).toBe(false);
     expect(screen.row("Location")?.textContent).toBe("Location/projects/client");
+  });
+});
+
+describe("Finder folder browser", () => {
+  const finderScopes = [
+    AuthOrchestrationOperateScope,
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+  ];
+  const place = (id: string, label: string, path: string, kind: string, group: string) => ({
+    id,
+    label,
+    path,
+    kind,
+    group,
+  });
+
+  async function finder(options: { baseDirectory?: string; capabilities?: object } = {}) {
+    resetFolderState(finderScopes);
+    state.baseDirectory = options.baseDirectory ?? "/work";
+    state.capabilities = {
+      filesystemCreateDirectory: true,
+      newProjectParentPath: true,
+      filesystemPlaces: true,
+      filesystemSearchDirectories: true,
+      ...options.capabilities,
+    };
+    state.places = {
+      homePath: "/home/tester",
+      places: [
+        place("home", "Home", "/home/tester", "home", "favorites"),
+        place("documents", "Documents", "/home/tester/Documents", "documents", "favorites"),
+        place("movies", "Videos", "/home/tester/Videos", "movies", "favorites"),
+        place("volume:/", "/", "/", "volume", "locations"),
+        place("volume:/mnt/archive", "archive", "/mnt/archive", "volume", "locations"),
+      ],
+    };
+    state.browse = {
+      "/work/": ["app", "notes"],
+      "/work/app/": ["src"],
+      "/home/tester/": ["Projects", "zebra"],
+      "/home/tester/Projects/Clients/": [],
+      "/home/tester/Documents/": ["Clients"],
+      "/home/tester/Documents/Clients/": [],
+      "/mnt/archive/": ["old"],
+    };
+    return mountScreen(
+      createElement(AddProjectLocalFolderScreen, { environmentId: "environment" }),
+    );
+  }
+
+  afterEach(() => {
+    state.capabilities = { filesystemCreateDirectory: true, newProjectParentPath: true };
+    state.places = null;
+    state.createResult = null;
+  });
+
+  it("tucks the path behind Edit path and names the folder Add project adds", async () => {
+    const screen = await finder();
+
+    expect(screen.input("~/projects/my-app")).toBeUndefined();
+    expect(screen.button("Add “work”")).toBeDefined();
+
+    await screen.pressControl("Edit path");
+    expect(screen.input("~/projects/my-app")).toMatchObject({ value: "/work/", autoFocus: true });
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/work/app"));
+    expect(screen.button("Add “app”")).toBeDefined();
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/work/new-idea"));
+    expect(screen.button("Create & add project")).toBeDefined();
+
+    await screen.pressControl("Edit path");
+    expect(screen.input("~/projects/my-app")).toBeUndefined();
+  });
+
+  it("reveals the path field while adding the browsed folder has failed", async () => {
+    state.createResult = Promise.resolve(AsyncResult.failure(Cause.fail(new Error("Disk full"))));
+    const screen = await finder();
+    await act(async () => screen.button("Add “work”")!.onPress());
+
+    expect(screen.errors()).toHaveLength(1);
+    expect(screen.input("~/projects/my-app")).toMatchObject({ value: "/work/", autoFocus: false });
+  });
+
+  it("jumps to a place chip and lists favorites, recent folders and locations under Places", async () => {
+    const screen = await finder();
+    await screen.pressRow("app");
+
+    expect(screen.control("Videos")).toBeDefined();
+    await screen.pressControl("Documents");
+    expect(screen.button("Add “Documents”")).toBeDefined();
+    expect(screen.control("Documents")?.accessibilityState?.selected).toBe(true);
+    expect(screen.text()).not.toContain("Favorites");
+
+    await screen.pressControl("Places");
+    expect(screen.text()).toContain("Favorites");
+    expect(screen.text()).toContain("Recent");
+    expect(screen.text()).toContain("Locations");
+    await screen.pressControl("app");
+    expect(screen.button("Add “app”")).toBeDefined();
+    expect(screen.text()).not.toContain("Favorites");
+  });
+
+  it("splits into a sidebar when the browser is wide, and folds it away", async () => {
+    const screen = await finder({ baseDirectory: "/home/tester/Documents/Clients" });
+    expect(screen.control("Places")).toBeDefined();
+
+    await screen.layOut(700);
+    expect(screen.control("Places")).toBeUndefined();
+    expect(screen.text()).toContain("Favorites");
+    expect(screen.text()).toContain("Locations");
+    expect(screen.row("Documents")?.hostProps.accessibilityState).toEqual({ selected: true });
+
+    await screen.pressControl("Hide sidebar");
+    expect(screen.text()).not.toContain("Favorites");
+    await screen.pressControl("Show sidebar");
+    expect(screen.text()).toContain("Favorites");
+  });
+
+  it("splits on an unfolded Fold's 445dp pane and keeps chips below 430dp", async () => {
+    const screen = await finder({ baseDirectory: "/home/tester/Documents/Clients" });
+
+    await screen.layOut(445);
+    expect(screen.control("Places")).toBeUndefined();
+    expect(screen.text()).toContain("Favorites");
+    // The pane beside the sidebar is narrow, so New folder is its icon alone.
+    expect(screen.button("New folder")).toBeUndefined();
+    expect(screen.control("New folder")).toBeDefined();
+
+    await screen.pressControl("Hide sidebar");
+    expect(screen.button("New folder")).toBeDefined();
+
+    await screen.layOut(429);
+    expect(screen.control("Places")).toBeDefined();
+    expect(screen.text()).not.toContain("Favorites");
+  });
+
+  it("drops the keyboard when a folder is opened", async () => {
+    const screen = await finder();
+    state.dismissKeyboard.mockReset();
+
+    await screen.pressRow("app");
+    await screen.pressControl("Enclosing folder");
+    await screen.pressControl("Documents");
+    expect(state.dismissKeyboard).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds Edit path open, not toggling, while an error keeps the path field shown", async () => {
+    state.createResult = Promise.resolve(AsyncResult.failure(Cause.fail(new Error("Disk full"))));
+    const screen = await finder();
+    await act(async () => screen.button("Add “work”")!.onPress());
+
+    expect(
+      screen.nodes("Pressable").find((node) => node.hostProps.accessibilityLabel === "Edit path")!
+        .hostProps,
+    ).toMatchObject({ disabled: true, accessibilityState: { selected: true } });
+  });
+
+  it("shows home as Home in the breadcrumbs and goes up from there", async () => {
+    const screen = await finder({ baseDirectory: "/home/tester/Documents/Clients" });
+
+    expect(screen.text()).not.toContain("tester");
+    await screen.pressControl("Enclosing folder");
+    expect(screen.button("Add “Documents”")).toBeDefined();
+  });
+
+  it("jumps to the folder of a tapped breadcrumb", async () => {
+    const screen = await finder({ baseDirectory: "/work/app" });
+
+    await screen.pressRow("work");
+    expect(screen.button("Add “work”")).toBeDefined();
+  });
+
+  it("filters the folder, searches below it, and opens a match with the search cleared", async () => {
+    const screen = await finder({ baseDirectory: "/home/tester" });
+    state.searchResults = {
+      cl: {
+        entries: [
+          {
+            name: "Clients",
+            fullPath: "/home/tester/Projects/Clients",
+            relativePath: "Projects/Clients",
+          },
+        ],
+        truncated: true,
+      },
+    };
+    const search = (query: string) =>
+      act(async () => screen.input("Search folders")!.onChangeText(query));
+
+    await search("z");
+    expect(state.searchRequests).toEqual([]);
+    expect(screen.row("zebra")).toBeDefined();
+    expect(screen.row("Projects")).toBeUndefined();
+
+    await search("cl");
+    expect(state.searchRequests.at(-1)).toEqual({ rootPath: "/home/tester/", query: "cl" });
+    expect(screen.row("Clients")?.textContent).toBe("ClientsProjects/Clients");
+    expect(screen.text()).toContain("Showing top matches. Refine search to narrow results.");
+
+    await screen.pressRow("Clients");
+    expect(screen.button("Add “Clients”")).toBeDefined();
+    expect(screen.input("Search folders")?.value).toBe("");
+
+    await search("zz");
+    expect(screen.text()).toContain("No matching folders");
+  });
+
+  it("says a search cut short found nothing in the folders it reached", async () => {
+    const screen = await finder({ baseDirectory: "/home/tester" });
+    state.searchResults = { zz: { entries: [], truncated: true } };
+    await act(async () => screen.input("Search folders")!.onChangeText("zz"));
+
+    expect(screen.text()).toContain(
+      "No matches in searched folders. Try a more specific search or open a subfolder.",
+    );
+    expect(screen.text()).not.toContain("No matching folders");
+  });
+
+  it("keeps the path field and filters one folder on a host without places or search", async () => {
+    const screen = await finder({
+      capabilities: { filesystemPlaces: false, filesystemSearchDirectories: false },
+    });
+
+    expect(screen.input("~/projects/my-app")?.value).toBe("/work/");
+    expect(screen.button("Add project")).toBeDefined();
+    expect(screen.control("Edit path")).toBeUndefined();
+    expect(screen.control("Places")).toBeUndefined();
+
+    await act(async () => screen.input("Search folders")!.onChangeText("no"));
+    expect(state.searchRequests).toEqual([]);
+    expect(screen.row("notes")).toBeDefined();
+    expect(screen.row("app")).toBeUndefined();
+  });
+
+  it("names where a clone goes, since the browser shows only its parent", async () => {
+    resetFolderState([...finderScopes, AuthSourceControlWriteScope]);
+    state.capabilities = { ...state.capabilities, filesystemPlaces: true };
+    state.places = { homePath: "/home/tester", places: [] };
+    const screen = await mountScreen(
+      createElement(AddProjectDestinationScreen, {
+        environmentId: "environment",
+        remoteUrl: "https://example.com/owner/repo.git",
+        repositoryName: "repo",
+      }),
+    );
+
+    expect(screen.input("~/projects/my-app")).toBeUndefined();
+    expect(screen.text()).toContain("Clones into /work/repo");
+  });
+
+  it("clones into a searched folder named after the repository, not repo/repo", async () => {
+    resetFolderState([...finderScopes, AuthSourceControlWriteScope]);
+    state.capabilities = {
+      ...state.capabilities,
+      filesystemPlaces: true,
+      filesystemSearchDirectories: true,
+    };
+    state.places = { homePath: "/home/tester", places: [] };
+    state.browse = { "/work/": ["code"], "/work/code/": ["repo"], "/work/code/repo/": [] };
+    state.searchResults = {
+      rep: {
+        entries: [{ name: "repo", fullPath: "/work/code/repo", relativePath: "code/repo" }],
+        truncated: false,
+      },
+    };
+    const screen = await mountScreen(
+      createElement(AddProjectDestinationScreen, {
+        environmentId: "environment",
+        remoteUrl: "https://example.com/owner/repo.git",
+        repositoryName: "repo",
+      }),
+    );
+
+    await act(async () => screen.input("Search folders")!.onChangeText("rep"));
+    await screen.pressRow("repo");
+    expect(screen.text()).toContain("Clones into /work/code/repo");
+    expect(screen.text()).not.toContain("repo/repo");
   });
 });

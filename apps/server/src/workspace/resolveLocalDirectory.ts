@@ -6,10 +6,17 @@ import * as PlatformError from "effect/PlatformError";
 
 const MAX_SYMLINKS = 40;
 
+/** The part of FileSystem used here, so callers can bound each call. */
+export type LinkInspector = Pick<FileSystem.FileSystem, "readLink"> & {
+  readonly lstat: (
+    path: string,
+  ) => Effect.Effect<Pick<FileSystem.File.Info, "type">, PlatformError.PlatformError>;
+};
+
 export const resolveLocalDirectory = Effect.fn("resolveLocalDirectory")(function* (
   folder: string,
   path: Path.Path,
-  fileSystem: FileSystem.FileSystem,
+  fileSystem: LinkInspector,
 ): Effect.fn.Return<
   { kind: "local"; path: string } | { kind: "network" } | { kind: "not_directory" },
   PlatformError.PlatformError

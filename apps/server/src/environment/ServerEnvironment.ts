@@ -236,6 +236,8 @@ export const make = Effect.gen(function* () {
       issueTrackerAccounts: true,
       filesystemCreateDirectory: true,
       newProjectParentPath: true,
+      filesystemPlaces: true,
+      filesystemSearchDirectories: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

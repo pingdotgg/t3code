@@ -7,8 +7,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
@@ -18,6 +18,9 @@ import type {
   FilesystemBrowseResult,
   FilesystemCreateDirectoryInput,
   FilesystemCreateDirectoryResult,
+  FilesystemPlacesResult,
+  FilesystemSearchDirectoriesInput,
+  FilesystemSearchDirectoriesResult,
   ProjectEntry,
   ProjectListEntriesInput,
   ProjectListEntriesResult,
@@ -39,7 +42,15 @@ import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { resolveLocalDirectory } from "./resolveLocalDirectory.ts";
+import { type BoundedFsResult, boundedFsCallError, makeBoundedFsCall } from "./boundedFsCall.ts";
+import {
+  DIRECTORY_SEARCH_BUDGET_MILLIS,
+  DIRECTORY_SEARCH_DEFAULT_LIMIT,
+  DIRECTORY_SEARCH_DEFAULT_MAX_DEPTH,
+  searchDirectoryTree,
+} from "./directorySearch.ts";
+import { listFilesystemPlaces } from "./filesystemPlaces.ts";
+import { type LinkInspector, resolveLocalDirectory } from "./resolveLocalDirectory.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
@@ -78,7 +89,9 @@ export class WorkspaceEntriesReadDirectoryError extends Schema.TaggedError<Works
   },
 ) {
   get pathMissing(): boolean {
-    return (this.cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+    return PlatformError.isPlatformError(this.cause)
+      ? this.cause.reason._tag === "NotFound"
+      : (this.cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
   }
 
   override get message(): string {
@@ -147,6 +160,12 @@ export class WorkspaceEntries extends Context.Service<
     readonly createDirectory: (
       input: FilesystemCreateDirectoryInput,
     ) => Effect.Effect<FilesystemCreateDirectoryResult, WorkspaceEntriesCreateDirectoryError>;
+    /** Home folders and mounted volumes, Finder sidebar style. */
+    readonly places: Effect.Effect<FilesystemPlacesResult>;
+    /** Folders under a host directory whose name (or relative path) matches the query. */
+    readonly searchDirectories: (
+      input: FilesystemSearchDirectoriesInput,
+    ) => Effect.Effect<FilesystemSearchDirectoriesResult, WorkspaceEntriesBrowseError>;
     readonly list: (
       input: ProjectListEntriesInput,
     ) => Effect.Effect<ProjectListEntriesResult, WorkspaceEntriesError>;
@@ -232,9 +251,16 @@ const isMissingDirectory = (code: unknown) => code === "ENOENT" || code === "ENO
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
-// A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
-// so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
+// Shared by every probe that may touch a dead mount; see makeBoundedFsCall.
+const MAX_CONCURRENT_BOUNDED_FS_CALLS = 2;
+// Long enough for a slow disk to spin up, short enough that a hung mount fails visibly.
+const BROWSE_READ_DIRECTORY_TIMEOUT = Duration.seconds(5);
+
+const readDirents = (directory: string) => NodeFSP.readdir(directory, { withFileTypes: true });
+
+const lstatType = (stats: { isDirectory(): boolean; isSymbolicLink(): boolean }) =>
+  stats.isDirectory() ? "Directory" : stats.isSymbolicLink() ? "SymbolicLink" : "File";
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -242,21 +268,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
-  let pendingSymlinkTargetStats = 0;
-  const statSymlinkTarget = (candidate: { readonly name: string; readonly fullPath: string }) => {
-    if (pendingSymlinkTargetStats >= MAX_PENDING_SYMLINK_TARGET_STATS) {
-      return Promise.resolve(null);
-    }
-    pendingSymlinkTargetStats++;
-    return NodeFSP.stat(candidate.fullPath)
-      .then(
-        (stats) => (stats.isDirectory() ? candidate : null),
-        () => null,
-      )
-      .finally(() => {
-        pendingSymlinkTargetStats--;
-      });
-  };
+  const boundedFsCall = makeBoundedFsCall(MAX_CONCURRENT_BOUNDED_FS_CALLS);
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
@@ -321,6 +333,21 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // One read per folder at a time: reopening a folder on a hung mount joins the read already
+  // stuck there instead of tying up another fs worker.
+  const pendingBrowseReads = new Map<string, ReturnType<typeof readDirents>>();
+  const readBrowseDirectory = (directory: string) => {
+    const pending = pendingBrowseReads.get(directory);
+    if (pending !== undefined) return pending;
+    const read = readDirents(directory);
+    pendingBrowseReads.set(directory, read);
+    const forget = () => {
+      if (pendingBrowseReads.get(directory) === read) pendingBrowseReads.delete(directory);
+    };
+    void read.then(forget, forget);
+    return read;
+  };
+
   const browse: WorkspaceEntries["Service"]["browse"] = Effect.fn("WorkspaceEntries.browse")(
     function* (input) {
       const resolvedInputPath = yield* resolveBrowseTarget(input, path);
@@ -328,16 +355,22 @@ export const make = Effect.gen(function* () {
       const parentPath = endsWithSeparator ? resolvedInputPath : path.dirname(resolvedInputPath);
       const prefix = endsWithSeparator ? "" : path.basename(resolvedInputPath);
 
+      const readError = (cause: unknown) =>
+        new WorkspaceEntriesReadDirectoryError({
+          cwd: input.cwd,
+          partialPath: input.partialPath,
+          parentPath,
+          cause,
+        });
       const dirents = yield* Effect.tryPromise({
-        try: () => NodeFSP.readdir(parentPath, { withFileTypes: true }),
-        catch: (cause) =>
-          new WorkspaceEntriesReadDirectoryError({
-            cwd: input.cwd,
-            partialPath: input.partialPath,
-            parentPath,
-            cause,
-          }),
+        try: () => readBrowseDirectory(parentPath),
+        catch: readError,
       }).pipe(
+        Effect.timeoutOrElse({
+          duration: BROWSE_READ_DIRECTORY_TIMEOUT,
+          orElse: () =>
+            Effect.fail(readError(boundedFsCallError("readdir", parentPath, { status: "busy" }))),
+        }),
         Effect.catchIf(
           (error) => {
             const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
@@ -369,9 +402,10 @@ export const make = Effect.gen(function* () {
         const resolvedSymlinks = yield* Effect.forEach(
           symlinkCandidates,
           (candidate) =>
-            Effect.promise(() => statSymlinkTarget(candidate)).pipe(
-              Effect.timeoutOption(SYMLINK_TARGET_STAT_TIMEOUT),
-              Effect.map(Option.getOrNull),
+            boundedFsCall(() => NodeFSP.stat(candidate.fullPath), SYMLINK_TARGET_STAT_TIMEOUT).pipe(
+              Effect.map((result) =>
+                result.status === "done" && result.value.isDirectory() ? candidate : null,
+              ),
             ),
           { concurrency: MAX_PENDING_SYMLINK_TARGET_STATS },
         );
@@ -482,6 +516,93 @@ export const make = Effect.gen(function* () {
       },
     });
     return { path: path.join(parentPath, name), name };
+  });
+
+  const places: WorkspaceEntries["Service"]["places"] = Effect.gen(function* () {
+    return yield* listFilesystemPlaces({
+      homeDir: yield* HostProcess.HomeDirectory,
+      platform: yield* HostProcess.Platform,
+      username: yield* HostProcess.Username,
+      path,
+      boundedFsCall,
+    });
+  }).pipe(Effect.withSpan("WorkspaceEntries.places"));
+
+  const searchDirectories: WorkspaceEntries["Service"]["searchDirectories"] = Effect.fn(
+    "WorkspaceEntries.searchDirectories",
+  )(function* (input) {
+    // The budget covers the root checks too, so a hung mount cannot outlast it.
+    const deadline = (yield* Clock.currentTimeMillis) + DIRECTORY_SEARCH_BUDGET_MILLIS;
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "win32" && isWindowsAbsolutePath(input.rootPath)) {
+      return yield* new WorkspaceEntriesWindowsPathUnsupportedError({
+        partialPath: input.rootPath,
+        platform,
+      });
+    }
+    if (input.rootPath !== "~" && !isHostPath(input.rootPath)) {
+      return yield* new WorkspaceEntriesCurrentProjectRequiredError({
+        partialPath: input.rootPath,
+      });
+    }
+    const expandedRoot = expandHomePath(input.rootPath, yield* HostProcess.HomeDirectory);
+    const requestedRoot = path.resolve(expandedRoot);
+    const readError = (cause: unknown) =>
+      new WorkspaceEntriesReadDirectoryError({
+        partialPath: input.rootPath,
+        parentPath: requestedRoot,
+        cause,
+      });
+    const notLocalDirectory = () =>
+      readError(
+        PlatformError.systemError({
+          _tag: "BadResource",
+          module: "FileSystem",
+          method: "searchDirectories",
+          pathOrDescriptor: requestedRoot,
+          description: "Not a local directory",
+        }),
+      );
+    if (isNetworkPath(expandedRoot)) return yield* notLocalDirectory();
+    const boundedRootCall = Effect.fnUntraced(function* <A>(
+      method: string,
+      target: string,
+      run: () => Promise<A>,
+    ) {
+      const remainingMillis = deadline - (yield* Clock.currentTimeMillis);
+      const result: BoundedFsResult<A> =
+        remainingMillis > 0
+          ? yield* boundedFsCall(run, Duration.millis(remainingMillis))
+          : { status: "busy" };
+      if (result.status === "done") return result.value;
+      return yield* boundedFsCallError(method, target, result);
+    });
+    const rootInspector: LinkInspector = {
+      lstat: (target) =>
+        boundedRootCall("lstat", target, () => NodeFSP.lstat(target)).pipe(
+          Effect.map((stats) => ({ type: lstatType(stats) })),
+        ),
+      readLink: (target) => boundedRootCall("readLink", target, () => NodeFSP.readlink(target)),
+    };
+    // Resolve link by link before any stat so a share is refused without being contacted.
+    const localRoot = yield* resolveLocalDirectory(requestedRoot, path, rootInspector).pipe(
+      Effect.mapError(readError),
+    );
+    if (localRoot.kind !== "local") return yield* notLocalDirectory();
+    const rootPath = yield* boundedRootCall("realPath", localRoot.path, () =>
+      NodeFSP.realpath(localRoot.path),
+    ).pipe(Effect.mapError(readError));
+    if (isNetworkPath(rootPath)) return yield* notLocalDirectory();
+    const result = yield* searchDirectoryTree({
+      rootPath,
+      query: input.query,
+      limit: input.limit ?? DIRECTORY_SEARCH_DEFAULT_LIMIT,
+      maxDepth: input.maxDepth ?? DIRECTORY_SEARCH_DEFAULT_MAX_DEPTH,
+      deadline,
+      path,
+      boundedFsCall,
+    }).pipe(Effect.mapError(readError));
+    return { rootPath, ...result };
   });
 
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
@@ -828,9 +949,11 @@ export const make = Effect.gen(function* () {
     createDirectory,
     list,
     listIgnoredFiles,
+    places,
     refresh,
     search,
     searchContents,
+    searchDirectories,
   });
 });
 

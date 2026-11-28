@@ -15,6 +15,8 @@ export interface ButtonProps {
   readonly tone?: "primary" | "secondary" | "danger" | "text" | "contrast";
   readonly fullWidth?: boolean;
   readonly size?: "default" | "compact";
+  /** Caps the label, such as one naming a folder, which truncates past this many lines. */
+  readonly numberOfLines?: number;
 }
 
 const TONE_CLASS_NAMES = {
@@ -59,6 +61,7 @@ export function Button(props: ButtonProps) {
           "min-w-0 shrink text-center font-t3-medium",
           disabled ? "text-foreground-muted" : labelClassName,
         )}
+        numberOfLines={props.numberOfLines}
       >
         {props.label}
       </AppText>

@@ -3243,6 +3243,18 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.filesystemPlaces]: () => workspaceEntries.places,
+        [WS_METHODS.filesystemSearchDirectories]: (input) =>
+          workspaceEntries.searchDirectories(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new FilesystemBrowseError({
+                  partialPath: input.rootPath,
+                  ...filesystemBrowseFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.filesystemCreateDirectory]: (input) =>
           workspaceEntries.createDirectory(input).pipe(
             Effect.mapError(

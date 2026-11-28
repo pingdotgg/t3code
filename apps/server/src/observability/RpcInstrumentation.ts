@@ -203,6 +203,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.shellOpenInEditor]: "workspace",
   [WS_METHODS.filesystemBrowse]: "workspace",
   [WS_METHODS.filesystemCreateDirectory]: "workspace",
+  [WS_METHODS.filesystemPlaces]: "workspace",
+  [WS_METHODS.filesystemSearchDirectories]: "workspace",
   [WS_METHODS.workspaceListFolders]: "workspace",
   [WS_METHODS.workspaceScanFolders]: "workspace",
   [WS_METHODS.workspaceTaskFolder]: "workspace",

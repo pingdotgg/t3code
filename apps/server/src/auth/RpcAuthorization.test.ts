@@ -103,6 +103,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("lets file readers list host places and search host folders without write access", () => {
+    for (const method of [WS_METHODS.filesystemPlaces, WS_METHODS.filesystemSearchDirectories]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthFilesystemReadScope);
+    }
+  });
+
   it("requires filesystem write only when the named project has a custom destination", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.projectsCreateNew)).toBe(
       AuthOrchestrationOperateScope,

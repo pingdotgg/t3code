@@ -125,6 +125,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           threadAutoSettlementScope: true,
           filesystemCreateDirectory: true,
           newProjectParentPath: true,
+          filesystemPlaces: true,
+          filesystemSearchDirectories: true,
         });
       }
     }),

@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
 import { it, afterEach, describe, expect } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -84,6 +85,39 @@ const searchWorkspaceEntries = (input: {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     return yield* workspaceEntries.search(input);
   });
+
+// A promise that settles only when released, to stand in for a hung mount.
+function makeHang<A>(value: A) {
+  let release = () => {};
+  let markCalled = () => {};
+  const called = new Promise<void>((resolve) => {
+    markCalled = resolve;
+  });
+  const promise = new Promise<A>((resolve) => {
+    release = () => resolve(value);
+  });
+  return {
+    called,
+    hang: () => {
+      markCalled();
+      return promise;
+    },
+    release: () => release(),
+  };
+}
+
+// A stand-in for `Dir.close` that resolves `closed` once it is called.
+function makeClose() {
+  let markClosed = () => {};
+  const closed = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
+  const close = vi.fn(() => {
+    markClosed();
+    return Promise.resolve();
+  });
+  return { close, closed: Effect.promise(() => closed) };
+}
 
 const appendSeparator = (input: string) =>
   Effect.map(HostProcess.Platform, (platform) =>
@@ -1444,6 +1478,504 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           { name: "personal", fullPath: path.join(cwd, "personal") },
           { name: "real-dir", fullPath: path.join(cwd, "real-dir") },
         ]);
+      }),
+    );
+
+    it.effect("fails a read of an unresponsive folder after a timeout, sharing one read", () =>
+      Effect.gen(function* () {
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-browse-hung-" });
+        const partialPath = yield* appendSeparator(cwd);
+        const read = makeHang<Awaited<ReturnType<typeof NodeFSP.readdir>>>([]);
+        const readdir = vi.mocked(NodeFSP.readdir);
+        readdir.mockClear();
+        readdir.mockImplementationOnce(read.hang as unknown as typeof NodeFSP.readdir);
+
+        yield* Effect.gen(function* () {
+          const first = yield* Effect.forkChild(
+            workspaceEntries.browse({ partialPath }).pipe(Effect.flip),
+          );
+          const second = yield* Effect.forkChild(
+            workspaceEntries.browse({ partialPath }).pipe(Effect.flip),
+          );
+          yield* Effect.promise(() => read.called);
+          yield* TestClock.adjust("5 seconds");
+
+          for (const error of [yield* Fiber.join(first), yield* Fiber.join(second)]) {
+            expect(error).toMatchObject({
+              _tag: "WorkspaceEntriesReadDirectoryError",
+              parentPath: cwd,
+              pathMissing: false,
+              cause: { reason: { _tag: "TimedOut" } },
+            });
+          }
+          expect(readdir).toHaveBeenCalledTimes(1);
+        }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(read.release)));
+      }),
+    );
+  });
+
+  describe("places", () => {
+    it.effect("lists Home first, then only the home folders that exist", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const home = yield* makeTempDir({ prefix: "t3code-workspace-places-home-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.makeDirectory(path.join(home, "Desktop"));
+        yield* fileSystem.makeDirectory(path.join(home, "Documents"));
+        yield* fileSystem.makeDirectory(path.join(home, "Videos"));
+        yield* writeTextFile(home, "Downloads");
+
+        const result = yield* entries.places.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+        expect(result.homePath).toBe(home);
+        expect(result.places.filter((place) => place.group === "favorites")).toEqual([
+          { id: "home", label: "Home", path: home, kind: "home", group: "favorites" },
+          {
+            id: "desktop",
+            label: "Desktop",
+            path: path.join(home, "Desktop"),
+            kind: "desktop",
+            group: "favorites",
+          },
+          {
+            id: "documents",
+            label: "Documents",
+            path: path.join(home, "Documents"),
+            kind: "documents",
+            group: "favorites",
+          },
+          {
+            id: "movies",
+            label: "Videos",
+            path: path.join(home, "Videos"),
+            kind: "movies",
+            group: "favorites",
+          },
+        ]);
+        const locations = result.places.filter((place) => place.group === "locations");
+        expect(locations[0]).toEqual({
+          id: "volume:/",
+          label: "/",
+          path: "/",
+          kind: "volume",
+          group: "locations",
+        });
+        expect(locations.every((place) => place.kind === "volume")).toBe(true);
+      }),
+    );
+
+    it.effect("names the macOS root after its /Volumes link and lists other volumes once", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "darwin") return;
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const home = yield* makeTempDir({ prefix: "t3code-workspace-places-darwin-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.makeDirectory(path.join(home, "Movies"));
+
+        const result = yield* entries.places.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+
+        const rootLink = yield* Effect.promise(async () => {
+          for (const name of await NodeFSP.readdir("/Volumes")) {
+            const target = await NodeFSP.realpath(path.join("/Volumes", name)).catch(() => null);
+            if (target === "/") return name;
+          }
+          return "/";
+        });
+        expect(result.places.map((place) => place.kind)).toEqual(
+          expect.arrayContaining(["home", "movies", "applications"]),
+        );
+        const locations = result.places.filter((place) => place.group === "locations");
+        expect(locations[0]).toMatchObject({ path: "/", label: rootLink });
+        for (const volume of locations.slice(1)) {
+          expect(volume.path.startsWith("/Volumes/")).toBe(true);
+          expect(volume.path).not.toBe(path.join("/Volumes", rootLink));
+          expect(["Recovery", "Preboot", "VM"]).not.toContain(volume.label);
+        }
+        expect(new Set(result.places.map((place) => place.id)).size).toBe(result.places.length);
+      }),
+    );
+
+    it.effect("lists only real Linux mounts from mountinfo, skipping plain folders", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const home = yield* makeTempDir({ prefix: "t3code-workspace-places-mounts-" });
+        const actualReadFile = NodeFSP.readFile;
+        const mountInfo = [
+          "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+          "30 22 0:5 / /proc rw,nosuid - proc proc rw",
+          "31 22 0:6 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw",
+          "40 22 8:17 / /mnt/data rw,relatime shared:5 - ext4 /dev/sdb1 rw",
+          "41 22 0:40 / /mnt/wsl rw - tmpfs none rw",
+          "42 22 8:48 / /mnt/wslg/distro rw - ext4 /dev/sdd rw",
+          "43 22 0:41 / /mnt/c rw,noatime - 9p drvfs rw,dirsync",
+          "44 22 8:33 / /media/user/My\\040Disk rw,nosuid shared:7 - vfat /dev/sdc1 rw",
+          "45 22 0:45 / /run/media/user/scratch rw - tmpfs tmpfs rw",
+          "46 22 7:0 / /media/snap rw - squashfs /dev/loop0 ro",
+          "47 22 0:46 / /run/user/1000 rw - tmpfs tmpfs rw",
+          "48 22 0:47 / /mnt/archive rw - autofs systemd-1 rw",
+          "",
+        ].join("\n");
+        vi.spyOn(NodeFSP, "readFile").mockImplementation(((target, options) =>
+          target === "/proc/self/mountinfo"
+            ? Promise.resolve(mountInfo)
+            : actualReadFile(target, options)) as typeof NodeFSP.readFile);
+
+        const result = yield* entries.places.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+        expect(
+          result.places
+            .filter((place) => place.group === "locations")
+            .map((place) => [place.label, place.path]),
+        ).toEqual([
+          ["/", "/"],
+          ["c", "/mnt/c"],
+          ["data", "/mnt/data"],
+          ["My Disk", "/media/user/My Disk"],
+        ]);
+      }),
+    );
+
+    it.effect("falls back to the usual mount folders when mountinfo cannot be read", () =>
+      Effect.gen(function* () {
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const home = yield* makeTempDir({ prefix: "t3code-workspace-places-no-proc-" });
+        const actualReadFile = NodeFSP.readFile;
+        const readFile = vi
+          .spyOn(NodeFSP, "readFile")
+          .mockImplementation(((target, options) =>
+            target === "/proc/self/mountinfo"
+              ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+              : actualReadFile(target, options)) as typeof NodeFSP.readFile);
+        const readdir = vi.mocked(NodeFSP.readdir);
+        readdir.mockClear();
+
+        const result = yield* entries.places.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Username, "user"),
+        );
+
+        expect(readFile).toHaveBeenCalledWith("/proc/self/mountinfo", "utf8");
+        expect(readdir.mock.calls.map(([target]) => target)).toEqual(
+          expect.arrayContaining(["/mnt", "/media/user", "/run/media/user"]),
+        );
+        expect(result.places.find((place) => place.group === "locations")).toMatchObject({
+          path: "/",
+        });
+      }),
+    );
+  });
+
+  describe("searchDirectories", () => {
+    const makeTree = Effect.fn(function* (directories: ReadonlyArray<string>) {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir({ prefix: "t3code-workspace-search-dirs-" });
+      for (const directory of directories) {
+        yield* fileSystem.makeDirectory(path.join(root, ...directory.split("/")), {
+          recursive: true,
+        });
+      }
+      return { root, canonicalRoot: yield* Effect.promise(() => NodeFSP.realpath(root)) };
+    });
+    const searchDirectories = (
+      input: Parameters<WorkspaceEntries.WorkspaceEntries["Service"]["searchDirectories"]>[0],
+    ) =>
+      Effect.flatMap(WorkspaceEntries.WorkspaceEntries, (entries) =>
+        entries.searchDirectories(input),
+      );
+    const relativePaths = (result: {
+      readonly entries: ReadonlyArray<{ readonly relativePath: string }>;
+    }) => result.entries.map((entry) => entry.relativePath.replaceAll("\\", "/"));
+
+    it.effect("ranks exact, prefix, boundary, substring, then fuzzy matches, shallow first", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, canonicalRoot } = yield* makeTree([
+          "homework",
+          "wxoxrxk",
+          "my-work",
+          "workshop",
+          "a/work",
+          "work",
+          "unrelated",
+        ]);
+
+        const result = yield* searchDirectories({ rootPath: root, query: "Work" });
+
+        expect(result.rootPath).toBe(canonicalRoot);
+        expect(relativePaths(result)).toEqual([
+          "work",
+          "a/work",
+          "workshop",
+          "my-work",
+          "homework",
+          "wxoxrxk",
+        ]);
+        expect(result.entries[1]).toEqual({
+          name: "work",
+          fullPath: path.join(canonicalRoot, "a", "work"),
+          relativePath: path.join("a", "work"),
+        });
+        expect(result.truncated).toBe(false);
+      }),
+    );
+
+    it.effect("matches multi-segment queries against the relative path", () =>
+      Effect.gen(function* () {
+        const { root } = yield* makeTree(["other/docs/work", "docs/workbench", "docs/work"]);
+
+        const result = yield* searchDirectories({ rootPath: root, query: "docs/work" });
+
+        expect(relativePaths(result)).toEqual(["docs/work", "docs/workbench", "other/docs/work"]);
+      }),
+    );
+
+    it.effect("stops at the depth limit and reports the cut", () =>
+      Effect.gen(function* () {
+        const { root } = yield* makeTree(["a/b/c/target"]);
+
+        const shallow = yield* searchDirectories({ rootPath: root, query: "target", maxDepth: 3 });
+        const deep = yield* searchDirectories({ rootPath: root, query: "target", maxDepth: 4 });
+
+        expect(shallow).toMatchObject({ entries: [], truncated: true });
+        expect(relativePaths(deep)).toEqual(["a/b/c/target"]);
+      }),
+    );
+
+    it.effect("skips heavy and hidden folders unless the query names them", () =>
+      Effect.gen(function* () {
+        const { root } = yield* makeTree([
+          "node_modules/pkg",
+          "src/pkg",
+          ".git/hooks",
+          ".config/app",
+          "Library/Caches",
+        ]);
+
+        const pkg = yield* searchDirectories({ rootPath: root, query: "pkg" });
+        const intoModules = yield* searchDirectories({ rootPath: root, query: "node_modules/pkg" });
+        const hooks = yield* searchDirectories({ rootPath: root, query: "hooks" });
+        const app = yield* searchDirectories({ rootPath: root, query: "app" });
+        const config = yield* searchDirectories({ rootPath: root, query: ".config" });
+        const caches = yield* searchDirectories({ rootPath: root, query: "caches" });
+        const library = yield* searchDirectories({ rootPath: root, query: "library" });
+        const intoLibrary = yield* searchDirectories({ rootPath: root, query: "library/caches" });
+
+        expect(relativePaths(pkg)).toEqual(["src/pkg"]);
+        expect(relativePaths(intoModules)[0]).toBe("node_modules/pkg");
+        expect(relativePaths(hooks)).toEqual([]);
+        expect(relativePaths(app)).toEqual([]);
+        expect(relativePaths(config)[0]).toBe(".config");
+        expect(relativePaths(caches)).toEqual([]);
+        expect(relativePaths(library)).toEqual(["Library"]);
+        expect(relativePaths(intoLibrary)).toEqual(["Library/Caches"]);
+      }),
+    );
+
+    it.effect("cuts results at the limit and marks them truncated", () =>
+      Effect.gen(function* () {
+        const { root } = yield* makeTree(["app-1", "app-2", "app-3", "app-10"]);
+
+        const result = yield* searchDirectories({ rootPath: root, query: "app", limit: 2 });
+
+        expect(relativePaths(result)).toEqual(["app-1", "app-2"]);
+        expect(result.truncated).toBe(true);
+      }),
+    );
+
+    it.effect("never follows symlinks while searching", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root } = yield* makeTree(["local"]);
+        const outside = yield* makeTree(["target"]);
+        yield* fileSystem.symlink(outside.root, path.join(root, "linked"));
+        yield* fileSystem.symlink(root, path.join(root, "local", "loop"));
+
+        const target = yield* searchDirectories({ rootPath: root, query: "target" });
+        const linked = yield* searchDirectories({ rootPath: root, query: "linked" });
+
+        expect(target.entries).toEqual([]);
+        expect(linked.entries).toEqual([]);
+      }),
+    );
+
+    it.effect("searches from the home folder for ~", () =>
+      Effect.gen(function* () {
+        const { root, canonicalRoot } = yield* makeTree(["Projects/t3"]);
+
+        const result = yield* searchDirectories({ rootPath: "~", query: "t3" }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, root),
+        );
+
+        expect(result.rootPath).toBe(canonicalRoot);
+        expect(relativePaths(result)).toEqual(["Projects/t3"]);
+      }),
+    );
+
+    it.effect("rejects relative roots, foreign path styles, shares, and missing folders", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root } = yield* makeTree([]);
+        yield* writeTextFile(root, "file.txt");
+        const reject = (rootPath: string) =>
+          searchDirectories({ rootPath, query: "x" }).pipe(Effect.flip);
+
+        for (const rootPath of ["./src", "src", "../src"]) {
+          expect(yield* reject(rootPath)).toMatchObject({
+            _tag: "WorkspaceEntriesCurrentProjectRequiredError",
+          });
+        }
+        expect(
+          yield* reject("C:\\Code").pipe(Effect.provideService(HostProcess.Platform, "darwin")),
+        ).toMatchObject({
+          _tag: "WorkspaceEntriesWindowsPathUnsupportedError",
+          platform: "darwin",
+        });
+        expect(
+          yield* reject("\\\\server\\share").pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+          ),
+        ).toMatchObject({ _tag: "WorkspaceEntriesReadDirectoryError", pathMissing: false });
+        expect(yield* reject(path.join(root, "absent"))).toMatchObject({
+          _tag: "WorkspaceEntriesReadDirectoryError",
+          pathMissing: true,
+        });
+        expect(yield* reject(path.join(root, "file.txt"))).toMatchObject({
+          _tag: "WorkspaceEntriesReadDirectoryError",
+          pathMissing: false,
+        });
+      }),
+    );
+
+    const permissionDenied = () =>
+      Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES", syscall: "opendir" }));
+
+    it.effect("fails when the root itself cannot be read instead of finding nothing", () =>
+      Effect.gen(function* () {
+        const { root, canonicalRoot } = yield* makeTree(["app"]);
+        const actualOpendir = NodeFSP.opendir;
+        vi.spyOn(NodeFSP, "opendir").mockImplementation(((target, options) =>
+          target === canonicalRoot
+            ? permissionDenied()
+            : actualOpendir(target, options)) as typeof NodeFSP.opendir);
+
+        const error = yield* searchDirectories({ rootPath: root, query: "app" }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "WorkspaceEntriesReadDirectoryError",
+          pathMissing: false,
+          cause: { reason: { _tag: "PermissionDenied" } },
+        });
+      }),
+    );
+
+    it.effect("marks the search truncated when a subfolder cannot be read", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, canonicalRoot } = yield* makeTree(["locked/inner", "open"]);
+        const actualOpendir = NodeFSP.opendir;
+        vi.spyOn(NodeFSP, "opendir").mockImplementation(((target, options) =>
+          target === path.join(canonicalRoot, "locked")
+            ? permissionDenied()
+            : actualOpendir(target, options)) as typeof NodeFSP.opendir);
+
+        const result = yield* searchDirectories({ rootPath: root, query: "inner" });
+
+        expect(result).toEqual({ rootPath: canonicalRoot, entries: [], truncated: true });
+      }),
+    );
+
+    it.effect(
+      "reads a huge folder in batches, keeps only the best matches, and stops in time",
+      () =>
+        Effect.gen(function* () {
+          const { root, canonicalRoot } = yield* makeTree([]);
+          const actualOpendir = NodeFSP.opendir;
+          let reads = 0;
+          const { close, closed } = makeClose();
+          const endless = {
+            read: () => {
+              const index = reads++;
+              return Promise.resolve({ name: `dir-${index}`, isDirectory: () => true });
+            },
+            close,
+          };
+          const opendir = vi
+            .spyOn(NodeFSP, "opendir")
+            .mockImplementation(((target, options) =>
+              target === canonicalRoot
+                ? Promise.resolve(endless)
+                : actualOpendir(target, options)) as typeof NodeFSP.opendir);
+          const startedAt = yield* Clock.currentTimeMillis;
+
+          const result = yield* searchDirectories({ rootPath: root, query: "dir", limit: 3 });
+
+          expect((yield* Clock.currentTimeMillis) - startedAt).toBeLessThan(3000);
+          expect(opendir).toHaveBeenCalledWith(canonicalRoot, { bufferSize: 64 });
+          expect(reads).toBeGreaterThan(64);
+          expect(relativePaths(result)).toEqual(["dir-0", "dir-1", "dir-2"]);
+          expect(result.truncated).toBe(true);
+          yield* closed;
+          expect(close).toHaveBeenCalledTimes(1);
+        }),
+    );
+
+    it.effect("closes the folder handle when the search is interrupted", () =>
+      Effect.gen(function* () {
+        const { root, canonicalRoot } = yield* makeTree([]);
+        const actualOpendir = NodeFSP.opendir;
+        const pendingRead = makeHang(null);
+        const { close, closed } = makeClose();
+        vi.spyOn(NodeFSP, "opendir").mockImplementation(((target, options) =>
+          target === canonicalRoot
+            ? Promise.resolve({ read: pendingRead.hang, close })
+            : actualOpendir(target, options)) as typeof NodeFSP.opendir);
+
+        const search = yield* Effect.forkChild(searchDirectories({ rootPath: root, query: "x" }));
+        yield* Effect.promise(() => pendingRead.called);
+        yield* Fiber.interrupt(search);
+        expect(close).not.toHaveBeenCalled();
+
+        pendingRead.release();
+        yield* closed;
+        expect(close).toHaveBeenCalledTimes(1);
+      }),
+    );
+
+    it.effect("counts root checks against the search deadline", () =>
+      Effect.gen(function* () {
+        const { root, canonicalRoot } = yield* makeTree(["app"]);
+        const realpath = makeHang(canonicalRoot);
+        vi.spyOn(NodeFSP, "realpath").mockImplementationOnce(
+          realpath.hang as unknown as typeof NodeFSP.realpath,
+        );
+
+        yield* Effect.gen(function* () {
+          const search = yield* Effect.forkChild(
+            searchDirectories({ rootPath: root, query: "app" }).pipe(Effect.flip),
+          );
+          yield* Effect.promise(() => realpath.called);
+          yield* TestClock.adjust("1200 millis");
+
+          expect(yield* Fiber.join(search)).toMatchObject({
+            _tag: "WorkspaceEntriesReadDirectoryError",
+            cause: { reason: { _tag: "TimedOut" } },
+          });
+        }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(realpath.release)));
       }),
     );
   });

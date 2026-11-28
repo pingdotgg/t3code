@@ -16,7 +16,12 @@ const descriptor = {
 describe("ExecutionEnvironmentDescriptor", () => {
   it("decodes folder creation capabilities when advertised and accepts older descriptors", () => {
     expect(decodeDescriptor(descriptor).capabilities).toEqual(descriptor.capabilities);
-    const folderCapabilities = { filesystemCreateDirectory: true, newProjectParentPath: true };
+    const folderCapabilities = {
+      filesystemCreateDirectory: true,
+      newProjectParentPath: true,
+      filesystemPlaces: true,
+      filesystemSearchDirectories: true,
+    };
     expect(
       decodeDescriptor({
         ...descriptor,

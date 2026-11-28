@@ -234,6 +234,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   filesystemCreateDirectory: Schema.optionalKey(Schema.Boolean),
   /** Honors parentPath on the projects.createNew RPC. */
   newProjectParentPath: Schema.optionalKey(Schema.Boolean),
+  /** Answers the filesystem.places RPC: home folders and mounted volumes. */
+  filesystemPlaces: Schema.optionalKey(Schema.Boolean),
+  /** Answers the filesystem.searchDirectories RPC: folder names under a directory. */
+  filesystemSearchDirectories: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

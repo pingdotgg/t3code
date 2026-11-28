@@ -146,8 +146,9 @@ credential never falls back to the reusable dev credential.
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
-or a folder a worktree links in from outside it). Workspace file edits stay inside the workspace
-root, symlinks included. See [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+or a folder a worktree links in from outside it), and with it listing the host's places (home
+folders and mounted volumes) and searching folder names under any host directory. Workspace file
+edits stay inside the workspace root, symlinks included. See [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
 Creating a folder or placing a new project in a caller-chosen directory on the host requires
 `filesystem:write`.
 

@@ -102,6 +102,10 @@ import {
   FilesystemCreateDirectoryError,
   FilesystemCreateDirectoryInput,
   FilesystemCreateDirectoryResult,
+  FilesystemPlacesInput,
+  FilesystemPlacesResult,
+  FilesystemSearchDirectoriesInput,
+  FilesystemSearchDirectoriesResult,
 } from "./filesystem.ts";
 import {
   WorkspaceFoldersError,
@@ -510,6 +514,8 @@ export const WS_METHODS = {
 
   filesystemBrowse: "filesystem.browse",
   filesystemCreateDirectory: "filesystem.createDirectory",
+  filesystemPlaces: "filesystem.places",
+  filesystemSearchDirectories: "filesystem.searchDirectories",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
@@ -1737,6 +1743,18 @@ export const WsFilesystemCreateDirectoryRpc = Rpc.make(WS_METHODS.filesystemCrea
   error: Schema.Union([FilesystemCreateDirectoryError, EnvironmentAuthorizationError]),
 });
 
+export const WsFilesystemPlacesRpc = Rpc.make(WS_METHODS.filesystemPlaces, {
+  payload: FilesystemPlacesInput,
+  success: FilesystemPlacesResult,
+  error: EnvironmentAuthorizationError,
+});
+
+export const WsFilesystemSearchDirectoriesRpc = Rpc.make(WS_METHODS.filesystemSearchDirectories, {
+  payload: FilesystemSearchDirectoriesInput,
+  success: FilesystemSearchDirectoriesResult,
+  error: Schema.Union([FilesystemBrowseError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceListFoldersRpc = Rpc.make(WS_METHODS.workspaceListFolders, {
   payload: WorkspaceListFoldersInput,
   success: WorkspaceListFoldersResult,
@@ -2681,6 +2699,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsFilesystemCreateDirectoryRpc,
+  WsFilesystemPlacesRpc,
+  WsFilesystemSearchDirectoriesRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,
