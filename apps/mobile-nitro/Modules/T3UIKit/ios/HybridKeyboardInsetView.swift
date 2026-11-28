@@ -17,6 +17,7 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 final class KeyboardInsetHostView: UIView {
   private let tracker = UIView()
   private var appliedInset: CGFloat = 0
+  private var appliedIndicatorInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
   private weak var observedComposer: UIView?
   private var composerObservation: NSKeyValueObservation?
@@ -48,9 +49,11 @@ final class KeyboardInsetHostView: UIView {
     let composer = children.last
     composer?.transform = CGAffineTransform(translationX: 0, y: -overlap)
     observeHeight(of: composer)
-    // The list keeps its newest row above the composer, however tall the draft grows. The
+    // The list keeps its newest row above the composer, however tall the draft grows, while its
+    // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
-    applyInset(overlap + (composer?.bounds.height ?? 0), searching: children.dropLast())
+    applyInset(
+      overlap + (composer?.bounds.height ?? 0), indicator: overlap, searching: children.dropLast())
   }
 
   /// A growing draft resizes the composer without laying this view out, so watch its bounds.
@@ -63,13 +66,16 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
-  private func applyInset(_ total: CGFloat, searching children: ArraySlice<UIView>) {
+  private func applyInset(
+    _ total: CGFloat, indicator: CGFloat, searching children: ArraySlice<UIView>
+  ) {
     if insetScrollView == nil,
       let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first
     {
       insetScrollView = scrollView
       scrollView.keyboardDismissMode = .interactive
       appliedInset = 0
+      appliedIndicatorInset = 0
     }
     guard let scrollView = insetScrollView else { return }
     // iOS 26's scroll edge effect blurs a flipped list end to end. Hiding it here, on every
@@ -79,8 +85,10 @@ final class KeyboardInsetHostView: UIView {
       scrollView.bottomEdgeEffect.isHidden = true
     }
     let delta = total - appliedInset
-    guard delta != 0 else { return }
+    let indicatorDelta = indicator - appliedIndicatorInset
+    guard delta != 0 || indicatorDelta != 0 else { return }
     appliedInset = total
+    appliedIndicatorInset = indicator
     // A flipped (inverted) list shows its content's top edge at the visual bottom.
     let flipped = isFlipped(scrollView)
     var inset = scrollView.contentInset
@@ -88,11 +96,11 @@ final class KeyboardInsetHostView: UIView {
     var offset = scrollView.contentOffset
     if flipped {
       inset.top += delta
-      indicators.top += delta
+      indicators.top += indicatorDelta
       offset.y -= delta
     } else {
       inset.bottom += delta
-      indicators.bottom += delta
+      indicators.bottom += indicatorDelta
       offset.y += delta
     }
     scrollView.contentInset = inset

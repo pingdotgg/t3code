@@ -238,7 +238,12 @@ export function PullRequestFilesScreen() {
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={52}
-          contentPadding={{ top: insets.top, bottom: insets.bottom + 16 }}
+          contentPadding={{
+            left: insets.left,
+            right: insets.right,
+            top: insets.top,
+            bottom: insets.bottom + 16,
+          }}
           refreshControl={{ refreshing: false, onRefresh: diff.refresh }}
           layout={{ flex: 1 }}
         />

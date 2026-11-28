@@ -448,7 +448,11 @@ export function IssueScreen() {
       dataSource={rows}
       renderers={renderers}
       estimatedItemSize={100}
-      contentPadding={{ bottom: insets.bottom + (canComment ? 24 : 16) }}
+      contentPadding={{
+        left: insets.left,
+        right: insets.right,
+        bottom: insets.bottom + (canComment ? 24 : 16),
+      }}
       refreshControl={{ refreshing: pulled, onRefresh: refresh }}
       layout={{ flex: 1 }}
     />

@@ -39,7 +39,7 @@ export function ScrollPage(props: {
   readonly safeArea?: boolean;
 }) {
   const safeInsets = useSafeAreaInsets();
-  const insets = props.safeArea === false ? { top: 0, bottom: 0 } : safeInsets;
+  const insets = props.safeArea === false ? { top: 0, bottom: 0, left: 0, right: 0 } : safeInsets;
   const [rows] = useState(() =>
     createListDataSource<Blocks>({
       isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
@@ -66,6 +66,8 @@ export function ScrollPage(props: {
       renderers={renderers}
       estimatedItemSize={80}
       contentPadding={{
+        left: insets.left,
+        right: insets.right,
         top: insets.top + (props.paddingTop ?? 0),
         bottom: insets.bottom + (props.paddingBottom ?? 0),
       }}

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
-import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
+import { Text, TextInput, type TextInputRef, useSafeAreaInsets, View } from "react-nitro-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -188,6 +188,7 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
+  const sides = useSafeAreaInsets();
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -213,7 +214,13 @@ export function CommentComposer(props: {
 
   return (
     <View
-      layout={{ position: "absolute", left: 12, right: 12, bottom: props.bottomInset + 8, gap: 6 }}
+      layout={{
+        position: "absolute",
+        left: sides.left + 12,
+        right: sides.right + 12,
+        bottom: props.bottomInset + 8,
+        gap: 6,
+      }}
     >
       {error === null ? null : (
         <Text

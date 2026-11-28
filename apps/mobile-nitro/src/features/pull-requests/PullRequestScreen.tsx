@@ -759,7 +759,11 @@ export function PullRequestScreen() {
       dataSource={rows}
       renderers={renderers}
       estimatedItemSize={120}
-      contentPadding={{ bottom: insets.bottom + (canComment ? 24 : 16) }}
+      contentPadding={{
+        left: insets.left,
+        right: insets.right,
+        bottom: insets.bottom + (canComment ? 24 : 16),
+      }}
       refreshControl={{ refreshing, onRefresh: refresh }}
       layout={{ flex: 1 }}
     />

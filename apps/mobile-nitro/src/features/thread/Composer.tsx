@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
-import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
+import { Text, TextInput, type TextInputRef, useSafeAreaInsets, View } from "react-nitro-renderer";
 
 import { openModelPicker, useModelSummary } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -121,6 +121,7 @@ export function Composer(props: {
   readonly accessory?: React.ReactNode;
 }) {
   const theme = useTheme();
+  const sides = useSafeAreaInsets();
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
@@ -174,7 +175,13 @@ export function Composer(props: {
   const message = dictation.state.error ?? error;
   return (
     <View
-      layout={{ position: "absolute", left: 12, right: 12, bottom: props.bottomInset + 8, gap: 6 }}
+      layout={{
+        position: "absolute",
+        left: sides.left + 12,
+        right: sides.right + 12,
+        bottom: props.bottomInset + 8,
+        gap: 6,
+      }}
     >
       {props.accessory}
       {message === null ? null : (

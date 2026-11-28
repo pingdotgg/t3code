@@ -238,8 +238,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         layout={{
           flex: 1,
           alignItems: "center",
-          paddingLeft: 24,
-          paddingRight: 24,
+          paddingLeft: insets.left + 24,
+          paddingRight: insets.right + 24,
           // Upper third, so it stays clear of the composer when the keyboard raises it: Nitro's
           // TextInput reports no focus to hide it with.
           paddingTop: insets.top + 140,

@@ -297,7 +297,12 @@ export function HomeScreen() {
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={51}
-        contentPadding={{ top: insets.top + 4, bottom: insets.bottom + 16 }}
+        contentPadding={{
+          left: insets.left,
+          right: insets.right,
+          top: insets.top + 4,
+          bottom: insets.bottom + 16,
+        }}
         layout={{ flex: 1 }}
       />
     </View>

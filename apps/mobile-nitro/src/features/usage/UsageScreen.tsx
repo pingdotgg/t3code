@@ -319,10 +319,10 @@ export function UsageScreen() {
         estimatedItemSize={120}
         showsVerticalScrollIndicator={false}
         contentPadding={{
+          left: insets.left + 20,
+          right: insets.right + 20,
           top: insets.top + 8,
           bottom: Math.max(insets.bottom, 18) + 18,
-          left: 20,
-          right: 20,
         }}
         layout={{ flex: 1 }}
         {...(showingLimits || canReadDiagnostics

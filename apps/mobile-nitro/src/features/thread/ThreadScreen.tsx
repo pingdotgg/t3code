@@ -239,6 +239,8 @@ export function ThreadScreen() {
           estimatedItemSize={60}
           // Flipped: `top` pads the visual bottom under the composer, `bottom` the nav bar.
           contentPadding={{
+            left: insets.left,
+            right: insets.right,
             // The composer's own height is added natively (KeyboardInset) as the draft grows.
             top: insets.bottom + 24,
             bottom: insets.top + 8,
