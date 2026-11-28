@@ -5,7 +5,7 @@ import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -187,6 +187,8 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
+import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
+import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -1253,6 +1255,120 @@ describe("table preview select all", () => {
       URL.revokeObjectURL(archiveSrc);
       URL.revokeObjectURL(sqliteSrc);
     }
+  });
+});
+
+function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly WordSpan[]) {
+  const RealWorker = globalThis.Worker;
+  class StubWordWorker extends EventTarget {
+    private terminated = false;
+    onerror: Worker["onerror"] = null;
+    onmessage: Worker["onmessage"] = null;
+    onmessageerror: Worker["onmessageerror"] = null;
+
+    postMessage(message: { id?: number; method?: string; cancel?: number }) {
+      if (this.terminated || typeof message.id !== "number") return;
+      const value =
+        message.method === "open"
+          ? { pages, loading: false }
+          : message.method === "text"
+            ? spans
+            : undefined;
+      queueMicrotask(() => {
+        if (this.terminated) return;
+        this.dispatchEvent(
+          new MessageEvent("message", {
+            data: { id: message.id, ok: true, value, transferred: [] },
+          }),
+        );
+      });
+    }
+
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  return stubGlobal(
+    "Worker",
+    function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+      if (String(scriptURL).includes("document.worker")) return new StubWordWorker();
+      return new RealWorker(scriptURL, options);
+    },
+  );
+}
+
+describe("Word document preview select all", () => {
+  it("selects only the document text, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    // Stub only the ~30 MB Word WASM worker so the test stays fast while exercising the real
+    // OpenXmlOfficeViewer, WordDocument, OfficePages, and WordTextLayer DOM.
+    using _worker = stubWordDocumentWorker(
+      [{ width: 612, height: 792, background: "#fff" }],
+      [
+        {
+          text: "Quarterly Engineering Brief",
+          left: 0.1,
+          top: 0.1,
+          size: 0.03,
+          transform: "scaleX(1)",
+          dir: "ltr",
+          link: undefined,
+          title: undefined,
+          after: "br",
+        },
+        {
+          text: "Throughput improved after worker migration.",
+          left: 0.1,
+          top: 0.15,
+          size: 0.02,
+          transform: "scaleX(1)",
+          dir: "ltr",
+          link: undefined,
+          title: undefined,
+          after: undefined,
+        },
+      ],
+    );
+    const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const bytes = await new JSZip()
+      .file(
+        "[Content_Types].xml",
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      )
+      .file(
+        "_rels/.rels",
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      )
+      .file("word/document.xml", `<w:document ${ns}><w:body/></w:document>`)
+      .generateAsync({ type: "arraybuffer" });
+    const realFetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        new URL(String(input), location.href).pathname === "/assets/report.docx"
+          ? Promise.resolve(new Response(bytes))
+          : realFetch(input, init),
+      );
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<OpenXmlOfficeViewer src="/assets/report.docx" name="report.docx" kind="docx" />)}
+      </>,
+    );
+    await expect.element(screen.getByText("1 page · Fit to width")).toBeVisible();
+    await expect.element(screen.getByText("Quarterly Engineering Brief")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Quarterly Engineering Brief"));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly Engineering Brief");
+    expect(selection).toContain("Throughput improved after worker migration.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Fit to width");
   });
 });
 
