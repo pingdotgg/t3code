@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
+import { TooltipProvider } from "../ui/tooltip";
 
 export function ThreadDetailsSection({
   headingId,
@@ -43,7 +44,8 @@ export function ThreadDetailsSection({
         </h3>
         {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
       </div>
-      {children}
+      {/* Adjacent rows share the hover delay, so the next row's tooltip opens at once. */}
+      <TooltipProvider>{children}</TooltipProvider>
     </section>
   );
 }
