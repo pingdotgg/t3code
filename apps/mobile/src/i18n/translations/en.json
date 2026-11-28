@@ -5753,5 +5753,8 @@
   "bb9866823586b67a": "Usage database and Go key",
   "8380d6f1828fe191": "Conversation history",
   "1f2036cf25caaf16": "Account usage from Cursor",
-  "51aa7700c1f967d2": "Session history"
+  "51aa7700c1f967d2": "Session history",
+  "16894938584a3df4": "Context: {used} of {max} tokens",
+  "4214d97447ddd9e9": "Context: {usedTokens} tokens used",
+  "16fb3b76d0abbb2e": "Context window"
 }

@@ -5745,5 +5745,8 @@
   "bb9866823586b67a": "Banco de dados de uso e chave do Go",
   "8380d6f1828fe191": "Histórico de conversas",
   "1f2036cf25caaf16": "Uso da conta obtido da Cursor",
-  "51aa7700c1f967d2": "Histórico de sessões"
+  "51aa7700c1f967d2": "Histórico de sessões",
+  "16894938584a3df4": "Contexto: {used} de {max} tokens",
+  "4214d97447ddd9e9": "Contexto: {usedTokens} tokens usados",
+  "16fb3b76d0abbb2e": "Janela de contexto"
 }
