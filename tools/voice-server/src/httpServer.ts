@@ -121,10 +121,8 @@ function parseUploadCheck(query: URLSearchParams): UploadCheck | null {
 }
 
 /**
- * Body of PUT /v1/jobs/:id is one line of JSON metadata, then the raw audio.
- * Metadata stays out of headers because a typed draft can exceed proxy limits.
- * With `from`, the audio before it is taken from the live preview stream and the body
- * carries only the rest; "resume-mismatch" asks the phone for the whole recording.
+ * Body of PUT /v1/jobs/:id is one line of JSON metadata (not headers: a typed draft can exceed
+ * proxy limits), then the audio after `from`; the part before comes from the live preview.
  * The response is sent only after the audio is durably on disk.
  */
 async function receiveUpload(

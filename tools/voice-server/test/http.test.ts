@@ -196,7 +196,11 @@ NodeTest.test("streams live audio and tells a phone that lost track where to res
 
 NodeTest.test("resumes the upload after the audio the live preview already holds", async () => {
   const live = (id: string, audio: string) =>
-    fetch(`${base}/v1/live/${id}?offset=0&language=de`, { method: "PUT", headers: auth, body: audio });
+    fetch(`${base}/v1/live/${id}?offset=0&language=de`, {
+      method: "PUT",
+      headers: auth,
+      body: audio,
+    });
   const streamed = (id: string) => fetch(`${base}/v1/live/${id}`, { headers: auth });
   const digest = (audio: string) => NodeCrypto.createHash("sha256").update(audio).digest("hex");
   const upload = (id: string, query: string, audio: string) =>
@@ -220,6 +224,9 @@ NodeTest.test("resumes the upload after the audio the live preview already holds
   NodeAssert.equal((await streamed("job-00013")).status, 404);
   NodeAssert.equal((await upload("job-00013", resume, "world")).status, 409);
   NodeAssert.equal((await upload("job-00013", "from=6", "world")).status, 400);
-  NodeAssert.equal((await upload("job-00013", `size=3&sha256=${digest(whole)}`, whole)).status, 400);
+  NodeAssert.equal(
+    (await upload("job-00013", `size=3&sha256=${digest(whole)}`, whole)).status,
+    400,
+  );
   NodeAssert.equal(store.get("job-00013"), undefined);
 });
