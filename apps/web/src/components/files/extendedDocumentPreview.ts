@@ -1,9 +1,9 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { replayPlainTerminalOutput, terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
@@ -539,7 +539,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text, NOTEBOOK_MAX_BYTES),
+            text: replayPlainTerminalOutput(group.text, NOTEBOOK_MAX_BYTES),
           };
         }
         const output = record(group.output);
@@ -561,7 +561,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         );
         const text =
           output.output_type === "stream"
-            ? notebookStreamText(raw, NOTEBOOK_MAX_BYTES)
+            ? replayPlainTerminalOutput(raw, NOTEBOOK_MAX_BYTES)
             : terminalOutputPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
