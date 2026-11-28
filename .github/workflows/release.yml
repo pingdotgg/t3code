@@ -137,6 +137,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
@@ -250,6 +251,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
@@ -282,6 +284,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Ensure Electron runtime is installed
@@ -322,21 +325,10 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Chromium
-        id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-
       - name: Install Chromium for web browser tests
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
 
       - name: Install missing Chromium system dependencies
@@ -381,6 +373,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
@@ -434,6 +427,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=t3code-relay...
 
       # The deployed stack's outputs, read from Alchemy's state store without
@@ -553,6 +547,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
@@ -670,7 +665,6 @@ jobs:
       cli_archive: true
       launch_check: true
       # desktop_mac_x64 saves the shared pnpm store; this job finishes last.
-      save_pnpm_store: false
 
   desktop_mac_x64:
     name: Desktop macOS x64
@@ -840,6 +834,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=@t3tools/scripts...
 
       # Overlaps the artifact downloads. The wait below ends it before any
@@ -1133,6 +1128,7 @@ jobs:
       - name: Setup Node.js
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install: "false"
 
       # Bind to build_bundle's exact upload: a name lookup takes the newest
@@ -1218,6 +1214,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=@t3tools/scripts... --filter=@t3tools/web...
 
       - name: Download relay client tracing config
@@ -1324,6 +1321,7 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install: false
 
       - name: Alias channel
@@ -1392,6 +1390,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=@t3tools/marketing...
 
       # The Vercel secrets are on this step only, not on the install above.
@@ -1462,6 +1461,7 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install: false
 
       - name: Promote marketing site
@@ -1581,6 +1581,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=@t3tools/scripts...
 
       - name: Read published release notes

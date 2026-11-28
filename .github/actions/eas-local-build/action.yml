@@ -122,7 +122,9 @@ runs:
       uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
       with:
         eas-version: latest
-        eas-cache: ${{ inputs.cache }}
+        # An Actions cache, which approved fork code can write in the default
+        # branch's scope, so store builds holding production secrets skip it.
+        eas-cache: ${{ inputs.cache == 'true' && inputs.environment != 'production' }}
         token: ${{ inputs.expo-token }}
         # npm, not pnpm: this only installs eas-cli into the action's own
         # tool dir, and pnpm 11 hard-fails that install on dtrace-provider's

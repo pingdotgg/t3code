@@ -83,12 +83,6 @@ on:
         required: false
         default: ""
         type: string
-      # Whether this job saves the workspace pnpm store. Release's two Macs
-      # install the same store on the same runner type, so only one saves it.
-      save_pnpm_store:
-        required: false
-        default: true
-        type: boolean
       version:
         required: true
         type: string
@@ -179,64 +173,22 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
+          cache: "false"
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
-          save-pnpm-store: ${{ inputs.save_pnpm_store }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
       # The CLI archive and the staged app install without a lockfile, so they
       # ask the registry about every package and fetch platform packages the
-      # workspace store lacks. They share this registry metadata and store. A
-      # new week starts cold, which bounds how stale cached ranges can get.
-      - name: Resolve staged install cache
+      # workspace store lacks. They share this registry metadata and store.
+      # Nothing here comes from the Actions cache: approved fork code can write
+      # entries this signing job would restore, and a restore can write any path.
+      - name: Resolve staged install store
         id: stage_pnpm
         shell: bash
         run: |
           echo "dir=$RUNNER_TEMP/desktop-stage-pnpm" >> "$GITHUB_OUTPUT"
-          echo "prefix=desktop-stage-pnpm-v2-${{ inputs.platform }}-${{ inputs.arch }}-$(date -u +%G-%V)-" >> "$GITHUB_OUTPUT"
-
-      - name: Restore staged install cache
-        id: stage_pnpm_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.stage_pnpm.outputs.dir }}
-          key: ${{ steps.stage_pnpm.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ${{ steps.stage_pnpm.outputs.prefix }}
-
-      - name: Mark staged install cache
-        shell: bash
-        run: mkdir -p "${{ steps.stage_pnpm.outputs.dir }}" && touch "$RUNNER_TEMP/desktop-stage-pnpm.marker"
-
-      - name: Cache resource monitor
-        id: resource_monitor_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
-          key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
-
-      - name: Cache Linux capture helpers
-        if: inputs.platform == 'linux'
-        id: capture_helper_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            native/kde-snap-shot/target/${{ inputs.rust_target }}/release/t3-kde-snap-shot
-            native/hyprland-snap-shot/target/${{ inputs.rust_target }}/release/t3-hyprland-snap-shot
-          key: linux-capture-helpers-${{ inputs.rust_target }}-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
-
-      # Every Linux build makes electron-builder fetch the AppImage runtime, FPM
-      # for the deb, and the 7-Zip that unpacks FPM from GitHub releases. It
-      # checks an archive found here against the SHA-256 pinned in those toolset
-      # files and downloads again on a mismatch, so only raw archives are cached.
-      - name: Cache Linux packaging tool archives
-        if: inputs.platform == 'linux'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/electron-builder/appimage@*/appimage-tools-runtime-*.tar.gz
-            ~/.cache/electron-builder/fpm@*/fpm-*.7z
-            ~/.cache/electron-builder/7zip@*/7zip-linux-*.tar.gz
-          key: electron-builder-linux-tools-${{ inputs.arch }}-${{ hashFiles('node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/out/toolsets/linux.js', 'node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/out/toolsets/7zip.js') }}
+          mkdir -p "$RUNNER_TEMP/desktop-stage-pnpm"
 
       - name: Ensure Rosetta for macOS x64 bytecode generation
         if: inputs.platform == 'mac' && inputs.arch == 'x64'
@@ -247,7 +199,6 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -291,7 +242,7 @@ jobs:
           fi
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        if: inputs.platform == 'win'
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
@@ -299,7 +250,6 @@ jobs:
       # Built here rather than inside the desktop build so the CLI archive,
       # which bundles the same binary, can be built and uploaded first.
       - name: Build resource monitor
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust_target }}"
 
@@ -335,22 +285,12 @@ jobs:
         shell: bash
         run: echo "version=$(node -p 'require("./package.json").engines.node')" >> "$GITHUB_OUTPUT"
 
-      # The download only changes with engines.node, so a cached copy keeps
-      # releases off nodejs.org, which stalls on the runners some days.
-      - name: Restore target Node.js for the CLI executable
-        id: target_node_cache
-        if: inputs.cli_archive && inputs.platform == 'win'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/node-download
-          key: node-download-v${{ steps.target_node.outputs.version }}-win-${{ inputs.arch }}
-
       # tsdown downloads the target Node with one fetch and no retry, and
       # nodejs.org drops that download often enough to fail releases. Seed
       # tsdown's cache with a retried, checksum-verified copy instead. A transfer
       # under 100 KB/s for 30s counts as failed, so a stall retries.
       - name: Download target Node.js for the CLI executable
-        if: inputs.cli_archive && inputs.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
+        if: inputs.cli_archive && inputs.platform == 'win'
         shell: bash
         env:
           VERSION: ${{ steps.target_node.outputs.version }}
@@ -363,14 +303,6 @@ jobs:
           "${fetch[@]}" -o "$dir/$name.zip" "https://nodejs.org/dist/v$VERSION/$name.zip"
           "${fetch[@]}" -o "$dir/SHASUMS256.txt" "https://nodejs.org/dist/v$VERSION/SHASUMS256.txt"
           (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
-
-      # Saved right away so a later failure in this job still keeps the download.
-      - name: Save target Node.js for the CLI executable
-        if: inputs.cli_archive && inputs.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/node-download
-          key: ${{ steps.target_node_cache.outputs.cache-primary-key }}
 
       - name: Install target Node.js for the CLI executable
         if: inputs.cli_archive && inputs.platform == 'win'
@@ -595,7 +527,6 @@ jobs:
           pnpm_config_store_dir: ${{ steps.stage_pnpm.outputs.dir }}/store
           pnpm_config_prefer_offline: "true"
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
-          T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           T3CODE_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -711,23 +642,6 @@ jobs:
           if-no-files-found: error
           # The archive is already gzip or zip; deflating it again saves under 2%.
           compression-level: 0
-
-      # Warm installs only touch the store index, so new content means a fetch.
-      - name: Check staged install cache for new content
-        id: stage_pnpm_changed
-        shell: bash
-        run: |
-          dir="${{ steps.stage_pnpm.outputs.dir }}"
-          new=$(find "$dir/cache/v12" "$dir/store/v11/files" -type f -newer "$RUNNER_TEMP/desktop-stage-pnpm.marker" 2>/dev/null | wc -l | tr -d ' ')
-          echo "Staged installs added $new cached files."
-          echo "changed=$([[ "$new" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Save staged install cache
-        if: steps.stage_pnpm_changed.outputs.changed == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.stage_pnpm.outputs.dir }}
-          key: ${{ steps.stage_pnpm_cache.outputs.cache-primary-key }}
 
       # A build can package fine and still not open (a missing module in the
       # backend or the bundle). This launches the app from the shipped

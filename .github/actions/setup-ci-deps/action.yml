@@ -13,8 +13,8 @@ inputs:
     description: Arguments for `vp install`, such as filters. Empty installs the whole workspace.
     required: false
     default: ""
-  save-pnpm-store:
-    description: Set to "false" when a concurrent job with the same install args saves the pnpm store
+  cache:
+    description: Set to "false" in jobs that sign, publish or deploy, so they neither restore nor save Actions caches
     required: false
     default: "true"
 runs:
@@ -33,10 +33,12 @@ runs:
 
     # Restore only: "Save Vite+" below writes the toolchain before this job
     # installs or runs project code.
-    # Pinned because release-desktop.yml signs builds with this action in the job.
+    # Approved fork code runs in mobile-eas-preview-fork.yml under the default
+    # branch's cache scope, and a restore untars with -P, so an entry can write
+    # any path. Jobs holding release or production secrets pass cache: "false".
     - name: Restore Vite+
       id: vp_cache
-      if: steps.vp.outputs.version != ''
+      if: inputs.cache == 'true' && steps.vp.outputs.version != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.vite-plus
@@ -68,12 +70,12 @@ runs:
 
     # vp downloads pnpm on first use, which would otherwise be after the save.
     - name: Fetch pnpm
-      if: steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
       shell: bash
       run: vp pm cache dir
 
     - name: Save Vite+
-      if: steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.vite-plus
@@ -106,7 +108,7 @@ runs:
     # against 9s plus an 11s restore.
     - name: Restore pnpm store
       id: pnpm_cache
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
@@ -120,7 +122,7 @@ runs:
     # a cached record skips fetching registry metadata for every package.
     - name: Restore lockfile verification
       id: pnpm_verified
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.verified }}
@@ -135,7 +137,7 @@ runs:
       run: vp install $INSTALL_ARGS
 
     - name: Save lockfile verification
-      if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
+      if: inputs.install == 'true' && inputs.cache == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.verified }}
@@ -144,11 +146,9 @@ runs:
     # A filtered install that started from the current full store adds nothing
     # worth a second copy of it. A stacked PR, based on a branch other than the
     # default, saves a ~1 GB store only its own reruns can read, so it only restores.
-    # Concurrent jobs with the same install args reserve one key, so the losers
-    # compress the store for nothing; all but one pass save-pnpm-store: false.
     - name: Save pnpm store
       if: >-
-        inputs.install == 'true' && inputs.save-pnpm-store == 'true' &&
+        inputs.install == 'true' && inputs.cache == 'true' &&
         (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch) &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||
