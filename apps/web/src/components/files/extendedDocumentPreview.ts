@@ -346,15 +346,31 @@ export async function openDocument(
         // them and labels the rest with their real positions, so addresses still match Calc.
         const shown = (node: XmlNode) =>
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
-        const hiddenColumns: boolean[] = [];
-        for (const column of find(table, "table:table-column")) {
-          const count = repeat(column.attrs["table:number-columns-repeated"], 1024);
-          for (let i = 0; i < count && hiddenColumns.length < 1024; i++)
-            hiddenColumns.push(!shown(column));
-        }
         const columnIndexes: number[] = [];
-        for (let i = 0; columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS; i++)
-          if (!hiddenColumns[i]) columnIndexes.push(i);
+        // Skip hidden runs without expanding them into individual columns.
+        let sourceColumn = 0;
+        let hidesColumns = false;
+        for (const column of find(table, "table:table-column")) {
+          const count = repeat(
+            column.attrs["table:number-columns-repeated"],
+            Number.MAX_SAFE_INTEGER,
+          );
+          const end = Math.min(sourceColumn + count, Number.MAX_SAFE_INTEGER);
+          if (shown(column)) {
+            for (
+              let i = sourceColumn;
+              i < end && columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS;
+              i++
+            )
+              columnIndexes.push(i);
+          } else hidesColumns = true;
+          sourceColumn = end;
+        }
+        while (
+          sourceColumn < Number.MAX_SAFE_INTEGER &&
+          columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS
+        )
+          columnIndexes.push(sourceColumn++);
         let sourceRow = 0;
         let hidesRows = false;
         for (const row of find(table, "table:table-row")) {
@@ -379,13 +395,16 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const count = repeat(cell.attrs["table:number-columns-repeated"], 1024);
+            const count = repeat(
+              cell.attrs["table:number-columns-repeated"],
+              Number.MAX_SAFE_INTEGER,
+            );
+            const end = Math.min(column + count, Number.MAX_SAFE_INTEGER);
             if (value && cells.length + count > TABLE_PREVIEW_MAX_COLUMNS) truncated = true;
-            for (let i = 0; i < count && cells.length < TABLE_PREVIEW_MAX_COLUMNS; i++) {
-              if (value.length > 10_000) throw new PreviewError({ code: "ods-cell-too-large" });
-              if (!hiddenColumns[column + i]) cells.push(value);
-            }
-            column += count;
+            if (cells.length < TABLE_PREVIEW_MAX_COLUMNS && value.length > 10_000)
+              throw new PreviewError({ code: "ods-cell-too-large" });
+            while ((columnIndexes[cells.length] ?? Infinity) < end) cells.push(value);
+            column = end;
           }
           while (cells.at(-1) === "") cells.pop();
           const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
@@ -416,7 +435,7 @@ export async function openDocument(
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
           rowIndexes: hidesRows ? rowIndexes : undefined,
-          columnIndexes: hiddenColumns.includes(true) ? columnIndexes : undefined,
+          columnIndexes: hidesColumns ? columnIndexes : undefined,
         };
       }),
     };
