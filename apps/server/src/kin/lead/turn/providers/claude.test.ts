@@ -351,17 +351,20 @@ it.effect.each(["owner", "confined"] as const)(
               hook_event_name: "SessionStart",
               source,
             });
+            // A /clear empties the conversation, block 0 with it: the hook is the only way back.
             const additionalContext =
               source === "compact"
                 ? seat === "owner"
                   ? `${text}\n\nprepared standing`
                   : text
-                : source === "startup" && seat === "owner"
-                  ? "prepared standing"
-                  : undefined;
+                : source === "clear"
+                  ? text
+                  : source === "startup" && seat === "owner"
+                    ? "prepared standing"
+                    : undefined;
             const entries = sessionStartContext(output);
             assert.strictEqual(entries.join("\n"), additionalContext ?? "", source);
-            if (source === "compact") {
+            if (source === "compact" || source === "clear") {
               assert.isAbove(entries.length, 1);
               assert.isTrue(entries.every((entry) => entry.length <= 4_000));
             }

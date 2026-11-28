@@ -138,10 +138,12 @@ const sessionContextHooks = (
     ...hooks,
     SessionStart: append(
       "SessionStart",
+      // Compaction and /clear both drop block 0, the only place these seats hold the rules.
       ...instructions.map(
         (entry): HookCallback =>
           async (input) =>
-            input.hook_event_name === "SessionStart" && input.source === "compact"
+            input.hook_event_name === "SessionStart" &&
+            (input.source === "compact" || input.source === "clear")
               ? contextOutput(entry)
               : {},
       ),
