@@ -85,6 +85,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.release_meta.outputs.version }}
+      version_code: ${{ steps.release_meta.outputs.version_code }}
       tag: ${{ steps.release_meta.outputs.tag }}
       release_name: ${{ steps.release_meta.outputs.name }}
     steps:
@@ -105,16 +106,24 @@ jobs:
         with:
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
-      # The run number only grows, so versions cut on the same day stay ordered
-      # and every release is an update over the one before it.
       - id: release_meta
         name: Resolve release version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          # Esteira can publish the next number before this workflow runs.
+          last_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          version_code="$GITHUB_RUN_NUMBER"
+          if [[ "$last_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.([0-9]+)$ ]] && (( BASH_REMATCH[1] >= version_code )); then
+            version_code=$((BASH_REMATCH[1] + 1))
+          fi
           node scripts/resolve-nightly-release.ts \
             --date "$(date -u +%Y%m%d)" \
-            --run-number "$GITHUB_RUN_NUMBER" \
+            --run-number "$version_code" \
             --sha "$GITHUB_SHA" \
             --github-output
+          printf 'version_code=%s\n' "$version_code" >> "$GITHUB_OUTPUT"
 
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ steps.release_meta.outputs.version }}"
@@ -202,7 +211,7 @@ jobs:
     with:
       ref: ${{ github.sha }}
       version: ${{ needs.bundle.outputs.version }}
-      version_code: ${{ github.run_number }}
+      version_code: ${{ needs.bundle.outputs.version_code }}
 
   # Linux desktop can be absent if packaging failed after the CLI was uploaded.
   # Both CLI archives must exist before a version can be offered to servers.

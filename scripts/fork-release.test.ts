@@ -16,20 +16,36 @@ it.layer(NodeServices.layer)("fork release desktop build", (it) => {
     );
   });
 
-  it.effect("self-signs unsigned macOS builds only when a certificate is configured", () =>
+  it.effect("signs the fork with its release certificate after Electron fuses are applied", () =>
     Effect.gen(function* () {
-      const afterPack = (signed: boolean, env: Record<string, string>) =>
+      const macConfig = (signed: boolean, env: Record<string, string>) =>
         createBuildConfig("mac", "dmg", "1.2.3", signed, false, undefined, undefined).pipe(
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
-          Effect.map((config) => String(config.afterPack)),
         );
       const configured = { T3CODE_DESKTOP_MAC_SELF_SIGN_P12: "cDEy" };
-      const selfSign = /scripts\/self-sign-macos\.ts$/;
-
-      assert.match(yield* afterPack(false, configured), selfSign);
-      assert.notMatch(yield* afterPack(true, configured), selfSign);
-      assert.notMatch(yield* afterPack(false, {}), selfSign);
-      assert.notMatch(yield* afterPack(false, { T3CODE_DESKTOP_MAC_SELF_SIGN_P12: " " }), selfSign);
+      const unsigned = yield* macConfig(false, {});
+      const fork = yield* macConfig(false, configured);
+      assert.match(String(fork.afterPack), /scripts\/prepare-server-compile-cache\.cjs$/);
+      assert.propertyVal(fork.electronFuses, "resetAdHocDarwinSignature", false);
+      assert.propertyVal(fork.electronFuses, "enableNodeCliInspectArguments", false);
+      assert.propertyVal(fork.mac, "identity", "-");
+      assert.propertyVal(fork.mac, "notarize", false);
+      assert.match(
+        String(Object.getOwnPropertyDescriptor(fork.mac, "sign")?.value),
+        /scripts\/self-sign-macos\.ts$/,
+      );
+      assert.propertyVal(unsigned.electronFuses, "resetAdHocDarwinSignature", true);
+      assert.notProperty(unsigned.mac, "sign");
+      assert.match(
+        String(
+          Object.getOwnPropertyDescriptor((yield* macConfig(true, configured)).mac, "sign")?.value,
+        ),
+        /scripts\/sign-macos\.ts$/,
+      );
+      assert.notProperty(
+        (yield* macConfig(false, { T3CODE_DESKTOP_MAC_SELF_SIGN_P12: " " })).mac,
+        "sign",
+      );
     }),
   );
 
