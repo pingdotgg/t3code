@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 export const NOT_IN_TRIAL = "Not in the trial yet";
@@ -11,19 +12,15 @@ export const NOT_IN_TRIAL = "Not in the trial yet";
 export function SettingsPage(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   return (
-    <ScrollView style={{ background: theme.screen }}>
-      <ScrollViewContent
-        layout={{
-          paddingTop: 16,
-          paddingBottom: 24,
-          paddingLeft: 16,
-          paddingRight: 16,
-          gap: 28,
-        }}
-      >
-        {props.children}
-      </ScrollViewContent>
-    </ScrollView>
+    <ScrollPage
+      gap={28}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={16}
+      background={theme.screen}
+    >
+      {props.children}
+    </ScrollPage>
   );
 }
 

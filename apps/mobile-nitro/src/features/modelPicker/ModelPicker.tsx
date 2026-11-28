@@ -13,15 +13,7 @@ import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
-import {
-  renderRoot,
-  ScrollView,
-  ScrollViewContent,
-  Text,
-  useSafeAreaInsets,
-  View,
-  ViewController,
-} from "react-nitro-renderer";
+import { renderRoot, Text, useSafeAreaInsets, View, ViewController } from "react-nitro-renderer";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -34,6 +26,7 @@ import {
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
   buildModelOptions,
@@ -334,36 +327,45 @@ function ModelPickerContent() {
       style={{ background: theme.screen }}
     >
       <View layout={{ flex: 1, flexDirection: "row" }}>
-        <ScrollView layout={{ width: 56 }}>
-          <ScrollViewContent
-            layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 8 }}
-          >
-            <RailButton
-              selected={rail === "favorites"}
-              onPress={() => appAtomRegistry.set(railAtom, "favorites")}
-            >
-              <Icon name="star.fill" size={17} color={theme.foreground} />
-            </RailButton>
-            <RailButton
-              selected={rail === "all"}
-              onPress={() => appAtomRegistry.set(railAtom, "all")}
-            >
-              <Icon name="square.grid.2x2" size={17} color={theme.foreground} />
-            </RailButton>
-            {groups.map((group) => (
+        <View layout={{ width: 56 }}>
+          <ScrollPage safeArea={false} gap={6} paddingTop={8} paddingBottom={8}>
+            <View key="favorites" layout={{ alignItems: "center" }}>
               <RailButton
-                key={group.providerKey}
-                selected={rail === group.providerKey}
-                onPress={() => appAtomRegistry.set(railAtom, group.providerKey)}
+                selected={rail === "favorites"}
+                onPress={() => appAtomRegistry.set(railAtom, "favorites")}
               >
-                <ProviderIcon driver={group.driver} size={20} />
+                <Icon name="star.fill" size={17} color={theme.foreground} />
               </RailButton>
+            </View>
+            <View key="all" layout={{ alignItems: "center" }}>
+              <RailButton
+                selected={rail === "all"}
+                onPress={() => appAtomRegistry.set(railAtom, "all")}
+              >
+                <Icon name="square.grid.2x2" size={17} color={theme.foreground} />
+              </RailButton>
+            </View>
+            {groups.map((group) => (
+              <View key={group.providerKey} layout={{ alignItems: "center" }}>
+                <RailButton
+                  selected={rail === group.providerKey}
+                  onPress={() => appAtomRegistry.set(railAtom, group.providerKey)}
+                >
+                  <ProviderIcon driver={group.driver} size={20} />
+                </RailButton>
+              </View>
             ))}
-          </ScrollViewContent>
-        </ScrollView>
+          </ScrollPage>
+        </View>
         <View layout={{ width: 1 }} style={{ background: theme.separator }} />
-        <ScrollView layout={{ flex: 1 }}>
-          <ScrollViewContent layout={{ padding: 8, gap: 2 }}>
+        <View layout={{ flex: 1 }}>
+          <ScrollPage
+            safeArea={false}
+            gap={2}
+            paddingTop={8}
+            paddingBottom={8}
+            paddingHorizontal={8}
+          >
             {visible.length === 0 ? (
               <Text fontSize={15} color={theme.secondary} layout={{ padding: 16 }}>
                 {searching
@@ -384,8 +386,8 @@ function ModelPickerContent() {
                 />
               ))
             )}
-          </ScrollViewContent>
-        </ScrollView>
+          </ScrollPage>
+        </View>
       </View>
       <View layout={{ height: 1 }} style={{ background: theme.separator }} />
       <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, gap: 12 }}>

@@ -19,7 +19,7 @@ import {
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -31,6 +31,7 @@ import {
   sessionHasScope,
 } from "../../state/server.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
 
@@ -181,95 +182,97 @@ export function UsageAccountScreen() {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
   return (
-    <ScrollView style={{ background: theme.screen }}>
-      <ScrollViewContent layout={{ gap: 20, padding: 20 }}>
-        {!account || !window ? (
-          <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
-            This account is no longer reporting limits on the selected environments.
-          </Text>
-        ) : (
-          <>
-            <View layout={{ gap: 8 }}>
-              <Text fontSize={20} fontWeight="bold" color={theme.foreground}>
-                {account.displayName ??
-                  providerClients.get(account.driver)?.label ??
-                  account.driver}
-              </Text>
-              {account.email ? (
-                <Pressable
-                  onPress={() => setRevealed((value) => !value)}
-                  layout={{ minHeight: 44, justifyContent: "center" }}
-                >
-                  <Text fontSize={14} color={theme.secondary}>
-                    {revealed ? account.email : "••••••@••••••"}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {account.plan ? (
+    <ScrollPage
+      gap={20}
+      paddingTop={20}
+      paddingBottom={20}
+      paddingHorizontal={20}
+      background={theme.screen}
+    >
+      {!account || !window ? (
+        <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
+          This account is no longer reporting limits on the selected environments.
+        </Text>
+      ) : (
+        <>
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={20} fontWeight="bold" color={theme.foreground}>
+              {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
+            </Text>
+            {account.email ? (
+              <Pressable
+                onPress={() => setRevealed((value) => !value)}
+                layout={{ minHeight: 44, justifyContent: "center" }}
+              >
                 <Text fontSize={14} color={theme.secondary}>
-                  {account.plan}
+                  {revealed ? account.email : "••••••@••••••"}
                 </Text>
-              ) : null}
-            </View>
+              </Pressable>
+            ) : null}
+            {account.plan ? (
+              <Text fontSize={14} color={theme.secondary}>
+                {account.plan}
+              </Text>
+            ) : null}
+          </View>
+          <Card>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+              {window.label}
+            </Text>
+            <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
+              {`${remainingPercent(window)}% left`}
+            </Text>
+            {window.resetsAt ? (
+              <Text fontSize={14} color={theme.secondary}>
+                {`Resets ${new Date(window.resetsAt).toLocaleString(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}`}
+              </Text>
+            ) : null}
+            {evenPace === null ? null : (
+              <Text fontSize={14} color={theme.secondary}>
+                {`Even pace: ${evenPace}% left by now`}
+              </Text>
+            )}
+            {reset && reset.restoresPercent > 0 ? (
+              <Text fontSize={14} color={theme.secondary}>
+                {`Restores ${reset.restoresPercent}% of the pool`}
+              </Text>
+            ) : null}
+          </Card>
+          <Card gap={8}>
+            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+              {account.environments.length ? "Signed in" : "Source"}
+            </Text>
+            {account.environments.length ? (
+              account.environments.map((environment) => (
+                <Text key={environment.environmentId} fontSize={14} color={theme.secondary}>
+                  {environment.label}
+                </Text>
+              ))
+            ) : (
+              <Text fontSize={14} color={theme.secondary}>
+                {account.sourceLabel ?? ""}
+              </Text>
+            )}
+          </Card>
+          {account.redeem && account.limits.resetCredits ? (
             <Card>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {window.label}
+                Reset credits
               </Text>
-              <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-                {`${remainingPercent(window)}% left`}
-              </Text>
-              {window.resetsAt ? (
-                <Text fontSize={14} color={theme.secondary}>
-                  {`Resets ${new Date(window.resetsAt).toLocaleString(undefined, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}`}
-                </Text>
-              ) : null}
-              {evenPace === null ? null : (
-                <Text fontSize={14} color={theme.secondary}>
-                  {`Even pace: ${evenPace}% left by now`}
-                </Text>
-              )}
-              {reset && reset.restoresPercent > 0 ? (
-                <Text fontSize={14} color={theme.secondary}>
-                  {`Restores ${reset.restoresPercent}% of the pool`}
-                </Text>
-              ) : null}
+              <ResetCredits
+                key={account.key}
+                environmentId={account.redeem.environmentId}
+                input={account.redeem.input}
+                credits={account.limits.resetCredits}
+                now={now}
+              />
             </Card>
-            <Card gap={8}>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {account.environments.length ? "Signed in" : "Source"}
-              </Text>
-              {account.environments.length ? (
-                account.environments.map((environment) => (
-                  <Text key={environment.environmentId} fontSize={14} color={theme.secondary}>
-                    {environment.label}
-                  </Text>
-                ))
-              ) : (
-                <Text fontSize={14} color={theme.secondary}>
-                  {account.sourceLabel ?? ""}
-                </Text>
-              )}
-            </Card>
-            {account.redeem && account.limits.resetCredits ? (
-              <Card>
-                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                  Reset credits
-                </Text>
-                <ResetCredits
-                  key={account.key}
-                  environmentId={account.redeem.environmentId}
-                  input={account.redeem.input}
-                  credits={account.limits.resetCredits}
-                  now={now}
-                />
-              </Card>
-            ) : null}
-          </>
-        )}
-      </ScrollViewContent>
-    </ScrollView>
+          ) : null}
+        </>
+      )}
+    </ScrollPage>
   );
 }
