@@ -46,6 +46,9 @@ const {
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
 const downloadHref = localizedHref(locale, "/download");
+const starsParts = templateParts(t.githubStars);
+const starsLabelFirst = typeof starsParts[0] === "string";
+const starsLabel = starsParts.filter((part) => typeof part === "string").join("");
 // English-only pages still declare themselves, so every indexable page carries hreflang and x-default.
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
@@ -148,20 +151,19 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
             )}
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
-              class="nav-stars"
+              class:list={["nav-stars", { "nav-stars-label-first": starsLabelFirst }]}
               href={GITHUB_REPOSITORY_URL}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={fillTemplate(t.starsLabel, { stars: MARKETING_STATS.githubStars })}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"/>
-              </svg>
-              <span>
-                {templateParts(t.githubStars).map((part) =>
-                  typeof part === "string" ? part : <strong>{MARKETING_STATS.githubStars}</strong>,
-                )}
+              <span class="nav-stars-count">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"/>
+                </svg>
+                <strong>{MARKETING_STATS.githubStars}</strong>
               </span>
+              <span class="nav-stars-label"><span>{starsLabel}</span></span>
             </a>
           </div>
         </div>
@@ -466,6 +468,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+  }
+
+  .nav-lang,
+  .nav-link {
+    flex: none;
   }
 
   .nav-link {
@@ -482,10 +490,11 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   }
 
   .nav-stars {
-    display: inline-flex;
+    display: inline-grid;
+    grid-template-columns: max-content minmax(0, max-content);
     align-items: center;
-    gap: 7px;
     height: 36px;
+    line-height: 36px;
     padding: 0 10px;
     color: var(--fg-muted);
     font-size: 13px;
@@ -506,6 +515,35 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   .nav-stars svg {
     color: var(--warn);
     flex-shrink: 0;
+    margin-inline-end: 7px;
+  }
+
+  .nav-stars-count {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .nav-stars-label {
+    align-self: stretch;
+    overflow: hidden;
+    white-space: normal;
+  }
+
+  .nav-stars-label::before {
+    content: "\200b";
+  }
+
+  .nav-stars-label span {
+    display: inline-block;
+    white-space: pre;
+  }
+
+  .nav-stars-label-first {
+    grid-template-columns: minmax(0, max-content) max-content;
+  }
+
+  .nav-stars-label-first .nav-stars-label {
+    grid-area: 1 / 1;
   }
 
   .nav-lang {
@@ -636,6 +674,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
   .footer-links a {
     font-size: 13px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
     color: var(--fg-muted);
     transition: color 0.2s ease;
   }
@@ -697,9 +737,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
     .nav-stars {
       height: 34px;
-      gap: 6px;
+      line-height: 34px;
       padding: 0 12px;
       font-size: 12px;
+    }
+
+    .nav-stars svg {
+      margin-inline-end: 6px;
     }
   }
 </style>
