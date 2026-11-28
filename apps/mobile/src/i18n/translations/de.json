@@ -5707,5 +5707,10 @@
   "99451a5d2d40440f": "Zurückgezogen von {by}.",
   "3ee30a50b70fffab": "Zurückgezogen von {by}: {reason}",
   "201490988858b511": "zurückgezogen von {by}",
-  "46d614fa7b4bf1e5": "Workflow-Ausführungen"
+  "46d614fa7b4bf1e5": "Workflow-Ausführungen",
+  "a1380b080234497c": "Selbst gehosteter Push",
+  "2f926e8bc2201188": "Push über {service}",
+  "48d918ce4791d3c1": "Eine Verteiler-App wie {app} stellt Benachrichtigungen deiner T3-Server ohne {product} zu.",
+  "71da235e5078d870": "Keine {service}-Verteiler-App installiert",
+  "37f9be46acd89f4f": "{distributor} · {count, plural, =0 {keine Server registriert} one {{count} Server registriert} other {{count} Server registriert}}"
 }

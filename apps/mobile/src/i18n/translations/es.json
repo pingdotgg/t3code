@@ -5701,5 +5701,10 @@
   "99451a5d2d40440f": "Retirada por {by}.",
   "3ee30a50b70fffab": "Retirada por {by}: {reason}",
   "201490988858b511": "retirada por {by}",
-  "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo"
+  "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
+  "a1380b080234497c": "Push autoalojado",
+  "2f926e8bc2201188": "Push mediante {service}",
+  "48d918ce4791d3c1": "Una app distribuidora como {app} entrega las notificaciones de tus servidores T3 sin {product}.",
+  "71da235e5078d870": "No hay ninguna app distribuidora de {service} instalada",
+  "37f9be46acd89f4f": "{distributor} · {count, plural, =0 {ningún servidor registrado} one {{count} servidor registrado} other {{count} servidores registrados}}"
 }

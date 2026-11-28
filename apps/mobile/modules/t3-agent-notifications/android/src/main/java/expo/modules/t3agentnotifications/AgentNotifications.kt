@@ -80,10 +80,31 @@ object AgentNotifications {
     channels(context)
   }
 
+  /** Local (UnifiedPush) pushes are trusted by Web Push decryption, so they only need this switch. */
+  @Synchronized
+  fun configureLocal(context: Context, scheme: String, ongoingEnabled: Boolean, enabled: Boolean) {
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val wasOngoing = prefs.getBoolean("localOngoing", false)
+    val ongoing = enabled && ongoingEnabled
+    prefs.edit().putString("localScheme", scheme).putBoolean("localEnabled", enabled)
+      .putBoolean("localOngoing", ongoing).apply()
+    if (ongoing && !wasOngoing) prefs.edit().putBoolean("dismissed", false).apply()
+    // Only withdraw a card local push may have shown; a disabled launch must not hide the relay's.
+    if (wasOngoing && !ongoing) cancelActivity(context)
+    if (enabled) channels(context)
+  }
+
+  /** Forgets the cloud identity and every card. The local push switch is device state, so it stays. */
   @Synchronized
   fun clear(context: Context) {
     cancelActivity(context)
-    context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    // Editor.clear() runs before the puts in the same commit.
+    prefs.edit().clear()
+      .putBoolean("localEnabled", prefs.getBoolean("localEnabled", false))
+      .putBoolean("localOngoing", prefs.getBoolean("localOngoing", false))
+      .putString("localScheme", prefs.getString("localScheme", null))
+      .apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
       it.tag == ACTIVITY_TAG || it.tag == ALERT_TAG ||
@@ -117,22 +138,31 @@ object AgentNotifications {
     if (expiresAt > 0 && expiresAt <= now) cancelActivity(context)
   }
 
+  /**
+   * [trusted] pushes were decrypted with this device's Web Push keys (UnifiedPush), so they skip
+   * the relay's device/user hash check and depend on the local push switch instead.
+   */
   @Synchronized
-  fun receive(context: Context, data: Map<String, String>) {
+  fun receive(context: Context, data: Map<String, String>, trusted: Boolean = false) {
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: return
     val deviceId = prefs.getString("deviceId", null)
     val userId = prefs.getString("userId", null)
-    val registered = prefs.getBoolean("enabled", false) &&
-      deviceId != null && userId != null &&
-      data["device_id"] == deviceId &&
-      data["user_hash"] == userHash(userId, deviceId)
+    val registered = if (trusted) {
+      prefs.getBoolean("localEnabled", false)
+    } else {
+      prefs.getBoolean("enabled", false) &&
+        deviceId != null && userId != null &&
+        data["device_id"] == deviceId &&
+        data["user_hash"] == userHash(userId, deviceId)
+    }
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
       channels(context)
-      val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
+      val scheme = prefs.getString(if (trusted) "localScheme" else "scheme", null) ?: "t3code"
+      val ongoing = prefs.getBoolean(if (trusted) "localOngoing" else "ongoing", false)
       val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      updateActivity(context, prefs, data, updatedAt, alerted, scheme, ongoing)
     }
   }
 
@@ -233,7 +263,9 @@ object AgentNotifications {
     prefs: SharedPreferences,
     data: Map<String, String>,
     updatedAt: Long,
-    alerted: Boolean
+    alerted: Boolean,
+    scheme: String,
+    ongoing: Boolean
   ) {
     val terminal = singleTerminal(data)
     // Only a one-row card on the alert's own thread is known to show nothing more
@@ -254,7 +286,7 @@ object AgentNotifications {
     val remainingMs = (expiresAt - System.currentTimeMillis()).coerceAtMost(MAX_LIFETIME_MS)
     val wasActive = prefs.getBoolean("lastActive", false)
     prefs.edit().putBoolean("lastActive", active).apply()
-    if (remainingMs <= 0 || !prefs.getBoolean("ongoing", false)) {
+    if (remainingMs <= 0 || !ongoing) {
       cancelActivity(context)
       prefs.edit().putBoolean("dismissed", false).apply()
       return
@@ -265,7 +297,6 @@ object AgentNotifications {
     if (prefs.getBoolean("dismissed", false) || isCovered(prefs, terminal)) {
       cancelActivity(context)
     } else {
-      val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       showActivity(context, scheme, data, active, remainingMs)
     }
   }

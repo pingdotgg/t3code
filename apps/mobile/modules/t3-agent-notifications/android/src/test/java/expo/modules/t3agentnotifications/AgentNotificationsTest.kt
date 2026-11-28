@@ -650,6 +650,37 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, message)
     assertEquals(2, manager.activeNotifications.size)
   }
+
+  @Test
+  fun trustedPushRequiresTheLocalSwitchInsteadOfTheRelayIdentity() {
+    val local = update("local", true) - "device_id" - "user_hash"
+    AgentNotifications.receive(context, local, trusted = true)
+    assertTrue(manager.activeNotifications.isEmpty())
+    AgentNotifications.configureLocal(context, "t3code-dev", true, true)
+    AgentNotifications.receive(context, local, trusted = true)
+    assertEquals(2, manager.activeNotifications.size)
+  }
+
+  @Test
+  fun untrustedPushStillNeedsTheRelayIdentityWhenLocalPushIsOn() {
+    AgentNotifications.configureLocal(context, "t3code-dev", true, true)
+    AgentNotifications.receive(context, update("relay", true) - "user_hash")
+    assertTrue(manager.activeNotifications.isEmpty())
+    AgentNotifications.receive(context, update("relay", true))
+    assertEquals(2, manager.activeNotifications.size)
+  }
+
+  @Test
+  fun signOutKeepsLocalPushAndTurningItOffRemovesOnlyItsCard() {
+    AgentNotifications.configureLocal(context, "t3code-dev", true, true)
+    AgentNotifications.clear(context)
+    AgentNotifications.receive(context, update("after-sign-out", true), trusted = true)
+    assertEquals(2, manager.activeNotifications.size)
+    AgentNotifications.configureLocal(context, "t3code-dev", true, false)
+    assertEquals("t3-agent-alert", manager.activeNotifications.single().tag)
+    AgentNotifications.receive(context, update("while-off", true), trusted = true)
+    assertEquals("t3-agent-alert", manager.activeNotifications.single().tag)
+  }
 }
 
 @RunWith(RobolectricTestRunner::class)

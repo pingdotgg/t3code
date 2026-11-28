@@ -5707,5 +5707,10 @@
   "99451a5d2d40440f": "Återkallad av {by}.",
   "3ee30a50b70fffab": "Återkallad av {by}: {reason}",
   "201490988858b511": "återkallad av {by}",
-  "46d614fa7b4bf1e5": "Arbetsflödeskörningar"
+  "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
+  "a1380b080234497c": "Självhostad push",
+  "2f926e8bc2201188": "Push via {service}",
+  "48d918ce4791d3c1": "En distributörsapp som {app} levererar aviseringar från dina T3-servrar utan {product}.",
+  "71da235e5078d870": "Ingen {service}-distributör installerad",
+  "37f9be46acd89f4f": "{distributor} · {count, plural, =0 {inga servrar registrerade} one {{count} server registrerad} other {{count} servrar registrerade}}"
 }
