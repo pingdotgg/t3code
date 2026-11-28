@@ -15,7 +15,31 @@ export type Config = {
   readonly model: string;
   readonly ffmpeg: string;
   readonly t3Command: string;
+  /** Tried in this order; a failing engine hands the recording to the next. Default: cloud, local. */
+  readonly engines?: ReadonlyArray<EngineName>;
+  readonly cloud?: CloudConfig;
 };
+
+export type EngineName = "cloud" | "local";
+
+export type CloudConfig = {
+  /** The gils-voice Worker (tools/voice-server/cloud). */
+  readonly url?: string;
+  /** Holds the bearer token; the Worker accepts the hosts' gils-hosts token. */
+  readonly tokenFile?: string;
+};
+
+export const DEFAULT_ENGINES: ReadonlyArray<EngineName> = ["cloud", "local"];
+export const DEFAULT_CLOUD_URL = "https://gils-voice.gils.workers.dev";
+export const defaultTokenFile = (): string =>
+  NodePath.join(NodeOS.homedir(), ".gils-hosts", "token");
+
+/** whisper.cpp's tools sit next to whisper-cli, with its extension (.exe on Windows). */
+export const whisperTool = (config: Config, name: string): string =>
+  NodePath.join(
+    NodePath.dirname(config.whisperCli),
+    `${name}${NodePath.extname(config.whisperCli)}`,
+  );
 
 export const dataDirectory = (): string =>
   process.env.T3_VOICE_HOME ?? NodePath.join(NodeOS.homedir(), ".t3-voice");

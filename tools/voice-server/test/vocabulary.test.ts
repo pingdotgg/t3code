@@ -47,7 +47,7 @@ NodeTest.test("the file is read per request and a broken one costs no recording"
   process.env.T3_VOICE_HOME = home;
   t.after(() => delete process.env.T3_VOICE_HOME);
 
-  NodeAssert.deepEqual(readVocabulary(), { prompt: "", corrections: {} });
+  NodeAssert.deepEqual(readVocabulary(), { prompt: "", corrections: {}, revision: 0 });
 
   await NodeFSP.writeFile(
     vocabularyPath(),

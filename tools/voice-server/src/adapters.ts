@@ -1,11 +1,11 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 
-import type { Config } from "./config.ts";
+import { type Config, whisperTool } from "./config.ts";
+import { type Engine, recognizeInOrder } from "./engines.ts";
 import type { Job, JobStore } from "./jobStore.ts";
 import { correctTranscript, readVocabulary } from "./vocabulary.ts";
-import type { Recognition, SpeechSegment, WhisperServer } from "./whisperServer.ts";
+import type { SpeechSegment } from "./whisperServer.ts";
 import { type ThreadSender, type Transcriber, UnclearRecordingError } from "./worker.ts";
 
 type RunOptions = {
@@ -32,7 +32,7 @@ export function spawnArgs(
   return { file: "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
 }
 
-function run(
+export function run(
   command: string,
   args: ReadonlyArray<string>,
   options: RunOptions,
@@ -59,6 +59,9 @@ function run(
       if (code === 0) resolve({ stdout });
       else reject(new Error(`${command} exited with ${code}: ${stderr.slice(-400)}`));
     });
+    // A child that exits before reading stdin (missing library, bad flag) must fail the call, not
+    // crash the service with an unhandled EPIPE; "close" above reports its exit code.
+    child.stdin.on("error", () => {});
     child.stdin.end(options.stdin ?? "");
   });
 }
@@ -101,10 +104,7 @@ export const decodeToWav = (
  */
 export async function isSilent(config: Config, wav: string): Promise<boolean> {
   if (!config.vadModel) return false;
-  const tool = NodePath.join(
-    NodePath.dirname(config.whisperCli),
-    "whisper-vad-speech-segments.exe",
-  );
+  const tool = whisperTool(config, "whisper-vad-speech-segments");
   const { stdout } = await run(tool, ["-vm", config.vadModel, "-f", wav, "--no-prints"], {
     timeoutMillis: 60_000,
     cwd: config.whisperCwd,
@@ -136,55 +136,30 @@ const singleLine = (text: string) =>
     .join("")
     .trim();
 
-/** Prefers the warm server; the per-job CLI stays as the path that needs nothing running. */
 /** Timers reject a fractional delay, and audio length rarely is a whole number. */
 export const transcriptionTimeoutMillis = (audioSeconds: number) =>
   Math.max(120_000, Math.ceil(audioSeconds * 3_000));
 
+/**
+ * Runs the engines in order (cloud first by default). The quality gates stay here, the same for
+ * every engine: the Silero gate against invented text on silence, and the "mostly guessed" check.
+ */
 export class WhisperTranscriber implements Transcriber {
   private readonly config: Config;
   private readonly store: JobStore;
-  private readonly server: WhisperServer;
+  private readonly engines: ReadonlyArray<Engine>;
   private readonly log: (message: string) => void;
 
   constructor(
     config: Config,
     store: JobStore,
-    server: WhisperServer,
+    engines: ReadonlyArray<Engine>,
     log: (message: string) => void,
   ) {
     this.config = config;
     this.store = store;
-    this.server = server;
+    this.engines = engines;
     this.log = log;
-  }
-
-  private async runCli(job: Job, wav: string, timeoutMillis: number): Promise<string> {
-    const outputBase = this.store.workPath(job.id, "transcript");
-    const { prompt } = readVocabulary();
-    try {
-      await run(
-        this.config.whisperCli,
-        [
-          "-m",
-          this.config.model,
-          "-f",
-          wav,
-          "-l",
-          job.language,
-          "-nt",
-          "-otxt",
-          "-of",
-          outputBase,
-          ...this.config.whisperArgs,
-          ...(prompt ? ["--prompt", prompt] : []),
-        ],
-        { timeoutMillis, cwd: this.config.whisperCwd },
-      );
-      return await NodeFSP.readFile(`${outputBase}.txt`, "utf8");
-    } finally {
-      await NodeFSP.rm(`${outputBase}.txt`, { force: true });
-    }
   }
 
   async transcribe(job: Job): Promise<string> {
@@ -196,19 +171,22 @@ export class WhisperTranscriber implements Transcriber {
       // Generous: a slow run is fine, only a hung process must not block the queue forever.
       const timeoutMillis = transcriptionTimeoutMillis(audioSeconds);
       const startedAt = Date.now();
-      const [silent, recognition] = await Promise.all([
-        isSilent(this.config, wav),
-        this.server
-          .recognize(wav, job.language, { timeoutMillis })
-          .catch(async (error: unknown): Promise<Recognition> => {
-            this.log(`whisper-server failed, using the CLI: ${String(error)}`);
-            return { text: await this.runCli(job, wav, timeoutMillis), segments: [] };
-          }),
-      ]);
-      this.log(
-        `transcribed ${Math.round(audioSeconds)} s of audio in ${Date.now() - startedAt} ms`,
+      // Silence never reaches an engine: no invented text, and no cloud minutes spent on it.
+      if (await isSilent(this.config, wav)) return "";
+      const recognition = await recognizeInOrder(
+        this.engines,
+        {
+          wav,
+          language: job.language,
+          prompt: readVocabulary().prompt,
+          audioSeconds,
+          timeoutMillis,
+        },
+        this.log,
       );
-      if (silent) return "";
+      this.log(
+        `transcribed ${Math.round(audioSeconds)} s of audio with ${recognition.engine} in ${Date.now() - startedAt} ms`,
+      );
       if (!job.acceptUnclear && soundsUnclear(recognition.segments)) {
         throw new UnclearRecordingError();
       }

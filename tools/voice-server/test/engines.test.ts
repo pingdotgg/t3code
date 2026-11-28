@@ -1,0 +1,228 @@
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
+
+import type { Config } from "../src/config.ts";
+import {
+  CloudEngine,
+  CloudRefusedError,
+  cloudTimeoutMillis,
+  type Engine,
+  engineOrder,
+  recognizeInOrder,
+  type RecognizeRequest,
+} from "../src/engines.ts";
+import { readVocabulary, vocabularyPath } from "../src/vocabulary.ts";
+import { VocabularyClient, VocabularyConflictError } from "../src/vocabularySync.ts";
+
+const request = (overrides: Partial<RecognizeRequest> = {}): RecognizeRequest => ({
+  wav: "unused.wav",
+  language: "de",
+  prompt: "",
+  audioSeconds: 10,
+  timeoutMillis: 120_000,
+  ...overrides,
+});
+
+const engine = (name: Engine["name"], answer: () => Promise<string>): Engine => ({
+  name,
+  recognize: async () => ({ text: await answer(), segments: [] }),
+});
+
+NodeTest.test("cloud is the default engine and local the fallback", () => {
+  NodeAssert.deepEqual(engineOrder({} as Config), ["cloud", "local"]);
+  NodeAssert.deepEqual(engineOrder({ engines: ["local"] } as unknown as Config), ["local"]);
+});
+
+NodeTest.test("a failing engine hands the recording to the next", async () => {
+  const logs: string[] = [];
+  const result = await recognizeInOrder(
+    [
+      engine("cloud", async () => {
+        throw new CloudRefusedError("cap-reached", 429);
+      }),
+      engine("local", async () => " hallo"),
+    ],
+    request(),
+    (line) => logs.push(line),
+  );
+  NodeAssert.equal(result.engine, "local");
+  NodeAssert.equal(result.text, " hallo");
+  NodeAssert.match(logs[0] ?? "", /cloud failed/);
+});
+
+NodeTest.test("the job fails only when every engine failed", async () => {
+  await NodeAssert.rejects(
+    recognizeInOrder(
+      [
+        engine("cloud", async () => {
+          throw new Error("offline");
+        }),
+        engine("local", async () => {
+          throw new Error("no model");
+        }),
+      ],
+      request(),
+      () => {},
+    ),
+    /cloud: Error: offline; local: Error: no model/,
+  );
+});
+
+NodeTest.test("a hung cloud call does not hold back the local fallback for long", () => {
+  NodeAssert.equal(cloudTimeoutMillis(request({ audioSeconds: 10 })), 35_000);
+  NodeAssert.equal(
+    cloudTimeoutMillis(request({ audioSeconds: 600, timeoutMillis: 200_000 })),
+    200_000,
+  );
+});
+
+type Seen = { method: string; url: string; authorization: string; body: string };
+
+async function fakeWorker(
+  t: NodeTest.TestContext,
+  answer: (seen: Seen) => { status: number; body: unknown },
+) {
+  const seen: Seen[] = [];
+  const server = NodeHttp.createServer(async (incoming, outgoing) => {
+    let body = "";
+    for await (const chunk of incoming) body += String(chunk);
+    const entry = {
+      method: incoming.method ?? "",
+      url: incoming.url ?? "",
+      authorization: incoming.headers.authorization ?? "",
+      body,
+    };
+    seen.push(entry);
+    const { status, body: reply } = answer(entry);
+    outgoing.writeHead(status, { "content-type": "application/json" });
+    outgoing.end(JSON.stringify(reply));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "voice-cloud-"));
+  const tokenFile = NodePath.join(home, "token");
+  await NodeFSP.writeFile(tokenFile, "host-token\n");
+  const { port } = server.address() as { port: number };
+  return { seen, home, cloud: { url: `http://127.0.0.1:${port}`, tokenFile } };
+}
+
+/** Stands in for ffmpeg: writes the "encoded" file the engine then uploads. */
+const fakeFfmpeg = async (_command: string, args: ReadonlyArray<string>) => {
+  await NodeFSP.writeFile(args.at(-1) ?? "", "opus");
+  return { stdout: "" };
+};
+
+NodeTest.test(
+  "the cloud engine sends Opus, the prompt and the length with the host token",
+  async (t) => {
+    const { seen, home, cloud } = await fakeWorker(t, () => ({
+      status: 200,
+      body: { text: "x", segments: [{ start: 0, end: 1, text: " Hallo", avg_logprob: -0.1 }] },
+    }));
+    const config = { ffmpeg: "ffmpeg", cloud } as unknown as Config;
+    const wav = NodePath.join(home, "a.wav");
+    const result = await new CloudEngine(config, fakeFfmpeg).recognize(
+      request({ wav, prompt: "Über Pidohr.", audioSeconds: 12.5 }),
+    );
+    NodeAssert.equal(result.text, " Hallo");
+    NodeAssert.equal(seen[0]?.authorization, "Bearer host-token");
+    NodeAssert.deepEqual(JSON.parse(seen[0]?.body ?? "{}"), {
+      audio: Buffer.from("opus").toString("base64"),
+      seconds: 12.5,
+      language: "de",
+      prompt: "Über Pidohr.",
+    });
+    // The encoded copy is private audio too and must not stay behind.
+    await NodeAssert.rejects(NodeFSP.stat(`${wav}.ogg`));
+  },
+);
+
+NodeTest.test(
+  "after the cap is reached the cloud is skipped for the rest of the UTC day",
+  async (t) => {
+    const { seen, home, cloud } = await fakeWorker(t, () => ({
+      status: 429,
+      body: { error: "cap-reached" },
+    }));
+    let now = Date.UTC(2026, 10, 28, 20);
+    const cloudEngine = new CloudEngine(
+      { ffmpeg: "ffmpeg", cloud } as unknown as Config,
+      fakeFfmpeg,
+      () => now,
+    );
+    const wav = NodePath.join(home, "a.wav");
+    await NodeAssert.rejects(cloudEngine.recognize(request({ wav })), CloudRefusedError);
+    await NodeAssert.rejects(cloudEngine.recognize(request({ wav })), CloudRefusedError);
+    NodeAssert.equal(seen.length, 1);
+    now = Date.UTC(2026, 10, 29, 0, 1);
+    await NodeAssert.rejects(cloudEngine.recognize(request({ wav })), CloudRefusedError);
+    NodeAssert.equal(seen.length, 2);
+  },
+);
+
+NodeTest.test(
+  "the shared vocabulary is cached here and pushed on top of its revision",
+  async (t) => {
+    let shared = {
+      prompt: "Über Pidohr.",
+      corrections: { Pidohr: ["Pidor"] },
+      revision: 3,
+      savedAt: 1,
+      author: "Nils",
+    };
+    const { home, cloud } = await fakeWorker(t, (seen) => {
+      if (seen.method === "GET") return { status: 200, body: shared };
+      const body = JSON.parse(seen.body) as typeof shared & { baseRevision: number };
+      if (body.baseRevision !== shared.revision) return { status: 409, body: shared };
+      shared = {
+        ...shared,
+        prompt: body.prompt,
+        corrections: body.corrections,
+        revision: shared.revision + 1,
+      };
+      return { status: 200, body: shared };
+    });
+    process.env.T3_VOICE_HOME = home;
+    t.after(() => delete process.env.T3_VOICE_HOME);
+    const client = new VocabularyClient(cloud);
+
+    NodeAssert.equal(await client.pull(), true);
+    NodeAssert.deepEqual(readVocabulary(), {
+      prompt: "Über Pidohr.",
+      corrections: { Pidohr: ["Pidor"] },
+      revision: 3,
+    });
+    NodeAssert.equal(await client.pull(), false);
+
+    const local = readVocabulary();
+    await NodeFSP.writeFile(
+      vocabularyPath(),
+      JSON.stringify({ ...local, prompt: "Über Pidohr und dialed." }),
+    );
+    NodeAssert.equal((await client.push("Nils")).revision, 4);
+    NodeAssert.equal(readVocabulary().revision, 4);
+
+    // Another host saved in between: the push is refused instead of overwriting its words.
+    shared = { ...shared, revision: 5 };
+    await NodeAssert.rejects(client.push("Nils"), VocabularyConflictError);
+  },
+);
+
+NodeTest.test("a host keeps its own file while nobody saved a shared vocabulary", async (t) => {
+  const { home, cloud } = await fakeWorker(t, () => ({
+    status: 200,
+    body: { prompt: "", corrections: {}, revision: 0, savedAt: 0, author: "" },
+  }));
+  process.env.T3_VOICE_HOME = home;
+  t.after(() => delete process.env.T3_VOICE_HOME);
+  await NodeFSP.writeFile(
+    vocabularyPath(),
+    JSON.stringify({ prompt: "Eigenes.", corrections: {} }),
+  );
+  NodeAssert.equal(await new VocabularyClient(cloud).pull(), false);
+  NodeAssert.equal(readVocabulary().prompt, "Eigenes.");
+});
