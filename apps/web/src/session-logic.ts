@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  type MessageId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ExecutionNode,
@@ -1199,6 +1200,86 @@ export function findRevertCheckpoint(
       (turnCount === 0
         ? checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null
         : checkpoint.appRunOrdinal === turnCount),
+  );
+}
+
+/** Whether the rewind removes just this prompt and activity that is safe to discard. */
+export function canEditPromptWithoutConfirmation(
+  projection: ThreadStructure | null,
+  latestRunId: RunId | null,
+  messageId: MessageId,
+  turnCount: number,
+): boolean {
+  if (projection === null || latestRunId === null) return false;
+  const run = projection.runs.find((candidate) => candidate.id === latestRunId);
+  if (
+    run?.userMessageId !== messageId ||
+    run.ordinal <= turnCount ||
+    !(
+      run.status === "interrupted" ||
+      run.status === "completed" ||
+      run.status === "cancelled" ||
+      run.status === "failed"
+    ) ||
+    run.output !== undefined ||
+    projection.runs.some(
+      (other) => other.id !== run.id && other.ordinal > turnCount && other.status !== "rolled_back",
+    ) ||
+    projection.checkpointScopes.some((scope) => scope.repositoryPath !== undefined) ||
+    projection.checkpoints.some(
+      (checkpoint) =>
+        checkpoint.runId === run.id &&
+        (checkpoint.filesTotal?.count ?? checkpoint.files.length) > 0,
+    )
+  )
+    return false;
+
+  let foundPrompt = false;
+  const nonFinalMessages = new Set<MessageId>();
+  for (const item of projection.turnItems) {
+    if (item.runId !== run.id) continue;
+    if (item.deferredWork !== undefined) return false;
+    switch (item.type) {
+      case "user_message":
+        if (item.messageId !== messageId) return false;
+        foundPrompt = true;
+        break;
+      case "assistant_message":
+        if (
+          item.phase === "final_answer" ||
+          (item.phase === undefined && item.delivery !== "async")
+        )
+          return false;
+        nonFinalMessages.add(item.messageId);
+        break;
+      case "command_execution":
+        // Workspace preparation is a T3 bookkeeping item, not a provider shell call.
+        if (
+          item.nativeItemRef !== null ||
+          item.providerTurnId !== null ||
+          !turnItemIsWorkspacePreparation(item)
+        )
+          return false;
+        break;
+      case "checkpoint":
+        if ((item.filesTotal?.count ?? item.files.length) > 0) return false;
+        break;
+      case "reasoning":
+      case "file_search":
+      case "web_search":
+      case "run_interrupt_request":
+      case "run_interrupt_result":
+        break;
+      default:
+        return false;
+    }
+  }
+  return (
+    foundPrompt &&
+    projection.messages.every(
+      (message) =>
+        message.runId !== run.id || message.id === messageId || nonFinalMessages.has(message.id),
+    )
   );
 }
 

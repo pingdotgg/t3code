@@ -21,7 +21,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
+import { canEditPromptWithoutConfirmation, findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -46,6 +46,7 @@ interface TimelineRewindInput {
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly phase: SessionPhase;
   readonly isSendBusy: boolean;
+  readonly hasCleanWorkspace: boolean;
   readonly isRevertingCheckpoint: boolean;
   readonly supportsConversationRollback: boolean;
   readonly activeEnvironmentUnavailable: boolean;
@@ -71,6 +72,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     timelineMessages,
     phase,
     isSendBusy,
+    hasCleanWorkspace,
     isRevertingCheckpoint,
     supportsConversationRollback,
     activeEnvironmentUnavailable,
@@ -138,7 +140,18 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
+    if (
+      restoreFiles === undefined &&
+      !(
+        hasCleanWorkspace &&
+        canEditPromptWithoutConfirmation(
+          serverProjection,
+          activeThread.latestRun?.runId ?? null,
+          messageId,
+          turnCount,
+        )
+      )
+    ) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
     }
@@ -153,7 +166,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      restoreFiles: restoreFiles ?? false,
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
