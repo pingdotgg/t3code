@@ -3394,6 +3394,63 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 });
 
+describe("AntigravityAdapterV2 swarm workers", () => {
+  // agy streams a swarm worker's own tool calls on the coordinator's session, with the worker's
+  // conversation id before the call id (seen live on agy 1.5.19).
+  it.effect("keeps a swarm worker's tool calls off the coordinator's timeline", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-" });
+      const worker = "685187bc-07cc-4047-bf4a-442ac15b2f93";
+      const workerToolCallId = `${worker}:call_779692678997738144`;
+      const { startTurn, throughPromptSettled } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_add",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "integrator", brief: "Review both files." },
+              rawOutput: { conversation_id: worker, name: "integrator" },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: workerToolCallId,
+              kind: "edit",
+              title: "Edit notes.md",
+              status: "completed",
+              rawInput: { TargetFile: "notes.md" },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const events = yield* throughPromptSettled;
+
+      const launched = events.findLast((event) => event.type === "subagent.updated");
+      assert.isDefined(launched, "the swarm add launches a worker subagent");
+      const workerEditThreads = events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) === true
+          ? [event.turnItem.threadId]
+          : [],
+      );
+      assert.isNotEmpty(workerEditThreads);
+      assert.notInclude(
+        workerEditThreads,
+        ThreadId.make("thread-antigravity-wake"),
+        "the worker's edit must not land on the coordinator thread",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 executed model", () => {
   // agy names the model that answered on each PLANNER_RESPONSE step of its native transcript;
   // delegate_task's executedModel reads it from the completed provider turn.
