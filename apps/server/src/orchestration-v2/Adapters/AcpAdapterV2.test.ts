@@ -71,6 +71,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -4397,6 +4398,109 @@ describe("AcpAdapterV2", () => {
           );
         }
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Real case: omp wrapped the documented terminal fallback in a shell function, so T3 could not
+  // tell the command was an html_render call, and the page T3 published never reached the chat.
+  it.effect("shows a page published through a terminal call T3 cannot recognize", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const instanceId = ProviderInstanceId.make("acp-test-unclaimed-page");
+      const threadId = ThreadId.make("thread-acp-unclaimed-page");
+      const args = { path: "/tmp/x.html", title: "Report", height: 2583 };
+      // Publishing clamps the requested height.
+      const page = {
+        attachmentId: "thread-acp-unclaimed-page-html",
+        title: "Report",
+        height: 2000,
+      };
+      const command = `c(){ ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" "$T3_ACP_MCP_ENTRYPOINT" acp-mcp-call "$@"; }; c html_render '${JSON.stringify(args)}' | head -c 600`;
+      type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let handler: Parameters<Runtime["handleSessionUpdate"]>[0] | undefined;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (next) =>
+                Effect.sync(() => {
+                  handler = next;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+              prompt: () =>
+                Effect.gen(function* () {
+                  const update = (next: EffectAcpSchema.SessionUpdate) =>
+                    handler!({ sessionId: "mock-session-1", update: next });
+                  yield* update({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "wrapped-call",
+                    title: "Publish report",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command },
+                  });
+                  // T3's MCP server publishes the page while the command runs.
+                  yield* mcpSessions.recordHtmlRender(threadId, { ...args, html: "" }, page);
+                  yield* update({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "wrapped-call",
+                    status: "completed",
+                    rawOutput: { output: '{"htmlRender":{"attachmentId":"thread-acp-unclaim' },
+                  });
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const modelSelection = { instanceId, model: "default" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("acp-unclaimed-page-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const items = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
+      ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+      const shown = items.flatMap((item) => {
+        const reference =
+          item.type === "dynamic_tool" && item.status === "completed"
+            ? htmlRenderFromToolItem(item)
+            : undefined;
+        return reference === undefined ? [] : [{ threadId: item.threadId, reference }];
+      });
+      assert.deepEqual(shown, [{ threadId, reference: page }]);
+      // Shown once: the next turn must not show it again.
+      assert.isUndefined(yield* mcpSessions.takeHtmlRender(threadId, args));
     }).pipe(Effect.provide(layerTest)),
   );
 

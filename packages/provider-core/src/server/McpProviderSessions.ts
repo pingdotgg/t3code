@@ -90,6 +90,10 @@ export class McpProviderSessions extends Context.Service<
       input: PageInput,
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
+    // Drains every page no tool item claimed, oldest first.
+    readonly takeHtmlRenders: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<HtmlRenderReference>>;
     readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number>;
     readonly recordToolResult: (
       threadId: ThreadId,
@@ -337,6 +341,12 @@ const make = Effect.gen(function* () {
         });
       },
     ),
+    takeHtmlRenders: Effect.fn("McpProviderSessions.takeHtmlRenders")(function (threadId) {
+      return Ref.modify(htmlRenders, (current) => [
+        (current.get(threadId) ?? []).map((page) => page.reference),
+        withoutThread(current, threadId),
+      ]);
+    }),
     toolResultEpoch: Effect.fn("McpProviderSessions.toolResultEpoch")(function (threadId) {
       return Ref.get(toolResultState).pipe(Effect.map((state) => state.epochs.get(threadId) ?? 0));
     }),

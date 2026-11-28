@@ -9077,6 +9077,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               terminalizeSubagents: directStopQuarantine,
             });
           }
+          // A page the agent published through a call T3 did not recognize (say, a wrapped
+          // terminal fallback) was claimed by no tool item; show it rather than lose it.
+          for (const page of yield* mcpSessions.takeHtmlRenders(context.input.threadId)) {
+            const nativeItemId = `${context.nativeTurnId}:html_render:${page.attachmentId}`;
+            const shownAt = yield* DateTime.now;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
+                parentItemId: null,
+                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                type: "dynamic_tool",
+                status: "completed",
+                title: null,
+                toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
+                input: {},
+                output: { htmlRender: page },
+                startedAt: shownAt,
+                completedAt: shownAt,
+                updatedAt: shownAt,
+              },
+            });
+          }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* closeTextStreams(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
