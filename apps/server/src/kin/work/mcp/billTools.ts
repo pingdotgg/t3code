@@ -54,7 +54,7 @@ export const KinBillToolkit = turnEventToolkit(
   Tool.make("bills_add", {
     ...shared,
     description:
-      "Have Kin read every photo or PDF on a message in the background, one by one, each becoming a suggested expense with its file for the owner to keep. Call it for any bill or receipt photo or PDF sent to be entered, shown or not. Use the person's words or a file plainly sent as a bill to enter, not just the presence of files. Never enter or quote the figures of a bill you hand here. An owner's or co-owner's message only.",
+      "Have Kin read every photo or PDF on a message in the background, one by one, each becoming a suggested expense with its file for the owner to keep. Call it for any bill or receipt photo or PDF sent to be entered, shown or not. Use the person's words or a file plainly sent as a bill to enter, not just the presence of files. If that message says who paid or is to be repaid, pass paidBy (me for its author). Never enter or quote the bill's figures. An owner's or co-owner's message only.",
     parameters: Bills.AddInput,
     success: Bills.AddResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
@@ -68,14 +68,14 @@ export const KinBillToolkit = turnEventToolkit(
   Tool.make("bill_set", {
     ...shared,
     description:
-      "Set fields on bills not yet kept, only with what the person's own message in this turn says, such as a date for one bill or a category for several. Kin shows each value as theirs on the card they tap to keep. Never a figure you read off a picture, and never from anyone else's words. If the person says who paid or who is to be repaid, set paidBy to the person they name or to me for the author of the message; Kin records what the company owes them back when the owner keeps the bill.",
+      "Set fields on bills not yet kept, only with what the person's own message in this turn says, such as a date for one bill or a category for several. Kin shows each value as theirs on the card they tap to keep. Never a figure you read off a picture, and never from anyone else's words. For paidBy, use who they said paid or is to be repaid, here or in their upload for this batch. Use me for its author. The owner's keep records what the company owes back.",
     parameters: Bills.SetInput,
     success: Bills.ReadResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("bill_recut", {
     ...shared,
     description:
-      'Cut a photo again when the person says its cut was wrong, with their words about what is on it, such as "the two cafe bills are one". Kin cuts the photo again in the background with those words, leaves kept pieces alone, and replaces the pieces still to review.',
+      "Redo a photo's cut with the person's words. Pass whole: true if they say its pieces are one bill. Kin reads it again in the background and replaces unkept pieces. A kept bill blocks a whole-photo redo.",
     parameters: Bills.RecutInput,
     success: Bills.RecutResult,
   }).annotate(McpSchema.EnabledWhen, enabled),

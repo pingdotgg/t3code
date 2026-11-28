@@ -664,6 +664,25 @@ it.effect(
       assert.notProperty(full, "maxTurns");
       const { hooks: fullHooks, env: fullEnv, settings: fullSettings, ...fullRequest } = full;
       const { env: _env, settings: leadSettings, ...leadRequest } = lead;
+      assert.deepStrictEqual(
+        yield* Effect.forEach(
+          [
+            ["kin:tech", undefined],
+            ["kin:tech", "5m"],
+            ["kin-shared:tech", undefined],
+            ["kin-shared:tech", "5m"],
+            ["kin-shared:bills:tech", undefined],
+            ["kin-shared:review:tech", undefined],
+            ["kin-shared:triage:tech", undefined],
+          ] as const,
+          ([thread, override]) =>
+            open(thread, {
+              ...lead,
+              env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: override },
+            }).pipe(Effect.map((options) => options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL)),
+        ),
+        ["1h", "5m", undefined, "5m", undefined, undefined, undefined],
+      );
       assert.deepStrictEqual(fullRequest, {
         ...leadRequest,
         systemPrompt: {
@@ -700,14 +719,6 @@ it.effect(
         env: { ENABLE_TOOL_SEARCH: "true" },
         idleCompaction: false,
         ...dietSettings,
-      });
-      const preconfigured = yield* open("kin:tech", {
-        ...lead,
-        env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
-      });
-      assert.deepStrictEqual(preconfigured?.env, {
-        ...fullEnv,
-        CLAUDE_CODE_PROMPT_CACHE_TTL: "5m",
       });
       assert.sameMembers(Object.keys(fullHooks ?? {}), [
         "PreToolUse",

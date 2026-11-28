@@ -18,8 +18,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { unsetOwnerZone } from "../work/recordRows.ts";
-import { turnChat } from "./Audience.ts";
+import { SHARED_THREAD_PREFIX, turnChat } from "./Audience.ts";
 import { outsideRead } from "./OutsideContent.ts";
+import { BILLS_THREAD_PREFIX } from "./billsOnly.ts";
+import { REVIEW_THREAD_PREFIX } from "./outsideReview.ts";
+import { TRIAGE_THREAD_PREFIX } from "./outsideTriage.ts";
 
 export interface CarryFacts {
   readonly enabled: boolean;
@@ -54,8 +57,8 @@ export interface CarryFacts {
 export const CARRY_LIFETIME_MS = 30 * 60_000;
 const CARRY_INDEX_LINES = 40;
 
-const expired = (gapMs: number | null) =>
-  gapMs === null || !Number.isFinite(gapMs) || gapMs < 0 || gapMs > CARRY_LIFETIME_MS;
+const expired = (gap: number | null) =>
+  gap === null || !Number.isFinite(gap) || gap < 0 || gap > CARRY_LIFETIME_MS;
 
 export function decideCarry(facts: CarryFacts) {
   const reason = !facts.enabled
@@ -317,13 +320,15 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     fingerprint: string | null;
     promptIndex: string | null;
     providerThreadId: string | null;
+    aborted: number;
     ended: number;
   }>`
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
       w.standing_key AS fingerprint, w.prompt_index AS "promptIndex", w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
-      CASE WHEN w.aborted_at IS NOT NULL OR t.ended_at IS NOT NULL
-        OR t.thread_id IS NULL OR t.chat_id IS NOT NULL THEN 1 ELSE 0 END AS ended
+      w.aborted_at IS NOT NULL AS aborted,
+      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
+        THEN 1 ELSE 0 END AS ended
     FROM kin_wakeups w
     LEFT JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
     LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = w.run_id AND r.thread_id = w.thread_id
@@ -363,9 +368,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
           compactedAfterPrevious: number;
         }>`
       SELECT w.wakeup_id AS "wakeupId", w.last_request_at AS "lastRequest",
-        CASE WHEN json_extract(w.carry_json, '$.ageClock') = 2
-          AND json_type(w.carry_json, '$.lastRequestKinAt') IN ('integer', 'real')
-          THEN json_extract(w.carry_json, '$.lastRequestKinAt') END AS "lastRequestKin",
+        w.last_request_kin_at AS "lastRequestKin",
         w.context_tokens AS "contextTokens",
         CASE WHEN w.kind = 'upkeep' AND (w.started_at, w.wakeup_id) > (${previous.startedAt}, ${previous.wakeupId})
           AND json_extract(w.carry_json, '$.compacted') = 1 THEN 1 ELSE 0 END AS "compactedAfterPrevious",
@@ -411,20 +414,56 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
   const companyGapMs =
     prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
+  const ownerThread = input.ownerThread && threadId.startsWith("kin:");
+  const lane = threadId.startsWith(TRIAGE_THREAD_PREFIX)
+    ? "triage"
+    : threadId.startsWith(REVIEW_THREAD_PREFIX)
+      ? "review"
+      : threadId.startsWith(BILLS_THREAD_PREFIX)
+        ? "bills"
+        : threadId.startsWith(SHARED_THREAD_PREFIX)
+          ? "shared"
+          : !ownerThread
+            ? "co_owner"
+            : chat !== lead?.ownerChat
+              ? "owner_other_chat"
+              : "owner";
+  const sessionExists =
+    sessionStart !== undefined && history.some((member) => member.wakeupId === sessionStart);
+  const endedDetail =
+    previous === undefined
+      ? "no_stamp"
+      : previous.aborted === 1
+        ? "aborted"
+        : previous.status === "released"
+          ? "released"
+          : previous.status === "interrupted"
+            ? "stopped"
+            : previous.status !== "completed"
+              ? "failed"
+              : previous.ended !== 0
+                ? "thread_ended"
+                : previous.providerThreadId === null
+                  ? "no_provider_thread"
+                  : prior === undefined
+                    ? "no_stamp"
+                    : !sessionExists
+                      ? "session_missing"
+                      : undefined;
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
-    ownerThread: input.ownerThread && threadId.startsWith("kin:"),
+    ownerThread,
     sameChat:
       chat !== null &&
       chat === lead?.ownerChat &&
       (priorFingerprint === undefined || chat === priorFingerprint.chat),
     previousCompleted:
       previous?.status === "completed" &&
+      previous.aborted === 0 &&
       previous.ended === 0 &&
       previous.providerThreadId !== null &&
-      sessionStart !== undefined &&
-      history.some((member) => member.wakeupId === sessionStart),
+      sessionExists,
     marked: markSource !== undefined,
     foreignRun:
       foreign !== undefined ||
@@ -461,7 +500,11 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   return {
     facts,
     approvedDraft,
-    markSource,
+    diagnostics: {
+      lane,
+      markSource,
+      endedDetail,
+    },
     fingerprint,
     sessionStart: adoptedInSession === undefined ? wakeupId : (sessionStart ?? wakeupId),
     carriedFrom: sessionStart ?? null,

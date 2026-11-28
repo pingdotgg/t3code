@@ -63,7 +63,9 @@ describe("Kin's dev clock", () => {
       yield* writeOffset(3 * HOUR);
       const outside = yield* Clock.Clock;
       const inside = yield* Effect.gen(function* () {
-        yield* (yield* DevClock.KinDevClock).reload;
+        const devClock = yield* DevClock.KinDevClock;
+        yield* devClock.reload;
+        assert.strictEqual(yield* devClock.wallMillis, EVENING);
         return yield* Clock.Clock;
       }).pipe(Effect.provide(DevClock.layer));
       assert.strictEqual(inside, outside);
@@ -183,6 +185,7 @@ describe("Kin's dev clock", () => {
       yield* writeOffset(7 * HOUR);
       yield* Effect.gen(function* () {
         assert.strictEqual(yield* Clock.currentTimeMillis, EVENING + 7 * HOUR);
+        assert.strictEqual(yield* (yield* DevClock.KinDevClock).wallMillis, EVENING);
         yield* (yield* EffectOutbox.EffectOutboxV2).enqueue([
           {
             id: "effect:kin-wakeup",

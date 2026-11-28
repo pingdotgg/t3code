@@ -235,17 +235,17 @@ const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
+
 const make = Effect.gen(function* () {
   const boot = yield* Effect.serviceOption(KinBoot);
   const bootId = Option.isSome(boot) ? boot.value : yield* ulid;
-  const devClock = Option.getOrUndefined(yield* Effect.serviceOption(KinDevClock));
-  const realClock =
-    devClock?.onRealClock({ now: Clock.currentTimeMillis }).now ?? Clock.currentTimeMillis;
+  const sessionContext = Option.getOrUndefined(yield* Effect.serviceOption(KinSessionContext));
+  const clock = Option.getOrUndefined(yield* Effect.serviceOption(KinDevClock));
+  const wallMillis = clock?.wallMillis ?? Clock.currentTimeMillis;
   const carryClocks = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    return { now, wallNow: realClock === Clock.currentTimeMillis ? now : yield* realClock };
+    return { now, wallNow: wallMillis === Clock.currentTimeMillis ? now : yield* wallMillis };
   });
-  const sessionContext = Option.getOrUndefined(yield* Effect.serviceOption(KinSessionContext));
   const workspace = Option.getOrUndefined(yield* Effect.serviceOption(KinWorkspace));
   const agentSessions = Option.getOrUndefined(yield* Effect.serviceOption(KinAgentSessions));
   const refreshHub = Option.getOrUndefined(yield* Effect.serviceOption(KinRefreshHub));
@@ -917,10 +917,10 @@ const make = Effect.gen(function* () {
       );
       const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
       const contextTokens = last?.tokenUsage?.usedTokens ?? null;
-      const lastRequest = last?.completedAt ?? last?.startedAt;
-      const lastRequestAt = lastRequest == null ? null : DateTime.toEpochMillis(lastRequest);
+      const completedAt = last?.completedAt ?? last?.startedAt;
+      const lastRequestAt = completedAt == null ? null : DateTime.toEpochMillis(completedAt);
       const { now, wallNow } = yield* carryClocks;
-      const lastRequestKinAt = lastRequestAt === null ? null : lastRequestAt + (now - wallNow);
+      const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
       const [shadow] = yield* sql<{
         background: number | null;
         carry: number | null;
@@ -934,8 +934,8 @@ const make = Effect.gen(function* () {
         previousContext: number | null;
       }>`
         UPDATE kin_wakeups SET context_tokens = ${contextTokens}, last_request_at = ${lastRequestAt},
-          carry_json = json_set(carry_json, '$.toolListSha', ${toolListSha},
-            '$.lastRequestKinAt', ${lastRequestKinAt})
+          last_request_kin_at = ${lastRequestKinAt},
+          carry_json = json_set(carry_json, '$.toolListSha', ${toolListSha})
         WHERE org_id = ${row.orgId} AND wakeup_id = ${row.wakeupId}
         RETURNING json_extract(carry_json, '$.background') AS background,
           json_extract(carry_json, '$.carry') AS carry,
@@ -2473,10 +2473,10 @@ const make = Effect.gen(function* () {
                 sent,
                 sessionStart: sent === "fresh" ? facts.sessionStart : facts.carriedFrom,
                 carriedFrom: facts.carriedFrom,
-                ageClock: 2,
                 gapMs: facts.facts.gapMs,
+                ageClock: 2,
                 companyGapMs: facts.facts.companyGapMs,
-                markSource: facts.markSource,
+                ...facts.diagnostics,
                 ...(facts.approvedDraft ? { approvedDraft: true } : {}),
                 contextTokens: facts.contextTokens,
                 bootId,
