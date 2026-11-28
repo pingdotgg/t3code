@@ -53,6 +53,7 @@ export type FilePreviewKind =
   | "rtf"
   | "epub"
   | "ipynb"
+  | "model3d"
   | "text"
   | "unsupported";
 
@@ -67,6 +68,7 @@ export function filePreviewKind(
   const richDocuments = options?.richDocuments !== false;
   const office = richDocuments ? officePreviewKind(file) : null;
   if (office) return office;
+  if (is3dPreviewFile(file)) return "model3d";
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
@@ -114,6 +116,18 @@ export function filePreviewKind(
   )
     return "text";
   return "unsupported";
+}
+
+export function is3dPreviewFile(file: {
+  readonly name: string;
+  readonly mimeType?: string;
+}): boolean {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return (
+    ["model/stl", "application/sla", "application/step", "application/iges", "model/step"].includes(
+      mime,
+    ) || /\.(stl|step|stp)$/i.test(file.name)
+  );
 }
 
 const BINARY_MIME_TYPES = new Map([
@@ -269,6 +283,7 @@ export function isWorkspacePreviewEntryPath(path: string): boolean {
     isWorkspaceBrowserPreviewPath(path) ||
     isWorkspaceImagePreviewPath(path) ||
     isWorkspaceFontPreviewPath(path) ||
+    is3dPreviewFile({ name: path }) ||
     officePreviewKind({ name: path }) !== null ||
     binaryPreviewKind({ name: path }) !== null
   );

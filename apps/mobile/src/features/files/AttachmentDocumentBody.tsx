@@ -13,6 +13,7 @@ import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
+import { Model3dFilePreview } from "./Model3dFilePreview";
 
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
@@ -101,6 +102,9 @@ export function AttachmentDocumentBody(props: {
     ) : (
       <WorkspaceFileWebPreview uri={document.uri} />
     );
+  }
+  if (document.kind === "model3d") {
+    return <Model3dFilePreview key={document.uri} uri={document.uri} name={props.name} />;
   }
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">

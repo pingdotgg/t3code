@@ -62,6 +62,7 @@ const FontFilePreview = lazy(() =>
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
+const Model3dFilePreview = lazy(() => import("./Model3dFilePreview"));
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 
@@ -297,6 +298,10 @@ export function AttachmentFilePreview(props: {
         setRevision((value) => value + 1);
       }}
     />
+  ) : kind === "model3d" && url ? (
+    <Suspense fallback={<FileSurfaceLoading />}>
+      <Model3dFilePreview src={url} name={props.name} mimeType={props.mimeType} />
+    </Suspense>
   ) : streamsText && url ? (
     <Suspense fallback={<FileSurfaceLoading />}>
       <LargeTextViewer
