@@ -1,4 +1,5 @@
 name: Desktop macOS Preview Publish
+run-name: "${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'preview:mac' && format('preview:mac approval of #{0} at {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || '' }}"
 
 # Trusted half of the macOS preview. Runs from main with secrets and a write
 # token, so it must never execute PR code: the PR's JS bundle is only data that
@@ -6,9 +7,14 @@ name: Desktop macOS Preview Publish
 # notarization, publishing) is main's code.
 #
 # Gate, in order: the completed build run belongs to an open PR that still
-# carries the preview:mac label and whose head is the built commit, and the PR
-# author is trusted by the vouch list. A maintainer applying the label alone is
-# not enough, since the bundle gets signed with the Developer ID certificate.
+# carries the preview:mac label and whose head is the built commit, the latest
+# label's approval run names that commit, and the PR author is trusted by the
+# vouch list. A maintainer applying the label alone is not enough, since the
+# bundle gets signed with the Developer ID certificate.
+#
+# Applying the label starts an approval run of this workflow. Its title names
+# the PR head at that moment, taken from the event by main's definition, so it
+# is the record of which commit the label approved.
 #
 # The label is consumed here once the gate passes, so it only ever covers the
 # one commit a maintainer applied it to. A later push builds nothing until the
@@ -18,11 +24,12 @@ on:
   workflow_run:
     workflows: [Desktop macOS Preview]
     types: [completed]
-  # The way out: closing the PR deletes its download, and removing the label
-  # before it is consumed cancels the preview. pull_request_target gives this a
-  # write token for fork PRs; it never checks out PR code.
+  # labeled records an approval. The way out: closing the PR deletes its
+  # download, and removing the label before it is consumed cancels the preview.
+  # pull_request_target gives this a write token for fork PRs; it never checks
+  # out PR code.
   pull_request_target:
-    types: [closed, unlabeled]
+    types: [labeled, closed, unlabeled]
 
 permissions:
   contents: read
@@ -188,22 +195,35 @@ jobs:
               return;
             }
 
-            const mutatedAfterLabel =
-              labeledIndex >= 0 &&
-              timeline.slice(labeledIndex + 1).some((event) => {
-                if (event.event === "head_ref_force_pushed") return true;
-                if (event.event === "committed") return true;
-                return false;
-              });
-            if (mutatedAfterLabel) {
+            if (!Number.isFinite(labeledAtMs)) {
+              core.info(`Could not find when preview:mac was applied on PR #${pull.number}. Skipping.`);
+              core.setOutput("eligible", "false");
+              return;
+            }
+            // Only pull_request_target runs use main's definition of this
+            // workflow, so only their titles say which commit a label approved.
+            // A push after the label leaves no approval naming the new head.
+            const approvalTitle = `preview:mac approval of #${pull.number} at ${run.head_sha}`;
+            const approvalsSince = new Date(labeledAtMs - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+            const approvals = (
+              await github.paginate(github.rest.actions.listWorkflowRuns, {
+                owner,
+                repo,
+                workflow_id: "desktop-macos-preview-publish.yml",
+                event: "pull_request_target",
+                created: `>=${approvalsSince}`,
+                per_page: 100,
+              })
+            ).filter((candidate) => candidate.display_title === approvalTitle);
+            if (approvals.length === 0) {
               core.info(
-                `PR #${pull.number} changed commits after preview:mac was applied. Skipping.`,
+                `No preview:mac approval since the latest label names ${run.head_sha} on PR #${pull.number}. Skipping.`,
               );
               core.setOutput("eligible", "false");
               return;
             }
 
-            const labeler = labeledEvent?.actor?.login;
+            const labeler = approvals[0].actor?.login;
             if (!labeler) {
               core.info(`Could not identify who applied preview:mac on PR #${pull.number}. Skipping.`);
               core.setOutput("eligible", "false");
@@ -615,6 +635,25 @@ jobs:
                 body,
               });
             }
+
+  # The approval record is this run's title; the job only makes it visible.
+  approve:
+    name: Record preview approval
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'preview:mac'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELER: ${{ github.event.sender.login }}
+        run: |
+          echo "preview:mac on #$PR_NUMBER approves $HEAD_SHA (applied by $LABELER)." >> "$GITHUB_STEP_SUMMARY"
 
   cleanup:
     name: Remove preview download
