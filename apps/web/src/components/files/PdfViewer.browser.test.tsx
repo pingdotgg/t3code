@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { RightPanelSheet } from "~/components/RightPanelSheet";
+import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../../test/render";
 import "~/index.css";
 
@@ -333,6 +334,40 @@ it("follows a link to another page and exposes a web link", async () => {
     internal.click();
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
   } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("Cmd/Ctrl+A after clicking the page text selects only the PDF", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        <div style={{ display: "flex", width: 500, height: 600 }}>
+          <PdfViewer src={url} title="Planning PDF" />
+        </div>
+      </>,
+    );
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    const title = await vi.waitFor(() => {
+      const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
+        (node) => node.textContent === "Quarter",
+      );
+      expect(span).toBeDefined();
+      return span as HTMLElement;
+    });
+    await userEvent.click(title);
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarter");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("1 / 2 pages");
+  } finally {
+    window.getSelection()?.removeAllRanges();
     URL.revokeObjectURL(url);
   }
 });
