@@ -8183,6 +8183,44 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
             !panel.pull_requests_mounted_for_test(),
             "pull requests inbox starts unmounted"
         );
+        assert!(!panel.diff_mounted_for_test(), "diff starts unmounted");
+        assert!(!panel.device_mounted_for_test(), "device starts unmounted");
+    });
+
+    // Opening the Diff tab mounts only Diff.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::Diff, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(panel.diff_mounted_for_test(), "diff mounted on tab open");
+        assert!(!panel.device_mounted_for_test(), "device stays unmounted");
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox stays unmounted"
+        );
+    });
+
+    // Opening the Device tab mounts Device.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::Device, cx);
+        })
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            panel.device_mounted_for_test(),
+            "device mounted on tab open"
+        );
+        assert!(
+            !panel.pull_requests_mounted_for_test(),
+            "pull requests inbox stays unmounted"
+        );
     });
 
     // Opening the API tab mounts only API.
@@ -8254,6 +8292,28 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
     }
 }
 
+#[gpui_kit::test]
+fn turn_diff_request_mounts_diff_with_thread_context(cx: &mut TestAppContext) {
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| app.select_thread("thread-selected", cx));
+    });
+    render_frames(cx, window);
+    let panel = cx.read(|cx| app.read(cx).right_panel_for_test().clone());
+    assert!(cx.read(|cx| !panel.read(cx).diff_mounted_for_test()));
+
+    // A turn-diff click mounts Diff without a window, bound to the shown thread, so the
+    // requested file waits to be revealed instead of being dropped.
+    cx.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.open_turn_diff(None, Some("src/lib.rs".to_owned()), cx);
+        });
+    });
+    let focus = cx.read(|cx| panel.read(cx).diff_focus_state(cx));
+    let (_, reveal) = focus.expect("diff mounted by the turn-diff request");
+    assert_eq!(reveal.as_deref(), Some("src/lib.rs"));
+}
+
 #[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn agent_panel_dispatch_mounts_only_target_lazy_panel_with_context(cx: &mut TestAppContext) {
@@ -8275,6 +8335,8 @@ fn agent_panel_dispatch_mounts_only_target_lazy_panel_with_context(cx: &mut Test
         #[cfg(feature = "panel-mcp")]
         assert!(panel.mcp_for_test().is_none());
         assert!(!panel.pull_requests_mounted_for_test());
+        assert!(!panel.diff_mounted_for_test());
+        assert!(!panel.device_mounted_for_test());
     });
 
     // Dispatch an agent database request for a background thread: mounts only Database with

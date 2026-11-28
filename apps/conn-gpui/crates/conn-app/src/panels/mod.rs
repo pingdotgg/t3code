@@ -248,7 +248,7 @@ pub struct RightPanel {
     workspace_root: Option<String>,
     thread_id: Option<String>,
     files: Entity<FilesPanel>,
-    diff: Entity<DiffPanel>,
+    diff: Option<Entity<DiffPanel>>,
     terminal: Entity<TerminalPanel>,
     /// One browser per open browser tab, each with its own Chromium view.
     browsers: Vec<(BrowserTabId, Entity<BrowserPanel>)>,
@@ -283,7 +283,9 @@ pub struct RightPanel {
     pull_request: Entity<PullRequestPanel>,
     pull_requests: Option<Entity<pull_request::inbox::PullRequestInbox>>,
     linked_items: Entity<LinkedItemsPanel>,
-    device: Entity<DevicePanel>,
+    device: Option<Entity<DevicePanel>>,
+    /// The latest server config, handed to the Device panel when it mounts.
+    server_config: Option<std::sync::Arc<conn_state::providers::ServerConfigState>>,
     /// True while the right panel is open and nothing covers it (see `set_surface_visible`).
     surface_visible: bool,
     /// False when the shell draws the tab strip in its 44px glass header and the card fill.
@@ -347,7 +349,6 @@ impl RightPanel {
             },
         )
         .detach();
-        let diff = cx.new(|_| DiffPanel::new(tokens.clone(), connection.clone()));
         let terminal = cx.new(|cx| TerminalPanel::new(tokens.clone(), cx));
         let tasks = cx.new(|cx| TasksPanel::new(tokens.clone(), window, cx));
         let pull_request =
@@ -367,14 +368,6 @@ impl RightPanel {
         .detach();
         let linked_items =
             cx.new(|cx| LinkedItemsPanel::new(tokens.clone(), connection.clone(), window, cx));
-        let device = cx.new(|cx| DevicePanel::new(tokens.clone(), connection.clone(), window, cx));
-        cx.subscribe(
-            &device,
-            |_, _, action: &annotations::AnnotationAction, cx| {
-                cx.emit(RightPanelEvent::Annotation(action.clone()));
-            },
-        )
-        .detach();
         cx.subscribe(&linked_items, Self::on_linked_items_event)
             .detach();
 
@@ -393,7 +386,7 @@ impl RightPanel {
             workspace_root: None,
             thread_id: None,
             files,
-            diff,
+            diff: None,
             terminal,
             browsers: Vec::new(),
             active_browser: None,
@@ -418,7 +411,8 @@ impl RightPanel {
             pull_request,
             pull_requests: None,
             linked_items,
-            device,
+            device: None,
+            server_config: None,
             chrome: true,
             surface_visible: false,
         }
@@ -919,6 +913,66 @@ impl RightPanel {
         pull_requests
     }
 
+    /// Mounts the Diff panel on first use with the latest theme tokens, connection, workspace
+    /// root, thread and visibility. It needs no window, so a turn-diff request can mount it.
+    fn ensure_diff(&mut self, cx: &mut Context<'_, Self>) -> Entity<DiffPanel> {
+        if let Some(diff) = &self.diff {
+            return diff.clone();
+        }
+        let tokens = self.tokens.clone();
+        let connection = self.connection.clone();
+        let diff = cx.new(|_| DiffPanel::new(tokens, connection));
+        let root = self.workspace_root.clone();
+        let thread = self.thread_id.clone();
+        let active = self.surface_visible && self.tab == RightPanelTab::Diff;
+        diff.update(cx, |p, cx| {
+            // Root before thread, as `set_context` hands them over.
+            p.set_workspace_root(root, cx);
+            p.set_thread(thread, cx);
+            p.set_active(active, cx);
+        });
+        self.diff = Some(diff.clone());
+        diff
+    }
+
+    /// Mounts the Device panel on first use with the latest theme tokens, connection, server
+    /// config, thread, annotations and visibility.
+    fn ensure_device(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<DevicePanel> {
+        if let Some(device) = &self.device {
+            return device.clone();
+        }
+        let tokens = self.tokens.clone();
+        let connection = self.connection.clone();
+        let device = cx.new(|cx| DevicePanel::new(tokens, connection, window, cx));
+        cx.subscribe(
+            &device,
+            |_, _, action: &annotations::AnnotationAction, cx| {
+                cx.emit(RightPanelEvent::Annotation(action.clone()));
+            },
+        )
+        .detach();
+        let config = self.server_config.clone();
+        let (root, thread) = (self.workspace_root.clone(), self.thread_id.clone());
+        let annotations = self.annotations.clone();
+        let visible = self.surface_visible && self.tab == RightPanelTab::Device;
+        device.update(cx, |p, cx| {
+            if let Some(config) = config {
+                p.set_server_config(config, cx);
+            }
+            p.set_thread(root, thread, cx);
+            if let Some((records, watching, ready)) = annotations {
+                p.sync_annotations(records, watching, ready, cx);
+            }
+            p.set_visible(visible, cx);
+        });
+        self.device = Some(device.clone());
+        device
+    }
+
     /// Opens a SQL query handed over from another surface (e.g. the Laravel toolbar) in the
     /// Database panel when that feature is enabled.
     #[cfg(feature = "panel-laravel-toolbar")]
@@ -1109,6 +1163,16 @@ impl RightPanel {
         self.pull_requests.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn diff_mounted_for_test(&self) -> bool {
+        self.diff.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn device_mounted_for_test(&self) -> bool {
+        self.device.is_some()
+    }
+
     /// Subscribes to app-wide Orbit Gateway Reverb events from the shared Tasks WebSocket.
     pub fn subscribe_orbit_events(
         &self,
@@ -1127,17 +1191,20 @@ impl RightPanel {
     ) {
         self.annotations = Some((annotations.clone(), watching, project_ready));
         self.refresh_shown_browser(cx);
-        self.device.update(cx, |p, cx| {
-            p.sync_annotations(annotations, watching, project_ready, cx);
-        });
+        if let Some(device) = &self.device {
+            device.update(cx, |p, cx| {
+                p.sync_annotations(annotations, watching, project_ready, cx);
+            });
+        }
     }
 
     /// Updates the live `conn-server` connection across every server-backed right-panel surface.
     pub fn set_connection(&mut self, connection: Option<Connection>, cx: &mut Context<'_, Self>) {
         self.files
             .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
-        self.diff
-            .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        if let Some(diff) = &self.diff {
+            diff.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        }
         self.pull_request
             .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         if let Some(pull_requests) = &self.pull_requests {
@@ -1148,8 +1215,9 @@ impl RightPanel {
         for (_, browser) in &self.browsers {
             browser.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         }
-        self.device
-            .update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        if let Some(device) = &self.device {
+            device.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        }
         self.connection = connection;
         cx.notify();
     }
@@ -1160,8 +1228,12 @@ impl RightPanel {
         config: std::sync::Arc<conn_state::providers::ServerConfigState>,
         cx: &mut Context<'_, Self>,
     ) {
-        self.device
-            .update(cx, |panel, cx| panel.set_server_config(config, cx));
+        if let Some(device) = &self.device {
+            device.update(cx, |panel, cx| {
+                panel.set_server_config(std::sync::Arc::clone(&config), cx);
+            });
+        }
+        self.server_config = Some(config);
     }
 
     /// The terminal view, which the shell also hosts as a bottom drawer under the chat.
@@ -1174,8 +1246,9 @@ impl RightPanel {
         self.tokens = tokens.clone();
         self.files
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
-        self.diff
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(diff) = &self.diff {
+            diff.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         self.terminal
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         #[cfg(feature = "panel-api")]
@@ -1199,8 +1272,9 @@ impl RightPanel {
         }
         self.linked_items
             .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
-        self.device
-            .update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        if let Some(device) = &self.device {
+            device.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         for (_, browser) in &self.browsers {
             browser.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
@@ -1268,8 +1342,9 @@ impl RightPanel {
             self.workspace_root = workspace_root.clone();
             self.files
                 .update(cx, |p, cx| p.set_workspace_root(workspace_root.clone(), cx));
-            self.diff
-                .update(cx, |p, cx| p.set_workspace_root(workspace_root.clone(), cx));
+            if let Some(diff) = &self.diff {
+                diff.update(cx, |p, cx| p.set_workspace_root(workspace_root.clone(), cx));
+            }
         }
         if self.thread_id != thread_id {
             self.files
@@ -1277,8 +1352,9 @@ impl RightPanel {
             self.thread_id = thread_id.clone();
             self.files
                 .update(cx, |p, _| p.set_signing_thread(thread_id.clone()));
-            self.diff
-                .update(cx, |p, cx| p.set_thread(thread_id.clone(), cx));
+            if let Some(diff) = &self.diff {
+                diff.update(cx, |p, cx| p.set_thread(thread_id.clone(), cx));
+            }
         }
         let root = self.workspace_root.clone();
         for_each_thread_panel(self, root, thread_id, thread_shell, cx);
@@ -1319,14 +1395,14 @@ impl RightPanel {
         file_path: Option<String>,
         cx: &mut Context<'_, Self>,
     ) {
-        self.diff
+        self.ensure_diff(cx)
             .update(cx, |p, cx| p.open_turn_diff(turn, file_path, cx));
     }
 
     /// The Diff panel's scope label and the file still waiting to be revealed, for tests.
     #[cfg(test)]
-    pub(crate) fn diff_focus_state(&self, cx: &gpui_kit::App) -> (String, Option<String>) {
-        self.diff.read(cx).focus_state()
+    pub(crate) fn diff_focus_state(&self, cx: &gpui_kit::App) -> Option<(String, Option<String>)> {
+        self.diff.as_ref().map(|diff| diff.read(cx).focus_state())
     }
 
     /// Shows one Orbit task's detail in the Tasks panel. The caller selects the Tasks tab.
@@ -1390,12 +1466,15 @@ impl RightPanel {
         }
         self.evict_parked_browsers(cx);
         self.refresh_shown_browser(cx);
-        self.device
-            .update(cx, |d, cx| d.set_visible(show_device, cx));
+        if let Some(device) = &self.device {
+            device.update(cx, |d, cx| d.set_visible(show_device, cx));
+        }
         // Diff, Pull request and Linked items load only while shown, as in Conn. Before, every
         // thread switch fired their git, GitHub and three full `getThreadProjection` calls
         // whether or not the right panel was open, competing with the thread snapshot.
-        self.diff.update(cx, |p, cx| p.set_active(show_diff, cx));
+        if let Some(diff) = &self.diff {
+            diff.update(cx, |p, cx| p.set_active(show_diff, cx));
+        }
         self.pull_request
             .update(cx, |p, cx| p.set_active(show_pr, cx));
         if let Some(pull_requests) = &self.pull_requests {
@@ -1695,7 +1774,7 @@ impl Render for RightPanel {
         let divider = to_hsla(self.tokens.shell_divider);
         let body: AnyElement = match self.tab {
             RightPanelTab::Files | RightPanelTab::File => self.files.clone().into_any_element(),
-            RightPanelTab::Diff => self.diff.clone().into_any_element(),
+            RightPanelTab::Diff => self.ensure_diff(cx).into_any_element(),
             RightPanelTab::Terminal => self.terminal.clone().into_any_element(),
             RightPanelTab::Browser => match self.active_browser {
                 Some(id) => self.ensure_browser(id, window, cx).into_any_element(),
@@ -1727,7 +1806,7 @@ impl Render for RightPanel {
             RightPanelTab::PullRequests => self.ensure_pull_requests(window, cx).into_any_element(),
             RightPanelTab::PullRequest => self.pull_request.clone().into_any_element(),
             RightPanelTab::LinkedItems => self.linked_items.clone().into_any_element(),
-            RightPanelTab::Device => self.device.clone().into_any_element(),
+            RightPanelTab::Device => self.ensure_device(window, cx).into_any_element(),
         };
 
         let surface_label = header::panel_tab_label(self.tab);
@@ -1815,9 +1894,11 @@ fn for_each_thread_panel(
     panel.linked_items.update(cx, |p, cx| {
         p.set_thread(workspace_root.clone(), thread_id.clone(), linked_shell, cx);
     });
-    panel.device.update(cx, |p, cx| {
-        p.set_thread(workspace_root, thread_id, cx);
-    });
+    if let Some(device) = &panel.device {
+        device.update(cx, |p, cx| {
+            p.set_thread(workspace_root, thread_id, cx);
+        });
+    }
 }
 
 fn for_each_project_panel(
