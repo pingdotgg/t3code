@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
+import { QuickUsageButton } from "../usage/QuickUsageButton";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -635,6 +636,11 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
+          {Platform.OS === "ios" ? (
+            <View style={{ paddingTop: emptyTopInset }}>
+              <QuickUsageButton />
+            </View>
+          ) : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -643,7 +649,7 @@ export function HomeScreen(props: HomeScreenProps) {
             style={{
               paddingBottom:
                 Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-              paddingTop: emptyTopInset,
+              paddingTop: Platform.OS === "ios" ? 0 : emptyTopInset,
               paddingLeft: 32 + (contentSideInsets?.left ?? 0),
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
@@ -686,6 +692,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {Platform.OS === "ios" ? <QuickUsageButton /> : null}
       <HostPressureBanner />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters

@@ -189,7 +189,7 @@ export function HomeRouteScreen() {
           }}
         />
 
-        <QuickUsageButton />
+        {Platform.OS === "android" ? <QuickUsageButton /> : null}
         <HomeScreen
           catalogState={catalogState}
           environments={environments}

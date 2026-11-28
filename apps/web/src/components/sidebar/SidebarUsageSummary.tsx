@@ -10,6 +10,7 @@ import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useViewportSize } from "../../hooks/useViewportSize";
 import { environmentPresentations } from "../../state/presentation";
 import { providerClients } from "../settings/providerDriverMeta";
 
@@ -19,6 +20,7 @@ export function SidebarUsageSummary() {
   const now = Date.parse(`${minute}:00Z`);
   const gt = useGT();
   const m = useMessages();
+  const { height } = useViewportSize();
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const groups = [
     ...pools.map((pool) => ({
@@ -49,23 +51,31 @@ export function SidebarUsageSummary() {
       })),
     ),
   ];
+  const totalRows = groups.reduce((count, group) => count + group.windows.length, 0);
+  let rowsLeft = Math.max(0, Math.min(4, Math.floor((height - 120) / 88)));
+  const shown = groups.flatMap((group) => {
+    const windows = group.windows.slice(0, rowsLeft);
+    rowsLeft -= windows.length;
+    return windows.length > 0 ? [{ ...group, windows }] : [];
+  });
+  const hiddenCount = totalRows - shown.reduce((count, group) => count + group.windows.length, 0);
 
   return (
     <div className="w-64 space-y-3 py-1">
       <div className="font-medium">{gt("Usage limits")}</div>
-      {groups.length === 0 ? (
+      {totalRows === 0 ? (
         <p className="text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      {groups.map((group) => (
+      {shown.map((group) => (
         <div key={group.key} className="space-y-2">
-          <div className="font-medium">{group.label}</div>
+          <div className="truncate font-medium">{group.label}</div>
           {group.windows.map((window) => (
             <div key={window.id} className="space-y-1">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">{window.label}</span>
-                <span className="font-medium tabular-nums">
+                <span className="truncate text-muted-foreground">{window.label}</span>
+                <span className="shrink-0 font-medium tabular-nums">
                   {gt("{remaining}% left", { remaining: window.remaining })}
                 </span>
               </div>
@@ -75,11 +85,18 @@ export function SidebarUsageSummary() {
                   style={{ width: `${window.remaining}%` }}
                 />
               </div>
-              {window.reset ? <div className="text-muted-foreground">{window.reset}</div> : null}
+              {window.reset ? (
+                <div className="truncate text-muted-foreground">{window.reset}</div>
+              ) : null}
             </div>
           ))}
         </div>
       ))}
+      {hiddenCount > 0 ? (
+        <div className="text-muted-foreground">
+          {gt("and {count} more", { count: hiddenCount })}
+        </div>
+      ) : null}
     </div>
   );
 }
