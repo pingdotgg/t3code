@@ -61,6 +61,7 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import * as GitWorkTreeBinding from "./vcs/gitWorkTreeBinding.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
@@ -341,6 +342,12 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const workTreeBinding = GitWorkTreeBinding.make(
+    git.execute,
+    fs,
+    path,
+    yield* HostProcess.Platform,
+  );
   const liveTerminals = new Map<string, Map<string, TerminalSummary>>();
   const orphanSizes = new Map<string, number | null>();
   const noteTerminal = (terminal: TerminalSummary) => {
@@ -1095,11 +1102,13 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: string[],
     command: string,
+    env?: NodeJS.ProcessEnv,
   ) {
     const result = yield* git.execute({
       operation: "StorageCleanup.cleanupGit",
       cwd,
       args,
+      ...(env !== undefined ? { env } : {}),
       allowNonZeroExit: true,
       timeoutMs: 300_000,
     });
@@ -1895,6 +1904,11 @@ const make = Effect.gen(function* () {
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
+            const binding = yield* workTreeBinding
+              .bind("StorageCleanup.bindWorkTree", worktreePath)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (binding === null)
+              return keep("could not confirm the Git work tree is this worktree");
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);
             const blockedWhileMeasuring = yield* blockedSinceCheck();
@@ -1918,7 +1932,7 @@ const make = Effect.gen(function* () {
             const repository = yield* worktreeRepository(worktreePath);
             // Forced removal already discards local files; do not widen its final-check window.
             if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
-              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
+              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean", binding);
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",

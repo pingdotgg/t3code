@@ -17,6 +17,7 @@ import {
   GitCommandError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
+  VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
@@ -50,6 +51,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
+import * as GitWorkTreeBinding from "./gitWorkTreeBinding.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -793,6 +795,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         : {}),
     });
 
+  const workTreeBinding = GitWorkTreeBinding.make(execute, fileSystem, path, hostPlatform);
+  const asDetectionError = (error: GitCommandError) =>
+    new VcsRepositoryDetectionError({
+      operation: error.operation,
+      cwd: error.cwd,
+      detail: error.detail,
+      ...(error.cause === undefined ? {} : { cause: error.cause }),
+    });
+  const bindWorkTree = (operation: string, cwd: string) =>
+    workTreeBinding
+      .bind(operation, cwd)
+      .pipe(Effect.catchTags({ GitCommandError: (error) => Effect.fail(asDetectionError(error)) }));
+
   // --diff-merges=remerge needs Git 2.36.
   let remergeDiffSupported: boolean | undefined;
   const supportsRemergeDiff = Effect.fn("GitVcsDriver.supportsRemergeDiff")(function* (
@@ -937,9 +952,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     },
   );
 
-  const filterIgnoredPaths: VcsDriver.VcsDriver["Service"]["filterIgnoredPaths"] = Effect.fn(
-    "filterIgnoredPaths",
-  )(function* (cwd, relativePaths) {
+  const filterIgnoredPaths = Effect.fn("filterIgnoredPaths")(function* (
+    cwd: string,
+    relativePaths: ReadonlyArray<string>,
+    env?: NodeJS.ProcessEnv,
+  ) {
     if (relativePaths.length === 0) {
       return relativePaths;
     }
@@ -958,6 +975,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "check-ignore", "--no-index", "-z", "--stdin"],
         {
           stdin: `${chunk.join("\0")}\0`,
+          ...(env !== undefined ? { env } : {}),
           allowNonZeroExit: true,
           timeoutMs: 20_000,
           maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
@@ -1078,6 +1096,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "index",
         "--show-toplevel",
         "--show-prefix",
+        "--absolute-git-dir",
         "--verify",
         "--quiet",
         "HEAD",
@@ -1087,8 +1106,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const headExists = result.exitCode === 0;
     const headChecked = headExists || result.exitCode === 1;
     const lines = result.stdout.split("\n");
-    const [gitCommonDir = "", indexPath = "", topLevel = "", prefix = "", head = ""] = lines;
-    if (headChecked && lines.length === (headExists ? 6 : 5) && lines.at(-1) === "") {
+    const [gitCommonDir = "", indexPath = "", topLevel = "", prefix = "", gitDir = "", head = ""] =
+      lines;
+    if (headChecked && lines.length === (headExists ? 7 : 6) && lines.at(-1) === "") {
       return {
         gitCommonDir,
         indexPath,
@@ -1096,15 +1116,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prefix,
         headExists,
         head: headExists ? head : undefined,
+        binding: yield* workTreeBinding
+          .verify(VcsProcess.CHECKPOINT_CAPTURE_OPERATION, cwd, topLevel, gitDir)
+          .pipe(Effect.mapError(asDetectionError)),
       };
     }
     // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
     // Separate commands read the paths as before and report a failure the same way.
     const fallbackCommonDir = yield* resolveGitCommonDir(cwd);
+    const binding = yield* bindWorkTree(VcsProcess.CHECKPOINT_CAPTURE_OPERATION, cwd);
     const prefixResult = yield* execute({
       operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
       cwd,
       args: ["rev-parse", "--show-prefix"],
+      env: binding,
     });
     return {
       gitCommonDir: fallbackCommonDir,
@@ -1113,15 +1138,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       prefix: prefixResult.stdout.replace(/\n$/, ""),
       headExists: headChecked ? headExists : yield* hasHeadCommit(cwd),
       head: undefined,
+      binding,
     };
   });
 
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
-  const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
+  const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (
+    cwd: string,
+    env?: NodeJS.ProcessEnv,
+  ) {
     const result = yield* execute({
       operation: "GitVcsDriver.checkpoints.listSubmodules",
       cwd,
       args: ["submodule", "foreach", "--quiet", 'printf "%s\\0" "$displaypath"'],
+      ...(env !== undefined ? { env } : {}),
     });
     return result.stdout
       .split("\0")
@@ -1223,6 +1253,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
+    env: NodeJS.ProcessEnv,
   ) {
     // A linked worktree keeps its index elsewhere; it is scanned every time.
     const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
@@ -1239,6 +1270,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       command: "git",
       cwd,
       args: ["ls-files", "-v", "-z"],
+      env,
       maxOutputBytes: 1,
       outputMode: "truncate",
       // Only each record's leading tag matters; scan NUL-delimited records.
@@ -1260,8 +1292,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     else if (indexStat !== null) unflaggedIndexes.set(cwd, indexStat);
     return flagged;
   });
-  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
-
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
@@ -1274,11 +1304,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   } = {
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const { gitCommonDir, indexPath, topLevel, prefix, headExists, head, binding } =
+        yield* resolveCaptureRepository(input.cwd);
+      const captureIndexes = CheckpointCaptureIndex.make(
+        (request) => execute({ ...request, env: { ...request.env, ...binding } }),
+        fileSystem,
+        path,
+      );
       // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
       const exclusionPathspecs = excludedPathspecs(
         input.excludePaths === undefined || input.excludePaths.length === 0
           ? undefined
-          : yield* filterIgnoredPaths(input.cwd, input.excludePaths),
+          : yield* filterIgnoredPaths(input.cwd, input.excludePaths, binding),
       );
       // Scratch split-index writes can expire sharedindex files still used by the real index.
       const indexConfig = [
@@ -1295,8 +1332,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "-c",
         "core.ignorestat=false",
       ];
-      const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
-        yield* resolveCaptureRepository(input.cwd);
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
       // being staged then belongs to the next checkpoint instead of being applied to this one.
       const headMoves = head === undefined ? [] : yield* readHeadMoves(input.cwd);
@@ -1362,6 +1397,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           operation,
           cwd: input.cwd,
           args: ["config", "--null", "--get", "lfs.storage"],
+          env: binding,
           allowNonZeroExit: true,
         });
         // git-lfs reads config with -z and uses the value verbatim, spaces and tabs included.
@@ -1404,6 +1440,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
       });
       const commitEnv: NodeJS.ProcessEnv = {
+        ...binding,
         GIT_INDEX_FILE: tempIndexPath,
         GIT_OBJECT_DIRECTORY: privateObjects,
         // A filter must not publish refs that depend on our disposable store.
@@ -1438,6 +1475,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--get-regexp",
             "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
           ],
+          env: binding,
           allowNonZeroExit: true,
         });
         const sparseValue = CheckpointCaptureIndex.lastConfigValue(
@@ -1451,6 +1489,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             operation,
             cwd: input.cwd,
             args: ["add", "-h"],
+            env: binding,
             allowNonZeroExit: true,
           });
           sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
@@ -1459,8 +1498,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
         const workspaceIgnored =
           prefix !== "" &&
-          (yield* filterIgnoredPaths(input.cwd, [`../${prefix.slice(0, -1).split("/").at(-1)}`]))
-            .length === 0;
+          (yield* filterIgnoredPaths(
+            input.cwd,
+            [`../${prefix.slice(0, -1).split("/").at(-1)}`],
+            binding,
+          )).length === 0;
         const captureIndex =
           head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
             ? undefined
@@ -1500,6 +1542,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+                env: binding,
               })).stdout.trim();
             const { mtime } = yield* fileSystem.stat(userIndexPath);
             if (Option.isNone(mtime)) return false;
@@ -1616,6 +1659,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: ["config", "--bool", "core.sparseCheckoutCone"],
+                env: binding,
                 allowNonZeroExit: true,
               });
               // Rebuilding a non-cone index loses exclusions; do not publish false deletions.
@@ -1665,6 +1709,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
             ],
+            env: binding,
             maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
             outputMode: "error",
           });
@@ -2131,7 +2176,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           .pipe(Effect.orElseSucceed(() => true)));
       if (!hasSubmodules) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
-      yield* listSubmodules(input.cwd).pipe(
+      yield* listSubmodules(input.cwd, binding).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
             submodules,
@@ -2172,6 +2217,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
 
     resolveCleanHead: Effect.fn("GitVcsDriver.checkpoints.resolveCleanHead")(function* (cwd) {
+      const binding = yield* bindWorkTree("GitVcsDriver.checkpoints.resolveCleanHead", cwd);
       // One status reads both, so a moving HEAD cannot pair one commit with another's cleanliness.
       const status = yield* execute({
         operation: "GitVcsDriver.checkpoints.resolveCleanHead",
@@ -2186,7 +2232,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--ignore-submodules=none",
         ],
         // A status that refreshes the index would take the lock a user's Git command needs.
-        env: { GIT_OPTIONAL_LOCKS: "0" },
+        env: { GIT_OPTIONAL_LOCKS: "0", ...binding },
         maxOutputBytes: 4_096,
         outputMode: "truncate",
       });
@@ -2195,7 +2241,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (lines.some((line) => !line.startsWith("# "))) return null;
       const head = lines.find((line) => line.startsWith("# branch.oid "))?.slice(13);
       if (head === undefined || !/^[0-9a-f]{40,64}$/.test(head)) return null;
-      return (yield* hasFlaggedIndexEntries(cwd)) ? null : head;
+      return (yield* hasFlaggedIndexEntries(cwd, binding)) ? null : head;
     }),
 
     captureHeadCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureHeadCheckpoint")(
@@ -2274,6 +2320,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (!commitOid) {
         return false;
       }
+      const binding = yield* bindWorkTree(operation, input.cwd);
       // Folders with checkpoints of their own are another restore's to change.
       const scope = [".", ...excludedPathspecs(input.excludePaths)];
 
@@ -2281,6 +2328,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation,
         cwd: input.cwd,
         args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
+        env: binding,
       });
       const sparseConfig =
         tracked.stdout.length > 0
@@ -2288,6 +2336,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               operation,
               cwd: input.cwd,
               args: ["config", "--bool", "core.sparseCheckout"],
+              env: binding,
               allowNonZeroExit: true,
             })
           : null;
@@ -2312,6 +2361,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           operation,
           cwd: input.cwd,
           args: [...longPaths, "reset", "--quiet", "--", ...scope],
+          env: binding,
         });
       });
       let mutationStarted = false;
@@ -2336,6 +2386,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--",
             ...scope,
           ],
+          env: binding,
           onSpawn,
         });
         if (sparseCheckout) {
@@ -2350,6 +2401,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               command: "git",
               cwd: input.cwd,
               args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...scope],
+              env: binding,
               maxOutputBytes: 4_096,
               outputMode: "truncate",
               // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
@@ -2385,6 +2437,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               cwd: input.cwd,
               args: ["sparse-checkout", "check-rules", "-z"],
               stdin,
+              env: binding,
               maxOutputBytes: Buffer.byteLength(stdin),
               outputMode: "error",
             });
@@ -2404,6 +2457,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--pathspec-file-nul",
               ],
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              env: binding,
             });
           }
         }
@@ -2413,7 +2467,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation,
         cwd: input.cwd,
         args: [...longPaths, "clean", "-fd", "--", ...scope],
-        env: { LC_ALL: "C" },
+        env: { LC_ALL: "C", ...binding },
         allowNonZeroExit: true,
         onSpawn,
       });
@@ -2433,7 +2487,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           operation,
           cwd: input.cwd,
           args: [...longPaths, "clean", "-dn", "--", ...scope],
-          env: { LC_ALL: "C" },
+          env: { LC_ALL: "C", ...binding },
         });
         if (/^Would remove /m.test(remaining.stdout)) {
           yield* resetIndex;
@@ -2470,7 +2524,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
-      yield* listSubmodules(input.cwd).pipe(
+      yield* listSubmodules(input.cwd, binding).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
             submodules,

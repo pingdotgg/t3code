@@ -27,6 +27,7 @@ import {
   type TerminalSummary,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -670,9 +671,17 @@ const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>
     measuredPath = yield* fs.realPath(fixture.worktree);
     return { ...fixture, measuring, resume };
   });
+// Tests that simulate Windows path rules still spawn this host's real Git.
+const hostExecutableResolution = Layer.succeed(
+  SpawnExecutableResolution,
+  (command, _platform, env) =>
+    SpawnExecutableResolution.defaultValue()(command, HostProcess.Platform.defaultValue(), env),
+);
 const cleanupTestLayer = GitVcsDriver.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, hostExecutableResolution),
+  ),
 );
 const annexWorktree = Effect.fnUntraced(function* (
   fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
@@ -3710,6 +3719,34 @@ describe("storage cleanup reports and local file policies", () => {
           expect(report.entries[0]?.reason).toContain(
             file === ".env" ? "ignored files (.env)" : "uncommitted changes (1 file)",
           );
+      }),
+    ),
+  );
+  it.live("keeps a worktree whose .git names a work tree outside it", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+        setPolicy("tracked-changes");
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-outside-" });
+        yield* fs.writeFileString(`${outside}/tracked.txt`, "original\n");
+        yield* fs.writeFileString(`${outside}/.gitignore`, ".env\ndist/\nnode_modules/\n");
+        yield* fs.writeFileString(`${outside}/sentinel.txt`, "keep\n");
+        // Git honors core.worktree only in a gitdir without a commondir, so copy the main one.
+        const gitDir = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-gitdir-" })}/redirect.git`;
+        yield* fs.copy(`${repo}/.git`, gitDir);
+        yield* fs.writeFileString(`${gitDir}/HEAD`, "ref: refs/heads/feature\n");
+        yield* command(repo, ["config", "--file", `${gitDir}/config`, "core.worktree", outside]);
+        yield* fs.writeFileString(`${worktree}/.git`, `gitdir: ${gitDir}\n`);
+
+        const report = yield* service.runNow;
+        yield* service.drain;
+
+        expect(yield* fs.exists(`${outside}/sentinel.txt`)).toBe(true);
+        expect(report.entries.filter((entry) => entry.kind === "worktree")).toMatchObject([
+          { outcome: "kept", path: worktree },
+        ]);
+        expect(report.entries[0]?.reason).toContain("work tree");
+        expect(yield* fs.exists(worktree)).toBe(true);
       }),
     ),
   );

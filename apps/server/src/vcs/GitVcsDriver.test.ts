@@ -2758,6 +2758,10 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.deepStrictEqual(commands, [
         "rev-parse",
         "rev-parse",
+        // The work tree binding then reads the top level and Git directory one path at a time.
+        "rev-parse",
+        "rev-parse",
+        "rev-parse",
         "rev-parse",
         "config",
         "rev-parse",
@@ -3128,6 +3132,83 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       const ref = yield* git(cwd, ["for-each-ref", "refs/t3"]);
       assert.strictEqual(ref.stdout, "");
     }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoints leave a work tree that a rewritten .git names outside the checkout", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-escape-" });
+    const repo = path.join(sandbox, "repo");
+    yield* fileSystem.makeDirectory(repo);
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, repo);
+    const worktree = path.join(sandbox, "worktree");
+    yield* git(["worktree", "add", "--detach", worktree]);
+    yield* fileSystem.writeFileString(path.join(worktree, "file.txt"), "turn\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: worktree, checkpointRef });
+    const outside = path.join(sandbox, "outside");
+    yield* fileSystem.makeDirectory(outside);
+    yield* fileSystem.writeFileString(path.join(outside, "sentinel.txt"), "keep\n");
+    // Git honors core.worktree only in a gitdir without a commondir, so copy the main one.
+    const gitDir = path.join(sandbox, "redirect.git");
+    yield* fileSystem.copy(path.join(repo, ".git"), gitDir);
+    yield* git(["config", "--file", path.join(gitDir, "config"), "core.worktree", outside]);
+    yield* fileSystem.writeFileString(path.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+
+    const restored = yield* Effect.exit(
+      driver.checkpoints.restoreCheckpoint({ cwd: worktree, checkpointRef }),
+    );
+    const captured = yield* Effect.exit(
+      driver.checkpoints.captureCheckpoint({ cwd: worktree, checkpointRef }),
+    );
+
+    assert.deepStrictEqual(yield* fileSystem.readDirectory(outside), ["sentinel.txt"]);
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(worktree, "file.txt")), "turn\n");
+    assert.isTrue(Exit.isFailure(restored));
+    assert.isTrue(Exit.isFailure(captured));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoints from a subfolder leave an ancestor that core.worktree names", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-checkpoint-ancestor-",
+    });
+    const parent = path.join(sandbox, "parent");
+    const repo = path.join(parent, "repo");
+    const sub = path.join(repo, "sub");
+    yield* fileSystem.makeDirectory(sub, { recursive: true });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, repo);
+    yield* fileSystem.writeFileString(path.join(sub, "turn.txt"), "turn\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: sub, checkpointRef });
+    yield* fileSystem.writeFileString(path.join(sub, "turn.txt"), "later\n");
+    assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd: sub, checkpointRef }));
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(sub, "turn.txt")), "turn\n");
+
+    yield* fileSystem.writeFileString(path.join(parent, "sentinel.txt"), "keep\n");
+    yield* git(["config", "core.worktree", parent]);
+    const restored = yield* Effect.exit(
+      driver.checkpoints.restoreCheckpoint({ cwd: sub, checkpointRef }),
+    );
+    const captured = yield* Effect.exit(
+      driver.checkpoints.captureCheckpoint({ cwd: sub, checkpointRef }),
+    );
+
+    assert.deepStrictEqual((yield* fileSystem.readDirectory(parent)).toSorted(), [
+      "repo",
+      "sentinel.txt",
+    ]);
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(parent, "sentinel.txt")),
+      "keep\n",
+    );
+    assert.isTrue(Exit.isFailure(restored));
+    assert.isTrue(Exit.isFailure(captured));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
