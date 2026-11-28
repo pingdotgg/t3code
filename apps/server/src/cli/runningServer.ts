@@ -15,10 +15,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import {
-  clearPersistedServerRuntimeState,
-  readLiveServerRuntimeState,
-} from "../serverRuntimeState.ts";
+import { clearPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 
 export class RunningServerUnreachableError extends Schema.TaggedError<RunningServerUnreachableError>()(
   "RunningServerUnreachableError",
@@ -110,7 +107,7 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
       Effect.scoped,
     );
 
-  const running = yield* readLiveServerRuntimeState(serverRuntimeStatePath);
+  const running = yield* ServerOwnership.readLiveServerRuntimeState(serverRuntimeStatePath);
   if (Option.isNone(running)) return yield* changeLocally(Effect.fail);
   const { origin } = running.value;
   return yield* serverClient(origin, scopes).pipe(

@@ -208,7 +208,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         pid: child.pid,
         port: 3773,
         origin: "http://127.0.0.1:3773",
-        startedAt: "2026-10-01T00:00:00.000Z",
+        // After the child started, so the start-time proof keeps it live.
+        startedAt: "2100-01-01T00:00:00.000Z",
       });
       const cwd = path.join(baseDir, "project");
       const result = yield* resolveManualWebLaunch(baseDir, cwd);
@@ -235,7 +236,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           pid: child.pid,
           port: 3773,
           origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // After the child started, so the pre-lock start-time proof keeps it live.
+          startedAt: "2100-01-01T00:00:00.000Z",
         }),
       );
       const cwd = path.join(baseDir, "project");
@@ -274,6 +276,36 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       }),
   );
 
+  it.effect(
+    "allows a manual web launch when a pre-lock record's PID was reused by a later process",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-cli-preflight-legacy-reused-",
+        });
+        const child = yield* liveProcess;
+        assert(child.pid !== undefined);
+        const stateDir = path.join(baseDir, "userdata");
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(stateDir, "server-runtime.json"),
+          yield* encodeUnknownJson({
+            version: 1,
+            pid: child.pid,
+            port: 3773,
+            origin: "http://127.0.0.1:3773",
+            // Before the child started, so its PID cannot be the recorded server's.
+            startedAt: "2000-01-01T00:00:00.000Z",
+          }),
+        );
+        const cwd = path.join(baseDir, "project");
+        const result = yield* resolveManualWebLaunch(baseDir, cwd);
+        expect(result).toEqual(Result.succeed(expect.objectContaining({ cwd })));
+      }),
+  );
+
   it.effect("names the pair command for the refused server's home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -292,7 +324,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
             pid: child.pid,
             port: 3773,
             origin: "http://127.0.0.1:3773",
-            startedAt: "2026-10-01T00:00:00.000Z",
+            // After the child started, so the pre-lock start-time proof keeps it live.
+            startedAt: "2100-01-01T00:00:00.000Z",
           }),
         );
         const error = yield* resolveServerConfig(

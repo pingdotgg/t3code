@@ -325,6 +325,82 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
+  describe("live runtime record", () => {
+    const readLive = ServerOwnership.readLiveServerRuntimeState;
+    // The pre-lock start-time proof compares the record time with this process's start.
+    const beforeThisProcess = "2000-01-01T00:00:00.000Z";
+    const afterThisProcess = "2100-01-01T00:00:00.000Z";
+
+    it.effect("ignores a lock-aware record whose server released the lock", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-live-released-" });
+        const statePath = path.join(root, "server-runtime.json");
+        // A killed server's lock file stays behind, released; its PID now belongs to this process.
+        yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+        yield* ServerRuntimeState.persistServerRuntimeState({
+          path: statePath,
+          state: { ...(yield* makeState), ownerId: "released-owner" },
+        });
+        assert.isTrue(Option.isNone(yield* readLive(statePath)));
+      }).pipe(Effect.provide(layerOwnership)),
+    );
+
+    it.effect("reads a lock-aware record while its server holds the lock", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-live-held-" });
+        const statePath = path.join(root, "server-runtime.json");
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const owner = yield* ServerOwnership.acquireServerOwnership(statePath);
+            yield* owner.publish({ ...(yield* makeState), startedAt: afterThisProcess });
+            const live = yield* readLive(statePath);
+            assert.isDefined(Option.getOrThrow(live).ownerId);
+          }),
+        );
+      }).pipe(Effect.provide(layerOwnership)),
+    );
+
+    it.effect(
+      "ignores a lock-aware record whose PID started after it, even while the lock is held",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-live-reused-" });
+          const statePath = path.join(root, "server-runtime.json");
+          // A restarting server takes the lock before it replaces a killed server's record,
+          // whose PID now belongs to this process.
+          yield* ServerOwnership.holdServerOwnershipLock(statePath);
+          yield* ServerRuntimeState.persistServerRuntimeState({
+            path: statePath,
+            state: { ...(yield* makeState), ownerId: "killed-owner", startedAt: beforeThisProcess },
+          });
+          assert.isTrue(Option.isNone(yield* readLive(statePath)));
+        }).pipe(Effect.provide(layerOwnership)),
+    );
+
+    it.effect.each([
+      { startedAt: beforeThisProcess, live: false },
+      { startedAt: afterThisProcess, live: true },
+    ])("treats a pre-lock record from $startedAt as live: $live", ({ startedAt, live }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-live-legacy-" });
+        const statePath = path.join(root, "server-runtime.json");
+        yield* ServerRuntimeState.persistServerRuntimeState({
+          path: statePath,
+          state: { ...(yield* makeState), startedAt },
+        });
+        assert.equal(Option.isSome(yield* readLive(statePath)), live);
+      }).pipe(Effect.provide(layerOwnership)),
+    );
+  });
+
   describe("beside an installed boot service", () => {
     it.effect("refuses an old active or scheduled service even without its runtime record", () =>
       Effect.gen(function* () {

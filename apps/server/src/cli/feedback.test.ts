@@ -20,6 +20,7 @@ import { makeCli } from "../binCli.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { FEEDBACK_OFF_MESSAGE, T3_CLI_COMMANDS } from "../feedback/FeedbackReport.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -87,10 +88,16 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feedback-cli-" });
     const runtimeStatePath = path.join(baseDir, "userdata", "server-runtime.json");
-    const runtimeState = yield* makePersistedServerRuntimeState({
-      config: { host: "127.0.0.1", devUrl: undefined },
-      port: 3_773,
-    });
+    const runtimeState = {
+      ...(yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      })),
+      // After this process started, so the start-time proof keeps it live.
+      startedAt: "2100-01-01T00:00:00.000Z",
+      ownerId: "test-owner",
+    };
+    yield* ServerOwnership.holdServerOwnershipLock(runtimeStatePath);
     const submit = ["--kind", "bug", "--subject", "general", "--expected", "a", "--actual", "b"];
     const cases: ReadonlyArray<{
       readonly args: ReadonlyArray<string>;

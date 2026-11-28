@@ -203,7 +203,8 @@ describe("t3 server command safety", () => {
           pid: child.pid,
           port: 3773,
           origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // After the child started, so the pre-lock start-time proof keeps it live.
+          startedAt: "2100-01-01T00:00:00.000Z",
           serviceManaged: true,
         });
         yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));

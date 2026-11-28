@@ -46,6 +46,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { persistLiveServerRuntimeState } from "../testUtils/liveServerRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -186,7 +187,7 @@ it.effect.each(["snapshot", "mutation"] as const)(
       const baseDir = NodePath.join(root, "state");
       const workspaceRoot = NodePath.join(root, "workspace");
       yield* fs.makeDirectory(workspaceRoot);
-      yield* persistServerRuntimeState({
+      yield* persistLiveServerRuntimeState({
         path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
@@ -237,7 +238,13 @@ it.effect.each(["snapshot", "mutation"] as const)(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("does not send a token to whatever took over a dead server's port", () =>
+it.effect.each([
+  // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
+  { label: "its PID is dead", record: { pid: 4_194_305 } },
+  // This test process holds the recorded PID, but no server holds the lock.
+  { label: "no server holds its lock", record: { ownerId: "released-owner" } },
+  { label: "its pre-lock record predates its PID", record: { startedAt: "2000-01-01T00:00:00Z" } },
+])("does not send a token to whatever took over a server's port when $label", ({ record }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dead-project-cli-" });
@@ -250,8 +257,7 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     });
     yield* persistServerRuntimeState({
       path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
+      state: { ...state, ...record },
     });
     let requests = 0;
     const fetch: typeof globalThis.fetch = async () => {
@@ -261,6 +267,8 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
 
     yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]).pipe(
       Effect.provideService(FetchHttpClient.Fetch, fetch),
+      // The local change checks for an installed boot service; keep it off the real home.
+      Effect.provideService(HostProcess.HomeDirectory, root),
     );
 
     assert.equal(requests, 0);

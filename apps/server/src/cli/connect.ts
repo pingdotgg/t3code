@@ -24,6 +24,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -49,11 +50,8 @@ import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
-import {
-  isProcessAlive,
-  readLiveServerRuntimeState,
-  readPersistedServerRuntimeState,
-} from "../serverRuntimeState.ts";
+import { isServerRuntimeStateLive, readLiveServerRuntimeState } from "../serverOwnership.ts";
+import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
@@ -312,7 +310,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
     return { status: "not-running" } satisfies LiveCloudActionResult;
   }
   // A killed server leaves its record behind, and another process may own its port by now.
-  if (!isProcessAlive(runtimeState.value.pid)) {
+  if (!(yield* isServerRuntimeStateLive(config.serverRuntimeStatePath, runtimeState.value))) {
     return { status: "server-gone" } satisfies LiveCloudActionResult;
   }
 
@@ -531,6 +529,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | ServerConfig.ServerConfig
     | ServerEnvironment.ServerEnvironmentIdentity
     | ManagedPolicy.ManagedPolicy
+    | ChildProcessSpawner.ChildProcessSpawner
   >,
   options?: {
     readonly quietLogs?: boolean;

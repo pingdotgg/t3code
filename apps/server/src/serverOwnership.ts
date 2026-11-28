@@ -77,8 +77,8 @@ const isSqliteBusy = (cause: unknown) =>
   (("errcode" in cause && cause.errcode === 5) ||
     ("code" in cause && cause.code === "SQLITE_BUSY"));
 
-// Pre-lock servers publish only runtime state; require start-time proof of PID reuse before treating it as stale.
-const legacyOwnerIsLive = Effect.fn("legacyOwnerIsLive")(function* (
+// A dead server's PID may be reused; only a start time after the record proves it. Unknown start times count as live.
+const recordedOwnerIsLive = Effect.fn("recordedOwnerIsLive")(function* (
   state: PersistedServerRuntimeState,
 ) {
   if (!isProcessAlive(state.pid)) return false;
@@ -208,7 +208,7 @@ const openOwnershipLock = (stateDir: string) =>
   });
 
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
-export const isServerOwnershipHeld = (statePath: string): boolean => {
+const isServerOwnershipHeld = (statePath: string): boolean => {
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
     db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
@@ -223,6 +223,34 @@ export const isServerOwnershipHeld = (statePath: string): boolean => {
     db?.close();
   }
 };
+
+/**
+ * Whether the server that published `state` still runs. A dead server's record
+ * outlives it, and its PID and port may belong to another process by now.
+ */
+export const isServerRuntimeStateLive = Effect.fn("isServerRuntimeStateLive")(function* (
+  statePath: string,
+  state: PersistedServerRuntimeState,
+) {
+  // A restarting server holds the lock before it replaces the old record, so the lock alone proves nothing.
+  if (
+    state.ownerId !== undefined &&
+    !(isProcessAlive(state.pid) && isServerOwnershipHeld(statePath))
+  ) {
+    return false;
+  }
+  return yield* recordedOwnerIsLive(state).pipe(Effect.provide(ProcessRunner.layer));
+});
+
+/** The runtime record, only while its server runs. Read this before sending credentials to its origin. */
+export const readLiveServerRuntimeState = Effect.fn("readLiveServerRuntimeState")(function* (
+  statePath: string,
+) {
+  const state = yield* readPersistedServerRuntimeState(statePath);
+  return Option.isSome(state) && (yield* isServerRuntimeStateLive(statePath, state.value))
+    ? state
+    : Option.none<PersistedServerRuntimeState>();
+});
 
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
@@ -261,7 +289,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   if (
     Option.isSome(previous) &&
     previous.value.ownerId === undefined &&
-    (yield* legacyOwnerIsLive(previous.value))
+    (yield* recordedOwnerIsLive(previous.value))
   ) {
     return yield* new ServerAlreadyRunningError({ stateDir });
   }

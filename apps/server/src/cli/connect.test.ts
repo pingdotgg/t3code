@@ -27,6 +27,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { persistLiveServerRuntimeState } from "../testUtils/liveServerRuntime.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
@@ -111,6 +112,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         readonly linkMode?: "managed" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
         readonly linkedByApp?: boolean;
+        /** No server holds this test home's ownership lock. */
+        readonly lockReleased?: boolean;
       },
     ) =>
       Effect.gen(function* () {
@@ -143,10 +146,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           config: { host: "127.0.0.1", devUrl: undefined },
           port: address.port,
         });
-        yield* persistServerRuntimeState({
-          path: `${baseDir}/userdata/server-runtime.json`,
-          state: { ...state, pid: recordedPid },
-        });
+        const statePath = `${baseDir}/userdata/server-runtime.json`;
+        yield* options?.lockReleased
+          ? persistServerRuntimeState({
+              path: statePath,
+              state: { ...state, pid: recordedPid, ownerId: "released-owner" },
+            })
+          : persistLiveServerRuntimeState({
+              path: statePath,
+              state: { ...state, pid: recordedPid },
+            });
         if (options?.command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
@@ -233,6 +242,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
+    it.effect.each(["unlink", "status"] as const)(
+      "%s does not send a token when the recorded PID is live but no server holds the lock",
+      (command) =>
+        Effect.gen(function* () {
+          const { requests } = yield* runConnect(process.pid, { command, lockReleased: true });
+
+          assert.deepEqual(requests, []);
+        }),
+    );
+
     it.effect("status asks a running server to check reachability", () =>
       Effect.gen(function* () {
         const { requests } = yield* runConnect(process.pid, { command: "status" });
@@ -307,7 +326,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3773,
         });
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: process.pid },
         });

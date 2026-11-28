@@ -23,6 +23,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { persistLiveServerRuntimeState } from "../testUtils/liveServerRuntime.ts";
 import {
   latestRunError,
   launchModelSelection,
@@ -35,17 +36,22 @@ import {
   waitForRun,
 } from "./thread.ts";
 
+const issuedSessions = vi.hoisted(() => ({ count: 0 }));
+
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
       issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
-          sessionId: AuthSessionId.make("test-session"),
-          token: "synthetic-token",
-          expiresAt,
-        })),
+        Effect.map(DateTime.now, (expiresAt) => {
+          issuedSessions.count++;
+          return {
+            sessionId: AuthSessionId.make("test-session"),
+            token: "synthetic-token",
+            expiresAt,
+          };
+        }),
       revokeSession: () => Effect.succeed(true),
     }),
   };
@@ -59,7 +65,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
-    yield* persistServerRuntimeState({
+    yield* persistLiveServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
@@ -174,7 +180,7 @@ it.effect(
         { id: ProjectId.make("nested-project"), title: "Nested", workspaceRoot: nestedRoot },
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
-      yield* persistServerRuntimeState({
+      yield* persistLiveServerRuntimeState({
         path: path.join(baseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
@@ -239,7 +245,13 @@ it.effect(
     ),
 );
 
-it.effect("does not sign in to whatever took over a dead server's port", () =>
+it.effect.each([
+  // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
+  { label: "its PID is dead", record: { pid: 4_194_305 } },
+  // This test process holds the recorded PID, but no server holds the lock.
+  { label: "no server holds its lock", record: { ownerId: "released-owner" } },
+  { label: "its pre-lock record predates its PID", record: { startedAt: "2000-01-01T00:00:00Z" } },
+])("does not sign in to whatever took over a server's port when $label", ({ record }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -250,12 +262,12 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
     });
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
+      state: { ...state, ...record },
     });
     using session = vi
       .spyOn(McpBridge, "mcpToolSession")
       .mockReturnValue(Effect.die("no session should open"));
+    const issuedBefore = issuedSessions.count;
 
     const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
@@ -265,6 +277,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
 
     assert.strictEqual(error._tag, "ThreadServerNotRunningError");
     assert.strictEqual(session.mock.calls.length, 0);
+    assert.strictEqual(issuedSessions.count, issuedBefore);
   }).pipe(
     Effect.scoped,
     Effect.provide(

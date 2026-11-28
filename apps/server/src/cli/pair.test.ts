@@ -37,6 +37,7 @@ import {
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { persistLiveServerRuntimeState } from "../testUtils/liveServerRuntime.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import {
   DevServerNotProxiableError,
@@ -171,7 +172,7 @@ describe("t3 pair", () => {
           );
 
           const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ipv6-test-"));
-          yield* persistServerRuntimeState({
+          yield* persistLiveServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({
               config: { host: "::1", devUrl: undefined },
@@ -252,7 +253,7 @@ describe("t3 pair", () => {
             });
 
             const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-held-"));
-            yield* persistServerRuntimeState({
+            yield* persistLiveServerRuntimeState({
               path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
               state: yield* makePersistedServerRuntimeState({
                 config: { host: "127.0.0.1", devUrl: undefined },
@@ -289,7 +290,7 @@ describe("t3 pair", () => {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-test-"));
         const port = Number(new URL(origin).port);
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: statePath,
           state: yield* makePersistedServerRuntimeState({
             config: { host: "127.0.0.1", devUrl: undefined },
@@ -343,7 +344,7 @@ describe("t3 pair", () => {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-dev-test-"));
         const port = Number(new URL(origin).port);
         const statePath = NodePath.join(baseDir, "dev", "server-runtime.json");
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: statePath,
           state: yield* makePersistedServerRuntimeState({
             config: { host: undefined, devUrl: new URL("http://localhost:5733") },
@@ -371,7 +372,7 @@ describe("t3 pair", () => {
             limits: { clients: ["desktop", "local-browser"] },
           }),
         );
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
             config: { host: "127.0.0.1", devUrl: undefined },
@@ -402,7 +403,12 @@ describe("t3 pair", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("ignores runtime state whose recorded pid is no longer alive", () =>
+  it.effect.each([
+    { label: "recorded pid is no longer alive", record: { pid: 4_194_305 } },
+    // This test process holds the recorded PID, but no server holds the lock.
+    { label: "lock-aware owner no longer holds the lock", record: { ownerId: "released-owner" } },
+    { label: "pre-lock record predates its pid", record: { startedAt: "2000-01-01T00:00:00Z" } },
+  ])("ignores runtime state whose $label", ({ record }) =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 pair pid test-"));
@@ -413,7 +419,7 @@ describe("t3 pair", () => {
         });
         yield* persistServerRuntimeState({
           path: statePath,
-          state: { ...state, pid: 4_194_305 },
+          state: { ...state, ...record },
         });
 
         const error = yield* provideCliTestLayers(
@@ -445,13 +451,16 @@ describe("t3 pair", () => {
           `gitdir: ${NodePath.join(root, "repo", ".git", "worktrees", "worktree")}\n`,
         );
         const sharedHome = NodePath.join(root, "shared");
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: NodePath.join(sharedHome, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
             config: { host: "127.0.0.1", devUrl: undefined },
             port: Number(new URL(origin).port),
           }),
+          withoutDatabase: true,
         });
+        const sharedUserdata = NodePath.join(sharedHome, "userdata");
+        const before = NodeFS.readdirSync(sharedUserdata).sort();
 
         const error = yield* provideCliTestLayers(
           runCli(["pair"]).pipe(
@@ -465,9 +474,7 @@ describe("t3 pair", () => {
 
         assert.include(String(error), "No running T3 Code server found.");
         assert.notInclude(String(error), sharedHome);
-        assert.deepEqual(NodeFS.readdirSync(NodePath.join(sharedHome, "userdata")), [
-          "server-runtime.json",
-        ]);
+        assert.deepEqual(NodeFS.readdirSync(sharedUserdata).sort(), before);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -481,21 +488,22 @@ describe("t3 pair", () => {
           const baseDir = NodeFS.mkdtempSync(
             NodePath.join(NodeOS.tmpdir(), "t3-pair-protocol-test-"),
           );
-          yield* persistServerRuntimeState({
+          yield* persistLiveServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({
               config: { host: "127.0.0.1", devUrl: undefined },
               port: Number(new URL(origin).port),
             }),
+            withoutDatabase: true,
           });
+          const userdata = NodePath.join(baseDir, "userdata");
+          const before = NodeFS.readdirSync(userdata).sort();
 
           const exit = yield* provideCliTestLayers(
             runCli(["pair", "--base-dir", baseDir]).pipe(Effect.exit),
           );
 
-          assert.deepEqual(NodeFS.readdirSync(NodePath.join(baseDir, "userdata")), [
-            "server-runtime.json",
-          ]);
+          assert.deepEqual(NodeFS.readdirSync(userdata).sort(), before);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
             assert.include(
@@ -515,7 +523,7 @@ describe("t3 pair", () => {
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-test-"));
-        yield* persistServerRuntimeState({
+        yield* persistLiveServerRuntimeState({
           path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
           state: yield* makePersistedServerRuntimeState({
             config: { host: "127.0.0.1", devUrl: undefined },
@@ -524,8 +532,12 @@ describe("t3 pair", () => {
         });
         const tailscaleCalls: Array<ReadonlyArray<string>> = [];
         const spawner = ChildProcessSpawner.make((command) => {
-          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
-          tailscaleCalls.push(args);
+          const { command: executable, args } = command as unknown as {
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+          };
+          // The liveness check reads the recorded PID's start time with `ps`.
+          if (executable !== "ps") tailscaleCalls.push(args);
           const stdout =
             args[0] === "status"
               ? `{"Self":{"DNSName":"pair-test.invalid.","CapMap":{"funnel":null}}}`
@@ -566,7 +578,7 @@ describe("t3 pair", () => {
   it.effect("names the bind address when Tailscale refuses it as a Serve target", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-remote-"));
-      yield* persistServerRuntimeState({
+      yield* persistLiveServerRuntimeState({
         path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.2", devUrl: undefined },
@@ -632,7 +644,7 @@ describe("t3 pair", () => {
   it.effect("explains the operator fix when Tailscale denies the Serve config", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-remote-"));
-      yield* persistServerRuntimeState({
+      yield* persistLiveServerRuntimeState({
         path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
@@ -700,7 +712,7 @@ describe("auth session revoke", () => {
     {
       label: "goes through a running server, which closes open connections",
       recorded: true,
-      lockHeld: false,
+      lockHeld: true,
       server: "answers",
       outcome: "revoked by server",
     },
@@ -719,6 +731,13 @@ describe("auth session revoke", () => {
       outcome: "revoked locally",
     },
     {
+      label: "does not send a token to whatever answers once no server holds the lock",
+      recorded: true,
+      lockHeld: false,
+      server: "answers",
+      outcome: "revoked locally",
+    },
+    {
       label: "changes nothing when a running server refuses the connection",
       recorded: true,
       lockHeld: true,
@@ -728,14 +747,14 @@ describe("auth session revoke", () => {
     {
       label: "does not repeat a change locally when the server stops replying mid-request",
       recorded: true,
-      lockHeld: false,
+      lockHeld: true,
       server: "hangs",
       outcome: "RunningServerNoReplyError",
     },
     {
       label: "does not repeat a change locally when the server answers with an error",
       recorded: true,
-      lockHeld: false,
+      lockHeld: true,
       server: "fails",
       outcome: "HttpClientError",
     },
@@ -754,10 +773,11 @@ describe("auth session revoke", () => {
           const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
           yield* persistServerRuntimeState({
             path: statePath,
-            // An owner id skips the legacy liveness probe, so only the lock decides.
+            // After this process started, so only the lock decides.
             state: {
               ...baseState,
               pid: process.pid,
+              startedAt: "2100-01-01T00:00:00.000Z",
               ownerId: "test-owner",
               port,
               origin: `http://127.0.0.1:${port}`,
@@ -817,7 +837,7 @@ describe("auth session revoke", () => {
 
         assert.deepEqual(
           requests,
-          server === "answers" || server === "fails"
+          lockHeld && (server === "answers" || server === "fails")
             ? [{ path: "/api/auth/clients/revoke", body: { sessionId: issued.sessionId } }]
             : [],
         );

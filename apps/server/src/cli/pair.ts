@@ -35,9 +35,9 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import { isServerRuntimeStateLive } from "../serverOwnership.ts";
 import {
   type PersistedServerRuntimeState,
-  isProcessAlive,
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
@@ -307,7 +307,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         continue;
       }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
-      if (!isProcessAlive(state.value.pid)) {
+      if (!(yield* isServerRuntimeStateLive(statePath, state.value))) {
         continue;
       }
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);
