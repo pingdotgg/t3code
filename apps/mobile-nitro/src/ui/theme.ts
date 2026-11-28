@@ -99,6 +99,15 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     chevron: v["--color-chevron"],
     inputBorder: v["--color-input-border"],
     glassFallback: v["--color-glass-fallback"],
+    cardAlt: v["--color-card-alt"],
+    muted: v["--color-foreground-muted"],
+    subtleStrong: v["--color-subtle-strong"],
+    borderSubtle: v["--color-border-subtle"],
+    iconSubtle: v["--color-icon-subtle"],
+    input: v["--color-input"],
+    primaryText: v["--color-primary-text"],
+    secondaryButton: v["--color-secondary"],
+    secondaryButtonForeground: v["--color-secondary-foreground"],
     ...FIXED[appearance],
   };
 }

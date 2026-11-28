@@ -28,6 +28,7 @@
     "app-t3voice": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:",
+    "gt-i18n": "1.0.40",
     "react": "catalog:",
     "react-nitro-cli": "0.0.1-alpha.17",
     "react-nitro-glass": "0.0.1-alpha.17",

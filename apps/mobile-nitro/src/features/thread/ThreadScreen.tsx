@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { createContext, useContext, useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
@@ -13,6 +13,7 @@ import {
 } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -28,6 +29,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { Composer } from "./Composer.tsx";
 import { buildFeedRows, type FeedRow } from "./feed.ts";
+import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 
 type Rows = {
   [Type in FeedRow["type"]]: Omit<Extract<FeedRow, { type: Type }>, "key"> & {
@@ -174,6 +176,10 @@ export function ThreadScreen() {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const runs = thread?.projection.runs;
+  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const approval = requests?.approvals[0] ?? null;
+  const userInput = requests?.userInputs[0] ?? null;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [rows] = useState(() =>
@@ -260,7 +266,28 @@ export function ThreadScreen() {
             },
           }}
         />
-        <Composer threadRef={threadRef} bottomInset={insets.bottom} />
+        <Composer
+          threadRef={threadRef}
+          bottomInset={insets.bottom}
+          accessory={
+            approval ? (
+              <PendingApprovalCard
+                key={approval.requestId}
+                threadRef={threadRef}
+                approval={approval}
+                canOperate={canOperate}
+              />
+            ) : userInput ? (
+              <PendingUserInputCard
+                key={userInput.requestId}
+                threadRef={threadRef}
+                request={userInput}
+                canOperate={canOperate}
+                onStop={null}
+              />
+            ) : null
+          }
+        />
       </KeyboardInset>
     </ToggleRunContext.Provider>
   );

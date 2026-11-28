@@ -934,6 +934,9 @@ importers:
       effect:
         specifier: 4.1.5
         version: 4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a)
+      gt-i18n:
+        specifier: 1.0.40
+        version: 1.0.40(patch_hash=5126b6d63c869104ca0c002d982627211d0c6d246eb648e1e020227020c2343c)
       react:
         specifier: 'catalog:'
         version: 19.3.0
