@@ -6,9 +6,12 @@ Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app
 `src/cloud` are Nitro-specific.
 
 Scope: pair by link or sign in to T3 Connect; a cross-environment thread list; a thread view with
-markdown, collapsed work and a keyboard-following, growing composer with dictation; send a message; pull
-requests and issues across environments, with merge, approve, state actions and comments. Layout follows
-`apps/mobile`, and the colors come from its generated theme.
+markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
+send a message; pull requests and issues across environments, with merge, approve, state actions and
+comments; usage (cost, tokens and limits); and the RN app's Settings list, minus pages that need native
+work (notifications, keyboard, language). Layout follows `apps/mobile`, and the colors come from its
+generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
+cache directory, since the RN app keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 

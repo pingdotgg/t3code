@@ -11,21 +11,17 @@ import { IssueScreen } from "./features/issues/IssueScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { PullRequestScreen } from "./features/pull-requests/PullRequestScreen.tsx";
 import { PullRequestsScreen } from "./features/pull-requests/PullRequestsScreen.tsx";
-import { AddEnvironmentScreen } from "./features/settings/AddEnvironmentScreen.tsx";
-import { ConnectScreen } from "./features/settings/ConnectScreen.tsx";
-import { EnvironmentScreen } from "./features/settings/EnvironmentScreen.tsx";
-import { EnvironmentsScreen } from "./features/settings/EnvironmentsScreen.tsx";
-import { SettingsScreen } from "./features/settings/SettingsScreen.tsx";
+import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
-import type { RootRoutes, SettingsRoutes, TabRoutes, UsageRoutes } from "./routes.ts";
+import type { RootRoutes, TabRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
+import { loadPreferences } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
-const SettingsStack = createStackNavigator<SettingsRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
 
 function UsageTab() {
@@ -41,42 +37,11 @@ function UsageTab() {
   );
 }
 
-function SettingsTab() {
-  return (
-    <SettingsStack.Navigator initialRouteName="Settings">
-      <SettingsStack.Screen
-        name="Settings"
-        component={SettingsScreen}
-        options={{ headerShown: false }}
-      />
-      <SettingsStack.Screen
-        name="Environments"
-        component={EnvironmentsScreen}
-        options={{ title: "Environments" }}
-      />
-      <SettingsStack.Screen
-        name="Environment"
-        component={EnvironmentScreen}
-        options={{ title: "Environment" }}
-      />
-      <SettingsStack.Screen
-        name="AddEnvironment"
-        component={AddEnvironmentScreen}
-        options={{ title: "Pair with a link" }}
-      />
-      <SettingsStack.Screen
-        name="Connect"
-        component={ConnectScreen}
-        options={{ title: "T3 Connect" }}
-      />
-    </SettingsStack.Navigator>
-  );
-}
-
 export function App() {
-  // Clerk restores a saved session natively; failures surface on the Connect screen instead.
+  // Restores the Clerk session and saved preferences; Clerk failures surface on the Connect screen.
   useEffect(() => {
     startCloudAccount().catch(() => undefined);
+    void loadPreferences();
   }, []);
 
   return (

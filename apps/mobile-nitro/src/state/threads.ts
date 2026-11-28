@@ -1,3 +1,4 @@
+import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -20,6 +21,7 @@ import { Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentShell } from "./environments.ts";
+import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -49,7 +51,6 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
 
-/** Sends `text` into an existing thread with the thread's own modes. */
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
@@ -100,7 +101,18 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
-/** Sends `text` into an existing thread with the composer's picks, else the thread's own. */
+const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/**
+ * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
+ * thread gets the follow-up setting (queue or steer).
+ */
 export function sendMessage(input: ThreadRef & { readonly text: string }) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
@@ -108,6 +120,11 @@ export function sendMessage(input: ThreadRef & { readonly text: string }) {
   const pick = settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const dispatchMode = resolveComposerDispatchMode({
+    running: thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)),
+    alternateModifier: false,
+    activeTurnDefault: readPreferences().followUpBehavior,
+  });
   return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
     environmentId: input.environmentId,
     input: {
@@ -121,6 +138,7 @@ export function sendMessage(input: ThreadRef & { readonly text: string }) {
       ...(modelSelection ? { modelSelection } : {}),
       runtimeMode: settings.runtimeMode ?? thread.projection.thread.runtimeMode,
       interactionMode: thread.projection.thread.interactionMode,
+      dispatchMode,
     },
   }).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {

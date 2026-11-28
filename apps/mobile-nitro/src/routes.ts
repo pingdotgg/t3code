@@ -28,12 +28,29 @@ export type RootRoutes = {
   };
 };
 
+export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+
 export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   AddEnvironment: undefined;
   Connect: undefined;
+  General: undefined;
+  Appearance: undefined;
+  Chat: undefined;
+  Voice: undefined;
+  VoiceModels: { readonly environmentId: EnvironmentId };
+  Providers: undefined;
+  ServerSettings: { readonly page: ServerSettingsPage };
+  ScheduledTasks: undefined;
+  ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
+  Projects: undefined;
+  Project: { readonly groupKey: string };
+  About: undefined;
+  ClientStorage: undefined;
+  Licenses: undefined;
+  Legal: undefined;
 };
 
 export type UsageRoutes = {

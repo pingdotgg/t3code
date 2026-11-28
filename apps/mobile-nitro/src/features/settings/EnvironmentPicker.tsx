@@ -1,0 +1,67 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+
+import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { ChoiceRow } from "./controls.tsx";
+
+export interface SettingsTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly serverConfig: EnvironmentServerConfig;
+}
+
+/** Connected environments whose server config has arrived, the ones server settings can show. */
+export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
+  const targets: SettingsTarget[] = [];
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
+      continue;
+    }
+    targets.push({
+      environmentId,
+      label: presentation.entry.target.label,
+      serverConfig: presentation.serverConfig,
+    });
+  }
+  return targets;
+}).pipe(Atom.withLabel("nitro:settings-targets"));
+
+const chosenEnvironmentAtom = Atom.make<EnvironmentId | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:settings-environment"),
+);
+
+/** The environment server-backed pages edit: the one picked last, else the first connected. */
+export function useSettingsTarget(): {
+  readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly target: SettingsTarget | null;
+} {
+  const targets = useAtomValue(settingsTargetsAtom);
+  const chosen = useAtomValue(chosenEnvironmentAtom);
+  const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
+  return { targets, target };
+}
+
+/** Lists the connected environments when there is more than one to pick from. */
+export function EnvironmentPicker(props: {
+  readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly selected: SettingsTarget | null;
+}) {
+  if (props.targets.length < 2) return null;
+  return (
+    <GroupedSection title="Environment">
+      {props.targets.map((target) => (
+        <ChoiceRow
+          key={target.environmentId}
+          title={target.label}
+          selected={target.environmentId === props.selected?.environmentId}
+          onPress={() => appAtomRegistry.set(chosenEnvironmentAtom, target.environmentId)}
+        />
+      ))}
+    </GroupedSection>
+  );
+}
