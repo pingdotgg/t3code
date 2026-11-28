@@ -1,5 +1,7 @@
 import { T3UIKit } from "app-t3uikit";
 
+import { t3Platform } from "../platform/native.ts";
+
 let native: T3UIKit | undefined;
 
 export function dismissKeyboard(): void {
@@ -83,15 +85,9 @@ export function confirmAction(input: {
   );
 }
 
-/** A native alert with only OK, for failures the person should read. */
-export function showAlert(title: string, message: string): void {
-  native ??= new T3UIKit();
-  void native.confirm(title, message, "", false);
-}
-
+/** Puts `text` on the clipboard with apps/mobile's success haptic. */
 export function copyText(text: string): void {
-  native ??= new T3UIKit();
-  native.copyText(text);
+  t3Platform().copyText(text);
 }
 
 /** The system share sheet for a link. */

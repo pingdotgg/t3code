@@ -158,10 +158,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func copyText(text: String) throws {
-    DispatchQueue.main.async { UIPasteboard.general.string = text }
-  }
-
   func shareURL(url: String) throws {
     DispatchQueue.main.async {
       guard let target = URL(string: url), let presenter = topViewController() else { return }

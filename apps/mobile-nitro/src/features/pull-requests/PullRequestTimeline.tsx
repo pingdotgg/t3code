@@ -17,7 +17,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuChips.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";

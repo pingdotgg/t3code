@@ -44,8 +44,6 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
     destructive: Boolean,
   ): Promise<Boolean> = Promise.resolved(false)
 
-  override fun copyText(text: String) = Unit
-
   override fun shareURL(url: String) = Unit
 
   companion object : HybridT3UIKitSpec.Companion {

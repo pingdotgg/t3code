@@ -91,9 +91,6 @@ export declare class T3UIKit extends HybridObject {
     destructive: boolean,
   ): Promise<boolean>;
 
-  /** Puts `text` on the general pasteboard. */
-  copyText(text: string): void;
-
   /** The system share sheet for a link. */
   shareURL(url: string): void;
 }
