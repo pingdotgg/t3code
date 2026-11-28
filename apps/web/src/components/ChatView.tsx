@@ -90,7 +90,6 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
-  type WorkMode,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -137,7 +136,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { displayedWorkMode, nativeInteractionMode } from "@t3tools/shared/workMode";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
@@ -276,9 +274,8 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
-import { setThreadWorkMode as setThreadWorkModeCommand, threadWorkMode } from "../state/workMode";
-import { useDelegationTurnLink } from "../tandem/useDelegationTurnLink";
+import { useEnvironmentQueryRefresh } from "../state/query";
+import { useTandemChatView, type WorkMode } from "../tandem/useTandemChatView";
 import { revisionedQuery } from "../state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
@@ -518,7 +515,6 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
-  const saveThreadWorkMode = useAtomCommand(setThreadWorkModeCommand, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -602,12 +598,6 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     activeProviderThread,
   );
-  useDelegationTurnLink({
-    environmentId: routeKind === "server" ? environmentId : null,
-    projectId: routeKind === "server" ? (serverThread?.projectId ?? null) : null,
-    threadId: routeKind === "server" ? threadId : null,
-    latestTurnId: serverProjection?.providerTurns.at(-1)?.id ?? null,
-  });
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const threadHistoryControls = (() => {
@@ -2227,48 +2217,14 @@ export default function ChatView(props: ChatViewProps) {
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
-  const workModeAtom = activeThread
-    ? threadWorkMode({
-        environmentId,
-        input: { threadId: activeThread.id },
-      })
-    : null;
-  const workModeQuery = useEnvironmentQuery(workModeAtom);
-  const [pickedWorkMode, setPickedWorkMode] = useState<{
-    readonly threadId: ThreadId;
-    readonly mode: WorkMode;
-  } | null>(null);
-  const pickedMode =
-    pickedWorkMode !== null && pickedWorkMode.threadId === activeThread?.id
-      ? pickedWorkMode.mode
-      : null;
-  const workMode = displayedWorkMode({
-    stored: pickedMode ?? workModeQuery.data?.mode ?? null,
-    interactionMode: activeThread?.interactionMode ?? DEFAULT_INTERACTION_MODE,
+  const tandemChat = useTandemChatView({
+    environmentId,
+    routeKind,
+    activeThread,
+    serverThread,
+    serverProjection,
+    setThreadInteractionMode,
   });
-  const handleWorkModeChange = (mode: WorkMode) => {
-    const threadIdForMode = activeThread?.id;
-    if (threadIdForMode) {
-      setPickedWorkMode({ threadId: threadIdForMode, mode });
-      void saveThreadWorkMode({
-        environmentId,
-        input: { threadId: threadIdForMode, mode },
-      });
-    }
-    const nextInteractionMode = nativeInteractionMode(mode);
-    if (isServerThread && serverThread && nextInteractionMode !== serverThread.interactionMode) {
-      void setThreadInteractionMode({
-        environmentId,
-        input: {
-          threadId: serverThread.id,
-          interactionMode: nextInteractionMode,
-          createdAt: new Date().toISOString(),
-        },
-      });
-    }
-  };
-  const handleWorkModeChangeStable = useStableCallback(handleWorkModeChange);
-
   const persistThreadSettingsForNextTurn = async (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -2277,16 +2233,8 @@ export default function ChatView(props: ChatViewProps) {
     interactionMode: ProviderInteractionMode;
     workMode?: WorkMode;
   }): Promise<AtomCommandResult<void, unknown>> => {
-    const modeResult = mapAtomCommandResult(
-      await saveThreadWorkMode({
-        environmentId,
-        input: { threadId: input.threadId, mode: input.workMode ?? workMode },
-      }),
-      () => undefined,
-    );
-    if (modeResult._tag === "Failure") {
-      return modeResult;
-    }
+    const modeResult = await tandemChat.persistWorkMode(input.threadId, input.workMode);
+    if (modeResult._tag === "Failure") return modeResult;
     if (!serverThread) {
       return AsyncResult.success(undefined);
     }
@@ -3293,8 +3241,7 @@ export default function ChatView(props: ChatViewProps) {
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
-    workMode,
-    onWorkModeChange: handleWorkModeChangeStable,
+    ...tandemChat.workModeProps,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
   });
@@ -4098,8 +4045,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onProviderModelSelect={onProviderModelSelectStable}
                                 onOpenProviderSetup={openProviderSetupStable}
                                 getModelDisabledReason={getModelDisabledReason}
-                                workMode={workMode}
-                                onWorkModeChange={handleWorkModeChangeStable}
+                                {...tandemChat.workModeProps}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}
                                 focusComposer={focusComposerStable}
                                 scheduleComposerFocus={scheduleComposerFocusStable}

@@ -110,10 +110,10 @@ export type RightPanelSurface =
    * the thread's own lineage, so the surface only names it.
    */
   | ThreadSurface
-  /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
-  | LinkedThreadSurface
   | { id: "board"; kind: "board" }
-  | { id: "workers"; kind: "workers" };
+  | { id: "workers"; kind: "workers" }
+  /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
+  | LinkedThreadSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 

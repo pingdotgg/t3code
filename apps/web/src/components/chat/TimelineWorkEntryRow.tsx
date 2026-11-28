@@ -1,8 +1,5 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import {
-  WorkspaceScopeWarningNote,
-  workspaceScopeMismatchPath,
-} from "../../workspaceScopeWarningUi";
+import { TandemWorkEntryScopeWarning } from "../../tandem/TandemTimelineNotes";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
@@ -296,11 +293,6 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
-  const workspaceScopeMismatch = workspaceScopeMismatchPath({
-    worktreePath: ctx.threadWorktreePath,
-    itemType: workEntry.itemType,
-    toolData: workEntry.toolData,
-  });
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
@@ -763,9 +755,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           )}
         </WorkLogDetails>
       ) : null}
-      {workspaceScopeMismatch ? (
-        <WorkspaceScopeWarningNote usedPath={workspaceScopeMismatch} />
-      ) : null}
+      <TandemWorkEntryScopeWarning workEntry={workEntry} />
     </WorkLogRow>
   );
 }

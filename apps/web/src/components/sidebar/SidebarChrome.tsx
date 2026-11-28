@@ -1,10 +1,4 @@
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ChartNoAxesColumnIcon,
-  RadioTowerIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -24,6 +18,7 @@ import { useIssuesSupported, usePullRequestsSupported } from "../../state/enviro
 import { APP_BASE_NAME } from "../../branding";
 import { TandemAgentAttention } from "../../tandem/TandemAgentAttention";
 import { TandemBrandMark } from "../../tandem/TandemBrandMark";
+import { TandemPortsUtilityItem } from "../../tandem/TandemPortsUtilityItem";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -271,13 +266,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const handlePortsClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/ports" });
-  };
-
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -320,11 +308,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt("Usage")}
             onClick={handleUsageClick}
           />
-          <SidebarUtilityItem
-            icon={<RadioTowerIcon />}
-            label={gt("Ports")}
-            onClick={handlePortsClick}
-          />
+          <TandemPortsUtilityItem Item={SidebarUtilityItem} />
         </>
       )}
       <SidebarThreadUndoNotice />

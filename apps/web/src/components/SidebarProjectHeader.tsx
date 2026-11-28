@@ -1,9 +1,32 @@
 import { ChevronDownIcon, FolderIcon } from "lucide-react";
 
 import { cn } from "../lib/utils";
+import type { SidebarActiveProjectBlock, useSidebarActiveProjects } from "./sidebarProjectBlocks";
+
+const TRAILING_HEADER_MARKERS = new Set(["working-header", "snoozed-header", "settled-header"]);
+
+/**
+ * Project headers for one pass over the sidebar list. Collapsed blocks after the
+ * last expanded row render once, ahead of the first shelf header.
+ */
+export function sidebarProjectHeaderSlots(layout: ReturnType<typeof useSidebarActiveProjects>) {
+  let trailingShown = false;
+  const render = (blocks: readonly SidebarActiveProjectBlock[] = []) =>
+    blocks.map((block) => (
+      <SidebarProjectHeader key={`project-${block.projectKey}`} {...layout.header(block)} />
+    ));
+  return {
+    beforeThread: (threadKey: string) => render(layout.headersBefore.get(threadKey)),
+    beforeMarker: (marker: string) => {
+      if (trailingShown || !TRAILING_HEADER_MARKERS.has(marker)) return [];
+      trailingShown = true;
+      return render(layout.trailingHeaders);
+    },
+  };
+}
 
 /** Fork: a collapsible project header above that project's Active rows. */
-export function SidebarProjectHeader(props: {
+function SidebarProjectHeader(props: {
   readonly name: string;
   readonly expanded: boolean;
   readonly count: number;

@@ -24,7 +24,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { TandemTurnUsage } from "../../tandem/TandemTurnUsage";
+import { TandemAssistantTurnUsage } from "../../tandem/TandemTimelineNotes";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -238,17 +238,7 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
-      {projectedItem?.item.type === "assistant_message" &&
-      !message.streaming &&
-      ctx.turnUsageMessageIds.has(message.id) ? (
-        <TandemTurnUsage
-          usage={
-            projectedItem.item.providerTurnId
-              ? ctx.turnUsageByProviderTurnId.get(projectedItem.item.providerTurnId)
-              : undefined
-          }
-        />
-      ) : null}
+      <TandemAssistantTurnUsage message={message} projectedItem={projectedItem} />
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
