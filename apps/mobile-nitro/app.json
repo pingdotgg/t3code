@@ -1,0 +1,4 @@
+{
+  "name": "T3Nitro",
+  "modules": ["Modules/*", "node_modules/react-nitro-glass"]
+}

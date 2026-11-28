@@ -1,0 +1,73 @@
+# T3 Code on React Nitro (trial)
+
+A trial port of the mobile client to [React Nitro](https://react-nitro.com) `0.0.1-alpha.17`, Margelo's
+Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
+`@t3tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
+`src/cloud` are Nitro-specific.
+
+Scope: pair by link or sign in to T3 Connect; a cross-environment thread list; a thread view with
+markdown, collapsed work and a keyboard-following composer; send a message. Layout follows
+`apps/mobile`, and the colors come from its generated theme.
+
+Native modules in `Modules/`:
+
+- `T3Platform`: random bytes, digests, P-256 DPoP keys and Keychain storage.
+- `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
+  `AuthView`.
+- `T3UIKit`: keyboard frames and scroll edge effects, neither of which alpha.17 exposes.
+- `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
+  view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
+  `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
+  because it peers on `react-native`), then fetches the pinned tree-sitter runtime and grammars
+  for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `react-nitro
+  prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
+  Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
+  `apps/mobile` uses. Math, video, block slots, menus and press events are off.
+
+## Building
+
+- The SDK's Hermes compilers are macOS arm64 only, so native builds need an Apple Silicon Mac with
+  Xcode 27 and Bun. Linux can typecheck and bundle: `vp run typecheck`, `vp run bundle:check`.
+- Run `react-nitro prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
+- Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
+  `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
+  `template`.
+- Clerk needs iOS 17. `patches/react-nitro-cli@0.0.1-alpha.17.patch` raises the iOS 16 that the
+  CLI writes into its generated app package.
+- `patches/react-nitro-renderer@0.0.1-alpha.17.patch` makes `List` re-measure a cell whose
+  content changed height (flow layout keeps a cell's first size otherwise) and exports
+  `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
+  changes on its own (the markdown view after an image loads) asks for a pass through it.
+- A view that sizes itself sets `NLSetMeasureCallback` on its `LayoutNode` directly; the
+  renderer's measuring initializer is internal.
+- Simulator builds: `react-nitro ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
+  the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
+  xcodebuild instead:
+
+  ```sh
+  react-nitro prepare
+  xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build \
+    CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
+  ```
+
+- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+
+## Running against a dev server on another machine
+
+Debug builds load JS from `react-nitro start`. `NITRO_DEV_SERVER_URL` sets its port. To point a
+simulator at it, launch with `-ReactNitroDevServerURL http://<host>:<port>`. The error overlay is
+the only place JS errors show up, so it is the way to debug a device that does not stream logs.
+
+## Runtime traps
+
+- `src/platform/globals.ts` must stay the first import. It installs the Nitro runtime, `crypto`
+  and `FormData`, and it captures `fetch`. The dev bundle is one unwrapped script, so
+  `effect/http`'s top-level `fetch` export overwrites `globalThis.fetch` when it loads.
+- `ScrollView` children must be inside a `ScrollViewContent`. `UIScrollView` already insets its
+  content for the safe area, so don't pad scroll content by `useSafeAreaInsets()` as well.
+- `List` has no inverted mode or scroll-to-end. The thread list flips the list and each cell with
+  `scaleY: -1`. On iOS 26 the nav bar's scroll edge effect then blurs the whole list, so the screen
+  calls `T3UIKit.hideFlippedScrollEdgeEffects()` and draws its own gradient under the bar.
+- Pushing a screen inside a tab keeps the tab bar visible, and there is no option to hide it.
+  Screens that cover the tab bar (Thread) live on the root stack above the tabs.

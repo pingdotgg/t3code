@@ -1,0 +1,37 @@
+{
+  "name": "@t3tools/mobile-nitro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "react-nitro start",
+    "ios": "react-nitro ios",
+    "android": "react-nitro android",
+    "prepare:native": "react-nitro prepare",
+    "bundle:check": "react-nitro bundle --platform ios --output .nitro/bundle-check.js --asset-catalog .nitro/bundle-check.xcassets",
+    "test": "vp test run",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@effect/atom-react": "catalog:",
+    "@t3tools/client-runtime": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "app-t3clerk": "workspace:*",
+    "app-t3markdown": "workspace:*",
+    "app-t3platform": "workspace:*",
+    "app-t3uikit": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-nitro-cli": "0.0.1-alpha.17",
+    "react-nitro-glass": "0.0.1-alpha.17",
+    "react-nitro-navigation": "0.0.1-alpha.17",
+    "react-nitro-networking": "0.0.1-alpha.17",
+    "react-nitro-renderer": "0.0.1-alpha.17",
+    "react-nitro-runtime": "0.0.1-alpha.17"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

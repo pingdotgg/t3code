@@ -1,0 +1,33 @@
+import { Android, iOS, type HybridObject } from "nitro-core";
+
+export * from "#nitro/T3Platform";
+
+/** Platform services Hermes lacks under React Nitro: secure randomness, digests, P-256 and secret storage. */
+@iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
+@Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
+export declare class T3Platform extends HybridObject {
+  public constructor();
+
+  /** `length` bytes from the platform's CSPRNG. */
+  randomBytes(length: number): ArrayBuffer;
+
+  /** `MD5`, `SHA-1`, `SHA-256`, `SHA-384` or `SHA-512` of `data`. Throws for other names. */
+  digest(algorithm: string, data: ArrayBuffer): ArrayBuffer;
+
+  /** Reads a secret stored by {@linkcode setSecureItem}, or `undefined` when absent. */
+  getSecureItem(key: string): string | undefined;
+
+  /** Stores a secret readable after first unlock, on this device only. */
+  setSecureItem(key: string, value: string): void;
+
+  removeSecureItem(key: string): void;
+
+  /** A new P-256 key: the 32-byte private scalar followed by the 65-byte uncompressed public point. */
+  generateDpopKey(): ArrayBuffer;
+
+  /** Whether `publicKey` (65-byte uncompressed point) belongs to the 32-byte `privateKey`. */
+  dpopKeyMatches(privateKey: ArrayBuffer, publicKey: ArrayBuffer): boolean;
+
+  /** ES256 over `signingInput`, as the raw 64-byte `r‖s` pair. */
+  signDpop(privateKey: ArrayBuffer, signingInput: ArrayBuffer): ArrayBuffer;
+}

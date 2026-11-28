@@ -1,0 +1,53 @@
+diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
+index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..8f5518b741ed9024845bf1663d2887fdf51a442e 100644
+--- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
++++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
+@@ -17,6 +17,7 @@ final class NativeListCollectionView: UICollectionView {
+   private var applyGeneration = 0
+   private weak var bindingCell: NativeListCell?
+   private var hasScheduledLayoutInvalidation = false
++  private var resizedCells: [NativeListCell] = []
+   private(set) var crossAxisSize: CGFloat = 0
+ 
+   init() {
+@@ -141,13 +142,27 @@ final class NativeListCollectionView: UICollectionView {
+     guard bindingCell !== cell else { return }
+     let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
+     guard mainAxisChanged else { return }
++    if !resizedCells.contains(where: { $0 === cell }) {
++      resizedCells.append(cell)
++    }
+     guard hasScheduledLayoutInvalidation == false else { return }
+     hasScheduledLayoutInvalidation = true
+     // UIKit sizes cells after the React commit updates their bounds.
+     DispatchQueue.main.async { [weak self] in
+       guard let self else { return }
+       self.hasScheduledLayoutInvalidation = false
+-      self.flowLayout.invalidateLayout()
++      let cells = self.resizedCells
++      self.resizedCells.removeAll()
++      // Flow layout keeps a self-sized cell's first measurement; a plain invalidateLayout() does not
++      // ask the cell again. Feed the new size through the same path UIKit uses when it self-sizes.
++      for cell in cells {
++        guard let indexPath = self.indexPath(for: cell),
++              let original = self.flowLayout.layoutAttributesForItem(at: indexPath) else { continue }
++        let preferred = cell.preferredLayoutAttributesFitting(original)
++        guard self.flowLayout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) else { continue }
++        let context = self.flowLayout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
++        self.flowLayout.invalidateLayout(with: context)
++      }
+     }
+   }
+ 
+diff --git a/src/index.ts b/src/index.ts
+index eb394a48916f27c34f0ab7051260a2279d2a1c57..9038e225f080be18ffc095c6c5ccb1d8c46b5b44 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -28,6 +28,7 @@ export {
+   type ListItem,
+ } from './components/List/ListDataSource'
+ export * from './getViewLayoutNode'
++export { RootLayoutContext } from './contexts/RootLayoutContext'
+ export * from './renderRoot'
+ export { useSafeAreaInsets } from './hooks/useSafeAreaInsets'
+ export { useColorScheme } from './hooks/useColorScheme'

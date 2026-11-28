@@ -1,5 +1,6 @@
 packages:
   - apps/*
+  - apps/mobile-nitro/Modules/*
   - evals
   - infra/*
   - oxlint-plugin-t3code
@@ -302,6 +303,9 @@ patchedDependencies:
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
+  # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
+  react-nitro-cli@0.0.1-alpha.17: patches/react-nitro-cli@0.0.1-alpha.17.patch
+  react-nitro-renderer@0.0.1-alpha.17: patches/react-nitro-renderer@0.0.1-alpha.17.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -380,3 +384,16 @@ minimumReleaseAgeExclude:
   - "@clerk/expo@4.17.6"
   - "@clerk/react@6.19.6"
   - "@clerk/shared@4.49.0"
+  - react-nitro-bundler@0.0.1-alpha.17
+  - react-nitro-cli@0.0.1-alpha.17
+  - react-nitro-core@0.0.1-alpha.17
+  - react-nitro-dev@0.0.1-alpha.17
+  - react-nitro-harness@0.0.1-alpha.17
+  - react-nitro-hermes@0.0.1-alpha.17
+  - react-nitro-layout-starlight@0.0.1-alpha.17
+  - react-nitro-layout@0.0.1-alpha.17
+  - react-nitro-mmkv@0.0.1-alpha.17
+  - react-nitro-navigation@0.0.1-alpha.17
+  - react-nitro-networking@0.0.1-alpha.17
+  - react-nitro-renderer@0.0.1-alpha.17
+  - react-nitro-runtime@0.0.1-alpha.17
