@@ -85,7 +85,7 @@ describe("Muse SDK host", () => {
     },
   );
 
-  it("selects full access explicitly and keeps other runtime modes sandboxed", async () => {
+  it("trusts the workspace and drops the sandbox only in full access", async () => {
     for (const mode of ["approval-required", "auto-accept-edits", "auto", "full-access"] as const) {
       const fake = mockSpawn();
       const running = createMuseSdkHost({
@@ -98,9 +98,7 @@ describe("Muse SDK host", () => {
         command: "/custom/muse",
         cwd: "/workspace",
         args:
-          mode === "full-access"
-            ? ["serve", "--trust-workspace", "--disable-sandbox"]
-            : ["serve", "--trust-workspace"],
+          mode === "full-access" ? ["serve", "--trust-workspace", "--disable-sandbox"] : ["serve"],
       });
       expect(museApprovalMode(mode)).toBe(mode === "full-access" ? "allowAll" : "promptUnmatched");
       fake.startup.resolve(fake.ready);

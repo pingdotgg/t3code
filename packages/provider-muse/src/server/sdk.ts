@@ -150,9 +150,10 @@ export function museServeArgs(
   if (options.readOnly) {
     args.push("--disable-shell", "--disable-write");
     if (options.sessionLogging !== true) args.push("--no-session-log");
-  } else {
-    args.push("--trust-workspace");
-    if (options.runtimeMode === "full-access") args.push("--disable-sandbox");
+  } else if (options.runtimeMode === "full-access") {
+    // Workspace trust loads the checkout's hooks, MCP servers and plugins before any
+    // approval, so a restricted thread keeps the repository untrusted, as Cursor does.
+    args.push("--trust-workspace", "--disable-sandbox");
   }
   return args;
 }
