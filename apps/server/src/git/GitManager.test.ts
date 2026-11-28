@@ -4353,7 +4353,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* initRepo(repoDir);
       NodeFS.writeFileSync(NodePath.join(repoDir, "alpha.ts"), "export const alpha = 1;\n");
       NodeFS.writeFileSync(NodePath.join(repoDir, "alpha.test.ts"), "test('alpha', () => {});\n");
-      NodeFS.writeFileSync(NodePath.join(repoDir, "beta.ts"), "export const beta = 2;\n");
+      const betaContent = `export const beta = "${"x".repeat(2_100_000)}";\n`;
+      NodeFS.writeFileSync(NodePath.join(repoDir, "beta.ts"), betaContent);
 
       const { manager } = yield* makeManager({
         textGeneration: {

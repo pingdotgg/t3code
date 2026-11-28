@@ -16,7 +16,7 @@ import {
   summarizeLogicalChangeUnits,
 } from "./LogicalCommitPatch.ts";
 
-const PATCH_LIMIT = 2_000_000;
+const PATCH_LIMIT = 10_000_000;
 const isGitManagerError = Schema.is(GitManagerError);
 
 export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
