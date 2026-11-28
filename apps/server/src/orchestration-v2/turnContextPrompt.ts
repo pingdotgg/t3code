@@ -11,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type * as PortScanner from "../preview/PortScanner.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import { turnWorkMode } from "../workMode/WorkModeService.ts";
 
 /**
@@ -244,3 +245,28 @@ export const enrichTurnContextPrompt = Effect.fn("orchestrationV2.enrichTurnCont
     });
   },
 );
+
+/**
+ * ProviderTurnStartService yields this while its layer builds, so `TurnContextPrompts`
+ * is read once, where server.ts turns it on.
+ */
+export const makeTurnContextEnricher = Effect.gen(function* () {
+  const enabled = yield* TurnContextPrompts;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  return (
+    text: string,
+    providerMessage: { readonly attachments: ReadonlyArray<unknown> },
+    thread: Parameters<typeof enrichTurnContextPrompt>[0]["thread"],
+  ) =>
+    enrichTurnContextPrompt({
+      enabled,
+      text,
+      hasAttachments: providerMessage.attachments.length > 0,
+      thread,
+      getThreadTitle: (threadId) =>
+        projectionStore.getThreadShell(threadId).pipe(
+          Effect.map((shell) => shell?.title ?? null),
+          Effect.orElseSucceed(() => null),
+        ),
+    });
+});

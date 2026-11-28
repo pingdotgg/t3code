@@ -74,7 +74,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
-import { TurnContextPrompts, enrichTurnContextPrompt } from "./turnContextPrompt.ts";
+import { makeTurnContextEnricher } from "./turnContextPrompt.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -426,7 +426,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-    const turnContextPrompts = yield* TurnContextPrompts;
+    const enrichTurnText = yield* makeTurnContextEnricher;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1341,17 +1341,7 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
-      const userText = yield* enrichTurnContextPrompt({
-        enabled: turnContextPrompts,
-        text: baseUserText,
-        hasAttachments: providerMessage.attachments.length > 0,
-        thread: projection.thread,
-        getThreadTitle: (threadId) =>
-          projectionStore.getThreadShell(threadId).pipe(
-            Effect.map((shell) => shell?.title ?? null),
-            Effect.orElseSucceed(() => null),
-          ),
-      });
+      const userText = yield* enrichTurnText(baseUserText, providerMessage, projection.thread);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

@@ -135,12 +135,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import * as BoardService from "./projectBoard/BoardService.ts";
-import { makeBoardRpcHandlers } from "./projectBoard/boardRpcHandlers.ts";
-import { makeProjectActivityRpcHandlers } from "./projectBoard/projectActivity.ts";
-import { makeMegathreadUsageRpcHandlers } from "./projectBoard/megathreadUsage.ts";
-import * as WorkModeService from "./workMode/WorkModeService.ts";
-import { makeWorkModeRpcHandlers } from "./workMode/workModeRpcHandlers.ts";
+import * as ForkWsRpc from "./fork/wsRpc.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -230,7 +225,6 @@ import {
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
-import { localDomainHandlers } from "./localDomainsWs.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -1517,8 +1511,6 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
-      const board = yield* BoardService.BoardService;
-      const workModes = yield* WorkModeService.WorkModeService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2049,9 +2041,9 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
-      const domainHandlers = yield* localDomainHandlers;
+      const forkHandlers = yield* ForkWsRpc.makeForkWsRpcHandlers;
       const handlers = ServerWsRpcGroup.of({
-        ...domainHandlers,
+        ...forkHandlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -3826,10 +3818,6 @@ export const layerWsRpc = (
               Stream.concat(Stream.make(latest), changes),
             ),
           ),
-        ...makeBoardRpcHandlers(board),
-        ...makeProjectActivityRpcHandlers(sql, board),
-        ...makeMegathreadUsageRpcHandlers(sql),
-        ...makeWorkModeRpcHandlers(workModes),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
@@ -3854,8 +3842,7 @@ export const layer = Layer.unwrap(
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
-    const board = yield* BoardService.BoardService;
-    const workModes = yield* WorkModeService.WorkModeService;
+    const forkServices = yield* ForkWsRpc.captureForkWsServices;
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -3956,8 +3943,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(BoardService.BoardService, board)),
-              Layer.provide(Layer.succeed(WorkModeService.WorkModeService, workModes)),
+              Layer.provide(forkServices),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(
