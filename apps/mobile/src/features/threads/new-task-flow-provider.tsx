@@ -108,10 +108,14 @@ import {
   stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
+import type { AutomaticEnvironmentState } from "./new-task-load-balancing";
+import { useAutomaticEnvironment } from "./use-automatic-environment";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";
+
+const MANUAL_ENVIRONMENT = { environmentMode: "manual", loadBalancedEnvironmentId: null } as const;
 
 export function branchBadgeLabel(input: {
   readonly branch: VcsRef;
@@ -173,7 +177,11 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
-  readonly setProject: (project: EnvironmentProject) => void;
+  /** A pinned project keeps its machine: the route already did work there. */
+  readonly setProject: (
+    project: EnvironmentProject,
+    options?: { readonly pinEnvironment?: boolean },
+  ) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -185,6 +193,13 @@ type NewTaskFlowContextValue = {
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
+  /** Load balancing is on and the draft has a machine to choose between. */
+  readonly canChooseAutomaticEnvironment: boolean;
+  readonly automaticEnvironment: AutomaticEnvironmentState & { readonly pending: boolean };
+  /** Returns false when the draft has to stay on its machine. */
+  readonly chooseAutomaticEnvironment: () => boolean;
+  /** Fixes the machine of a draft still balancing, for a message about to be queued. */
+  readonly settleAutomaticEnvironment: () => void;
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -290,6 +305,8 @@ export function NewTaskFlowProvider(
     draftKey: activeDraftKey,
     submitting,
     expandedProvider,
+    environmentMode,
+    loadBalancedEnvironmentId,
   } = flowState;
   // Continuations read the flow at use time, with the route's draft applied.
   const readFlow = (): NewTaskFlowState => {
@@ -578,15 +595,21 @@ export function NewTaskFlowProvider(
     return createNewTaskDraft(target);
   };
 
-  const setProject = (project: EnvironmentProject) => {
+  const setProject = (
+    project: EnvironmentProject,
+    options?: { readonly pinEnvironment?: boolean },
+  ) => {
     updateFlow({
       draftKey: carryDraftContentTo(project),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
+      // Another project balances anew.
+      loadBalancedEnvironmentId: null,
+      ...(options?.pinEnvironment ? { environmentMode: "manual" as const } : {}),
     });
   };
 
-  const selectEnvironment = (environmentId: EnvironmentId) => {
+  const moveToEnvironment = (environmentId: EnvironmentId, patch: Partial<NewTaskFlowState>) => {
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
       selectedProject,
@@ -595,22 +618,30 @@ export function NewTaskFlowProvider(
       draftKey: match ? carryDraftContentTo(match) : readFlow().draftKey,
       environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
+      ...patch,
     });
   };
+  const selectEnvironment = (environmentId: EnvironmentId) =>
+    moveToEnvironment(environmentId, MANUAL_ENVIRONMENT);
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const [switchingToEnvironmentId, setSwitchingToEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
   const latestSwitchRef = useRef<object | null>(null);
-  const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+  const retargetEnvironment = async (
+    environmentId: EnvironmentId,
+    patch: Partial<NewTaskFlowState>,
+    reportFailure = true,
+  ): Promise<boolean> => {
     if (environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
+      updateFlow(patch);
       return true;
     }
     if (!isScratchDraft) {
-      selectEnvironment(environmentId);
+      moveToEnvironment(environmentId, patch);
       return true;
     }
     const request = {};
@@ -621,10 +652,15 @@ export function NewTaskFlowProvider(
     latestSwitchRef.current = null;
     setSwitchingToEnvironmentId(null);
     if (result._tag === "Success") {
-      setProject(result.value);
+      updateFlow({
+        draftKey: carryDraftContentTo(result.value),
+        environmentId: result.value.environmentId,
+        projectKey: scopedProjectKey(result.value.environmentId, result.value.id),
+        ...patch,
+      });
       return true;
     }
-    if (!isAtomCommandInterrupted(result)) {
+    if (reportFailure && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         "Could not switch machine",
@@ -635,6 +671,8 @@ export function NewTaskFlowProvider(
     }
     return false;
   };
+  const switchEnvironment = (environmentId: EnvironmentId) =>
+    retargetEnvironment(environmentId, MANUAL_ENVIRONMENT);
 
   const setWorkspaceMode = (mode: WorkspaceMode) => {
     if (!selectedProjectDraftKey) {
@@ -860,6 +898,68 @@ export function NewTaskFlowProvider(
     return result;
   })();
 
+  const automaticEnvironment = useAutomaticEnvironment({
+    environments,
+    projects,
+    selectedProject,
+    isScratchDraft,
+    connectedEnvironments,
+    serverConfigs,
+    mode: environmentMode,
+    openedForDraft: props.routeDraftId !== undefined,
+    resolvedEnvironmentId: loadBalancedEnvironmentId,
+    hasAttachments: attachments.length > 0,
+    hasWorkspaceChoice: Boolean(
+      selectedProjectDraft.workspaceSelection?.worktreePath ||
+      selectedProjectDraft.workspaceSelection?.pullRequestReference,
+    ),
+    submitting,
+    canMove:
+      props.active !== false &&
+      selectedProjectDraftKey !== null &&
+      switchingToEnvironmentId === null,
+    provider: selectedProviderStatus
+      ? {
+          driver: selectedProviderStatus.driver,
+          instanceId: draftModelSelection?.instanceId ?? null,
+        }
+      : null,
+    referencedEnvironmentIds: (selectedProjectDraft.context?.records ?? []).flatMap((record) =>
+      record.kind === "thread" && "threadId" in record ? [record.environmentId] : [],
+    ),
+    onStep: (step) => {
+      if (step.kind === "settle") {
+        updateFlow({ loadBalancedEnvironmentId: step.environmentId });
+        return;
+      }
+      const current = selectedProject?.environmentId ?? null;
+      void retargetEnvironment(step.environmentId, { loadBalancedEnvironmentId: null }, false).then(
+        (moved) => {
+          // A machine that could not take the draft must not be retried on every render.
+          if (!moved && current !== null) updateFlow({ loadBalancedEnvironmentId: current });
+        },
+      );
+    },
+  });
+
+  const chooseAutomaticEnvironment = (): boolean => {
+    if (attachments.length > 0) {
+      Dialog.alert(
+        "Attachments stay on this machine",
+        "Remove the attachments before choosing Automatic, then attach them again on the machine it picks.",
+      );
+      return false;
+    }
+    automaticEnvironment.refresh(environments.map((environment) => environment.environmentId));
+    updateFlow({ environmentMode: "auto", loadBalancedEnvironmentId: null });
+    return true;
+  };
+  const settleAutomaticEnvironment = () => {
+    if (automaticEnvironment.balancing && selectedProject !== null) {
+      updateFlow({ loadBalancedEnvironmentId: selectedProject.environmentId });
+    }
+  };
+
   const value = {
     activeNewTask,
     projectScopes,
@@ -902,6 +1002,14 @@ export function NewTaskFlowProvider(
     selectEnvironment,
     switchEnvironment,
     switchingToEnvironmentId,
+    canChooseAutomaticEnvironment: automaticEnvironment.enabled,
+    automaticEnvironment: {
+      automatic: automaticEnvironment.automatic,
+      balancing: automaticEnvironment.balancing,
+      pending: automaticEnvironment.pending,
+    },
+    chooseAutomaticEnvironment,
+    settleAutomaticEnvironment,
     setSelectedModelKey,
     setWorkspaceMode,
     selectBranch,

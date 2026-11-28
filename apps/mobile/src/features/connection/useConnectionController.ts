@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
@@ -16,6 +16,7 @@ import {
   connectPairingUrl as connectPairingUrlAtom,
   updateBearerConnection,
 } from "../../connection/onboarding";
+import { updateMobilePreferencesAtom } from "../../state/preferences";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,6 +44,7 @@ export function useConnectionController() {
     environmentCatalog.setEnabled,
     "environment toggle",
   );
+  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
   const refreshRelayEnvironments = useAtomCommand(
     relayEnvironmentDiscovery.refresh,
     "relay environment refresh",
@@ -73,8 +75,19 @@ export function useConnectionController() {
       pairingUrl,
       ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     });
-  const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) =>
-    registerEnvironment(
+  // A machine the user removed stays off this phone until they connect it again.
+  const setAccountEnvironmentDismissed = (environmentId: EnvironmentId, dismissed: boolean) =>
+    savePreferences({
+      transform: (current) => {
+        const others = (current.dismissedAccountEnvironmentIds ?? []).filter(
+          (id) => id !== environmentId,
+        );
+        return { dismissedAccountEnvironmentIds: dismissed ? [...others, environmentId] : others };
+      },
+    });
+  const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) => {
+    setAccountEnvironmentDismissed(environment.environmentId, false);
+    return registerEnvironment(
       new RelayConnectionRegistration({
         target: new RelayConnectionTarget({
           environmentId: environment.environmentId,
@@ -82,8 +95,13 @@ export function useConnectionController() {
         }),
       }),
     );
-  const removeEnvironment = (environmentId: EnvironmentId) =>
-    removeEnvironmentMutation(environmentId);
+  };
+  const removeEnvironment = (environmentId: EnvironmentId) => {
+    if (registeredIds.has(environmentId) || discovery.environments.has(environmentId)) {
+      setAccountEnvironmentDismissed(environmentId, true);
+    }
+    return removeEnvironmentMutation(environmentId);
+  };
   const retryEnvironment = (environmentId: EnvironmentId) =>
     retryEnvironmentMutation(environmentId);
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>

@@ -65,6 +65,15 @@ vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
+vi.mock("./use-automatic-environment", () => ({
+  useAutomaticEnvironment: () => ({
+    enabled: false,
+    automatic: false,
+    balancing: false,
+    pending: false,
+    refresh: vi.fn(),
+  }),
+}));
 vi.mock("./use-legacy-plan-mode-enabled", () => ({
   useLegacyPlanModeState: () => ({ enabled: false, loaded: true }),
 }));

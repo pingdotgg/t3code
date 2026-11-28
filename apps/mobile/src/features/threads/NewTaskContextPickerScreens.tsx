@@ -143,6 +143,37 @@ function EnvironmentPickerRow(props: {
   );
 }
 
+function AutomaticEnvironmentRow(props: {
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly detail: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={`Automatic, ${props.detail}`}
+      accessibilityState={{ checked: props.selected }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle bg-grouped-card px-4 py-3 active:bg-subtle"
+    >
+      <SymbolView name="arrow.left.arrow.right" size={20} tintColorClassName="accent-icon-muted" />
+      <View className="min-w-0 flex-1 gap-1">
+        <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
+          Automatic
+        </Text>
+        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+          {props.detail}
+        </Text>
+      </View>
+      {props.selected ? (
+        <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+      ) : null}
+    </Pressable>
+  );
+}
+
 function ToggleRow(props: {
   readonly title: string;
   readonly value: boolean;
@@ -186,6 +217,10 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const selectedEnvironmentLabel =
+    flow.environments.find(
+      (environment) => environment.environmentId === flow.selectedEnvironmentId,
+    )?.environmentLabel ?? "this machine";
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <NativeStackScreenOptions
@@ -208,6 +243,23 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           showsVerticalScrollIndicator={false}
         >
           <PickerSurface>
+            {flow.canChooseAutomaticEnvironment ? (
+              <AutomaticEnvironmentRow
+                selected={flow.automaticEnvironment.automatic}
+                disabled={flow.switchingToEnvironmentId !== null}
+                detail={
+                  flow.automaticEnvironment.automatic
+                    ? flow.automaticEnvironment.pending
+                      ? "Checking machines…"
+                      : `Now on ${selectedEnvironmentLabel}`
+                    : "Start on the least busy machine"
+                }
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  if (flow.chooseAutomaticEnvironment()) navigation.goBack();
+                }}
+              />
+            ) : null}
             {flow.environments.map((environment, index) => (
               <EnvironmentPickerRow
                 key={String(environment.environmentId)}
@@ -220,7 +272,10 @@ export function NewTaskEnvironmentPickerRouteScreen() {
                     if (switched) navigation.goBack();
                   });
                 }}
-                selected={flow.selectedEnvironmentId === environment.environmentId}
+                selected={
+                  !flow.automaticEnvironment.automatic &&
+                  flow.selectedEnvironmentId === environment.environmentId
+                }
                 title={environment.environmentLabel}
               />
             ))}

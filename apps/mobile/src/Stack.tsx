@@ -118,6 +118,7 @@ import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
+import { SettingsLoadBalancingRouteScreen } from "./features/settings/SettingsLoadBalancingRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
@@ -326,6 +327,11 @@ const SETTINGS_SCREENS = {
       ...SETTINGS_PAGE_OPTIONS,
       title: "General",
     },
+  }),
+  SettingsLoadBalancing: createNativeStackScreen({
+    screen: SettingsLoadBalancingRouteScreen,
+    linking: "settings/load-balancing",
+    options: { ...SETTINGS_PAGE_OPTIONS, title: "Load balancing" },
   }),
   SettingsProjectOverview: createNativeStackScreen({
     screen: SettingsProjectOverviewRouteScreen,

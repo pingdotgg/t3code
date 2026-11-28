@@ -18,6 +18,7 @@ import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
+import { sanitizeLoadBalancingWeights } from "../lib/loadBalancingWeights";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -133,6 +134,14 @@ export interface Preferences {
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
+  /** Unset means on: new tasks pick the least loaded machine unless one is chosen. */
+  readonly loadBalancingEnabled?: boolean;
+  /** Per environment, 0..100; unset means 50 and 0 means never automatically. */
+  readonly loadBalancingWeights?: Readonly<Record<string, number>>;
+  /** Unset means on: every machine of the T3 Connect account is added to this device. */
+  readonly autoConnectAccountEnvironments?: boolean;
+  /** Account machines the user removed from this device, which are not added back by themselves. */
+  readonly dismissedAccountEnvironmentIds?: readonly string[];
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -213,6 +222,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
+    loadBalancingEnabled?: boolean;
+    loadBalancingWeights?: Readonly<Record<string, number>>;
+    autoConnectAccountEnvironments?: boolean;
+    dismissedAccountEnvironmentIds?: readonly string[];
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -379,6 +392,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
+  }
+  if (typeof parsed.loadBalancingEnabled === "boolean") {
+    preferences.loadBalancingEnabled = parsed.loadBalancingEnabled;
+  }
+  const loadBalancingWeights = sanitizeLoadBalancingWeights(parsed.loadBalancingWeights);
+  if (loadBalancingWeights !== undefined) preferences.loadBalancingWeights = loadBalancingWeights;
+  if (typeof parsed.autoConnectAccountEnvironments === "boolean") {
+    preferences.autoConnectAccountEnvironments = parsed.autoConnectAccountEnvironments;
+  }
+  if (Array.isArray(parsed.dismissedAccountEnvironmentIds)) {
+    preferences.dismissedAccountEnvironmentIds = parsed.dismissedAccountEnvironmentIds.filter(
+      (environmentId): environmentId is string => typeof environmentId === "string",
+    );
   }
   return preferences;
 }

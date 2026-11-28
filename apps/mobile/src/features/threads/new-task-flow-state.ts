@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import type { AutomaticEnvironmentMode } from "./new-task-load-balancing";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import {
   draftRouteIdentity,
@@ -30,6 +31,10 @@ export interface NewTaskFlowState {
   readonly draftKey: string | null;
   readonly submitting: boolean;
   readonly expandedProvider: string | null;
+  /** Null until the user picks: see resolveAutomaticEnvironment for the default. */
+  readonly environmentMode: AutomaticEnvironmentMode | null;
+  /** Where load balancing settled this draft; null while it may still move. */
+  readonly loadBalancedEnvironmentId: EnvironmentId | null;
 }
 
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
@@ -38,6 +43,8 @@ export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   draftKey: null,
   submitting: false,
   expandedProvider: null,
+  environmentMode: null,
+  loadBalancedEnvironmentId: null,
 };
 
 // Every draft route on the stack keeps its flow, not just the one the provider
