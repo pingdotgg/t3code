@@ -19,7 +19,18 @@ export type SettingsRoutes = {
   Connect: undefined;
 };
 
+export type UsageRoutes = {
+  Usage: undefined;
+  UsageAccount: {
+    readonly accountKey: string;
+    readonly windowId: string;
+    readonly windowKind: "session" | "weekly" | "monthly" | "other";
+    readonly environmentIds: readonly string[] | null;
+  };
+};
+
 export type TabRoutes = {
   Chats: undefined;
+  UsageTab: undefined;
   SettingsTab: undefined;
 };

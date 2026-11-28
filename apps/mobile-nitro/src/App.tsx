@@ -13,13 +13,29 @@ import { EnvironmentScreen } from "./features/settings/EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./features/settings/EnvironmentsScreen.tsx";
 import { SettingsScreen } from "./features/settings/SettingsScreen.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
-import type { RootRoutes, SettingsRoutes, TabRoutes } from "./routes.ts";
+import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
+import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import type { RootRoutes, SettingsRoutes, TabRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const SettingsStack = createStackNavigator<SettingsRoutes>();
+const UsageStack = createStackNavigator<UsageRoutes>();
+
+function UsageTab() {
+  return (
+    <UsageStack.Navigator initialRouteName="Usage">
+      <UsageStack.Screen name="Usage" component={UsageScreen} options={{ headerShown: false }} />
+      <UsageStack.Screen
+        name="UsageAccount"
+        component={UsageAccountScreen}
+        options={{ title: "Account" }}
+      />
+    </UsageStack.Navigator>
+  );
+}
 
 function SettingsTab() {
   return (
@@ -85,6 +101,11 @@ function TabsScreen() {
           title: "Chats",
           tabBarIcon: { sfSymbol: "bubble.left.and.text.bubble.right" },
         }}
+      />
+      <Tabs.Screen
+        name="UsageTab"
+        component={UsageTab}
+        options={{ title: "Usage", tabBarIcon: { sfSymbol: "chart.bar.xaxis" } }}
       />
       <Tabs.Screen
         name="SettingsTab"
