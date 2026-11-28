@@ -532,7 +532,9 @@ export function NewTaskDraftScreen(props: {
       return;
     }
     initialPickerRef.current = "open";
-    navigation.dispatch(CommonActions.navigate("NewTaskProject", { environmentId: null }));
+    navigation.dispatch(
+      CommonActions.navigate("NewTaskProject", { environmentId: null, requestId: undefined }),
+    );
   }, [
     goBack,
     isFocused,
@@ -769,6 +771,7 @@ export function NewTaskDraftScreen(props: {
     navigation.navigate("NewTaskProject", {
       incomingShareId: props.incomingShareId,
       environmentId: null,
+      requestId: undefined,
     });
   };
   const openContextPicker = (

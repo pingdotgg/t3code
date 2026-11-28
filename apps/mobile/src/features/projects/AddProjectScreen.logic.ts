@@ -64,6 +64,7 @@ export function chooserDraftKey(
   const chooserIndex = routes.findLastIndex((route) => !route.name.startsWith("AddProject"));
   const chooser = routes[chooserIndex];
   if (chooser?.name !== "NewTaskProject") return null;
+  if ((chooser.params as { requestId?: string })?.requestId !== undefined) return null;
   const savedDraftId = firstParam((chooser.params as { draftId?: string | string[] })?.draftId);
   if (savedDraftId !== undefined) return savedDraftId;
   const draftRoute = routes[chooserIndex - 1];

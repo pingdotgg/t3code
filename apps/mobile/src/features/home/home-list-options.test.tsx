@@ -16,13 +16,14 @@ vi.mock("../../state/use-atom-command", () => ({
 import { HomeListOptionsProvider, useHomeListOptions } from "./home-list-options";
 
 const ENVIRONMENT = "env-1" as EnvironmentId;
-const AVAILABLE = new Set([ENVIRONMENT]);
 
 it("saves the scope from every update made in one event", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.saved = [];
+  const available = new Set([ENVIRONMENT]);
   let controls: ReturnType<typeof useHomeListOptions> | undefined;
-  function Probe() {
-    const result = useHomeListOptions(AVAILABLE);
+  function Probe({ available }: { readonly available: ReadonlySet<EnvironmentId> }) {
+    const result = useHomeListOptions(available);
     useLayoutEffect(() => {
       controls = result;
     });
@@ -33,7 +34,7 @@ it("saves the scope from every update made in one event", async () => {
   await act(async () =>
     root.render(
       <HomeListOptionsProvider projectGroupingMode="repository">
-        <Probe />
+        <Probe available={available} />
       </HomeListOptionsProvider>,
     ),
   );
@@ -47,5 +48,16 @@ it("saves the scope from every update made in one event", async () => {
   });
   expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
   expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
+  act(() =>
+    root.render(
+      <HomeListOptionsProvider projectGroupingMode="repository">
+        <Probe available={new Set()} />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedEnvironmentId).toBeNull();
+  expect(harness.saved.at(-1)).toEqual({
+    threadListFilters: { environmentId: ENVIRONMENT, projectKey: "env-1:project-1" },
+  });
   act(() => root.unmount());
 });

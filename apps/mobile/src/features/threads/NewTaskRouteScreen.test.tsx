@@ -30,6 +30,13 @@ const remote = {
   ...project("remote-app", "/srv/app"),
   environmentId: EnvironmentId.make("env-2"),
 };
+const olderRemote = {
+  ...remote,
+  workspaceRoot: "/srv/older-app",
+  id: ProjectId.make("older-app"),
+  title: "older-app",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
 
 const harness = vi.hoisted(() => ({
   setProject: vi.fn(),
@@ -102,7 +109,8 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorText: () => null }));
 vi.mock("../../state/entities", () => ({
-  useProjects: () => [regular, scratch, remote],
+  useProjects: () => [regular, scratch, olderRemote, remote],
+  useThreadShells: () => [],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
 }));
 vi.mock("../../state/project-grouping", () => ({
@@ -148,11 +156,16 @@ import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
 it("limits new-thread choices to the machine selected in the thread list", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.setProject.mockClear();
+  harness.selectDetail.mockClear();
   const container = document.createElement("div");
   const root = createRoot(container);
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
   act(() =>
-    root.render(<NewTaskRouteScreen route={{ params: { environmentId: "env-2" } } as never} />),
+    root.render(
+      <NewTaskRouteScreen
+        route={{ params: { environmentId: "env-2", requestId: "fresh-request" } } as never}
+      />,
+    ),
   );
 
   expect(container.querySelector('[aria-label="app"]')).toBeNull();
@@ -160,7 +173,20 @@ it("limits new-thread choices to the machine selected in the thread list", async
   const row = container.querySelector<HTMLButtonElement>('[aria-label="remote-app"]');
   expect(row).not.toBeNull();
   await act(async () => row?.click());
-  expect(harness.setProject.mock.calls).toEqual([[remote]]);
+  expect(harness.setProject).not.toHaveBeenCalled();
+  expect(harness.selectDetail.mock.calls).toEqual([
+    [
+      {
+        name: "Thread",
+        params: {
+          draft: { requestId: "fresh-request", environmentId: "env-2", projectId: remote.id },
+        },
+      },
+    ],
+  ]);
+  expect(
+    Array.from(container.querySelectorAll("button"), (button) => button.getAttribute("aria-label")),
+  ).toEqual(["remote-app", "older-app"]);
   act(() =>
     root.render(<NewTaskRouteScreen route={{ params: { environmentId: null } } as never} />),
   );
@@ -168,6 +194,7 @@ it("limits new-thread choices to the machine selected in the thread list", async
   expect(container.querySelector('[aria-label="No project"]')).not.toBeNull();
   harness.setProject.mockClear();
   harness.navigation.goBack.mockClear();
+  harness.selectDetail.mockClear();
 });
 
 it("keeps the project picked while No project was still opening", async () => {

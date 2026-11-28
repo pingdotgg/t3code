@@ -15,7 +15,7 @@ import {
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
-import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommonActions,
@@ -61,13 +61,11 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
-import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
 import { workspaceConnections } from "../../state/workspace";
 import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
@@ -92,7 +90,8 @@ import {
 } from "./workspace/workspace-detail-selection";
 import { startOpeningDetail } from "./workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
-import { HomeListOptionsProvider } from "../home/home-list-options";
+import { HomeListOptionsProvider, useHomeListOptions } from "../home/home-list-options";
+import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -244,38 +243,39 @@ export function AdaptiveWorkspaceLayout(props: {
   readonly workspaceRouteName: string | undefined;
 }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  if (!AsyncResult.isSuccess(preferencesResult)) {
-    return AsyncResult.isFailure(preferencesResult) ? (
-      <AdaptiveWorkspaceLayoutContent
-        {...props}
-        projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
-      />
-    ) : null;
-  }
-  const groupingSettings = resolveMobileProjectGroupingSettings(preferencesResult.value);
+  if (!AsyncResult.isSuccess(preferencesResult) && !AsyncResult.isFailure(preferencesResult))
+    return null;
+  const preferences = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value
+    : undefined;
+  const groupingSettings = preferences
+    ? resolveMobileProjectGroupingSettings(preferences)
+    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
   return (
-    <AdaptiveWorkspaceLayoutContent
-      {...props}
+    <HomeListOptionsProvider
       projectGroupingMode={groupingSettings.sidebarProjectGroupingMode}
-      savedThreadListFilters={preferencesResult.value.threadListFilters}
-    />
+      savedFilters={preferences?.threadListFilters}
+    >
+      <AdaptiveWorkspaceLayoutContent {...props} />
+    </HomeListOptionsProvider>
   );
 }
 
-function AdaptiveWorkspaceLayoutContent(
-  props: {
-    readonly children: ReactNode;
-    readonly pathname: string;
-    readonly workspaceRouteKey: string | undefined;
-    readonly workspaceRouteName: string | undefined;
-  } & {
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
-    readonly savedThreadListFilters?: ThreadListFilters | undefined;
-  },
-) {
+function AdaptiveWorkspaceLayoutContent(props: {
+  readonly children: ReactNode;
+  readonly pathname: string;
+  readonly workspaceRouteKey: string | undefined;
+  readonly workspaceRouteName: string | undefined;
+}) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
-  const projectGroupingMode = props.projectGroupingMode;
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const { options: listOptions } = useHomeListOptions(
+    new Set(
+      homeListFilterEnvironments(environments).map((environment) => environment.environmentId),
+    ),
+  );
+  const projectGroupingMode = listOptions.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
   const usesPresentationHost = use(WorkspacePresentationHostContext);
   const windowDimensions = useWindowDimensions();
@@ -623,17 +623,11 @@ function AdaptiveWorkspaceLayoutContent(
         : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-    // Resolve the thread list's filter as useHomeListOptions does: a removed connection's filter reads as all.
-    const listFilters = saved?.threadListFilters;
-    const listEnvironmentId =
-      listFilters?.environmentId != null &&
-      appAtomRegistry.get(savedConnectionsByIdAtom)[listFilters.environmentId] !== undefined
-        ? listFilters.environmentId
-        : null;
+    const listEnvironmentId = listOptions.selectedEnvironmentId;
     const filteredScope = resolveHomeProjectFilterScope(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
+      { selectedProjectKey: listOptions.selectedProjectKey, projectGroupingMode },
     );
     const connectedEnvironmentIds = new Set(
       appAtomRegistry
@@ -660,7 +654,10 @@ function AdaptiveWorkspaceLayoutContent(
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
       navigation.dispatch(
-        CommonActions.navigate("NewTaskProject", { environmentId: listEnvironmentId }),
+        CommonActions.navigate("NewTaskProject", {
+          environmentId: listEnvironmentId,
+          requestId: destination.draft.requestId,
+        }),
       );
       return;
     }
@@ -995,25 +992,20 @@ function AdaptiveWorkspaceLayoutContent(
   );
   if (nativeWorkspace) {
     return (
-      <HomeListOptionsProvider
-        projectGroupingMode={projectGroupingMode}
-        savedFilters={props.savedThreadListFilters}
-      >
-        <AdaptiveWorkspaceContext value={contextValue}>
-          <WorkspacePaneStateContext value={paneState}>
-            <NativeWorkspaceInspectorContext
-              value={{
-                // Without a column the sheet shows it; the hidden native column must not mount it too.
-                content: fileInspector.supported ? workspaceInspector?.content : undefined,
-                visible: inspectorColumnTargetWidth > 0,
-              }}
-            >
-              {props.children}
-              {inspectorSheet}
-            </NativeWorkspaceInspectorContext>
-          </WorkspacePaneStateContext>
-        </AdaptiveWorkspaceContext>
-      </HomeListOptionsProvider>
+      <AdaptiveWorkspaceContext value={contextValue}>
+        <WorkspacePaneStateContext value={paneState}>
+          <NativeWorkspaceInspectorContext
+            value={{
+              // Without a column the sheet shows it; the hidden native column must not mount it too.
+              content: fileInspector.supported ? workspaceInspector?.content : undefined,
+              visible: inspectorColumnTargetWidth > 0,
+            }}
+          >
+            {props.children}
+            {inspectorSheet}
+          </NativeWorkspaceInspectorContext>
+        </WorkspacePaneStateContext>
+      </AdaptiveWorkspaceContext>
     );
   }
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
@@ -1191,23 +1183,18 @@ function AdaptiveWorkspaceLayoutContent(
   );
 
   return (
-    <HomeListOptionsProvider
-      projectGroupingMode={projectGroupingMode}
-      savedFilters={props.savedThreadListFilters}
-    >
-      <AdaptiveWorkspaceContext value={contextValue}>
-        <WorkspacePaneStateContext value={paneState}>
-          <WindowHingeContext value={windowHinge}>
-            {usesPresentationHost ? (
-              <WorkspaceColumnsRendererContext value={renderColumns}>
-                {props.children}
-              </WorkspaceColumnsRendererContext>
-            ) : (
-              renderColumns(props.children)
-            )}
-          </WindowHingeContext>
-        </WorkspacePaneStateContext>
-      </AdaptiveWorkspaceContext>
-    </HomeListOptionsProvider>
+    <AdaptiveWorkspaceContext value={contextValue}>
+      <WorkspacePaneStateContext value={paneState}>
+        <WindowHingeContext value={windowHinge}>
+          {usesPresentationHost ? (
+            <WorkspaceColumnsRendererContext value={renderColumns}>
+              {props.children}
+            </WorkspaceColumnsRendererContext>
+          ) : (
+            renderColumns(props.children)
+          )}
+        </WindowHingeContext>
+      </WorkspacePaneStateContext>
+    </AdaptiveWorkspaceContext>
   );
 }

@@ -34,7 +34,7 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -52,9 +52,10 @@ import {
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { buildHomeProjectScopes } from "../home/homeThreadList";
+import { buildHomeProjectScopes, sortHomeProjectScopes } from "../home/homeThreadList";
 
 type NewTaskRouteParams = {
+  readonly requestId?: string;
   readonly environmentId?: EnvironmentId | null;
   readonly incomingShareId?: string | string[];
   /** An existing draft whose project is gone; the chosen project takes it over. */
@@ -183,6 +184,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
+  const threads = useThreadShells();
   const [searchText, setSearchText] = useState("");
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const environmentId = route.params?.environmentId ?? null;
@@ -221,10 +223,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const scopedProjectScopes =
     environmentId === null
       ? projectScopes
-      : buildHomeProjectScopes(
-          { projects, environmentId, projectGroupingMode: sidebarProjectGroupingMode },
-          m,
-        );
+      : sortHomeProjectScopes({
+          scopes: buildHomeProjectScopes(
+            { projects, environmentId, projectGroupingMode: sidebarProjectGroupingMode },
+            m,
+          ),
+          threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        });
   const listScopes = pickableProjectGroups(scopedProjectScopes).filter(
     (scope) =>
       !scope.projects.every((project) =>
@@ -287,7 +294,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       : navigation.getParent();
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
-    if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
+    if (
+      route.params?.requestId === undefined &&
+      routeDraftId === undefined &&
+      isDraftThreadRoute(threadRoute)
+    ) {
       setProject(project);
       root?.goBack();
       return;
@@ -317,6 +328,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       name: "Thread",
       params: {
         draft: {
+          requestId: route.params?.requestId,
           environmentId: String(project.environmentId),
           projectId: String(project.id),
           draftId,

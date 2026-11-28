@@ -798,9 +798,18 @@ function useOpenNewTaskDraft() {
         projectId: params.projectId,
       }).catch(() => false));
     if (!isActiveRoute(navigation, originRoute)) return;
+    const chooser = navigation
+      .getState()
+      ?.routes.findLast((route) => !route.name.startsWith("AddProject"));
+    const requestId =
+      chooser?.name === "NewTaskProject"
+        ? (chooser.params as { requestId?: string } | undefined)?.requestId
+        : undefined;
     selectDetail({
       name: "Thread",
-      params: { draft: carried ? { ...params, draftId: chooserDraft } : params },
+      params: {
+        draft: carried ? { ...params, draftId: chooserDraft } : { ...params, requestId },
+      },
     });
   };
 }

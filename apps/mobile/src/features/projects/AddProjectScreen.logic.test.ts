@@ -46,5 +46,11 @@ describe("chooserDraftKey", () => {
 
   it("picks no draft when Add project opened outside the chooser", () => {
     expect(chooserDraftKey([home, draftRoute, ...addProject], readFlowDraftKey)).toBeNull();
+    expect(
+      chooserDraftKey(
+        [home, draftRoute, { ...chooser, params: { requestId: "fresh" } }, ...addProject],
+        readFlowDraftKey,
+      ),
+    ).toBeNull();
   });
 });
