@@ -1,6 +1,6 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type ClientSettings, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -72,7 +72,16 @@ vi.mock(import("./office/WordDocument"), async () => {
   };
 });
 
-import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  getClientSettings,
+  updateClientSettings,
+} from "~/hooks/useSettings";
+import { I18nProvider } from "~/i18n/I18nProvider";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { ensureLocalApi } from "~/localApi";
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "~/themePalette";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
@@ -1721,6 +1730,53 @@ it.each([
   // A cold large-text worker can take longer than waitFor's default to boot on CI.
   await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
   expect(status()).toContain(label);
+});
+
+it("formats table and line counts in the app language, not the browser's", async () => {
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  using _readSettings = vi
+    .spyOn(persistence, "getClientSettings")
+    .mockImplementation(async () => savedSettings);
+  using _writeSettings = vi
+    .spyOn(persistence, "setClientSettings")
+    .mockImplementation(async (settings) => {
+      savedSettings = settings;
+    });
+  __resetClientSettingsPersistenceForTests();
+  const setLanguage = async (language: string) => {
+    await act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  };
+  try {
+    startI18n();
+    await setLanguage("de");
+    const csv = `${Array.from({ length: 1_000 }, (_, i) => i).join(",")}\n${"x\n".repeat(1_250)}`;
+    await using screen = await render(
+      <I18nProvider>
+        <LargeTextViewer name="counts.csv" text={csv} delimiter="," />
+      </I18nProvider>,
+    );
+    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+    await vi.waitFor(() => expect(status()).toContain("1.250 Zeilen · 1.000 Spalten"), {
+      timeout: 10_000,
+    });
+
+    await screen.rerender(
+      <I18nProvider>
+        <LargeTextViewer name="counts.txt" text={"a\n".repeat(1_500)} delimiter={null} />
+      </I18nProvider>,
+    );
+    await vi.waitFor(() => expect(status()).toContain("1.500 Zeilen"), { timeout: 10_000 });
+    expect(status()).not.toContain("Spalten");
+  } finally {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+    // Restore the GT fallback locale for tests that render without an I18nProvider.
+    initializeI18n(() => {});
+  }
 });
 
 it.each(["archive", "sqlite"] as const)(
