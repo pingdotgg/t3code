@@ -48,9 +48,37 @@ describe("plain terminal redraws", () => {
       expect(replayPlainTerminalOutput(input, 256_000)).toBe("Done");
     },
   );
+
+  it.each([
+    ["abc\r\u001b[2K", 2, ""],
+    ["abc\r\u001b[J", 2, ""],
+    ["l1\nl2\nl3\nl4\nl5\nl6\n", 10, "l4\nl5\nl6\n"],
+    ["\u001b[131073GX\n".repeat(80) + "\u001b[2Jdone", 8 * 1024 * 1024, "done"],
+    ["\u001b[100GX\n", 8, "      X\n"],
+  ] as const)(
+    "replays the complete stream within the display budget (%#)",
+    (text, budget, expected) => {
+      expect(replayPlainTerminalOutput(text, budget)).toBe(expected);
+    },
+  );
+
+  it("clears populated rows and columns across repeated erasures", () => {
+    const rows = "x\n".repeat(16_000);
+    const eraseDisplay = "\u001b[1J".repeat(16_000);
+    const eraseLine = "\u001b[1K".repeat(16_000);
+    const text = `${rows}${eraseDisplay}${"界".repeat(16_000)}${eraseLine}\rdone`;
+    expect(replayPlainTerminalOutput(text, 256_000)).toBe(
+      `${"\n".repeat(16_000)}done${" ".repeat(31_996)}`,
+    );
+  });
 });
 
 describe("appendTerminalOutput", () => {
+  it("clears a long live Unicode row after many short ASCII redraws in one chunk", () => {
+    const input = `${"界".repeat(16_000)}${"\rX".repeat(16_000)}\r\u001b[2KDone`;
+    expect(appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, input).text).toBe("Done");
+  });
+
   const red = "\u001b[0;31mX\u001b[0m";
   it.each([
     ["abc\u001b[\r31mX", red + "bc"],

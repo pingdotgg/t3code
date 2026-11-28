@@ -65,6 +65,7 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
+const PRINTABLE_ASCII = /^[\x20-\x7e]+$/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -487,7 +488,7 @@ class Terminal {
   /** Output was discarded on purpose (scrollback cleared or window over budget). */
   dropped = false;
   readonly maxChars: number;
-  protected stopped = false;
+  protected readonly sparseRows: boolean = false;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
 
@@ -679,13 +680,25 @@ class Terminal {
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
     };
-    for (let index = 0; index < input.length && !this.stopped; index += 1) {
+    for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
       if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
-      flush(index);
-      if (this.stopped) return "";
+      const width = index - printable;
+      // A fully overwritten ASCII prefix need not rescan the live row's suffix.
+      const overwritten =
+        !this.sparseRows &&
+        code === 0x0d &&
+        this.col === 0 &&
+        width > 0 &&
+        input.charCodeAt(printable - 1) === 0x0d &&
+        index + 1 + width <= input.length &&
+        PRINTABLE_ASCII.test(input.slice(printable, index)) &&
+        PRINTABLE_ASCII.test(input.slice(index + 1, index + 1 + width)) &&
+        this.lines[this.row]!.length < MAX_LINE_RUNS &&
+        lineLength(this.lines[this.row]!) + width <= this.maxChars;
+      if (!overwritten) flush(index);
       printable = index + 1;
       if (code === 0x1b) {
         let start = index + 1;
@@ -715,7 +728,6 @@ class Terminal {
         this.control(code);
       }
     }
-    if (this.stopped) return "";
     // Only a live chunk can receive the other half of a surrogate pair.
     const last = input.charCodeAt(input.length - 1);
     if (!complete && last >= 0xd800 && last <= 0xdbff) {
@@ -727,80 +739,157 @@ class Terminal {
   }
 }
 
-/** An edited plain row indexed by display column. The empty cell marks the second half of a wide glyph. */
+const SAVED_PAGE_SIZE = 256;
+
+/** Missing entries are implicit blank rows or columns. */
+class SavedSlots<T> {
+  private readonly pages = new Map<number, Array<T | undefined>>();
+  private blankBefore = Infinity;
+  private end = 0;
+
+  get(index: number): T | undefined {
+    return this.pages.get(Math.floor(index / SAVED_PAGE_SIZE))?.[index % SAVED_PAGE_SIZE];
+  }
+
+  set(index: number, value: T | undefined): void {
+    const key = Math.floor(index / SAVED_PAGE_SIZE);
+    let page = this.pages.get(key);
+    if (value === undefined) {
+      if (page !== undefined && index % SAVED_PAGE_SIZE < page.length) {
+        page[index % SAVED_PAGE_SIZE] = undefined;
+      }
+      return;
+    }
+    if (page === undefined) {
+      page = [];
+      this.pages.set(key, page);
+    }
+    page[index % SAVED_PAGE_SIZE] = value;
+    this.blankBefore = Math.min(this.blankBefore, index);
+    this.end = Math.max(this.end, index + 1);
+  }
+
+  private clearPages(start: number, end: number): void {
+    if (end - start <= this.pages.size) {
+      for (let key = start; key < end; key += 1) this.pages.delete(key);
+    } else {
+      for (const key of this.pages.keys()) {
+        if (key >= start && key < end) this.pages.delete(key);
+      }
+    }
+  }
+
+  clearBefore(index: number): void {
+    if (index <= this.blankBefore) return;
+    if (index >= this.end) {
+      this.clear();
+      return;
+    }
+    const boundary = Math.floor(index / SAVED_PAGE_SIZE);
+    this.clearPages(Math.floor(this.blankBefore / SAVED_PAGE_SIZE), boundary);
+    this.pages.get(boundary)?.fill(undefined, 0, index % SAVED_PAGE_SIZE);
+    this.blankBefore = index;
+  }
+
+  clearFrom(index: number): void {
+    if (index >= this.end) return;
+    if (index <= this.blankBefore) {
+      this.clear();
+      return;
+    }
+    this.clearPages(Math.ceil(index / SAVED_PAGE_SIZE), Math.ceil(this.end / SAVED_PAGE_SIZE));
+    const offset = index % SAVED_PAGE_SIZE;
+    if (offset > 0) {
+      const page = this.pages.get(Math.floor(index / SAVED_PAGE_SIZE));
+      if (page !== undefined) page.length = Math.min(page.length, offset);
+    }
+    this.end = index;
+  }
+
+  clear(): void {
+    this.pages.clear();
+    this.blankBefore = Infinity;
+    this.end = 0;
+  }
+
+  plainText(this: SavedSlots<string>, columns: number): string {
+    const parts: string[] = [];
+    const start = Math.min(this.blankBefore, columns);
+    if (start > 0) parts.push(" ".repeat(start));
+    for (let col = start; col < columns;) {
+      const page = this.pages.get(Math.floor(col / SAVED_PAGE_SIZE));
+      const offset = col % SAVED_PAGE_SIZE;
+      const count = Math.min(SAVED_PAGE_SIZE - offset, columns - col);
+      if (page === undefined) {
+        parts.push(" ".repeat(count));
+      } else {
+        let text = "";
+        for (let i = offset; i < offset + count; i += 1) text += page[i] ?? " ";
+        parts.push(text);
+      }
+      col += count;
+    }
+    return parts.join("");
+  }
+}
+
+/** An edited row indexed by display column. An empty string continues a wide glyph. */
 class PlainRow {
-  private readonly cells: string[] = [];
+  private readonly cells = new SavedSlots<string>();
   private leading = "";
-  units = 0;
-
-  constructor(text: string) {
-    this.write(0, text);
-  }
-
-  private set(col: number, value: string): void {
-    this.units += value.length - (this.cells[col]?.length ?? 0);
-    this.cells[col] = value;
-  }
+  private columns = 0;
 
   write(col: number, text: string): number {
-    if (col < this.cells.length && this.leading) {
-      this.units -= this.leading.length;
-      this.leading = "";
-    }
-    while (this.cells.length < col) this.set(this.cells.length, " ");
-    if (this.cells[col] === "") {
-      this.set(col - 1, " ");
-      this.set(col, " ");
+    if (col === 0 && this.columns > 0) this.leading = "";
+    if (this.cells.get(col) === "") {
+      this.cells.set(col - 1, undefined);
+      this.cells.set(col, undefined);
     }
     for (const character of text) {
       const width = characterWidth(character);
       if (width === 0) {
         if (col === 0) {
           this.leading += character;
-          this.units += character.length;
         } else {
-          const base = this.cells[col - 1] === "" ? col - 2 : col - 1;
-          this.set(base, this.cells[base]! + character);
+          const base = this.cells.get(col - 1) === "" ? col - 2 : col - 1;
+          this.cells.set(base, (this.cells.get(base) ?? " ") + character);
         }
         continue;
       }
-      if (this.cells[col + width] === "") this.set(col + width, " ");
-      this.set(col, character);
-      if (width === 2) this.set(col + 1, "");
+      if (this.cells.get(col + width) === "") this.cells.set(col + width, undefined);
+      this.cells.set(col, character === " " ? undefined : character);
+      if (width === 2) this.cells.set(col + 1, "");
       col += width;
     }
+    this.columns = Math.max(this.columns, col);
     return col;
   }
 
   erase(col: number, mode: 0 | 1): void {
-    this.units -= this.leading.length;
-    this.leading = "";
     if (mode === 0) {
-      if (this.cells[col] === "") this.set(col - 1, " ");
-      while (this.cells.length > col) this.units -= this.cells.pop()!.length;
+      if (col === 0) this.leading = "";
+      if (col >= this.columns) return;
+      if (this.cells.get(col) === "") this.cells.set(col - 1, undefined);
+      this.cells.clearFrom(col);
+      this.columns = col;
     } else {
-      const end = Math.min(col + 1, this.cells.length);
-      if (this.cells[end] === "") this.set(end, " ");
-      for (let index = 0; index < end; index += 1) this.set(index, " ");
+      this.leading = "";
+      const end = Math.min(col + 1, this.columns);
+      this.cells.clearBefore(this.cells.get(end) === "" ? end + 1 : end);
     }
   }
 
   text(): string {
-    return this.leading + this.cells.join("");
+    return this.leading + this.cells.plainText(this.columns);
   }
 }
 
-function plainRowUnits(row: string | PlainRow): number {
-  return typeof row === "string" ? row.length : row.units;
-}
+type WrittenRow = string | { readonly start: number; readonly text: string };
 
-const SAVED_ROW_PAGE_SIZE = 1_024;
-
-// Blank rows occupy no cells. A row written only once keeps its original string.
 class SavedTerminal extends Terminal {
-  private readonly pages = new Map<number, Array<string | PlainRow | undefined>>();
+  protected override readonly sparseRows = true;
+  private readonly rows = new SavedSlots<WrittenRow | PlainRow>();
   private savedRowCount = 1;
-  private units = 0;
 
   constructor(maxChars: number) {
     super(EMPTY_TERMINAL_OUTPUT.screen, maxChars);
@@ -810,107 +899,89 @@ class SavedTerminal extends Terminal {
     return this.savedRowCount;
   }
 
-  private getRow(row: number): string | PlainRow {
-    return this.pages.get(Math.floor(row / SAVED_ROW_PAGE_SIZE))?.[row % SAVED_ROW_PAGE_SIZE] ?? "";
-  }
-
-  private setRow(row: number, value: string | PlainRow): void {
-    const pageIndex = Math.floor(row / SAVED_ROW_PAGE_SIZE);
-    let page = this.pages.get(pageIndex);
-    if (page === undefined) {
-      if (value === "") return;
-      page = [];
-      this.pages.set(pageIndex, page);
-    }
-    page[row % SAVED_ROW_PAGE_SIZE] = value === "" ? undefined : value;
-  }
-
   override write(text: string): void {
-    const previous = this.getRow(this.row);
-    this.units -= plainRowUnits(previous);
-    if (previous === "" && this.col === 0) {
-      this.setRow(this.row, text);
-      this.col = textWidth(text);
+    const previous = this.rows.get(this.row);
+    if (previous === undefined) {
+      this.rows.set(this.row, this.col === 0 ? text : { start: this.col, text });
+      this.col += textWidth(text);
     } else {
-      const line = typeof previous === "string" ? new PlainRow(previous) : previous;
+      const line = this.editRow(previous);
       this.col = line.write(this.col, text);
-      this.setRow(this.row, line);
     }
-    this.units += plainRowUnits(this.getRow(this.row));
-    this.stopped = this.units > this.maxChars;
+  }
+
+  private editRow(previous: WrittenRow | PlainRow): PlainRow {
+    if (previous instanceof PlainRow) return previous;
+    const line = new PlainRow();
+    if (typeof previous === "string") line.write(0, previous);
+    else line.write(previous.start, previous.text);
+    this.rows.set(this.row, line);
+    return line;
   }
 
   override newline(): void {
-    if (this.stopped) return;
     this.row += 1;
     this.col = 0;
-    if (this.row === this.savedRowCount) {
-      this.savedRowCount += 1;
-      this.units += 1;
-      this.stopped = this.units > this.maxChars;
-    }
+    this.savedRowCount = Math.max(this.savedRowCount, this.row + 1);
   }
 
   override csi(params: string, final: string): void {
-    if (final !== "m" && !this.stopped) super.csi(params, final);
+    if (final !== "m") super.csi(params, final);
   }
 
   protected override eraseInLine(mode: number): void {
-    const previous = this.getRow(this.row);
-    if (mode === 2) {
-      this.units -= plainRowUnits(previous);
-      this.setRow(this.row, "");
-    } else if ((mode === 0 || mode === 1) && previous !== "") {
-      this.units -= plainRowUnits(previous);
-      const line = typeof previous === "string" ? new PlainRow(previous) : previous;
-      line.erase(this.col, mode);
-      this.setRow(this.row, line);
-      this.units += line.units;
+    if (mode === 2 || (mode === 0 && this.col === 0)) {
+      this.rows.set(this.row, undefined);
+    } else if (mode === 0 || mode === 1) {
+      const previous = this.rows.get(this.row);
+      if (previous !== undefined) this.editRow(previous).erase(this.col, mode);
     }
-    this.stopped = this.units > this.maxChars;
   }
 
   protected override eraseInDisplay(mode: number): void {
     if (mode === 0) {
       this.eraseInLine(0);
-      while (this.savedRowCount > this.row + 1) {
-        const row = --this.savedRowCount;
-        this.units -= plainRowUnits(this.getRow(row)) + 1;
-        this.setRow(row, "");
+      if (this.savedRowCount > this.row + 1) {
+        this.savedRowCount = this.row + 1;
+        this.rows.clearFrom(this.savedRowCount);
       }
-      this.stopped = this.units > this.maxChars;
     } else if (mode === 1) {
-      for (let row = 0; row < this.row; row += 1) {
-        this.units -= plainRowUnits(this.getRow(row));
-        this.setRow(row, "");
-      }
+      this.rows.clearBefore(this.row);
       this.eraseInLine(1);
     } else if (mode === 2) {
-      this.pages.clear();
+      this.rows.clear();
       this.savedRowCount = 1;
-      this.units = 0;
       this.row = 0;
       this.col = 0;
     }
   }
 
   text(): string {
-    const pages: string[] = [];
-    for (let row = 0; row < this.savedRowCount; row += SAVED_ROW_PAGE_SIZE) {
-      const page = this.pages.get(row / SAVED_ROW_PAGE_SIZE);
-      const count = Math.min(SAVED_ROW_PAGE_SIZE, this.savedRowCount - row);
-      if (page === undefined) {
-        pages.push("\n".repeat(count - 1));
-        continue;
+    const parts: string[] = [];
+    let remaining = this.maxChars + 1;
+    let newlines = 0;
+    // Cross the cut by one code unit so tail trimming can recognize a line boundary.
+    for (let index = this.savedRowCount - 1; index >= 0 && remaining > 0; index -= 1) {
+      const line = this.rows.get(index);
+      if (line !== undefined) {
+        if (newlines > 0) parts.push("\n".repeat(newlines));
+        newlines = 0;
+        const text =
+          typeof line === "string"
+            ? line
+            : line instanceof PlainRow
+              ? line.text()
+              : " ".repeat(line.start) + line.text;
+        parts.push(text);
+        remaining -= text.length;
       }
-      const lines: string[] = [];
-      for (let index = 0; index < count; index += 1) {
-        const line = page[index] ?? "";
-        lines.push(typeof line === "string" ? line : line.text());
+      if (index > 0 && remaining > 0) {
+        newlines += 1;
+        remaining -= 1;
       }
-      pages.push(lines.join("\n"));
     }
-    return terminalOutputTail(pages.join("\n"), this.maxChars).text;
+    if (newlines > 0) parts.push("\n".repeat(newlines));
+    return terminalOutputTail(parts.reverse().join(""), this.maxChars).text;
   }
 }
 
