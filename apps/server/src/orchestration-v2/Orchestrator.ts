@@ -7382,6 +7382,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // A first-turn rewind can replace the provider thread. A send must not bind to the discarded one.
+    if (
+      projection.thread.rollbackRequestId != null &&
+      (yield* effectOutbox
+        .hasUnsettledGuardedRollback(command.threadId)
+        .pipe(mapDispatchError(command)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "This conversation is being rewound. Send your message again once the rewind finishes.",
+      });
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (

@@ -1396,7 +1396,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
-  const seedFailingRollbackThread = (name: string) =>
+  const seedRollbackThread = (name: string) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1480,7 +1480,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const { threadId, rollback } = yield* seedFailingRollbackThread("guarded-rollback");
+      const { threadId, rollback } = yield* seedRollbackThread("guarded-rollback");
       const sequence = yield* eventSink.latestSequence({ threadId });
       const rename = (title: string) =>
         orchestrator.dispatch({
@@ -1511,12 +1511,85 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("a send during a guarded rewind cannot start on the discarded provider thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const { threadId, rollback } = yield* seedRollbackThread("rewind-during-send");
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("interrupted-before-rewind"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "interrupted", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      const rewinding = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      // Claude can replace its provider thread when a rewind clears the first turn.
+      const replacement = ProviderThreadId.make("rewound-provider-thread");
+      const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+        Effect.succeed({
+          rollbackThread: ({
+            providerThread,
+          }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+            Deferred.succeed(rewinding, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({ providerThread: { ...providerThread, id: replacement } }),
+            ),
+        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+      const send = (name: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(name),
+          threadId,
+          messageId: MessageId.make(name),
+          text: "Try the other option.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+      yield* rollback(
+        CommandId.make("rewind-during-send-request"),
+        yield* eventSink.latestSequence({ threadId }),
+      );
+      const drain = yield* worker.drain().pipe(Effect.forkChild);
+      yield* Deferred.await(rewinding);
+      const raced = yield* send("send-during-rewind").pipe(Effect.result);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(drain);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.thread.activeProviderThreadId, replacement);
+      assert.isUndefined(after.runs.find((item) => item.userMessageId === "send-during-rewind"));
+      assert.equal(raced._tag, "Failure");
+
+      yield* send("retry-after-rewind");
+      const retried = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        retried.runs.find((item) => item.userMessageId === "retry-after-rewind")?.providerThreadId,
+        replacement,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const { threadId, rollback } = yield* seedFailingRollbackThread("runtime-rollback-failure");
+      const { threadId, rollback } = yield* seedRollbackThread("runtime-rollback-failure");
 
       const rollbackCommandId = CommandId.make("runtime-rollback-failure-rollback");
       yield* rollback(rollbackCommandId);
