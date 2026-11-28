@@ -97,8 +97,8 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let afterCr = false;
   let first = true;
 
-  function firstTwo(hasSecond: boolean): "," | ";" | undefined {
-    if (!hasSecond) return semicolons[0]! > commas[0]! ? ";" : ",";
+  function firstTwo(): "," | ";" | undefined {
+    if (!second) return semicolons[0]! > commas[0]! ? ";" : ",";
     if (semicolons[0] === 0 || semicolons[1] !== semicolons[0]) return ",";
     if (commas[0] === 0 || commas[1] !== commas[0]) return ";";
   }
@@ -134,7 +134,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           if (record === 2) return third();
           record++;
           if (record === 2) {
-            const delimiter = firstTwo(second);
+            const delimiter = firstTwo();
             if (delimiter !== undefined) return delimiter;
           }
           afterCr = char === "\r";
@@ -147,11 +147,16 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       }
     },
     finish(inputComplete: boolean): "," | ";" {
-      if (!inputComplete && record === 0) return ",";
-      return (
-        firstTwo(second && (inputComplete || record === 2)) ??
-        (record === 2 && inputComplete && quote !== "quoted" ? third() : ",")
-      );
+      if (!inputComplete && record < 2) {
+        // Trust an unambiguous header unless the partial row already rules it out.
+        return record === 1 &&
+          commas[0] === 0 &&
+          semicolons[0]! > 0 &&
+          semicolons[1]! <= semicolons[0]!
+          ? ";"
+          : ",";
+      }
+      return firstTwo() ?? (record === 2 && inputComplete && quote !== "quoted" ? third() : ",");
     },
   };
 }

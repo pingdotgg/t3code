@@ -60,8 +60,14 @@ describe("delimited file previews", () => {
   });
   it.each([
     ["inside the header", "Name;Role", ["Name;Role"]],
-    ["inside the second record", "Name, full;Role;Team\nDoe", ["Name, full", "Role", "Team"]],
-  ])("uses only complete records when a CSV prefix ends %s", (_label, text, header) => {
+    [
+      "inside the second record with a semicolon header",
+      "Name;Role;Team\nDoe",
+      ["Name", "Role", "Team"],
+    ],
+    ["inside the second record with a mixed header", "a;b;c,name\n1", ["a;b;c", "name"]],
+    ["after the second record exceeds the header", "Name;Role;Team\nDoe;a;b;c", ["Name;Role;Team"]],
+  ])("detects the delimiter when a CSV prefix ends %s", (_label, text, header) => {
     expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
   });
   it.each([
