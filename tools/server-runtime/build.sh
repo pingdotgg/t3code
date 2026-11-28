@@ -31,10 +31,26 @@ case "$(uname -s)" in
 esac
 echo "building t3 $VERSION ($PLATFORM-x64) from $(git rev-parse --short HEAD)"
 
-# The single executable needs the exact Node from package.json engines; vp provides it.
+# The single executable needs the exact Node from package.json engines: from the global vp where
+# it has `vp env` (Linux nodes), else nodejs.org's build, checked against its SHASUMS256.
 NODE_VERSION=$(node -p 'require("./package.json").engines.node')
-NODE_BIN=$(vp env exec --node "$NODE_VERSION" node -p 'process.execPath' | tail -1)
-PATH="$(dirname "$NODE_BIN"):$PATH"
+if NODE_BIN=$(vp env exec --node "$NODE_VERSION" node -p 'process.execPath' 2>/dev/null | tail -1) && [ -n "$NODE_BIN" ]; then
+  NODE_DIR=$(dirname "$NODE_BIN")
+else
+  if [ "$PLATFORM" = win ]; then dist=node-v$NODE_VERSION-win-x64 ext=zip; else dist=node-v$NODE_VERSION-linux-x64 ext=tar.xz; fi
+  cache=${XDG_CACHE_HOME:-$HOME/.cache}/t3-server-build
+  if [ ! -x "$cache/$dist/node" ] && [ ! -x "$cache/$dist/bin/node" ]; then
+    mkdir -p "$cache"
+    base=https://nodejs.org/dist/v$NODE_VERSION
+    curl -fsSL -o "$cache/$dist.$ext" "$base/$dist.$ext"
+    (cd "$cache" && curl -fsSL "$base/SHASUMS256.txt" | grep " $dist.$ext\$" | sha256sum -c - >/dev/null)
+    if [ "$ext" = zip ]; then (cd "$cache" && /c/Windows/System32/tar.exe -xf "$dist.zip"); else tar -xJf "$cache/$dist.tar.xz" -C "$cache"; fi
+    rm "$cache/$dist.$ext"
+  fi
+  NODE_DIR=$cache/$dist
+  [ -x "$NODE_DIR/bin/node" ] && NODE_DIR=$NODE_DIR/bin
+fi
+PATH="$NODE_DIR:$PATH"
 export PATH
 [ "$(node --version)" = "v$NODE_VERSION" ] || { echo "node $NODE_VERSION not active" >&2; exit 69; }
 
