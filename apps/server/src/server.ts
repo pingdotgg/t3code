@@ -257,6 +257,8 @@ import {
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
+import * as BotPlatformLayers from "./botPlatform/layers.ts";
+import * as BotMcpRoute from "./botPlatform/BotMcpRoute.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
 const HTTP_ROUTER_CONFIG = {
@@ -649,6 +651,9 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  // BEGIN LILBOT-HOOK: service-composition
+  Layer.provideMerge(BotPlatformLayers.layerBotPlatformCore),
+  // END LILBOT-HOOK
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -872,6 +877,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 );
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+  // BEGIN LILBOT-HOOK: service-composition
+  Layer.provideMerge(BotPlatformLayers.layerBotPlatformServer),
+  // END LILBOT-HOOK
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -926,6 +934,9 @@ const layerMakeRoutes = Layer.mergeAll(
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
+    // BEGIN LILBOT-HOOK: bot-mcp-route
+    BotMcpRoute.layer,
+    // END LILBOT-HOOK
     speechStreamRouteLayer,
   ),
   McpHttpServer.layer.pipe(

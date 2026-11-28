@@ -62,6 +62,10 @@
     "./sessions/BotSessionService": {
       "types": "./src/sessions/BotSessionService.ts",
       "import": "./src/sessions/BotSessionService.ts"
+    },
+    "./server/BotPlatformShared": {
+      "types": "./src/server/BotPlatformShared.ts",
+      "import": "./src/server/BotPlatformShared.ts"
     }
   },
   "scripts": {

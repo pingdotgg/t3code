@@ -9,3 +9,4 @@ export const BOT_SIGN_IN_CARD_TTL_MS = 10 * 60 * 1000;
 export const BOT_WORKSPACE_DIR_MODE = 0o700;
 export const BOT_CREDENTIAL_FILE_MODE = 0o600;
 export const BOT_MCP_ENDPOINT_PATH = "/bot/mcp";
+export const BOT_MCP_OAUTH_CALLBACK_PATH = "/bot/mcp/oauth/callback";

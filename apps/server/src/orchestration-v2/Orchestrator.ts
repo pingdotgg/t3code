@@ -33,6 +33,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
+  TurnId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -201,6 +202,7 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import { BotPlatformHooks } from "@t3tools/bot-core/server/BotPlatformShared";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1684,6 +1686,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  // BEGIN LILBOT-HOOK: turn-completion-indexing
+  const botPlatformHooksOption = yield* Effect.serviceOption(BotPlatformHooks);
+  // END LILBOT-HOOK
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -17125,6 +17130,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.forkScoped,
     );
+
+  // BEGIN LILBOT-HOOK: turn-completion-indexing
+  if (Option.isSome(botPlatformHooksOption)) {
+    const botPlatformHooks = botPlatformHooksOption.value;
+    yield* eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "provider-turn.updated" &&
+            stored.event.payload.status === "completed" &&
+            stored.event.payload.promptDropped !== true,
+        ),
+        Stream.runForEach(
+          Effect.fn("Orchestrator.botPlatform.recordCompletedTurn")(function* (stored) {
+            if (stored.event.type !== "provider-turn.updated") return;
+            const threadId = stored.event.threadId;
+            const session = yield* botPlatformHooks
+              .sessionForThread(threadId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(session) || session.value.kind === "review") return;
+            const projection = yield* projectionStore
+              .getThreadProjection(threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (projection === null) return;
+            const turn = stored.event.payload;
+            const attempt = projection.attempts.find(
+              (candidate) => candidate.id === turn.runAttemptId,
+            );
+            const run = projection.runs.find((candidate) => candidate.id === attempt?.runId);
+            const messages = projection.messages.filter((message) => message.runId === run?.id);
+            const userText = messages.find((message) => message.role === "user")?.text ?? "";
+            const assistantText = messages
+              .filter((message) => message.role === "assistant")
+              .map((message) => message.text)
+              .join("\n");
+            yield* botPlatformHooks
+              .recordCompletedTurn({
+                threadId,
+                turnId: TurnId.make(turn.id),
+                userText,
+                assistantText,
+                ...(turn.completedAt === null
+                  ? {}
+                  : { occurredAt: DateTime.formatIso(turn.completedAt) }),
+              })
+              .pipe(Effect.ignore);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+  }
+  // END LILBOT-HOOK
 
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })

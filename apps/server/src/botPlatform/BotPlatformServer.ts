@@ -1,0 +1,403 @@
+// @effect-diagnostics effectFnOpportunity:off catchToIgnore:off -- thin RPC boundary delegates ownership of domain errors and keeps wrappers deliberately uniform.
+import {
+  BotPlatformError,
+  CommandId,
+  ProjectId,
+  type BotPlatformPushEvent,
+  type BotPlatformRpcSchemas,
+} from "@t3tools/contracts";
+import {
+  BotPlatformEventBus,
+  makeBotSystemMcpRuntime,
+} from "@t3tools/bot-core/server/BotPlatformShared";
+import * as BotRegistryServiceModule from "@t3tools/bot-core/registry/BotRegistryService";
+import * as BotSessionServiceModule from "@t3tools/bot-core/sessions/BotSessionService";
+import * as BotMemoryServiceModule from "@t3tools/bot-core/memory/BotMemoryService";
+import * as BotMemoryReviewerModule from "@t3tools/bot-core/memory/BotMemoryReviewer";
+import * as BotMcpConnectionsServiceModule from "@t3tools/bot-core/mcp/connections";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Stream from "effect/Stream";
+
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import type { BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
+
+const isBotPlatformError = Schema.is(BotPlatformError);
+
+const rpcError = (error: unknown) =>
+  isBotPlatformError(error)
+    ? error
+    : new BotPlatformError({
+        detail: error instanceof Error ? error.message : String(error),
+      });
+const mapRpcError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.mapError(rpcError));
+const publish = (events: BotPlatformEventBus["Service"], type: BotPlatformPushEvent["type"]) =>
+  events.publish({ type });
+
+export class BotPlatformServer extends Context.Service<
+  BotPlatformServer,
+  {
+    readonly botsList: (
+      input: typeof BotPlatformRpcSchemas.botsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsList.output.Type, BotPlatformError>;
+    readonly botsCreate: (
+      input: typeof BotPlatformRpcSchemas.botsCreate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsCreate.output.Type, BotPlatformError>;
+    readonly botsUpdate: (
+      input: typeof BotPlatformRpcSchemas.botsUpdate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsUpdate.output.Type, BotPlatformError>;
+    readonly botsDelete: (
+      input: typeof BotPlatformRpcSchemas.botsDelete.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsDelete.output.Type, BotPlatformError>;
+    readonly botsSetRosterPrefs: (
+      input: typeof BotPlatformRpcSchemas.botsSetRosterPrefs.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.botsSetRosterPrefs.output.Type,
+      BotPlatformError
+    >;
+    readonly botsSetPrimary: (
+      input: typeof BotPlatformRpcSchemas.botsSetPrimary.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.botsSetPrimary.output.Type, BotPlatformError>;
+    readonly sectionsList: (
+      input: typeof BotPlatformRpcSchemas.sectionsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.sectionsList.output.Type, BotPlatformError>;
+    readonly sectionsCreate: (
+      input: typeof BotPlatformRpcSchemas.sectionsCreate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.sectionsCreate.output.Type, BotPlatformError>;
+    readonly sectionsUpdate: (
+      input: typeof BotPlatformRpcSchemas.sectionsUpdate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.sectionsUpdate.output.Type, BotPlatformError>;
+    readonly sectionsDelete: (
+      input: typeof BotPlatformRpcSchemas.sectionsDelete.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.sectionsDelete.output.Type, BotPlatformError>;
+    readonly projectBindingsSet: (
+      input: typeof BotPlatformRpcSchemas.projectBindingsSet.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.projectBindingsSet.output.Type,
+      BotPlatformError
+    >;
+    readonly projectBindingsList: (
+      input: typeof BotPlatformRpcSchemas.projectBindingsList.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.projectBindingsList.output.Type,
+      BotPlatformError
+    >;
+    readonly sessionsGetMainConversation: (
+      input: typeof BotPlatformRpcSchemas.sessionsGetMainConversation.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.sessionsGetMainConversation.output.Type,
+      BotPlatformError
+    >;
+    readonly sessionsStartNewSession: (
+      input: typeof BotPlatformRpcSchemas.sessionsStartNewSession.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.sessionsStartNewSession.output.Type,
+      BotPlatformError
+    >;
+    readonly sessionsList: (
+      input: typeof BotPlatformRpcSchemas.sessionsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.sessionsList.output.Type, BotPlatformError>;
+    readonly sessionsSearchHistory: (
+      input: typeof BotPlatformRpcSchemas.sessionsSearchHistory.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.sessionsSearchHistory.output.Type,
+      BotPlatformError
+    >;
+    readonly memoryList: (
+      input: typeof BotPlatformRpcSchemas.memoryList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryList.output.Type, BotPlatformError>;
+    readonly memoryCreate: (
+      input: typeof BotPlatformRpcSchemas.memoryCreate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryCreate.output.Type, BotPlatformError>;
+    readonly memoryUpdate: (
+      input: typeof BotPlatformRpcSchemas.memoryUpdate.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryUpdate.output.Type, BotPlatformError>;
+    readonly memoryPause: (
+      input: typeof BotPlatformRpcSchemas.memoryPause.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryPause.output.Type, BotPlatformError>;
+    readonly memoryRestore: (
+      input: typeof BotPlatformRpcSchemas.memoryRestore.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryRestore.output.Type, BotPlatformError>;
+    readonly memoryForget: (
+      input: typeof BotPlatformRpcSchemas.memoryForget.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryForget.output.Type, BotPlatformError>;
+    readonly memoryRecall: (
+      input: typeof BotPlatformRpcSchemas.memoryRecall.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.memoryRecall.output.Type, BotPlatformError>;
+    readonly memoryGetReviewSettings: (
+      input: typeof BotPlatformRpcSchemas.memoryGetReviewSettings.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.memoryGetReviewSettings.output.Type,
+      BotPlatformError
+    >;
+    readonly memorySetReviewSettings: (
+      input: typeof BotPlatformRpcSchemas.memorySetReviewSettings.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.memorySetReviewSettings.output.Type,
+      BotPlatformError
+    >;
+    readonly connectionsList: (
+      input: typeof BotPlatformRpcSchemas.connectionsList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.connectionsList.output.Type, BotPlatformError>;
+    readonly connectionsAdd: (
+      input: typeof BotPlatformRpcSchemas.connectionsAdd.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.connectionsAdd.output.Type, BotPlatformError>;
+    readonly connectionsRemove: (
+      input: typeof BotPlatformRpcSchemas.connectionsRemove.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.connectionsRemove.output.Type,
+      BotPlatformError
+    >;
+    readonly connectionsSetBotSwitch: (
+      input: typeof BotPlatformRpcSchemas.connectionsSetBotSwitch.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.connectionsSetBotSwitch.output.Type,
+      BotPlatformError
+    >;
+    readonly signInStart: (
+      input: typeof BotPlatformRpcSchemas.signInStart.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInStart.output.Type, BotPlatformError>;
+    readonly signInOpen: (
+      input: typeof BotPlatformRpcSchemas.signInOpen.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInOpen.output.Type, BotPlatformError>;
+    readonly signInFinish: (
+      input: typeof BotPlatformRpcSchemas.signInFinish.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInFinish.output.Type, BotPlatformError>;
+    readonly signInCancel: (
+      input: typeof BotPlatformRpcSchemas.signInCancel.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInCancel.output.Type, BotPlatformError>;
+    readonly signInRestart: (
+      input: typeof BotPlatformRpcSchemas.signInRestart.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInRestart.output.Type, BotPlatformError>;
+    readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
+    readonly botMcpRuntime: BotSystemMcpRuntime;
+  }
+>()("t3/botPlatform/BotPlatformServer") {}
+
+export const layer = Layer.effect(
+  BotPlatformServer,
+  Effect.gen(function* () {
+    const registry = yield* BotRegistryServiceModule.BotRegistryService;
+    const sessions = yield* BotSessionServiceModule.BotSessionService;
+    const memory = yield* BotMemoryServiceModule.BotMemoryService;
+    const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
+    const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
+    const events = yield* BotPlatformEventBus;
+    const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const launchThreadOption = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
+    const random = yield* SecureRandom.SecureRandom;
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+
+    yield* connections.expireStaleCards(nowIso).pipe(
+      Effect.tap(() => publish(events, "signInCardChanged")),
+      Effect.catchCause(() => Effect.void),
+    );
+    const tick = Effect.gen(function* () {
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* connections.expireStaleCards(at);
+      yield* reviewer.evaluateDueBots(at);
+    }).pipe(Effect.catchCause(() => Effect.void));
+    yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
+
+    const userActor = { author: "user" as const, via: "app" as const };
+    const botsChanged = publish(events, "botsChanged");
+    const memoryChanged = publish(events, "memoryChanged");
+    const connectionsChanged = publish(events, "connectionsChanged");
+    const signInCardChanged = publish(events, "signInCardChanged");
+
+    const service = BotPlatformServer.of({
+      botsList: () => mapRpcError(registry.listBots()),
+      botsCreate: (input) =>
+        mapRpcError(registry.createBot(input).pipe(Effect.tap(() => botsChanged))),
+      botsUpdate: (input) =>
+        mapRpcError(registry.updateBot(input).pipe(Effect.tap(() => botsChanged))),
+      botsDelete: (input) =>
+        mapRpcError(registry.deleteBot(input).pipe(Effect.tap(() => botsChanged))),
+      botsSetRosterPrefs: (input) =>
+        mapRpcError(registry.setRosterPrefs(input).pipe(Effect.tap(() => botsChanged))),
+      botsSetPrimary: (input) =>
+        mapRpcError(registry.setPrimary(input).pipe(Effect.tap(() => botsChanged))),
+      sectionsList: () => mapRpcError(registry.listSections()),
+      sectionsCreate: (input) =>
+        mapRpcError(registry.createSection(input).pipe(Effect.tap(() => botsChanged))),
+      sectionsUpdate: (input) =>
+        mapRpcError(registry.updateSection(input).pipe(Effect.tap(() => botsChanged))),
+      sectionsDelete: (input) =>
+        mapRpcError(registry.deleteSection(input).pipe(Effect.tap(() => botsChanged))),
+      projectBindingsSet: (input) =>
+        mapRpcError(registry.setProjectBindings(input).pipe(Effect.tap(() => botsChanged))),
+      projectBindingsList: (input) => mapRpcError(registry.listProjectBindings(input)),
+      sessionsGetMainConversation: (input) => mapRpcError(sessions.getMainConversation(input)),
+      sessionsStartNewSession: (input) =>
+        mapRpcError(
+          Effect.gen(function* () {
+            const bot = yield* registry.getBot(input.botId);
+            const bindings = yield* registry.listProjectBindings({ botId: input.botId });
+            let projectId = bindings.bindings[0]?.projectId as ProjectId | undefined;
+            let usesDedicatedBotProject = false;
+            if (projectId === undefined) {
+              if (projectsOption._tag !== "Some") {
+                return yield* new BotPlatformError({ detail: "Project service is unavailable." });
+              }
+              const bootstrapped = yield* projectsOption.value.bootstrap({
+                commandId: CommandId.make(`bot-project:${yield* random.uuidV4()}`),
+                projectId: ProjectId.make(`project:bot:${bot.id}`),
+                title: `Bot: ${bot.name}`,
+                workspaceRoot: bot.workspacePath,
+                createWorkspaceRootIfMissing: true,
+                defaultModelSelection: bot.modelSelection,
+                scripts: [],
+                trackedFolders: [],
+              });
+              projectId = bootstrapped.project.id;
+              usesDedicatedBotProject = true;
+              yield* registry.setProjectBindings({
+                botId: bot.id,
+                projectIds: [projectId],
+              });
+            }
+            if (launchThreadOption._tag !== "Some") {
+              return yield* new BotPlatformError({
+                detail: "Thread launch service is unavailable.",
+              });
+            }
+            const launched = yield* launchThreadOption.value.launch({
+              commandId: CommandId.make(`bot-session:${yield* random.uuidV4()}`),
+              projectId,
+              title: `${bot.name} session`,
+              modelSelection: bot.modelSelection ?? {
+                instanceId: "claudeAgent" as never,
+                model: "claude-haiku-5-5",
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              workspaceStrategy: usesDedicatedBotProject
+                ? { type: "root" }
+                : { type: "existing_worktree", worktreePath: bot.workspacePath },
+              createdBy: "system",
+              creationSource: "server",
+              generateTitle: false,
+            });
+            const result = yield* sessions.startNewSession({
+              botId: input.botId,
+              threadId: launched.threadId,
+              title: input.title,
+            });
+            if (result.endedSession !== null) {
+              yield* reviewer
+                .triggerImmediateReview({
+                  botId: input.botId,
+                  threadId: result.endedSession.threadId,
+                })
+                .pipe(Effect.ignoreCause({ log: true }));
+            }
+            yield* botsChanged;
+            return result;
+          }),
+        ),
+      sessionsList: (input) => mapRpcError(sessions.listSessions(input)),
+      sessionsSearchHistory: (input) => mapRpcError(sessions.searchHistory(input)),
+      memoryList: (input) => mapRpcError(memory.listFacts(input)),
+      memoryCreate: (input) =>
+        mapRpcError(
+          memory.createFact(input, userActor).pipe(
+            Effect.map((fact) => ({ fact })),
+            Effect.tap(() => memoryChanged),
+          ),
+        ),
+      memoryUpdate: (input) =>
+        mapRpcError(
+          memory.updateFact(input, userActor).pipe(
+            Effect.map((fact) => ({ fact })),
+            Effect.tap(() => memoryChanged),
+          ),
+        ),
+      memoryPause: (input) =>
+        mapRpcError(
+          memory.pauseFact(input, userActor).pipe(
+            Effect.map((fact) => ({ fact })),
+            Effect.tap(() => memoryChanged),
+          ),
+        ),
+      memoryRestore: (input) =>
+        mapRpcError(
+          memory.restoreFact(input, userActor).pipe(
+            Effect.map((fact) => ({ fact })),
+            Effect.tap(() => memoryChanged),
+          ),
+        ),
+      memoryForget: (input) =>
+        mapRpcError(
+          memory.forgetFact(input, userActor).pipe(
+            Effect.map((fact) => ({ fact })),
+            Effect.tap(() => memoryChanged),
+          ),
+        ),
+      memoryRecall: (input) => mapRpcError(memory.recallFacts(input)),
+      memoryGetReviewSettings: (input) => mapRpcError(memory.getReviewSettings(input)),
+      memorySetReviewSettings: (input) =>
+        mapRpcError(memory.setReviewSettings(input).pipe(Effect.tap(() => memoryChanged))),
+      connectionsList: (input) => mapRpcError(connections.listConnections(input)),
+      connectionsAdd: (input) =>
+        mapRpcError(
+          connections.addConnection(input).pipe(
+            Effect.map((connection) => ({ connection })),
+            Effect.tap(() => connectionsChanged),
+          ),
+        ),
+      connectionsRemove: (input) =>
+        mapRpcError(
+          connections.removeConnection(input).pipe(
+            Effect.as({ connectionId: input.connectionId }),
+            Effect.tap(() => connectionsChanged),
+          ),
+        ),
+      connectionsSetBotSwitch: (input) =>
+        mapRpcError(
+          connections.setBotSwitch(input).pipe(
+            Effect.map((botSwitch) => ({ switch: botSwitch })),
+            Effect.tap(() => connectionsChanged),
+          ),
+        ),
+      signInStart: (input) =>
+        mapRpcError(
+          connections.startSignIn(input).pipe(
+            Effect.map((card) => ({ card })),
+            Effect.tap(() => signInCardChanged),
+          ),
+        ),
+      signInOpen: (input) => mapRpcError(connections.openSignIn(input)),
+      signInFinish: (input) =>
+        mapRpcError(
+          connections.finishSignIn(input).pipe(
+            Effect.map((card) => ({ card })),
+            Effect.tap(() => signInCardChanged),
+          ),
+        ),
+      signInCancel: (input) =>
+        mapRpcError(
+          connections.cancelSignIn(input).pipe(
+            Effect.map((card) => ({ card })),
+            Effect.tap(() => signInCardChanged),
+          ),
+        ),
+      signInRestart: (input) =>
+        mapRpcError(
+          connections.restartSignIn(input).pipe(
+            Effect.map((card) => ({ card })),
+            Effect.tap(() => signInCardChanged),
+          ),
+        ),
+      subscribe: events.subscribe,
+      botMcpRuntime: makeBotSystemMcpRuntime({ memory, sessions, registry, connections, events }),
+    });
+    return service;
+  }),
+);

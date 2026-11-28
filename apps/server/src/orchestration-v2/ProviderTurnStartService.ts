@@ -37,6 +37,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { BotPlatformHooks } from "@t3tools/bot-core/server/BotPlatformShared";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -414,6 +415,9 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    // BEGIN LILBOT-HOOK: turn-memory-context
+    const botPlatformHooksOption = yield* Effect.serviceOption(BotPlatformHooks);
+    // END LILBOT-HOOK
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2378,7 +2382,25 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          // BEGIN LILBOT-HOOK: turn-memory-context
+          const botMemoryContext =
+            compact || slashCommand || Option.isNone(botPlatformHooksOption)
+              ? null
+              : yield* botPlatformHooksOption.value
+                  .turnMemoryContext(turnInput.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+          if (compact && Option.isSome(botPlatformHooksOption)) {
+            yield* botPlatformHooksOption.value
+              .markContextReset(turnInput.threadId)
+              .pipe(Effect.ignore);
+          }
+          // END LILBOT-HOOK
+          const context = [
+            delivery.context,
+            botMemoryContext?.text ?? "",
+            sideChatContext,
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

@@ -108,7 +108,7 @@ export class BotMcpOAuthTokenError extends Schema.TaggedError<BotMcpOAuthTokenEr
   }
 }
 
-type BotMcpConnectionsError =
+export type BotMcpConnectionsError =
   | BotMcpConnectionsStoreError
   | BotMcpConnectionInputError
   | BotMcpConnectionNotFoundError
@@ -180,6 +180,9 @@ export class BotMcpConnectionsService extends Context.Service<
     }) => Effect.Effect<{ url: string }, BotMcpConnectionsError>;
     readonly finishSignIn: (input: {
       readonly cardId: BotSignInCardId;
+      readonly callbackUrl: string;
+    }) => Effect.Effect<BotSignInCard, BotMcpConnectionsError>;
+    readonly finishSignInByCallbackUrl: (input: {
       readonly callbackUrl: string;
     }) => Effect.Effect<BotSignInCard, BotMcpConnectionsError>;
     readonly cancelSignIn: (input: {
@@ -1600,6 +1603,37 @@ export const layer = (input: { readonly redirectUri: string }) =>
         yield* updateCard({ cardId: row.id, state: "expired", completedAt: startupNow });
       }
 
+      const finishSignInByCallbackUrl: BotMcpConnectionsService["Service"]["finishSignInByCallbackUrl"] =
+        Effect.fn("BotMcpConnectionsService.finishSignInByCallbackUrl")(function* ({
+          callbackUrl,
+        }) {
+          let stateParam: string | null = null;
+          try {
+            stateParam = new URL(callbackUrl).searchParams.get("state");
+          } catch {
+            return yield* new BotMcpSignInCallbackError({ cardId: "unknown" });
+          }
+          if (stateParam === null || stateParam.length === 0) {
+            return yield* new BotMcpSignInCallbackError({ cardId: "unknown" });
+          }
+          const stateBytes = Buffer.from(stateParam, "utf8");
+          let matchedCardId: BotSignInCardId | null = null;
+          for (const [cardId, flow] of pendingFlows.entries()) {
+            const expectedBytes = Buffer.from(flow.state, "utf8");
+            if (
+              expectedBytes.length === stateBytes.length &&
+              NodeCrypto.timingSafeEqual(expectedBytes, stateBytes)
+            ) {
+              matchedCardId = BotSignInCardId.make(cardId);
+              break;
+            }
+          }
+          if (matchedCardId === null) {
+            return yield* new BotMcpSignInCallbackError({ cardId: "unknown" });
+          }
+          return yield* finishSignIn({ cardId: matchedCardId, callbackUrl });
+        });
+
       return BotMcpConnectionsService.of({
         addConnection,
         listConnections,
@@ -1608,6 +1642,7 @@ export const layer = (input: { readonly redirectUri: string }) =>
         startSignIn,
         openSignIn,
         finishSignIn,
+        finishSignInByCallbackUrl,
         cancelSignIn,
         restartSignIn,
         expireStaleCards,

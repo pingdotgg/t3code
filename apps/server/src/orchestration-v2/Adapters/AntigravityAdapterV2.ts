@@ -164,7 +164,14 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            // BEGIN LILBOT-HOOK: antigravity-session-isolation
+            sessionSystemPromptAppend: [
+              PULL_REQUEST_LINKING_INSTRUCTIONS,
+              input.processEnvironment?.T3_BOT_SYSTEM_PROMPT_APPEND,
+            ]
+              .filter((part): part is string => typeof part === "string" && part.length > 0)
+              .join("\n\n"),
+            // END LILBOT-HOOK
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
