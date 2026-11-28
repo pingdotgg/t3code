@@ -54,6 +54,7 @@ import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
+  PluginCardError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -1492,6 +1493,14 @@ export const layerWsRpc = (
         yield* Effect.serviceOption(PluginCards.PluginCards),
         () => PluginCards.unavailable,
       );
+      // Placeholder until the real run handlers replace it.
+      const runFeatureNotWired = () =>
+        Effect.fail(
+          new PluginCardError({
+            reason: "unavailable",
+            detail: "The run feature is not wired on this server yet.",
+          }),
+        );
       const initiativeBoard = Option.getOrElse(
         yield* Effect.serviceOption(InitiativeBoard.InitiativeBoard),
         () => InitiativeBoard.unavailable,
@@ -2383,6 +2392,12 @@ export const layerWsRpc = (
         [WS_METHODS.pluginCardsAnswerDecision]: (input) => pluginCards.answerDecision(input),
         [WS_METHODS.pluginCardsRunAction]: (input) => pluginCards.runAction(input),
         [WS_METHODS.pluginCardsReadAsset]: (input) => pluginCards.readAsset(input),
+        [WS_METHODS.pluginCardsSendRunMessage]: runFeatureNotWired,
+        [WS_METHODS.pluginCardsCancelRunMessage]: runFeatureNotWired,
+        [WS_METHODS.pluginCardsRetryRunMessage]: runFeatureNotWired,
+        [WS_METHODS.pluginCardsDropInitiative]: runFeatureNotWired,
+        [WS_METHODS.pluginCardsRefreshDispatchReadiness]: runFeatureNotWired,
+        [WS_METHODS.pluginCardsListRunSessions]: runFeatureNotWired,
         [WS_METHODS.iter8SubscribeReview]: () => iter8Review.subscribe,
         [WS_METHODS.iter8CreateNote]: (input) => iter8Review.createNote(input),
         [WS_METHODS.iter8UpdateNote]: (input) => iter8Review.updateNote(input),
