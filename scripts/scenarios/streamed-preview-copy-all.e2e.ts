@@ -75,14 +75,11 @@ test(
         return browser.evaluate(async () => {
           const text = document.querySelector<HTMLTextAreaElement>("#streamed-paste-target")!.value;
           const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-          return Array.from(new Uint8Array(digest), (byte) =>
-            byte.toString(16).padStart(2, "0"),
-          ).join("");
+          return Array.from(new Uint8Array(digest));
         });
       };
-      await expect
-        .poll(pasted)
-        .toBe(NodeCrypto.createHash("sha256").update(contents).digest("hex"));
+      const expected = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
+      await expect.poll(pasted).toEqual(Array.from(new Uint8Array(expected)));
     }
   },
 );
