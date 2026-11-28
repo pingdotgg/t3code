@@ -2112,7 +2112,17 @@ it.effect.each([true, false])(
           at: "09:00",
           days: [0, 1, 2, 3, 4, 5, 6],
         };
-        expect.soft(yield* call("kin_schedule", laterRun)).toContain(OUTSIDE_REFUSAL);
+        expect
+          .soft(yield* call("kin_schedule", laterRun))
+          .toContain(
+            "This turn read text from a connected service, so it can't set up a schedule now. Say what you would set up and ask for a reply in the owner's own words to go ahead. The owner's next message can start it.",
+          );
+        expect
+          .soft(yield* call("kin_cancel", { itemId: "earlier-routine", sourceEventId }))
+          .toContain(OUTSIDE_REFUSAL);
+        expect
+          .soft(yield* call("project_note", { key: "PRJ-1", note: "Use the new checklist." }))
+          .toContain(OUTSIDE_REFUSAL);
         expect
           .soft(
             yield* call("kin_defer", {

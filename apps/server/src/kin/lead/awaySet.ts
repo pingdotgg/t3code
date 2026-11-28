@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { storedClientId } from "../chat/KinChatRepository.ts";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { profileSets } from "../people/profileFields.ts";
 import { reholdAfter, validZone } from "../triggers/quietHold.ts";
@@ -19,7 +20,7 @@ import { personSees } from "../work/teamView.ts";
 import { turnAsker } from "./Audience.ts";
 import { directKey } from "./LeadAccess.ts";
 import type { resolveLead } from "./LeadMemory.ts";
-import { ownTypedSql } from "../chat/keySent.ts";
+import { keySentSql } from "../chat/keySent.ts";
 
 export const AwaySetInput = Schema.Struct({
   until: Schema.optional(Schema.NullOr(KinDay)).annotate({
@@ -53,6 +54,17 @@ const written = (day: string, today: string) =>
     day.slice(0, 4) === today.slice(0, 4) ? "day" : "dayYear",
     { zone: "UTC", locale: KIN_TEXT_LOCALE },
   ).replace(/,/g, "");
+
+/**
+ * Message `m` is a person's own typed text as it stands: posted, not relayed, passed on, key-sent
+ * or Kin's private copy (kin_take_private sends it with its claim's key as its client id).
+ */
+export const ownTypedSql = (m: string) =>
+  `${m}.author_kind = 'human' AND ${m}.kind = 'text' AND ${m}.status = 'posted'
+    AND ${m}.relay_json IS NULL AND ${m}.origin_json IS NULL
+    AND NOT ${keySentSql(`${m}.client_message_id`)}
+    AND NOT EXISTS (SELECT 1 FROM kin_handoffs h WHERE h.org_id = ${m}.org_id
+      AND ${m}.client_message_id = '${storedClientId("send", "")}' || h.message_id)`;
 
 /**
  * The person whose own typed message, in their own direct chat with this agent, is everything
