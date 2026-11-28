@@ -39,6 +39,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Chat from "../chat/KinChatRepository.ts";
 import { startWakeupRun } from "../chat/WakeupAuthority.testkit.ts";
 import * as Memory from "../memory/Memory.ts";
+import { indexIsStale } from "../memory/buildIndex.ts";
 import { authorise, fingerprint } from "../memory/sensitivity.ts";
 import { salesRules } from "../sales/instructions.ts";
 import { instructions } from "./instructions.ts";
@@ -74,7 +75,7 @@ import {
   renderSessionDelta,
 } from "./LeadPrompt.ts";
 import * as sessionPrompt from "./LeadPrompt.ts";
-import type { PromptFingerprint } from "./sessionCarry.ts";
+import { fingerprintPrompt, type PromptFingerprint } from "./sessionCarry.ts";
 import { captureChatCursor, readCursor } from "./sessionChanges.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { CHIEF_OF_STAFF_SET_UP } from "./characterDefaults.ts";
@@ -1002,6 +1003,30 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+const originalIndexAt = "2026-11-20T14:05:00.000Z";
+const rebuiltIndexAt = "2026-11-22T14:05:00.000Z";
+const datedIndexMemory = Layer.effect(
+  Memory.Memory,
+  Effect.map(Memory.Memory, (memory) =>
+    Memory.Memory.of({
+      ...memory,
+      readPromptSnapshot: (org, head, options) =>
+        memory
+          .readPromptSnapshot(org, head === "carry-date-only" ? "head-one" : head, options)
+          .pipe(
+            Effect.map((snapshot) => ({
+              ...snapshot,
+              index: [
+                `As of ${head === "head-one" ? originalIndexAt : rebuiltIndexAt}`,
+                snapshot.index,
+                "As of Tidewater Freight's last review, the port manifest was open.",
+              ].join("\n"),
+            })),
+          ),
+    }),
+  ),
+);
+
 it.effect("a carried turn's change list holds only what changed", () =>
   Effect.gen(function* () {
     const { ownerInput } = yield* richPromptFixture;
@@ -1011,9 +1036,11 @@ it.effect("a carried turn's change list holds only what changed", () =>
     yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, agent_id, role, joined_at)
       VALUES ('direct-lead', ${orgId}, ${direct}, 'agent', ${agentId}, 'member', ${timestamp})`;
     yield* sql`UPDATE kin_chats SET last_seq = 2 WHERE chat_id = ${direct}`;
+    const observed: PromptFingerprint[] = [];
     const given = {
       ...(yield* ownerInput("carry-owner")),
       lane: { chatId: direct, mode: "reply" as const },
+      observePrompt: (fingerprint: PromptFingerprint) => observed.push(fingerprint),
     };
     const previous = {
       ...(yield* prompt.buildSession(given)),
@@ -1024,6 +1051,29 @@ it.effect("a carried turn's change list holds only what changed", () =>
     const deltaStart = [CARRIED_TURN_NOTE, previous.sections.header].join("\n\n");
     const same = yield* prompt.buildSession({ ...given, previous });
     expect(same.delta).toBe(deltaStart);
+
+    const rebuiltInput = { ...given, memoryHead: "carry-date-only" };
+    const rebuilt = yield* prompt.buildSession({ ...rebuiltInput, previous });
+    const originalIndex: string = JSON.parse(previous.index);
+    const rebuiltIndex: string = JSON.parse(rebuilt.index);
+    expect(indexIsStale(originalIndex, Date.parse(rebuiltIndexAt))).toBe(true);
+    expect(indexIsStale(rebuiltIndex, Date.parse(rebuiltIndexAt))).toBe(false);
+    expect(rebuilt.full).toBe(yield* prompt.build(rebuiltInput));
+    expect(previous.full).toContain(`As of ${originalIndexAt}`);
+    expect(rebuilt.full).toBe(previous.full.replace(originalIndexAt, rebuiltIndexAt));
+    expect({
+      delta: rebuilt.delta,
+      indexChanged: rebuilt.indexChanged,
+      originalFingerprint: observed[0]?.index,
+      rebuiltFingerprint: observed[2]?.index,
+      standing: observed[2]?.standing,
+    }).toEqual({
+      delta: deltaStart,
+      indexChanged: 0,
+      originalFingerprint: fingerprintPrompt([], originalIndex).index?.slice(1),
+      rebuiltFingerprint: fingerprintPrompt([], rebuiltIndex).index?.slice(1),
+      standing: observed[0]?.standing,
+    });
 
     const sizes = Object.entries({
       standing: previous.standing,
@@ -1105,7 +1155,17 @@ ${PROMPT_HEADINGS.recentChat}
 > BEGIN QUOTE: recent chat
 ${newLine}
 > END QUOTE`);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(
+    Effect.provide(
+      withoutMarker(
+        KinLeadPrompt.layer.pipe(
+          Layer.provideMerge(Layer.merge(repository, datedIndexMemory.pipe(Layer.provide(memory)))),
+          Layer.provideMerge(database),
+          Layer.merge(teamMemory({ KIN_TEAM_MEMORY: "on" })),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("returns only the four Work change sequences shown, and only when Work is sent", () =>
