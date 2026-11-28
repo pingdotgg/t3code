@@ -115,8 +115,9 @@ class FileMemento {
   }
 
   async update(key, value) {
-    if (value === undefined) delete this.data[key];
-    else this.data[key] = JSON.parse(JSON.stringify(value));
+    const json = value === undefined ? undefined : JSON.stringify(value);
+    if (json === undefined) delete this.data[key];
+    else this.data[key] = JSON.parse(json);
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
   }

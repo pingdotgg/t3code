@@ -95,11 +95,13 @@ function supervise() {
   const stopChild = (reason) => {
     const current = child;
     if (!current) return Promise.resolve();
+    if (current.stopping) return current.stopping;
     logger.info(`${reason}; stopping extensions`);
     current.expectedExit = true;
-    return new Promise((resolve) => {
-      const timeout = setTimeout(() => current.kill(), 5000);
-      const forceKill = setTimeout(() => current.kill('SIGKILL'), 8000);
+    current.stopping = new Promise((resolve) => {
+      // The host gives extensions 5 s to deactivate, then closes their terminals.
+      const timeout = setTimeout(() => current.kill(), 8000);
+      const forceKill = setTimeout(() => current.kill('SIGKILL'), 11_000);
       current.once('exit', () => {
         clearTimeout(timeout);
         clearTimeout(forceKill);
@@ -115,6 +117,7 @@ function supervise() {
         });
       }
     });
+    return current.stopping;
   };
 
   const startChild = () => {

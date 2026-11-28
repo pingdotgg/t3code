@@ -50,6 +50,7 @@ function readDisabled(stateDb) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(stateDb, { readOnly: true, timeout: 1000 });
   try {
+    if (!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'ItemTable'").get()) return new Set();
     const row = db.prepare("select value from ItemTable where key = 'extensionsIdentifiers/disabled'").get();
     return new Set(JSON.parse(row?.value ?? '[]').map((entry) => String(entry.id).toLowerCase()));
   } finally {
@@ -215,8 +216,11 @@ class ExtensionEntry {
     });
   }
 
-  activate() {
-    return this.host.activate(this.id, 'requested by another extension');
+  // As in VS Code, another extension's activate() call rejects when this extension failed to start.
+  async activate() {
+    const exports = await this.host.activate(this.id, 'requested by another extension');
+    if (this.state.error) throw this.state.error;
+    return exports;
   }
 }
 
@@ -234,7 +238,8 @@ class ExtensionHost {
       if (workbench.extensions.has(key)) continue;
       const entry = new ExtensionEntry(found, this);
       this.entries.set(key, entry);
-      workbench.registerExtension(entry);
+      // Like VS Code with disabled extensions, excluded ones are invisible to other extensions.
+      if (found.builtin || enabled.has(key)) workbench.registerExtension(entry);
     }
     this.waitGraph = new Map();
     workbench.onUnknownCommand = (id) => this.waitBriefly(this.trigger((event) => event === `onCommand:${id}`, { includeStarted: true }));

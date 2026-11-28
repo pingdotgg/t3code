@@ -8,6 +8,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 // An extension stuck in an error loop can print thousands of lines a second; past this many per
 // second the rest are counted and summarized instead of written.
 const MAX_LINES_PER_SECOND = 200;
+const STAT_EVERY = 200;
 
 function format(part) {
   if (part instanceof Error) return part.stack || part.message;
@@ -20,19 +21,26 @@ function format(part) {
 }
 
 function createLogger({ file, level = 'info', console: toConsole = true, scope = 'host' }) {
+  // The supervisor and the host append to the same file, so each process's own byte count only
+  // estimates the size; the real size is checked before rotating and every STAT_EVERY lines.
   let bytes = 0;
-  const rotate = () => {
+  let sinceStat = 0;
+  const rotateIfFull = () => {
+    sinceStat = 0;
+    try {
+      bytes = fs.statSync(file).size;
+    } catch {
+      bytes = 0;
+    }
+    if (bytes <= MAX_BYTES) return;
     try {
       fs.renameSync(file, `${file}.1`);
+      bytes = 0;
     } catch {}
-    bytes = 0;
   };
   if (file) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    try {
-      bytes = fs.statSync(file).size;
-    } catch {}
-    if (bytes > MAX_BYTES) rotate();
+    rotateIfFull();
   }
   const threshold = LEVELS[level] ?? LEVELS.info;
   let windowStart = 0;
@@ -41,7 +49,7 @@ function createLogger({ file, level = 'info', console: toConsole = true, scope =
 
   function append(line) {
     if (!file) return;
-    if (bytes > MAX_BYTES) rotate();
+    if (bytes > MAX_BYTES || ++sinceStat >= STAT_EVERY) rotateIfFull();
     try {
       fs.appendFileSync(file, line);
       bytes += Buffer.byteLength(line);

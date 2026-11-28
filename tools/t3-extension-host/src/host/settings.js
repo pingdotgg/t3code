@@ -76,14 +76,16 @@ class SettingsStore {
   }
 
   read(file) {
+    // A file that can't be stat'ed records 0, like changedOnDisk() does; one that exists but can't be
+    // parsed keeps its mtime, so it is only read again after it changes.
+    this.mtimes.set(file, 0);
     try {
       this.mtimes.set(file, fs.statSync(file).mtimeMs);
       const value = parseJsonc(fs.readFileSync(file, 'utf8'));
       if (!isPlainObject(value)) throw new Error('expected a JSON object');
       return value;
     } catch (error) {
-      if (error.code === 'ENOENT') this.mtimes.set(file, 0);
-      else this.logger.warn(`Could not read ${file}: ${error.message}`);
+      if (error.code !== 'ENOENT') this.logger.warn(`Could not read ${file}: ${error.message}`);
       return {};
     }
   }

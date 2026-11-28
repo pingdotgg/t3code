@@ -38,11 +38,29 @@ process.on('uncaughtException', (error) => {
   recordError(error);
   logger.error('Uncaught exception:', error);
 });
+// Language servers that extensions start run on this Node; its deprecation warnings would reach
+// their output channels as errors (VS Code's bundled Node doesn't print most of them).
+process.env.NODE_NO_WARNINGS ??= '1';
+
+const HOST_SRC = path.resolve(__dirname, '..').toLowerCase();
+// Replaced once extensions are discovered; names the extension a stack trace comes from.
+let extensionOf = () => null;
+
+// A rejection whose stack is entirely inside one extension is that extension's own business; VS Code
+// only writes those to its hidden extension host log. Any host frame keeps it a warning.
+function extensionOwner(error) {
+  const stack = String(error?.stack ?? '').toLowerCase();
+  if (!stack || stack.includes(HOST_SRC)) return null;
+  return extensionOf(stack);
+}
+
 // While stopping, extensions reject their pending requests (Discord's CONNECTION_ENDED, for one); that's expected.
 let stopping = false;
 process.on('unhandledRejection', (error) => {
   recordError(error);
+  const owner = extensionOwner(error);
   if (stopping) logger.debug('Unhandled rejection while stopping:', error);
+  else if (owner) logger.child(owner).debug('Unhandled rejection inside the extension:', error);
   else logger.warn('Unhandled rejection:', error);
 });
 
@@ -297,10 +315,21 @@ async function main() {
   });
   installVscodeModule(workbench.api);
 
-  const owners = [...registry.values()].map((found) => ({ id: found.id, paths: [found.dir, pathToFileURL(found.dir).href] }));
+  const owners = [...registry.values()].map((found) => ({ id: found.id, paths: [found.dir, pathToFileURL(found.dir).href].map((p) => p.toLowerCase()) }));
+  // Bundled extensions with source maps report their original paths, outside their install folder.
+  const extensionRoots = [config.extensionsDir, vscodeApp && path.join(vscodeApp, 'extensions')].filter(Boolean).map((dir) => `${path.resolve(dir)}${path.sep}`.toLowerCase());
+  extensionOf = (stack) => {
+    const lower = stack.toLowerCase();
+    const owner = owners.find(({ paths }) => paths.some((p) => lower.includes(p)));
+    if (owner) return owner.id;
+    for (const root of extensionRoots) {
+      const index = lower.indexOf(root);
+      if (index >= 0) return lower.slice(index + root.length).split(/[\\/]/)[0] || null;
+    }
+    return null;
+  };
   setMissingReporter((name, stack) => {
-    const owner = owners.find(({ paths }) => paths.some((p) => stack.includes(p)));
-    logger.child('compat').debug(`${owner?.id ?? 'An extension'} called vscode.${name}, which T3 Code can't provide; ignored`);
+    logger.child('compat').debug(`${extensionOf(stack) ?? 'An extension'} called vscode.${name}, which T3 Code can't provide; ignored`);
   });
 
   if (SCAN_TARGET) return scan(SCAN_TARGET, { workbench, settings, registry });
