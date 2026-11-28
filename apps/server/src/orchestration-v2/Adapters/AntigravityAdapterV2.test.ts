@@ -3531,11 +3531,11 @@ describe("AntigravityAdapterV2 swarm workers", () => {
       const idled = firstTurn.findLast((event) => event.type === "subagent.updated");
       assert.equal(idled?.type === "subagent.updated" && idled.subagent.status, "idle");
 
-      // post_message wakes it; it works, then blocks in swarm_wait again.
-      yield* writeWakeMode("anything");
+      // post_message wakes it; agy's first sign is an in-progress update for a new call.
+      yield* writeWakeMode("working");
       yield* startTurn(2, false);
       yield* send({
-        sessionUpdate: "tool_call",
+        sessionUpdate: "tool_call_update",
         toolCallId: workerToolCallId,
         kind: "edit",
         title: "Edit notes.md",
@@ -3559,7 +3559,7 @@ describe("AntigravityAdapterV2 swarm workers", () => {
         idled?.type === "subagent.updated" ? idled.subagent.childThreadId : undefined,
       );
 
-      // The coordinator's reply ends; the earlier report must not idle the waiting worker.
+      // The coordinator's reply ends; the earlier report must not idle the working worker.
       yield* send(usage);
       yield* send({
         sessionUpdate: "tool_call_update",
@@ -3578,6 +3578,12 @@ describe("AntigravityAdapterV2 swarm workers", () => {
         ),
         "idle",
       );
+
+      // Parked in swarm_wait, it no longer holds the coordinator's turn open.
+      yield* writeWakeMode("anything");
+      yield* send(usage);
+      const parked = (yield* until((event) => event.type === "subagent.updated")).at(-1);
+      assert.equal(parked?.type === "subagent.updated" && parked.subagent.status, "idle");
       yield* releaseSteer;
     }).pipe(Effect.provide(layerSession)),
   );

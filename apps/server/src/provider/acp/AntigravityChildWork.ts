@@ -1586,7 +1586,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 
 /**
  * agy 1.5 children report no end: one is done once its message or idle notice is in the parent's
- * inbox or its record says killed; a live swarm wake_mode outranks an earlier report. Returns the
+ * inbox or its record says killed; a swarm wake_mode "working" outranks an earlier report. Returns the
  * launching tool call ids of children still at work; none when the records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
@@ -1617,12 +1617,15 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       const atWork = new Set<string>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
-        if (swarmMember?.killed === true || swarmMember?.wakeMode === "mentions") continue;
-        // post_message wakes a member that already reported; "working" or "anything" (swarm_wait)
-        // is its current state, while "mentions" means it stopped.
-        const swarmLive =
-          swarmMember?.wakeMode === "working" || swarmMember?.wakeMode === "anything";
-        if (!swarmLive && reported.has(childId)) continue;
+        // "mentions" and "anything" (swarm_wait) are parked. post_message wakes a member that
+        // already reported, so "working" outranks that earlier report.
+        if (
+          swarmMember?.killed === true ||
+          swarmMember?.wakeMode === "mentions" ||
+          swarmMember?.wakeMode === "anything"
+        )
+          continue;
+        if (swarmMember?.wakeMode !== "working" && reported.has(childId)) continue;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;

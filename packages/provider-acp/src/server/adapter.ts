@@ -5086,14 +5086,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        // A new tool call on an idle subagent's session means it is at work again, even past its
+        // A running tool call on an idle subagent's session means it is at work again, even past its
         // turn; subagentsOutlivingPrompt idles it again once it stops.
         const childSessionToolSubagent = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           sessionId: string,
-          newToolCall: boolean,
+          renewedWork: boolean,
         ) {
-          const resumes = newToolCall && flavor.subagentsOutlivingPrompt !== undefined;
+          const resumes = renewedWork && flavor.subagentsOutlivingPrompt !== undefined;
           const subagent =
             context.subagentsBySessionId.get(sessionId) ??
             (resumes ? idleChildSubagents.get(sessionId) : undefined);
@@ -7218,7 +7218,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? yield* childSessionToolSubagent(
                   context,
                   toolChildSessionId ?? notification.sessionId,
-                  update.sessionUpdate === "tool_call",
+                  // A finishing update can be stale; a new or still-running call is renewed work.
+                  update.sessionUpdate === "tool_call" ||
+                    (update.sessionUpdate === "tool_call_update" &&
+                      (update.status === "pending" || update.status === "in_progress")),
                 )
               : undefined;
           // Only a known child takes the call; an unknown one stays on the root's timeline.

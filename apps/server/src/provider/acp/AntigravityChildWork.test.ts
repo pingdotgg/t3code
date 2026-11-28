@@ -667,40 +667,48 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { action: "add", name: "integrator", brief: "Wait for the board" },
           "waiting",
         );
-        // The integrator reported once, then post_message woke it into swarm_wait again.
+        // The integrator reported once, then post_message woke it.
         yield* writeFile(
           [ROOT, ".system_generated", "messages", "integrator-report.json"],
           JSON.stringify({ sender: workerWaiting, content: "First review done." }),
         );
-        yield* writeFile(
-          [ROOT, ".system_generated", "swarm", "members.json"],
-          JSON.stringify({
-            title: "Shard audit",
-            members: {
-              coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
-              "shard-1": { conversation_id: workerOne, role: "worker", wake_mode: "mentions" },
-              "shard-2": { conversation_id: workerTwo, role: "worker", wake_mode: "working" },
-              retired: {
-                conversation_id: workerKilled,
-                role: "worker",
-                desired_state: "KILLED",
-                phase: "KILLED",
-                wake_mode: "working",
+        const writeRoster = (integratorWakeMode: string) =>
+          writeFile(
+            [ROOT, ".system_generated", "swarm", "members.json"],
+            JSON.stringify({
+              title: "Shard audit",
+              members: {
+                coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+                "shard-1": { conversation_id: workerOne, role: "worker", wake_mode: "mentions" },
+                "shard-2": { conversation_id: workerTwo, role: "worker", wake_mode: "working" },
+                retired: {
+                  conversation_id: workerKilled,
+                  role: "worker",
+                  desired_state: "KILLED",
+                  phase: "KILLED",
+                  wake_mode: "working",
+                },
+                integrator: {
+                  conversation_id: workerWaiting,
+                  role: "worker",
+                  wake_mode: integratorWakeMode,
+                },
               },
-              integrator: { conversation_id: workerWaiting, role: "worker", wake_mode: "anything" },
-            },
-          }),
-        );
+            }),
+          );
+        const atWork = readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_batch", "call_retired", "call_integrator"],
+        });
 
         // shard-1 is parked on mentions and retired is killed; shard-2 keeps call_batch active and
-        // the integrator, blocked in swarm_wait after an earlier report, keeps call_integrator active.
-        expect(
-          yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
-            rootSessionId: ROOT,
-            toolCallIds: ["call_batch", "call_retired", "call_integrator"],
-          }),
-        ).toEqual(["call_batch", "call_integrator"]);
+        // the woken integrator keeps call_integrator active despite its earlier report.
+        yield* writeRoster("working");
+        expect(yield* atWork).toEqual(["call_batch", "call_integrator"]);
+        // Blocked in swarm_wait, the integrator is parked and holds nothing open.
+        yield* writeRoster("anything");
+        expect(yield* atWork).toEqual(["call_batch"]);
 
         const batchChildren = yield* read(profile, "call_batch");
         expect(batchChildren.map((child) => [child.role, child.prompt])).toEqual([
