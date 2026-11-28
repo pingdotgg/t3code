@@ -35,6 +35,29 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   );
 }
 
+/**
+ * A native menu over its parent's frame: a tap opens `items` (sections by `group`, checkmarks by
+ * `on`). Render it as the last child of the view that opens the menu.
+ */
+export function MenuOverlay(props: {
+  readonly items: ReadonlyArray<NavigationFilter>;
+  readonly accessibilityTitle: string;
+  readonly onSelect: (id: string) => void;
+}) {
+  return (
+    <NativeMenuButton
+      items={[...props.items]}
+      accessibilityTitle={props.accessibilityTitle}
+      layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      ref={(view) => {
+        if (view === null) return;
+        view.setOnSelect(props.onSelect);
+        return () => view.setOnSelect(undefined);
+      }}
+    />
+  );
+}
+
 /** A row of filter chips, one per exclusive group. */
 export function MenuChips(props: {
   readonly groups: ReadonlyArray<FilterGroup>;

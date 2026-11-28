@@ -1,12 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  type IssueComment,
-  type IssueDetail,
-  type IssueLinkedPullRequest,
-  type IssueState,
-  IssueTrackerKind,
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type {
+  IssueActor,
+  IssueComment,
+  IssueDetail,
+  IssueEvent,
+  IssueEventReference,
+  IssueReaction,
+  IssueState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -20,6 +23,7 @@ import {
   View,
 } from "react-nitro-renderer";
 
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -28,54 +32,56 @@ import {
   issues,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { environmentProjects } from "../../state/threads.ts";
+import { openActionMenu } from "../../ui/actionMenu.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
-import { OpenLink } from "../../ui/OpenLink.tsx";
+import { MenuOverlay } from "../../ui/MenuChips.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
-import {
-  CommentComposer,
-  LabelPills,
-  ListMessage,
-  StatePill,
-  TextButton,
-} from "../forge/ForgeUI.tsx";
+import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import {
+  type IssueParams,
+  issueIdentity,
+  issueTarget,
+  refreshIssueLists,
+  useIssueAccess,
+  useIssueConnected,
+} from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 
-type Target = ReturnType<typeof issueTarget>;
-
-function issueTarget(params: DetailRoutes["Issue"]) {
-  return {
-    environmentId: params.environmentId,
-    input: {
-      projectId: params.projectId,
-      tracker: IssueTrackerKind.make(params.tracker),
-      ...(params.host ? { host: params.host } : {}),
-      scope: params.scope,
-      key: params.issueKey,
-    },
-  };
-}
+type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
 type Rows = {
-  overview: { readonly detail: IssueDetail; readonly canWrite: boolean };
-  heading: { readonly title: string };
-  older: { readonly loading: boolean; readonly error: string | null };
-  comment: { readonly comment: IssueComment; readonly nowMs: number };
-  event: {
-    readonly sentence: string;
-    readonly actor: string;
-    readonly at: string;
+  identity: {
+    readonly detail: IssueDetail;
+    readonly access: IssueAccess | null;
+    readonly busy: boolean;
     readonly nowMs: number;
   };
+  error: { readonly message: string };
+  loading: Record<string, never>;
+  description: { readonly detail: IssueDetail; readonly canReact: boolean };
+  linkedPullRequests: { readonly detail: IssueDetail };
+  linkedThreads: { readonly detail: IssueDetail };
+  heading: { readonly title: string };
+  older: { readonly loading: boolean; readonly disabled: boolean };
+  empty: Record<string, never>;
+  comment: { readonly comment: IssueComment; readonly canReact: boolean; readonly nowMs: number };
+  event: { readonly event: IssueEvent; readonly sentence: string; readonly nowMs: number };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
 
 const IssueContext = createContext<{
-  readonly target: Target;
+  readonly params: IssueParams;
+  readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
 } | null>(null);
 
@@ -85,156 +91,443 @@ function useIssueContext() {
   return context;
 }
 
-function LinkedPullRequests(props: {
-  readonly detail: IssueDetail;
-  readonly linked: ReadonlyArray<IssueLinkedPullRequest>;
-}) {
+function Avatar(props: { readonly actor: IssueActor | null; readonly size: number }) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { target } = useIssueContext();
-  return (
-    <GroupedSection title="Linked pull requests">
-      {props.linked.map((pr) => {
-        const status = pullRequestStatus(pr);
-        return (
-          <GroupedRow
-            key={pr.url}
-            icon={status.icon}
-            iconColor={toneColor(theme, status.tone)}
-            title={pr.title}
-            subtitle={`${pr.repository} #${pr.number}${pr.closesIssue ? " · closes this issue" : ""}`}
-            chevron
-            onPress={() =>
-              navigation.push("PullRequest", {
-                environmentId: target.environmentId,
-                projectId: props.detail.projectId,
-                ...(URL.canParse(pr.url) ? { host: new URL(pr.url).host } : {}),
-                repository: pr.repository,
-                number: pr.number,
-                title: `#${pr.number}`,
-              })
-            }
-          />
-        );
-      })}
-    </GroupedSection>
+  return props.actor?.avatarUrl ? (
+    <RemoteImage url={props.actor.avatarUrl} size={props.size} />
+  ) : (
+    <Icon name="person.crop.circle.fill" size={props.size} color={theme.iconMuted} />
   );
 }
 
-function StateActions(props: {
-  readonly detail: IssueDetail;
-  readonly states: ReadonlyArray<IssueState>;
-}) {
-  const theme = useTheme();
-  const { target } = useIssueContext();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const move = (state: IssueState) => {
-    if (busy !== null) return;
-    setBusy(state.name);
-    setError(null);
-    void runAtomCommand(
-      appAtomRegistry,
-      issues.setState,
-      { environmentId: target.environmentId, input: { ...target.input, state: state.name } },
-      { reportFailure: false },
-    ).then((result) => {
-      setBusy(null);
-      setError(commandError(result));
-    });
-  };
-  return (
-    <View layout={{ gap: 8 }}>
-      <GroupedSection title="Move to">
-        {props.states.map((state) => {
-          const status = issueStatus(state);
-          return (
-            <GroupedRow
-              key={state.name}
-              icon={status.icon}
-              iconColor={toneColor(theme, status.tone)}
-              title={busy === state.name ? "Working…" : state.name}
-              onPress={() => move(state)}
-            />
-          );
-        })}
-      </GroupedSection>
-      {error === null ? null : (
-        <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-          {error}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-function Overview(props: Rows["overview"]) {
-  const theme = useTheme();
-  const { detail } = props;
-  const status = issueStatus(detail.state);
-  const access = issueWriteAccess(detail, props.canWrite);
-  return (
-    <View layout={{ gap: 16, paddingLeft: 16, paddingRight: 16, paddingTop: 16 }}>
-      <StatePill icon={status.icon} label={status.label} color={toneColor(theme, status.tone)} />
-      <Text fontSize={22} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
-        {detail.title}
-      </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-        {`${detail.scope} ${detail.displayKey} · opened by ${detail.author?.login ?? "someone"}${detail.assignees.length ? ` · assigned to ${detail.assignees.map((actor) => actor.login).join(", ")}` : ""}`}
-      </Text>
-      <LabelPills labels={detail.labels} />
-      <OpenLink url={detail.url} />
-      {detail.body.trim() === "" ? (
-        <Text fontSize={15} color={theme.tertiary}>
-          No description provided.
-        </Text>
-      ) : (
-        <Markdown text={detail.body} />
-      )}
-      {detail.linkedPullRequests.length > 0 ? (
-        <LinkedPullRequests detail={detail} linked={detail.linkedPullRequests} />
-      ) : null}
-      {access.states.length > 0 ? <StateActions detail={detail} states={access.states} /> : null}
-      {access.blocked !== null && detail.writable ? (
-        <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
-          {access.blocked}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function Heading(props: Rows["heading"]) {
+function SectionHeading(props: { readonly title: string }) {
   const theme = useTheme();
   return (
-    <Text
-      fontSize={13}
-      fontWeight="semibold"
-      color={theme.secondary}
-      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 28, paddingBottom: 4 }}
-    >
+    <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
       {props.title}
     </Text>
   );
 }
 
-function OlderRow(props: Rows["older"]) {
+/** A small tinted pill that opens an editor, like apps/mobile's Chip size="small". */
+function SmallChip(props: {
+  readonly label: string;
+  readonly icon: string;
+  readonly onPress: () => void;
+}) {
   const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        height: 26,
+        paddingLeft: 10,
+        paddingRight: 10,
+      }}
+      style={{ background: theme.groupedCard, cornerRadius: 13 }}
+    >
+      <Icon name={props.icon} size={12} color={theme.secondary} />
+      <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function StateControl(props: {
+  readonly state: IssueState;
+  readonly states: ReadonlyArray<IssueState>;
+  readonly busy: boolean;
+}) {
+  const theme = useTheme();
+  const { moveTo } = useIssueContext();
+  const status = issueStatus(props.state);
+  const color = toneColor(theme, status.tone);
+  const moves = props.busy ? [] : props.states;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "flex-start",
+        gap: 6,
+        minHeight: 32,
+      }}
+    >
+      <Icon name={status.icon} size={14} color={color} />
+      <Text fontSize={12} fontWeight="medium" color={color}>
+        {status.label}
+      </Text>
+      {moves.length > 0 ? <Icon name="chevron.down" size={9} color={theme.iconMuted} /> : null}
+      {moves.length > 0 ? (
+        <MenuOverlay
+          accessibilityTitle={`Issue state, ${status.label}`}
+          // The name is the id: unique within a workflow.
+          items={moves.map((move) => ({
+            id: move.name,
+            title: move.name,
+            group: "Issue state",
+            on: false,
+          }))}
+          onSelect={moveTo}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function Identity(props: Rows["identity"]) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = useIssueContext();
+  const { detail, access } = props;
+  const { nowMs } = props;
+  return (
+    <View layout={{ gap: 12, paddingBottom: 20 }}>
+      <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
+      <Text
+        fontSize={20}
+        fontWeight="bold"
+        color={theme.foreground}
+        numberOfLines={0}
+        lineHeight={28}
+      >
+        {detail.title}
+      </Text>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Avatar actor={detail.author} size={20} />
+        <Text
+          fontSize={12}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          layout={{ flex: 1 }}
+        >
+          {detail.author?.login ?? "Unknown author"}
+        </Text>
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          {detail.closedAt
+            ? `Closed ${relativeTime(detail.closedAt, nowMs)} ago`
+            : `Opened ${relativeTime(detail.createdAt, nowMs)} ago`}
+        </Text>
+      </View>
+      {detail.labels.length > 0 || access?.labels === true ? (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <LabelPills labels={detail.labels} />
+          {access?.labels === true ? (
+            <SmallChip
+              label={detail.labels.length ? "Edit" : "Add labels"}
+              icon="tag"
+              onPress={() => navigation.push("IssueLabels", params)}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <Text fontSize={12} color={theme.secondary}>
+          Assignees
+        </Text>
+        {detail.assignees.length === 0 ? (
+          <Text fontSize={12} color={theme.secondary}>
+            none
+          </Text>
+        ) : null}
+        {detail.assignees.map((actor) => (
+          <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Avatar actor={actor} size={18} />
+            <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+              {actor.login}
+            </Text>
+          </View>
+        ))}
+        {access?.assignees === true ? (
+          <SmallChip
+            label={detail.assignees.length ? "Edit" : "Assign"}
+            icon="person.badge.plus"
+            onPress={() => navigation.push("IssueAssignees", params)}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function ErrorRow(props: Rows["error"]) {
+  const theme = useTheme();
+  return (
+    <Text fontSize={14} color={theme.danger} numberOfLines={0} layout={{ paddingBottom: 20 }}>
+      {props.message}
+    </Text>
+  );
+}
+
+function Bar(props: {
+  readonly height: number;
+  readonly width?: number;
+  readonly radius?: number;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        height: props.height,
+        ...(props.width === undefined ? {} : { width: props.width }),
+      }}
+      style={{ background: theme.subtle, cornerRadius: props.radius ?? 4 }}
+    />
+  );
+}
+
+/** apps/mobile's IssueLoadingBody: the description and activity, drawn as placeholders. */
+function LoadingRow() {
+  return (
+    <View layout={{ gap: 20 }}>
+      <View layout={{ gap: 12 }}>
+        <SectionHeading title="Description" />
+        <View layout={{ gap: 12, paddingTop: 4, paddingBottom: 4 }}>
+          <Bar height={16} />
+          <Bar height={16} />
+          <Bar height={16} width={220} />
+        </View>
+      </View>
+      <View layout={{ gap: 12 }}>
+        <SectionHeading title="Activity" />
+        <Bar height={80} radius={16} />
+        <Bar height={80} radius={16} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Before the first read lands. apps/mobile has the list row's summary to show by then; the trial
+ * opens issues without it, so the identity block is a placeholder too.
+ */
+function IssueSkeleton() {
+  return (
+    <View layout={{ gap: 12 }}>
+      <Bar height={14} width={72} />
+      <Bar height={22} />
+      <Bar height={22} width={200} />
+      <Bar height={14} width={160} />
+      <View layout={{ height: 8 }} />
+      <LoadingRow />
+    </View>
+  );
+}
+
+function Reactions(props: {
+  readonly reactions: ReadonlyArray<IssueReaction>;
+  readonly canReact: boolean;
+  readonly subjectId?: string;
+}) {
+  const { params } = useIssueContext();
+  const target = issueTarget(params);
+  return (
+    <ReactionPills
+      reactions={props.reactions}
+      canReact={props.canReact}
+      onReact={async (content, reacted) =>
+        (
+          await runAtomCommand(
+            appAtomRegistry,
+            issues.react,
+            {
+              ...target,
+              input: {
+                ...target.input,
+                ...(props.subjectId === undefined ? {} : { subjectId: props.subjectId }),
+                content,
+                reacted,
+              },
+            },
+            { reportFailure: false },
+          )
+        )._tag === "Success"
+      }
+    />
+  );
+}
+
+function Description(props: Rows["description"]) {
+  const theme = useTheme();
+  const { detail } = props;
+  return (
+    <View layout={{ gap: 12, paddingBottom: 20 }}>
+      <SectionHeading title="Description" />
+      {detail.body.trim() === "" ? (
+        <Text fontSize={15} color={theme.secondary}>
+          No description provided.
+        </Text>
+      ) : (
+        <Markdown text={detail.body} />
+      )}
+      {detail.reactions !== undefined ? (
+        <Reactions reactions={detail.reactions} canReact={props.canReact} />
+      ) : null}
+    </View>
+  );
+}
+
+function LinkCard(props: {
+  readonly icon: string;
+  readonly iconColor: string;
+  readonly title: string;
+  readonly subtitle: string | null;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
+      style={{ background: theme.groupedCard, cornerRadius: 16 }}
+    >
+      <Icon name={props.icon} size={15} color={props.iconColor} />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={14} color={theme.foreground} numberOfLines={2}>
+          {props.title}
+        </Text>
+        {props.subtitle === null ? null : (
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+            {props.subtitle}
+          </Text>
+        )}
+      </View>
+      <Icon name="chevron.right" size={12} color={theme.iconMuted} />
+    </Pressable>
+  );
+}
+
+function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = useIssueContext();
+  // Only a git host's tracker shares its host with the change request it links.
+  const sameHost = sourceControlClients.find(params.tracker) !== undefined;
+  return (
+    <View layout={{ gap: 8, paddingBottom: 20 }}>
+      <SectionHeading title="Linked pull requests" />
+      {props.detail.linkedPullRequests.map((link) => {
+        const status = pullRequestStatus(link);
+        return (
+          <LinkCard
+            key={`${link.repository}#${link.number}`}
+            icon={status.icon}
+            iconColor={toneColor(theme, status.tone)}
+            title={link.title}
+            subtitle={`${link.repository}#${link.number}${link.closesIssue ? " · closes" : ""}`}
+            onPress={() =>
+              sameHost
+                ? navigation.push("PullRequest", {
+                    environmentId: params.environmentId,
+                    projectId: params.projectId,
+                    ...(params.host ? { host: params.host } : {}),
+                    repository: link.repository,
+                    number: link.number,
+                    title: `#${link.number}`,
+                  })
+                : openUrl(link.url)
+            }
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+/** The threads this issue is linked to, most recently active first; hidden while there are none. */
+function LinkedThreads(props: Rows["linkedThreads"]) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = useIssueContext();
+  const { environmentId, input } = issueTarget(params);
+  const relations = useAtomValue(
+    issues.linkedThreads({
+      environmentId,
+      input: {
+        tracker: input.tracker,
+        host: props.detail.host,
+        scope: input.scope,
+        key: input.key,
+      },
+    }),
+  );
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  // The trial hides no thread tags, so every linked thread is shown.
+  const threads = AsyncResult.getOrElse(relations, () => null)?.threads ?? [];
+  if (threads.length === 0) return null;
+  return (
+    <View layout={{ gap: 8, paddingBottom: 20 }}>
+      <SectionHeading title="Linked threads" />
+      {threads.map((thread) => {
+        const title = thread.title || "Untitled thread";
+        return (
+          <LinkCard
+            key={thread.id}
+            icon="bubble.left"
+            iconColor={theme.iconMuted}
+            title={title}
+            subtitle={thread.archivedAt !== null ? "Archived thread" : null}
+            onPress={() =>
+              navigation.push("Thread", {
+                environmentId,
+                threadId: thread.id,
+                title,
+                subtitle:
+                  projects.find(
+                    (project) =>
+                      project.environmentId === environmentId && project.id === thread.projectId,
+                  )?.title ?? "Project",
+              })
+            }
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+/** Rendered only for issues whose host lists linked threads. */
+function LinkedThreadsRow(props: Rows["linkedThreads"]) {
+  const { params } = useIssueContext();
+  const listsThreads =
+    useAtomValue(forgeEnvironmentsAtom).find(
+      (environment) => environment.environmentId === params.environmentId,
+    )?.issueLinkedThreads === true;
+  return listsThreads ? <LinkedThreads detail={props.detail} /> : null;
+}
+
+function Heading(props: Rows["heading"]) {
+  return (
+    <View layout={{ paddingBottom: 12 }}>
+      <SectionHeading title={props.title} />
+    </View>
+  );
+}
+
+function OlderRow(props: Rows["older"]) {
   const { loadOlder } = useIssueContext();
   return (
-    <View>
-      {props.error === null ? null : (
-        <Text
-          fontSize={13}
-          color={theme.danger}
-          numberOfLines={0}
-          layout={{ paddingLeft: 16, paddingRight: 16 }}
-        >
-          {props.error}
-        </Text>
-      )}
-      <TextButton label="Load older comments" busy={props.loading} onPress={loadOlder} />
-    </View>
+    <TextButton
+      label="Load older comments"
+      busy={props.loading}
+      onPress={() => {
+        if (!props.disabled) loadOlder();
+      }}
+    />
+  );
+}
+
+function EmptyRow() {
+  const theme = useTheme();
+  return (
+    <Text fontSize={14} color={theme.secondary}>
+      Nothing has happened here yet.
+    </Text>
   );
 }
 
@@ -242,26 +535,34 @@ function CommentRow(props: Rows["comment"]) {
   const theme = useTheme();
   const { comment } = props;
   return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>
+    <View layout={{ paddingBottom: 12 }}>
       <View
-        layout={{ padding: 14, gap: 8 }}
-        style={{ background: theme.groupedCard, cornerRadius: 18 }}
+        layout={{ padding: 12, gap: 12 }}
+        style={{ background: theme.groupedCard, cornerRadius: 16 }}
       >
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Avatar actor={comment.author} size={22} />
           <Text
             fontSize={14}
-            fontWeight="semibold"
+            fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
-            layout={{ flexShrink: 1 }}
+            layout={{ flex: 1 }}
           >
-            {comment.author?.login ?? "Someone"}
+            {comment.author?.login ?? "Unknown author"}
           </Text>
-          <Text fontSize={13} color={theme.secondary}>
+          <Text fontSize={11} color={theme.tertiary}>
             {relativeTime(comment.createdAt, props.nowMs)}
           </Text>
         </View>
         {comment.body.trim() === "" ? null : <Markdown text={comment.body} />}
+        {comment.reactions !== undefined ? (
+          <Reactions
+            reactions={comment.reactions}
+            canReact={props.canReact}
+            subjectId={comment.id}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -269,211 +570,348 @@ function CommentRow(props: Rows["comment"]) {
 
 function EventRow(props: Rows["event"]) {
   const theme = useTheme();
-  return (
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = useIssueContext();
+  const { event } = props;
+  const source = event.reference;
+  // Only a git host's tracker shares its host with the change request it links.
+  const sameHost = sourceControlClients.find(params.tracker) !== undefined;
+  const openSource = (target: IssueEventReference) => {
+    const host = params.host ? { host: params.host } : {};
+    if (target.kind === "issue")
+      navigation.push("Issue", {
+        environmentId: params.environmentId,
+        projectId: params.projectId,
+        tracker: params.tracker,
+        ...host,
+        scope: target.repository,
+        issueKey: String(target.number),
+        title: `#${target.number}`,
+      });
+    else if (sameHost)
+      navigation.push("PullRequest", {
+        environmentId: params.environmentId,
+        projectId: params.projectId,
+        ...host,
+        repository: target.repository,
+        number: target.number,
+        title: `#${target.number}`,
+      });
+    else openUrl(target.url);
+  };
+  const row = (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        paddingLeft: 24,
-        paddingRight: 16,
-        paddingTop: 6,
-        paddingBottom: 6,
+        paddingLeft: 4,
+        paddingRight: 4,
+        paddingBottom: 12,
       }}
     >
-      <Icon name="smallcircle.filled.circle" size={12} color={theme.tertiary} />
-      <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
-        {`${props.actor} ${props.sentence} · ${relativeTime(props.at, props.nowMs)}`}
+      <Avatar actor={event.actor} size={18} />
+      <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+        {`${event.actor?.login ?? "Someone"} ${props.sentence}`}
+      </Text>
+      {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
+      <Text fontSize={11} color={theme.tertiary}>
+        {relativeTime(event.createdAt, props.nowMs)}
       </Text>
     </View>
+  );
+  return source === undefined ? (
+    row
+  ) : (
+    <Pressable onPress={() => openSource(source)}>{row}</Pressable>
   );
 }
 
 const renderers: ListRenderers<Rows> = {
-  overview: ({ item }) => <Overview detail={item.data.detail} canWrite={item.data.canWrite} />,
-  heading: ({ item }) => <Heading title={item.data.title} />,
-  older: ({ item }) => <OlderRow loading={item.data.loading} error={item.data.error} />,
-  comment: ({ item }) => <CommentRow comment={item.data.comment} nowMs={item.data.nowMs} />,
-  event: ({ item }) => (
-    <EventRow
-      sentence={item.data.sentence}
-      actor={item.data.actor}
-      at={item.data.at}
+  identity: ({ item }) => (
+    <Identity
+      detail={item.data.detail}
+      access={item.data.access}
+      busy={item.data.busy}
       nowMs={item.data.nowMs}
     />
+  ),
+  error: ({ item }) => <ErrorRow message={item.data.message} />,
+  loading: () => <IssueSkeleton />,
+  description: ({ item }) => (
+    <Description detail={item.data.detail} canReact={item.data.canReact} />
+  ),
+  linkedPullRequests: ({ item }) => <LinkedPullRequests detail={item.data.detail} />,
+  linkedThreads: ({ item }) => <LinkedThreadsRow detail={item.data.detail} />,
+  heading: ({ item }) => <Heading title={item.data.title} />,
+  older: ({ item }) => <OlderRow loading={item.data.loading} disabled={item.data.disabled} />,
+  empty: () => <EmptyRow />,
+  comment: ({ item }) => (
+    <CommentRow comment={item.data.comment} canReact={item.data.canReact} nowMs={item.data.nowMs} />
+  ),
+  event: ({ item }) => (
+    <EventRow event={item.data.event} sentence={item.data.sentence} nowMs={item.data.nowMs} />
   ),
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
 };
 
-const NO_COMMENTS: ReadonlyArray<IssueComment> = [];
+const NO_DATA: Record<string, never> = {};
 
-/** Comments older than the detail's first page, and where the next older page starts. */
-interface OlderComments {
-  readonly comments: ReadonlyArray<IssueComment>;
-  readonly cursor: string | null;
-  readonly from: string | null;
+// Another issue pushed from this one is its own screen, so the draft and older comments are keyed
+// by the route.
+export function IssueScreen() {
+  const route = useRoute().params as DetailRoutes["Issue"];
+  const params = useMemo(() => issueIdentity(route), [route]);
+  return <IssueRoute params={params} />;
 }
 
-export function IssueScreen() {
+function IssueRoute(props: { readonly params: IssueParams }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useRoute().params as DetailRoutes["Issue"];
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);
-  const connected =
-    useAtomValue(forgeEnvironmentsAtom).find(
-      (environment) => environment.environmentId === target.environmentId,
-    )?.connected === true;
-  const canWrite = useAtomValue(issues.update.permissionAtom(target.environmentId)) && connected;
-  const detailResult = useAtomValue(issues.detail(target));
+  const connected = useIssueConnected(params.environmentId);
+  const detailAtom = issues.detail(target);
+  const detailResult = useAtomValue(detailAtom);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
-  const detailError =
-    detailResult._tag === "Failure" && detail === null
-      ? formatQueryError(detailResult.cause)
-      : null;
-  const [older, setOlder] = useState<OlderComments>({ comments: [], cursor: null, from: null });
-  const [olderLoading, setOlderLoading] = useState(false);
-  const [olderError, setOlderError] = useState<string | null>(null);
-  const [pulled, setPulled] = useState(false);
-  if (pulled && !detailResult.waiting) setPulled(false);
+  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+  const access = useIssueAccess(params, detail);
+  const [pager] = useState(() => createIssueCommentPager(detailAtom));
+  const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
+  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Pages fetched past an earlier first page do not continue a new one.
-  const firstCursor = detail?.commentsCursor ?? null;
-  const held = older.from !== null && older.from === firstCursor ? older : null;
-  const olderComments = held?.comments ?? NO_COMMENTS;
-  const olderCursor = held === null ? firstCursor : held.cursor;
-  const loadOlder = () => {
-    if (olderLoading || olderCursor === null) return;
-    const cursor = olderCursor;
-    const from = firstCursor;
-    setOlderLoading(true);
-    setOlderError(null);
+  const moveTo = (state: string) => {
+    if (busy !== null) return;
+    setBusy("state");
+    setMutationError(null);
     void runAtomCommand(
       appAtomRegistry,
-      issues.comments,
-      { environmentId: target.environmentId, input: { ...target.input, cursor } },
+      issues.setState,
+      { ...target, input: { ...target.input, state } },
       { reportFailure: false },
     ).then((result) => {
-      setOlderLoading(false);
-      if (result._tag !== "Success") {
-        setOlderError(commandError(result));
-        return;
-      }
-      setOlder({
-        comments: [...result.value.comments, ...olderComments],
-        cursor: result.value.nextCursor,
-        from,
-      });
+      const failure = commandError(result);
+      setBusy(null);
+      setMutationError(failure);
+      if (failure === null) refreshIssueLists(target.environmentId);
     });
   };
+  const loadOlder = () => {
+    if (busy !== null) return;
+    void pager
+      .loadOlder(appAtomRegistry, (cursor) => {
+        setOlderCommentsError(null);
+        return runAtomCommand(
+          appAtomRegistry,
+          issues.comments,
+          { ...target, input: { ...target.input, cursor } },
+          { reportFailure: false },
+        );
+      })
+      .then((failure) => {
+        if (failure) setOlderCommentsError("Older comments could not be read.");
+      });
+  };
 
-  const access = detail === null ? null : issueWriteAccess(detail, canWrite);
-  const canComment = access?.comment === true;
   const [rows] = useState(() => createListDataSource<Rows>());
+  const canReact = access?.react === true;
+  const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
   // The native List owns its rows outside React.
   useEffect(() => {
     const nowMs = Date.now();
     if (detail === null) {
       rows.replaceData([
-        {
-          type: "message",
-          key: "message",
-          data: detailError
-            ? {
+        detailError && !detailResult.waiting
+          ? {
+              type: "message",
+              key: "message",
+              data: {
                 icon: "exclamationmark.triangle",
                 title: "Couldn't load this issue",
                 detail: detailError,
-              }
-            : { icon: "ellipsis", title: "Loading issue", detail: "" },
-        },
+              },
+            }
+          : { type: "loading", key: "loading", data: NO_DATA },
       ]);
       return;
     }
-    const timeline = issueTimeline(detail, olderComments);
+    const timeline = issueTimeline({ comments, events: detail.events });
     rows.replaceData([
-      { type: "overview", key: "overview", data: { detail, canWrite } },
-      { type: "heading", key: "heading", data: { title: "ACTIVITY" } },
-      ...(olderCursor === null
+      {
+        type: "identity",
+        key: "identity",
+        data: { detail, access, busy: busy === "state", nowMs },
+      },
+      ...(shownError === null
+        ? []
+        : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
+      { type: "description", key: "description", data: { detail, canReact } },
+      ...(detail.linkedPullRequests.length > 0
+        ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]
+        : []),
+      { type: "linkedThreads", key: "linked-threads", data: { detail } },
+      {
+        type: "heading",
+        key: "activity",
+        data: {
+          title:
+            detail.commentCount > 0
+              ? `Activity · ${detail.commentCount} ${detail.commentCount === 1 ? "comment" : "comments"}`
+              : "Activity",
+        },
+      },
+      ...(nextCursor === null
         ? []
         : [
             {
               type: "older" as const,
               key: "older",
-              data: { loading: olderLoading, error: olderError },
+              data: { loading: loadingOlder, disabled: busy !== null || !canLoadOlder },
             },
           ]),
+      ...(timeline.length === 0 ? [{ type: "empty" as const, key: "empty", data: NO_DATA }] : []),
       ...timeline.map((entry) =>
         entry.kind === "comment"
           ? {
               type: "comment" as const,
               key: `comment:${entry.comment.id}`,
-              data: { comment: entry.comment, nowMs },
+              data: { comment: entry.comment, canReact, nowMs },
             }
           : {
               type: "event" as const,
               key: `event:${entry.event.id}`,
-              data: {
-                sentence: entry.sentence,
-                actor: entry.event.actor?.login ?? "Someone",
-                at: entry.event.createdAt,
-                nowMs,
-              },
+              data: { event: entry.event, sentence: entry.sentence, nowMs },
             },
       ),
     ]);
-  }, [canWrite, detail, detailError, olderComments, olderCursor, olderError, olderLoading, rows]);
+  }, [
+    access,
+    busy,
+    canLoadOlder,
+    canReact,
+    comments,
+    detail,
+    detailError,
+    detailResult.waiting,
+    loadingOlder,
+    nextCursor,
+    rows,
+    shownError,
+  ]);
 
   const refresh = () => {
-    if (pulled) return;
-    setPulled(true);
-    const atom = issues.detail(target);
-    issues.oweDetailRefresh(appAtomRegistry, atom);
-    appAtomRegistry.refresh(atom);
+    if (refreshing) return;
+    setRefreshing(true);
+    void pager
+      .refresh(appAtomRegistry, () => {
+        issues.oweDetailRefresh(appAtomRegistry, detailAtom);
+        return executeAtomQuery(appAtomRegistry, detailAtom, {
+          refresh: true,
+          reportFailure: false,
+          reportDefect: false,
+        });
+      })
+      .finally(() => setRefreshing(false));
   };
 
-  const sendComment = async (body: string) =>
-    commandError(
+  const sendComment = async (body: string) => {
+    if (access?.comment !== true) return access?.blocked ?? "You cannot comment here.";
+    setBusy("comment");
+    const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
         issues.comment,
-        { environmentId: target.environmentId, input: { ...target.input, body } },
+        { ...target, input: { ...target.input, body } },
         { reportFailure: false },
       ),
     );
+    setBusy(null);
+    if (failure === null) refreshIssueLists(target.environmentId);
+    return failure;
+  };
 
+  const url = detail?.url;
+  const openMenu = () =>
+    openActionMenu("Issue actions", [
+      ...(access?.edit
+        ? [
+            {
+              title: "Edit title",
+              onPress: () => navigation.push("IssueEdit", { ...params, field: "title" }),
+            },
+            {
+              title: "Edit description",
+              onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
+            },
+          ]
+        : []),
+      ...(url
+        ? [
+            { title: "Open on the tracker", onPress: () => openUrl(url) },
+            { title: "Copy link", onPress: () => copyText(url) },
+            { title: "Share…", onPress: () => shareUrl(url) },
+          ]
+        : []),
+    ]);
+
+  const showComposer = detail?.capabilities.comment === true;
   const list = (
     <List
       dataSource={rows}
       renderers={renderers}
       estimatedItemSize={100}
       contentPadding={{
-        left: insets.left,
-        right: insets.right,
-        bottom: canComment ? 24 : 16,
+        left: insets.left + 16,
+        right: insets.right + 16,
+        top: 8,
+        bottom: showComposer ? 96 : 24,
       }}
-      refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+      refreshControl={{ refreshing, onRefresh: refresh }}
       layout={{ flex: 1 }}
     />
   );
   return (
-    <IssueContext.Provider value={{ target, loadOlder }}>
-      {canComment ? (
-        // Native keyboard avoidance: the composer (last child) rides the keyboard.
-        <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          {list}
-          <CommentComposer
-            placeholder="Leave a comment"
-            bottomInset={insets.bottom}
-            onSend={sendComment}
-          />
-        </KeyboardInset>
-      ) : (
-        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          {list}
-        </View>
-      )}
+    <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: detail?.displayKey ?? params.issueKey,
+            subtitle: connected ? params.scope : `${params.scope} · Offline`,
+          }}
+          {...(access?.edit || url
+            ? {
+                actions: {
+                  items: [{ id: "menu", title: "Issue actions", systemImage: "ellipsis" }],
+                  onSelect: openMenu,
+                },
+              }
+            : {})}
+        />
+        {showComposer ? (
+          // Native keyboard avoidance: the composer (last child) rides the keyboard.
+          <KeyboardInset layout={{ flex: 1 }}>
+            {list}
+            <CommentComposer
+              placeholder={
+                access?.comment === true
+                  ? "Leave a comment"
+                  : (access?.blocked ?? "You cannot comment here.")
+              }
+              bottomInset={insets.bottom}
+              onSend={sendComment}
+            />
+          </KeyboardInset>
+        ) : (
+          list
+        )}
+      </View>
     </IssueContext.Provider>
   );
 }

@@ -51,6 +51,7 @@ export interface ForgeEnvironment {
   readonly pullRequests: boolean;
   readonly pullRequestChecks: boolean;
   readonly issues: boolean;
+  readonly issueLinkedThreads: boolean;
 }
 
 /** Each saved environment, with whether its server lists pull requests and issues. */
@@ -67,6 +68,7 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
         pullRequests: capabilities?.pullRequests === true,
         pullRequestChecks: capabilities?.pullRequestChecks === true,
         issues: capabilities?.issues === true,
+        issueLinkedThreads: capabilities?.issueLinkedThreads === true,
       };
     })
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId)),
