@@ -10,6 +10,12 @@ const outputHeading = "\nOutput:\n";
 
 it.each([
   {
+    name: "extracts the final status after repeated empty erases on combining text",
+    source: "run()",
+    outputs: ["a\u0301".repeat(110_000) + "\u001b[K".repeat(110_000) + "\r\u001b[2KDone"],
+    remainder: "\nOutput:\nDone\n\n## Cell 2 (markdown)\nLater cell",
+  },
+  {
     name: "extracts the final status after repeated horizontal redraws of wide text",
     source: "run()",
     outputs: ["界".repeat(8_000) + "\u001b[1GX".repeat(24_000) + "\u001b[1G\u001b[2KDone"],

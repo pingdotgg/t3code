@@ -1119,8 +1119,8 @@ export function terminalOutputCollapseRedraws(text: string): string {
 }
 
 const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
-const SAVED_STRING_END = /\u001b\\|\u009c|[\u0018\u001a]/gu;
-const SAVED_OSC_END = /\u001b\\|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
+const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit. */
 export function terminalOutputReplayLineEdits(line: string): string {
@@ -1132,12 +1132,19 @@ export function terminalOutputReplayLineEdits(line: string): string {
   let wrotePrefix = false;
   let length = 0;
   let col = 0;
+  let savedCol: number | undefined;
   let plainParts: string[] | undefined = [];
   let plainStart = 0;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
     plainStart = end;
+  };
+
+  const moveTo = (next: number) => {
+    base = undefined;
+    wrotePrefix = false;
+    col = next;
   };
 
   const clearBoundary = (at: number) => {
@@ -1161,13 +1168,16 @@ export function terminalOutputReplayLineEdits(line: string): string {
     const boundary = Math.min(length, mode === 0 ? col : col + 1);
     const start = mode === 0 ? boundary : 0;
     const end = mode === 0 ? length : boundary;
+    if (mode === 0) prefixes.delete(end);
+    if (start === end) return;
+
     clearBoundary(boundary);
     columns.fill(0, start, end);
-    for (const at of prefixes.keys()) {
-      if (at >= start && (at < end || (mode === 0 && at === end))) prefixes.delete(at);
-    }
-    for (const at of suffixes.keys()) {
-      if (at >= start && at < end) suffixes.delete(at);
+    if (prefixes.size > 0 || suffixes.size > 0) {
+      for (let at = start; at < end; at += 1) {
+        prefixes.delete(at);
+        suffixes.delete(at);
+      }
     }
     if (mode === 0) length = boundary;
   };
@@ -1186,6 +1196,9 @@ export function terminalOutputReplayLineEdits(line: string): string {
         const [first, second] = params!.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) erase(first);
+        else if (command === "s") savedCol = col;
+        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
           const next =
             command === "C"
@@ -1195,10 +1208,8 @@ export function terminalOutputReplayLineEdits(line: string): string {
                 : command === "G"
                   ? distance - 1
                   : (second || 1) - 1;
-          base = undefined;
-          wrotePrefix = false;
-          // Keep existing columns addressable. Limit only padding past the written line.
-          col = Math.max(0, Math.min(Math.max(length, 2 * TERMINAL_OUTPUT_TAIL_CHARS), next));
+          // Keep existing columns addressable without expanding short lines far beyond their input.
+          moveTo(Math.max(0, Math.min(Math.max(length, line.length), next)));
         }
         continue;
       }
@@ -1215,8 +1226,13 @@ export function terminalOutputReplayLineEdits(line: string): string {
       ) {
         const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
         end.lastIndex = index + (esc ? 2 : 1);
-        index = end.exec(line) ? end.lastIndex : line.length;
+        const terminator = end.exec(line);
+        // A bare ESC interrupts the string and begins the next command.
+        index =
+          terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
+        if (introducer === "7") savedCol = col;
+        else if (introducer === "8" && savedCol !== undefined) moveTo(savedCol);
         const size = escapeLength(line, index);
         index = size === -1 ? line.length : index + size;
       } else index += 1;
