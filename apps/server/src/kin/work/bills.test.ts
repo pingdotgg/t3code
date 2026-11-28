@@ -451,7 +451,11 @@ const readerScope: McpInvocationScope = {
   thread: undefined,
 };
 
-const billAsk = (text: string, personId = rhea) =>
+const billAsk = (
+  text: string,
+  personId = rhea,
+  { number = 3, files = [] }: { number?: number; files?: ReadonlyArray<KinAttachment> } = {},
+) =>
   Effect.gen(function* () {
     const repo = yield* KinChatRepository.KinChatRepository;
     const queue = yield* KinEventQueue.KinEventQueue;
@@ -461,7 +465,9 @@ const billAsk = (text: string, personId = rhea) =>
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE kin_chat_members SET person_id = ${zoya} WHERE member_id = 'rhea-finance-person'`;
     }
-    const messageId = KinMessageId.make("bill-ask");
+    const messageId = KinMessageId.make(number === 3 ? "bill-ask" : `bill-ask-${number}`);
+    const store = yield* AttachmentStore.KinAttachmentStore;
+    const { attachments } = yield* store.claim(files, TEST_UPLOAD_OWNER);
     const memberId = KinMemberId.make(`${chatId}-person`);
     yield* repo.insertMessage({
       orgId,
@@ -470,6 +476,7 @@ const billAsk = (text: string, personId = rhea) =>
       audience: "chat",
       kind: "text",
       body: text,
+      ...(attachments.length === 0 ? {} : { attachments }),
       author: { _tag: "human", personId, memberId },
       intent: null,
       mentions: [],
@@ -482,7 +489,7 @@ const billAsk = (text: string, personId = rhea) =>
       createdAt: at,
       editedAt: null,
     });
-    const sourceEventId = KinEventId.make("bill-ask-event");
+    const sourceEventId = KinEventId.make(`${messageId}-event`);
     yield* queue.enqueue({
       _tag: "chat.message",
       orgId,
@@ -494,7 +501,7 @@ const billAsk = (text: string, personId = rhea) =>
       chatId,
       messageId,
     });
-    const turn = yield* claimTurn(3);
+    const turn = yield* claimTurn(number);
     return { ...turn, sourceEventId };
   });
 
@@ -580,6 +587,289 @@ describe("Fix bills by talking", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    {
+      body: "bills to add. mark all as to be reimbursed to me",
+      paidBy: "me",
+      applies: true,
+      fallback: true,
+    },
+    {
+      body: "bills to add. mark all as to be reimbursed to me",
+      paidBy: undefined,
+      applies: false,
+      fallback: true,
+    },
+    { body: "bills to add", paidBy: "me", applies: false, fallback: false },
+    {
+      body: "bills to add\n> Reimburse me.\nFrom: bills@tidewater.example\nReimburse me.",
+      paidBy: "me",
+      applies: false,
+      fallback: false,
+    },
+  ])("takes reimbursement only from the original upload words ($applies, $fallback)", (fixture) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const handover = yield* billAsk(fixture.body, rhea, {
+        number: 1,
+        files: [yield* upload("cafe.jpg", "cafe"), yield* upload("taxi.jpg", "taxi")],
+      });
+      const input = { sourceEventId: handover.sourceEventId, paidBy: fixture.paidBy };
+      const added = yield* LeadBills.add(readerScope, input);
+      const refusal = "The message must say who paid or who is to be repaid.";
+      assert.strictEqual(added.added, 2);
+      assert.strictEqual(
+        added.paidByRefusal,
+        fixture.paidBy !== undefined && !fixture.applies ? refusal : undefined,
+      );
+      assert.deepStrictEqual(yield* LeadBills.add(readerScope, input), added);
+      yield* endTurn(handover.wakeupId);
+      const reading = yield* claimTurn(2);
+      const event = reading.events.find((entry) => entry._tag === "bills.read")!;
+      for (const n of [1, 2])
+        yield* read({
+          bill: `B${n}`,
+          vendor: "Harbor Cafe",
+          date: "2026-11-03",
+          amount: String(n + 50),
+        });
+      yield* endTurn(reading.wakeupId);
+      const batchId = event.batchId;
+      const reviews = Bills.list(as(rhea), { orgId, batchId });
+      const bills = (yield* reviews).bills;
+      for (const row of bills) {
+        assert.strictEqual(row.said?.paidBy, fixture.applies ? rhea : undefined);
+        assert.strictEqual(row.saidBy?.paidBy, fixture.applies ? rhea : undefined);
+      }
+      const sql = yield* SqlClient.SqlClient;
+      const statement = sql`SELECT person_id AS author, input_hash AS message,
+        json_extract(result_json, '$.handoverPaidBy') AS payer
+        FROM kin_bill_requests WHERE org_id = ${orgId} AND kind = 'chatAdd' AND request_id = ${batchId}`;
+      assert.deepStrictEqual(yield* statement, [
+        { author: rhea, message: "bill-ask-1", payer: fixture.applies ? rhea : null },
+      ]);
+      const followup = yield* billAsk("Photo 1 is dated 4 November 2026.");
+      const change = {
+        sourceEventId: followup.sourceEventId,
+        batchId,
+        bills: ["P1"],
+        fields: { paidBy: "me" },
+      };
+      if (fixture.fallback) yield* LeadBills.set(readerScope, change);
+      else {
+        assert.include(yield* LeadBills.set(readerScope, change).pipe(Effect.flip), {
+          message: refusal,
+        });
+        yield* sql`UPDATE kin_messages SET body = 'bills to add. reimburse me' WHERE message_id = 'bill-ask-1'`;
+        assert.include(yield* LeadBills.set(readerScope, change).pipe(Effect.flip), {
+          message: refusal,
+        });
+      }
+      const first = (yield* reviews).bills[0]!;
+      assert.strictEqual(first.saidBy?.paidBy, fixture.fallback ? rhea : undefined);
+      const funding = sql`SELECT confirmed, json_extract(fields_json, '$.fundedBy') AS payer,
+        json_extract(fields_json, '$.reimbursement') AS reimbursement,
+        json_extract(fields_json, '$.repaidOn') AS repaidOn FROM kin_records WHERE state != 'dropped' ORDER BY amount_minor`;
+      const expected = [fixture.fallback, fixture.applies].map((owes) => ({
+        confirmed: 0,
+        payer: owes ? `person:${rhea}` : null,
+        reimbursement: owes ? "owed" : null,
+        repaidOn: null,
+      }));
+      assert.deepStrictEqual(yield* funding, expected);
+      if (fixture.applies) {
+        assert.deepStrictEqual((yield* card(batchId)).said, [
+          "You said: 2 bills are to be repaid to Rhea.",
+        ]);
+        yield* Bills.keepRead(as(rhea), { orgId, batchId, clientRequestId: "keep-from-upload" });
+        assert.deepStrictEqual(
+          yield* funding,
+          expected.map((row) => ({ ...row, confirmed: 1 })),
+        );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps the upload's payer when a bill held for its currency is fixed and kept", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* setProfile(
+        orgId,
+        { _tag: "person", personId: rhea },
+        { country: "US", homeCurrency: "USD" },
+        undefined,
+      );
+      const ask = yield* billAsk("bills to add. reimburse me", rhea, {
+        number: 1,
+        files: [yield* upload("cafe.jpg", "cafe")],
+      });
+      yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId, paidBy: "me" });
+      yield* endTurn(ask.wakeupId);
+      const reading = yield* claimTurn(2);
+      const event = reading.events.find((entry) => entry._tag === "bills.read")!;
+      const printed = { vendor: "Harbor Cafe", date: "2026-11-03", amount: "980.00" };
+      yield* read({ bill: "B1", ...printed, currencyMark: "Rs." });
+      yield* endTurn(reading.wakeupId);
+      const [held] = (yield* Bills.list(as(rhea), { orgId, batchId: event.batchId })).bills;
+      assert.include(held, { state: "unreadable", problem: "The currency isn't clear." });
+      yield* Bills.keepEntered(as(rhea), {
+        orgId,
+        sha256: held!.sha256,
+        clientRequestId: "fix-rupees",
+        entered: { ...printed, currency: "INR" },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        yield* sql`SELECT confirmed, json_extract(fields_json, '$.fundedBy') AS payer,
+          json_extract(fields_json, '$.reimbursement') AS reimbursement,
+          json_extract(fields_json, '$.repaidOn') AS "repaidOn"
+          FROM kin_records WHERE org_id = ${orgId} AND register_id = 'expenses'`,
+        [{ confirmed: 1, payer: `person:${rhea}`, reimbursement: "owed", repaidOn: null }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("says so when a repeated hand-over brings a payer the first one did not set", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const ask = yield* billAsk("bills to add. reimburse me", rhea, {
+        number: 1,
+        files: [yield* upload("cafe.jpg", "cafe")],
+      });
+      const first = yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId });
+      assert.isUndefined(first.paidByRefusal);
+      const again = yield* LeadBills.add(readerScope, {
+        sourceEventId: ask.sourceEventId,
+        paidBy: "me",
+      });
+      assert.strictEqual(again.added, first.added);
+      assert.strictEqual(
+        again.paidByRefusal,
+        "These bills were already added without paidBy: set it with bill_set.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("takes no payer from another batch's upload or for a person it did not name", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const batchOf = Effect.fnUntraced(function* (body: string, number: number, file: string) {
+        const ask = yield* billAsk(body, rhea, { number, files: [yield* upload(file, file)] });
+        yield* LeadBills.add(readerScope, { sourceEventId: ask.sourceEventId });
+        yield* endTurn(ask.wakeupId);
+        const reading = yield* claimTurn(number + 1);
+        const event = reading.events.find((entry) => entry._tag === "bills.read")!;
+        yield* read({ bill: "B1", vendor: "Harbor Cafe", date: "2026-11-03", amount: "51" });
+        yield* endTurn(reading.wakeupId);
+        return event.batchId;
+      });
+      const reimbursed = yield* batchOf("bills to add. reimburse me", 1, "cafe.jpg");
+      const plain = yield* batchOf("bills to add", 4, "taxi.jpg");
+      const refusal = "The message must say who paid or who is to be repaid.";
+      const set = (number: number, batchId: string, paidBy: string) =>
+        Effect.gen(function* () {
+          const ask = yield* billAsk("Photo 1 is dated 4 November 2026.", rhea, { number });
+          const refused = yield* LeadBills.set(readerScope, {
+            sourceEventId: ask.sourceEventId,
+            batchId,
+            bills: ["P1"],
+            fields: { paidBy },
+          }).pipe(Effect.flip);
+          yield* endTurn(ask.wakeupId);
+          return refused;
+        });
+      assert.include(yield* set(7, plain, "me"), { message: refusal });
+      assert.include(yield* set(8, reimbursed, "Meera"), { message: refusal });
+      const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: plain });
+      assert.isUndefined(bills[0]?.said?.paidBy);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([false, true])(
+    "reads a previously cut photo whole when the owner says it is one bill (kept: %s)",
+    (kept) =>
+      Effect.gen(function* () {
+        yield* seed;
+        const handover = yield* billAsk("Bills to add. Reimburse me.", rhea, {
+          number: 1,
+          files: [yield* photoPage],
+        });
+        assert.strictEqual(
+          (yield* LeadBills.add(readerScope, {
+            sourceEventId: handover.sourceEventId,
+            paidBy: "me",
+          })).added,
+          1,
+        );
+        yield* endTurn(handover.wakeupId);
+        const original = yield* claimTurn(2);
+        const initial = original.events.find((entry) => entry._tag === "bills.read")!;
+        const batchId = initial.batchId;
+        yield* Bills.cut(
+          { orgId, agentId: finance, wakeupId: original.wakeupId },
+          { bill: "B1", boxes: threeBoxes.slice(0, 2) },
+        );
+        yield* endTurn(original.wakeupId);
+        const pieces = yield* claimTurn(4);
+        const printed = { vendor: "Harbor Cafe", date: "2026-11-03" };
+        yield* read({ bill: "B1", ...printed, amount: "30" });
+        yield* read({ bill: "B2", ...printed, amount: "31" });
+        yield* endTurn(pieces.wakeupId);
+        const review = Bills.list(as(rhea), { orgId, batchId });
+        const before = (yield* review).bills;
+        assert.deepStrictEqual(
+          before.map(({ said, saidBy }) => [said?.paidBy, saidBy?.paidBy]),
+          [
+            [rhea, rhea],
+            [rhea, rhea],
+          ],
+        );
+        const expense = before[0]!.expense!;
+        if (kept) yield* confirm(as(rhea), { orgId, key: expense.key, rev: expense.rev });
+        const words = "Photo 1 was cut wrong, the two cafe bills are one";
+        const ask = yield* billAsk(words, rhea, { number: 5 });
+        const recut = LeadBills.recut(readerScope, {
+          sourceEventId: ask.sourceEventId,
+          photo: 1,
+          words,
+          whole: true,
+        });
+        if (kept) {
+          const settled = yield* review;
+          assert.include(yield* recut.pipe(Effect.flip), {
+            message: "A kept bill on this photo is in the way. Change its expense instead.",
+          });
+          assert.deepStrictEqual(yield* review, settled);
+          return;
+        }
+        assert.include((yield* recut).result, "read as one bill. Kin withdrew 2 pieces.");
+        const pending = (yield* review).bills;
+        assert.lengthOf(pending, 1);
+        assert.include(pending[0], { sha256: initial.bills[0]!, state: "reading" });
+        yield* endTurn(ask.wakeupId);
+        const whole = yield* claimTurn(6);
+        const event = whole.events.find((entry) => entry._tag === "bills.read")!;
+        assert.deepStrictEqual(event.bills, initial.bills);
+        assert.isTrue(event.whole);
+        const prompt = yield* billTurn(orgId, event);
+        assert.include(prompt?.text, "Read the whole photo as one bill. Do not call bill_cut.");
+        assert.notInclude(prompt?.text, "For separate bills in a file, use bill_cut");
+        assert.include(
+          yield* Bills.cut(
+            { orgId, agentId: finance, wakeupId: whole.wakeupId },
+            { bill: "B1", boxes: threeBoxes.slice(0, 2) },
+          ).pipe(Effect.flip),
+          { message: "B1 is one bill. Use bill_read for the whole photo. Nothing was cut." },
+        );
+        yield* read({ bill: "B1", ...printed, amount: "61" });
+        yield* endTurn(whole.wakeupId);
+        const settled = (yield* review).bills;
+        assert.lengthOf(settled, 1);
+        assert.include(settled[0], { state: "read" });
+        assert.strictEqual(settled[0]?.said?.paidBy, rhea);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect.each(["teammate", "key", "trigger"] as const)("refuses a %s turn", (source) =>
     Effect.gen(function* () {
       yield* seed;
@@ -587,6 +877,7 @@ describe("Fix bills by talking", () => {
       const turn = yield* billAsk(
         "Mark all as to be reimbursed to me.",
         source === "teammate" ? zoya : rhea,
+        { files: [yield* upload("receipt.jpg", "bill")] },
       );
       if (source === "key")
         yield* sql`UPDATE kin_messages SET client_message_id = 'send:key:fixture:bill' WHERE message_id = 'bill-ask'`;
@@ -596,6 +887,14 @@ describe("Fix bills by talking", () => {
         source === "teammate"
           ? SHARED_REFUSAL
           : "bill_set works only in a turn a person started with their own message.";
+      if (source === "teammate")
+        assert.include(
+          yield* LeadBills.add(readerScope, {
+            sourceEventId: turn.sourceEventId,
+            paidBy: "me",
+          }).pipe(Effect.flip),
+          { reason: "not_allowed" },
+        );
       assert.include(
         yield* LeadBills.set(readerScope, {
           sourceEventId: turn.sourceEventId,
@@ -1097,6 +1396,13 @@ describe("batched bill tools", () => {
         assert.include(result.results[1]?.result, "No bill B13 in this turn");
         assert.include(result.results[2]?.result, "B2 was not saved.");
         assert.strictEqual(result.results[3]?.result, "B1 is already answered.");
+        const longMark = yield* LeadBills.read(
+          readerScope,
+          yield* decodeReaderInput({
+            bills: [{ bill: "B3", ...printed, amount: "3", currencyMark: "Rs......." }],
+          }),
+        );
+        assert.include(longMark.results[0]?.result, "B3 was not saved.");
         const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
         const amounts = new Map(bills.map((row) => [row.sha256, row.read.amount]));
         assert.strictEqual(amounts.get(event.bills[0]!), "1");
@@ -2248,7 +2554,7 @@ describe("bills in bulk", () => {
           ["kr", "unclear", "unclear"],
           ["£", "unclear", "unclear"],
           ["₩", "unclear", "unclear"],
-          ["Rs", "unclear", "unclear"],
+          ["Rs", "INR assumed", "unclear"],
           ["P", "unclear", "unclear"],
           ["K", "unclear", "unclear"],
           ["L", "unclear", "unclear"],
@@ -2268,7 +2574,7 @@ describe("bills in bulk", () => {
           ["₪", "ILS", "ILS"],
           ["₫", "VND", "VND"],
           ["eUrOs", "unclear", "unclear"],
-          ["Rs.", "unclear", "unclear"],
+          ["Rs.", "INR assumed", "unclear"],
           ["INR", "INR", "INR"],
           ["usd", "USD", "USD"],
           ["USD", "USD", "USD"],
@@ -2332,7 +2638,7 @@ describe("bills in bulk", () => {
           bills.map(({ state, problem }) => [state, problem]),
           expected.map((outcome) =>
             outcome === "unclear"
-              ? ["unreadable", "Couldn't read: currency."]
+              ? ["unreadable", "The currency isn't clear."]
               : ["read", undefined],
           ),
         );
@@ -2360,6 +2666,9 @@ describe("bills in bulk", () => {
     { country: "GB", home: "GBP", mark: "£", currency: "GBP", assumed: true },
     { country: "KR", home: "KRW", mark: "₩", currency: "KRW", assumed: true },
     { country: "PK", home: "PKR", mark: "Rs", currency: "PKR", assumed: true },
+    { country: "IN", home: "INR", mark: "Rs.", currency: "INR", assumed: true },
+    { country: "IN", home: "INR", mark: "rE.", currency: "INR", assumed: true },
+    { country: "MY", home: "MYR", mark: "RM", currency: "MYR", assumed: undefined },
     { country: "NI", home: "NIO", mark: "C$", currency: undefined, assumed: undefined },
   ] as const)(
     "resolves $mark in a $home company with the expected certainty",
@@ -2378,7 +2687,7 @@ describe("bills in bulk", () => {
           bill: "B1",
           vendor: "Harbor Cafe",
           date: "2026-11-03",
-          amount: "42",
+          amount: mark === "Rs." ? "980.00" : mark === "RM" ? "40" : mark === "kr" ? "120" : "42",
           currencyMark: mark,
         });
         yield* endTurn(wakeupId);
@@ -2394,6 +2703,9 @@ describe("bills in bulk", () => {
     { country: "IN", home: "INR", mark: "$" },
     { country: "CA", home: "CAD", mark: "C$" },
     { country: "US", home: "USD", mark: "¥" },
+    { country: "US", home: "USD", mark: "Rs." },
+    { country: "DE", home: "EUR", mark: "kr" },
+    { country: "US", home: "USD", mark: "RM" },
   ] as const)(
     "an unclear $mark in a $home company keeps the reader's own reason and reads again",
     ({ country, home, mark }) =>
@@ -2415,7 +2727,12 @@ describe("bills in bulk", () => {
           TEST_UPLOAD_OWNER,
         );
         const { wakeupId } = yield* claimTurn(1);
-        const printed = { vendor: "Harbor Cafe", date: "2026-11-03", currencyMark: mark };
+        const printed = {
+          vendor: "Harbor Cafe",
+          date: "2026-11-03",
+          category: "Meals",
+          currencyMark: mark,
+        };
         yield* read({
           bill: "B1",
           ...printed,
@@ -2423,12 +2740,22 @@ describe("bills in bulk", () => {
           readable: false,
           cannotRead: "Two different totals.",
         });
-        yield* read({ bill: "B2", ...printed, amount: "41" });
+        const amount =
+          mark === "Rs." ? "980.00" : mark === "RM" ? "40" : mark === "kr" ? "120" : "41";
+        yield* read({ bill: "B2", ...printed, amount });
         yield* endTurn(wakeupId);
         assert.deepStrictEqual(
           (yield* card(added.batchId)).needs?.map(({ reason }) => reason),
           ["two different totals.", "the currency isn't clear."],
         );
+        const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
+        assert.include(bills[1], { state: "unreadable", readClean: true });
+        assert.deepStrictEqual(bills[1]?.read, { ...printed, amount });
+        assert.isUndefined(bills[0]?.readClean);
+        // The card and Review's batch line count it as the row shows it: read, with one check.
+        assert.include((yield* card(added.batchId)).counts, { unreadable: 2, check: 1 });
+        const { batches } = yield* Bills.list(as(rhea), { orgId });
+        assert.include(batches[0]?.states, { unreadable: 2, check: 1 });
         const sql = yield* SqlClient.SqlClient;
         const [unclear] = yield* sql<{ sha256: string }>`SELECT sha256 FROM kin_bill_reads
           WHERE problem = 'Couldn''t read: currency.'`;
