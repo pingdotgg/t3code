@@ -4,34 +4,41 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { voiceUploadSupported } from "../../../native/voiceUpload";
 import { useEnvironmentPresentation } from "../../../state/presentation";
-import { useVoiceServer } from "../../voice-input/voiceOutboxRuntime";
+import { useVoiceServers } from "../../voice-input/voiceOutboxRuntime";
 import { SettingsSection } from "./SettingsSection";
 
-export function VoiceServerSection() {
-  const server = useVoiceServer();
-  const { presentation } = useEnvironmentPresentation(
-    server ? EnvironmentId.make(server.environmentId) : null,
+function VoiceServerRow(props: { readonly environmentId: string }) {
+  const { presentation } = useEnvironmentPresentation(EnvironmentId.make(props.environmentId));
+  return (
+    <ListRowLayout
+      icon="desktopcomputer"
+      label={presentation?.entry.target.label ?? "Connected environment"}
+      description="Transcribes recordings"
+    />
   );
+}
+
+export function VoiceServerSection() {
+  const servers = useVoiceServers();
 
   if (!voiceUploadSupported) return null;
 
   return (
     <>
-      <SettingsSection title="Voice server">
-        {server ? (
-          <ListRowLayout
-            icon="desktopcomputer"
-            label="Transcribing on your computer"
-            description={presentation?.entry.target.label ?? "Connected environment"}
-          />
+      <SettingsSection title="Voice servers">
+        {servers.size > 0 ? (
+          [...servers.keys()].map((environmentId) => (
+            <VoiceServerRow key={environmentId} environmentId={environmentId} />
+          ))
         ) : (
           <ListRowLayout icon="desktopcomputer" label="No voice server found" />
         )}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        A computer running the T3 Code voice server transcribes your recordings. The app finds it
-        through your connection to T3 Code on that computer. Recordings are kept until the text has
-        arrived, even if you close the app, and you can send a message while still recording.
+        Every computer running the T3 Code voice server can transcribe your recordings. A recording
+        goes to the computer of its chat, or to another connected one when that computer has none.
+        Recordings are kept until the text has arrived, even if you close the app, and you can send
+        a message while still recording.
       </Text>
     </>
   );

@@ -41,16 +41,19 @@ import {
   voiceDeliveryNotice,
   voicePreviewText,
 } from "./voiceThreadMessages";
-import { chooseVoiceServer, type VoiceAccessAnswer } from "./voiceAccess";
 import {
-  createVoiceServerClient,
-  readVoiceServerConfig,
-  writeVoiceServerConfig,
-  type VoiceServerConfig,
-} from "./voiceServer";
+  pickVoiceEnvironment,
+  updateVoiceServers,
+  type VoiceAccessAnswer,
+  type VoiceServers,
+} from "./voiceAccess";
+import { createVoiceServerClient, readVoiceServers, writeVoiceServers } from "./voiceServer";
 
-let server: VoiceServerConfig | null = null;
-let client: (VoiceServerClient & VoiceLiveClient) | null = null;
+type VoiceClient = VoiceServerClient & VoiceLiveClient;
+
+let servers: VoiceServers = new Map();
+let legacyEnvironmentId: string | null = null;
+const clients = new Map<string, { readonly url: string; readonly voiceClient: VoiceClient }>();
 let started = false;
 let deliveryKey: string | null = null;
 const serverListeners = new Set<() => void>();
@@ -98,14 +101,29 @@ async function findHeldMessage(held: VoiceHeldMessage) {
 /** "auto" as in the composer: an agent that finished meanwhile gets a new turn, not an error. */
 const steerDispatchMode = (steers: boolean) => (steers ? "auto" : "queue");
 
+/** One client per environment, renewed when its URL changes (a reconnect can move the relay). */
+function clientFor(environmentId: string | undefined): VoiceClient | null {
+  const id = environmentId ?? legacyEnvironmentId;
+  if (id === null) return null;
+  const url = servers.get(id);
+  if (url === undefined) return null;
+  const cached = clients.get(id);
+  if (cached?.url === url) return cached.voiceClient;
+  const client = createVoiceServerClient({ url, environmentId: id });
+  clients.set(id, { url, voiceClient: client });
+  return client;
+}
+
 const voiceLivePreview = new VoiceLivePreview({
-  getClient: () => client,
+  // The preview streams to the service that will get the finished recording.
+  getClient: () =>
+    clientFor(voiceOutbox.getSnapshot().find((item) => item.phase === "recording")?.environmentId),
   readAudio: readRecordedBytes,
 });
 
 export const voiceOutbox = new VoiceOutbox({
   store: voiceOutboxFileStore,
-  getClient: () => client,
+  getClient: clientFor,
   appendDraft: appendDraftText,
   submitDraft: (ownerKey) => {
     for (const listener of draftSubmitListeners) listener(ownerKey);
@@ -138,21 +156,32 @@ export const voiceOutbox = new VoiceOutbox({
   now: Date.now,
 });
 
-function applyServer(config: VoiceServerConfig | null): void {
-  server = config;
-  client = config ? createVoiceServerClient(config) : null;
+function applyServers(next: VoiceServers): void {
+  servers = next;
   for (const listener of serverListeners) listener();
   voiceOutbox.resumeUploads();
 }
 
-export const getVoiceServer = () => server;
+/** Every environment that offers a voice service right now, by id. */
+export const getVoiceServers = (): VoiceServers => servers;
 
-export function subscribeVoiceServer(listener: () => void): () => void {
+export const hasVoiceServer = (): boolean => servers.size > 0;
+
+export function subscribeVoiceServers(listener: () => void): () => void {
   serverListeners.add(listener);
   return () => void serverListeners.delete(listener);
 }
 
-export const useVoiceServer = () => useSyncExternalStore(subscribeVoiceServer, getVoiceServer);
+export const useVoiceServers = () => useSyncExternalStore(subscribeVoiceServers, getVoiceServers);
+
+/** Where a recording for this environment's thread goes now; see pickVoiceEnvironment. */
+export function chooseVoiceEnvironment(threadEnvironmentId: string | null): string | null {
+  return pickVoiceEnvironment(
+    servers,
+    threadEnvironmentId,
+    appAtomRegistry.get(connectedEnvironmentIdsAtom).map(String),
+  );
+}
 
 export const useVoiceOutboxItems = () =>
   useSyncExternalStore(voiceOutbox.subscribe, voiceOutbox.getSnapshot);
@@ -241,7 +270,9 @@ export async function enqueueWithPendingVoice(
   if (
     options.serviceMaySend &&
     message.attachments.length === 0 &&
-    server?.environmentId === String(message.environmentId) &&
+    // Only the service of the thread's own environment can send into it.
+    (voiceOutbox.getSnapshot().find((item) => item.id === voiceId)?.environmentId ??
+      legacyEnvironmentId) === String(message.environmentId) &&
     (await voiceOutbox.sendThroughService(voiceId, {
       ownerKey: scopedThreadKey(message.environmentId, message.threadId),
       threadId: String(message.threadId),
@@ -283,18 +314,20 @@ async function askForVoiceAccess(environmentId: EnvironmentId): Promise<VoiceAcc
     : { url: resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl) };
 }
 
-/** Saved first: the background upload and a later cold start read what was chosen here. */
-async function lookUpVoiceAccess(environmentId: EnvironmentId): Promise<void> {
-  const answer = await askForVoiceAccess(environmentId);
-  const next = chooseVoiceServer(
-    server,
-    environmentId,
-    answer,
-    appAtomRegistry.get(connectedEnvironmentIdsAtom),
-  );
-  if (next?.url === server?.url) return;
-  await writeVoiceServerConfig(next);
-  applyServer(next);
+/** One change at a time: two environments answering together must not drop each other. */
+let serverWrites: Promise<unknown> = Promise.resolve();
+
+/** Saved first: the background upload and a later cold start read what was found here. */
+function lookUpVoiceAccess(environmentId: EnvironmentId): Promise<void> {
+  const write = serverWrites.then(async () => {
+    const answer = await askForVoiceAccess(environmentId);
+    const next = updateVoiceServers(servers, String(environmentId), answer);
+    if (next === servers) return;
+    await writeVoiceServers(next, servers, legacyEnvironmentId);
+    applyServers(next);
+  });
+  serverWrites = write.catch(() => {});
+  return write;
 }
 
 /** Each (re)connect renews the URL, which also follows a relay address that changed meanwhile. */
@@ -334,10 +367,15 @@ export function startVoiceOutbox(): void {
     voiceOutbox.setForeground(state === "active");
     if (state === "active") syncVoiceDelivery(true);
   });
-  void readVoiceServerConfig()
-    .catch(() => null)
-    .then((config) => {
-      if (config && server === null) applyServer(config);
+  void readVoiceServers()
+    .then(async (stored) => {
+      legacyEnvironmentId = stored.legacyEnvironmentId;
+      // Written whole once: endpoint files of a migrated list do not exist yet.
+      await writeVoiceServers(stored.servers, new Map(), legacyEnvironmentId);
+      applyServers(stored.servers);
+    })
+    .catch((error: unknown) => console.warn("[voice] reading the voice services failed", error))
+    .then(() => {
       watchVoiceAccess();
       return voiceOutbox.recover();
     });

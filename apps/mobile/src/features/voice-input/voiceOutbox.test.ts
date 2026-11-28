@@ -62,6 +62,7 @@ function harness(
   });
   let draftText = "typed";
   const handoff = outbox.createHandoff({
+    environmentId: "env",
     ownerKey: "owner",
     threadId: "thread",
     sendsThroughDraft: () => false,
@@ -158,6 +159,7 @@ describe("VoiceOutbox", () => {
   it("a voice message in a new chat lands in the draft, then asks the composer to send", async () => {
     const h = harness();
     const handoff = h.outbox.createHandoff({
+      environmentId: "env",
       ownerKey: "new-chat",
       threadId: null,
       sendsThroughDraft: () => false,
@@ -190,6 +192,7 @@ describe("VoiceOutbox", () => {
     const sendFromNewChat = async (speaker?: string) => {
       const h = harness(speaker === undefined ? {} : { speaker });
       const handoff = h.outbox.createHandoff({
+        environmentId: "env",
         ownerKey: "new-chat",
         threadId: null,
         sendsThroughDraft: () => false,
@@ -502,6 +505,7 @@ describe("VoiceOutbox", () => {
     it("sends a recording with attachments through the draft, not the service", async () => {
       const h = harness();
       const handoff = h.outbox.createHandoff({
+        environmentId: "env",
         ownerKey: "owner",
         threadId: "thread",
         sendsThroughDraft: () => true,
@@ -594,6 +598,7 @@ describe("VoiceOutbox", () => {
   it("sends nothing for a draft without a thread", async () => {
     const h = harness();
     const handoff = h.outbox.createHandoff({
+      environmentId: "env",
       ownerKey: "new-task",
       threadId: null,
       sendsThroughDraft: () => false,

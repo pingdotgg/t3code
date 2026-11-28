@@ -22,7 +22,7 @@ import {
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder, createRecorderFormatGuard } from "./lazyVoiceRecorder";
-import { getVoiceServer, subscribeVoiceServer, useVoiceServer } from "./voiceOutboxRuntime";
+import { hasVoiceServer, subscribeVoiceServers, useVoiceServers } from "./voiceOutboxRuntime";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
@@ -105,7 +105,7 @@ const voiceInputAtom = Atom.make((get) => {
   });
   const recorder = createLazyVoiceRecorder({
     create: () => {
-      const forServer = getVoiceServer() !== null;
+      const forServer = hasVoiceServer();
       recorderFormat.built(forServer);
       return new AudioModule.AudioRecorder(
         forServer ? VOICE_SERVER_RECORDING_OPTIONS : VOICE_RECORDING_OPTIONS,
@@ -169,9 +169,7 @@ const voiceInputAtom = Atom.make((get) => {
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
   // Each reconnect renews the voice URL; only gaining or losing the service changes the format.
-  const unsubscribeServer = subscribeVoiceServer(() =>
-    recorderFormat.want(getVoiceServer() !== null),
-  );
+  const unsubscribeServer = subscribeVoiceServers(() => recorderFormat.want(hasVoiceServer()));
   const unsubscribeSession = session.subscribe(recorderFormat.settle);
   get.addFinalizer(() => {
     unsubscribeServer();
@@ -211,11 +209,11 @@ export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(localVoiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const server = useVoiceServer();
+  const servers = useVoiceServers();
   return {
     ...snapshot,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
-    server,
+    servers,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
