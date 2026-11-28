@@ -299,9 +299,16 @@ export const environmentId = (baseUrl: string) =>
 /** The typed RPC client of the server on `home` at `origin`, signed in through its own CLI. */
 export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string, origin: string) {
   const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
+  return yield* rpcClientForToken(origin, issued.stdout.trim());
+});
+
+export const rpcClientForToken = Effect.fn("scenario.rpcClientForToken")(function* (
+  origin: string,
+  token: string,
+) {
   const { ticket } = yield* HttpClient.execute(
     HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
-      HttpClientRequest.bearerToken(issued.stdout.trim()),
+      HttpClientRequest.bearerToken(token),
     ),
   ).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),

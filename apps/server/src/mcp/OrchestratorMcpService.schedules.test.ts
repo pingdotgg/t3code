@@ -97,7 +97,8 @@ it.effect("MCP disable-only requests use the pause path with omitted tool fields
       Effect.provide(
         Layer.mock(TeamService.TeamService)({
           isTeamConfigured: () => Effect.succeed(true),
-          resolveMemberIdForSession: () => Effect.succeed(Option.some(TeamMemberId.make("modo"))),
+          resolveMemberIdForSession: () =>
+            Effect.sync(() => Option.some(TeamMemberId.make("modo"))),
           assertActorIsActiveMember: () => Effect.void,
           assertActorCanMutateScheduledTask: (_actor, _taskId, _threadId, options) =>
             Effect.sync(() => expect(options?.action).toBe("pause")),

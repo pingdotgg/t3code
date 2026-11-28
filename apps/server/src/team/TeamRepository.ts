@@ -781,7 +781,13 @@ export class TeamRepository extends Context.Service<
       readonly teamId: TeamId;
       readonly threadId: ThreadId;
       readonly viewId: TeamViewId;
-    }) => Effect.Effect<Option.Option<TeamThreadAttribution>, TeamRepositoryError>;
+    }) => Effect.Effect<
+      Option.Option<{
+        readonly attribution: TeamThreadAttribution;
+        readonly scheduledTasks: ReadonlyArray<TeamScheduledTaskMeta>;
+      }>,
+      TeamRepositoryError
+    >;
     readonly updateThreadLocked: (input: {
       readonly teamId: TeamId;
       readonly threadId: ThreadId;
@@ -2482,22 +2488,25 @@ const make = Effect.gen(function* () {
       },
     ),
 
-    updateThreadView: Effect.fn("TeamRepository.updateThreadView")(function* (input) {
-      const updated = yield* runSql(
-        "updateThreadView.update",
-        sql<{ readonly thread_id: string }>`
+    updateThreadView: Effect.fn("TeamRepository.updateThreadView")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const updated = yield* runSql(
+              "updateThreadView.update",
+              sql<{ readonly thread_id: string }>`
           UPDATE team_thread_meta
           SET view_id = ${input.viewId}
           WHERE thread_id = ${input.threadId} AND team_id = ${input.teamId}
           RETURNING thread_id
         `,
-      );
-      if (updated.length === 0) {
-        return Option.none<TeamThreadAttribution>();
-      }
-      const rows = yield* runSql(
-        "updateThreadView.select",
-        sql<ThreadMetaRow>`
+            );
+            if (updated.length === 0) {
+              return Option.none();
+            }
+            const rows = yield* runSql(
+              "updateThreadView.select",
+              sql<ThreadMetaRow>`
           SELECT t.thread_id, t.team_id, t.owner_kind, t.creator_member_id, m.pseudo AS creator_pseudo, t.is_scheduled,
                                   t.view_id, t.locked, t.locked_by_member_id,
                  t.execution_environment_id, el.execution_environment_label,
@@ -2509,8 +2518,31 @@ const make = Effect.gen(function* () {
           WHERE t.thread_id = ${input.threadId}
           LIMIT 1
         `,
-      );
-      return rows[0] ? Option.some(mapThreadMetaRow(rows[0])) : Option.none();
+            );
+            if (!rows[0]) return Option.none();
+            const scheduledTasks = yield* runSql(
+              "updateThreadView.scheduledTasks",
+              sql<ScheduledTaskMetaRow>`
+          UPDATE team_scheduled_task_meta
+          SET view_id = ${input.viewId}
+          WHERE team_id = ${input.teamId} AND view_id <> ${input.viewId}
+            AND task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${input.threadId})
+          RETURNING task_id, team_id, environment_id, view_id, locked, mcp_access_level,
+                    owner_kind, owner_member_id, created_by_member_id, updated_by_member_id,
+                    created_at, updated_at
+        `,
+            );
+            return Option.some({
+              attribution: mapThreadMetaRow(rows[0]),
+              scheduledTasks: scheduledTasks.map(mapScheduledTaskMetaRow),
+            });
+          }),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) => new TeamRepositoryError({ operation: "updateThreadView", cause }),
+          ),
+        );
     }),
 
     updateThreadLocked: Effect.fn("TeamRepository.updateThreadLocked")(function* (input) {

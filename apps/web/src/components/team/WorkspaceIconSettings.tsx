@@ -21,10 +21,12 @@ import { Input } from "../ui/input";
 import { WorkspaceAvatar } from "./WorkspaceAvatar";
 
 function WorkspaceImageUpload({
+  name,
   current,
   close,
   save,
 }: {
+  readonly name: string;
   readonly current: string | null;
   readonly close: () => void;
   readonly save: (icon: WorkspaceIcon) => void;
@@ -36,7 +38,7 @@ function WorkspaceImageUpload({
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
-        <WorkspaceAvatar name="me" icon={image ? { kind: "image", dataUrl: image } : null} />
+        <WorkspaceAvatar name={name} icon={image ? { kind: "image", dataUrl: image } : null} />
         <Input
           type="file"
           accept=".png,.jpg,.jpeg,.webp,.svg"
@@ -90,11 +92,13 @@ function WorkspaceImageUpload({
 }
 
 function WorkspaceIconRow({
+  id,
   label,
   name,
   icon,
   save,
 }: {
+  readonly id: string;
   readonly label: string;
   readonly name: string;
   readonly icon: WorkspaceIcon | null;
@@ -104,6 +108,7 @@ function WorkspaceIconRow({
   const [open, setOpen] = useState(false);
   return (
     <SettingsRow
+      id={id}
       title={label}
       control={
         <div className="flex items-center gap-2">
@@ -138,6 +143,7 @@ function WorkspaceIconRow({
                   selected: icon?.kind === "image",
                   render: (close) => (
                     <WorkspaceImageUpload
+                      name={name}
                       current={icon?.kind === "image" ? icon.dataUrl : null}
                       close={close}
                       save={save}
@@ -168,6 +174,7 @@ export function TeamWorkspaceIconSettings({
   const editable = mayUpdate && member?.status === "active" && isTeamAdminRole(member.role);
   return (
     <WorkspaceIconRow
+      id="teams-workspace-icon"
       label={gt("Team workspace icon", { $id: "team.workspace.icon.team" })}
       name={team.name}
       icon={team.icon ?? null}
@@ -183,6 +190,7 @@ export function PersonalWorkspaceIconSettings() {
   const icon = useClientSettings((settings) => settings.personalWorkspaceIcon);
   return (
     <WorkspaceIconRow
+      id="teams-personal-workspace-icon"
       label={gt("Personal workspace icon", { $id: "team.workspace.icon.personal" })}
       name="me"
       icon={icon ?? null}

@@ -1539,6 +1539,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("team workspace create join invite shared server")],
   },
   {
+    id: "teams-workspace-icon",
+    title: msg("Team workspace icon", { $id: "team.workspace.icon.team" }),
+    to: "/settings/teams",
+    targetId: "teams-workspace-icon",
+    teamsOnly: true,
+  },
+  {
+    id: "teams-personal-workspace-icon",
+    title: msg("Personal workspace icon", { $id: "team.workspace.icon.personal" }),
+    to: "/settings/teams",
+    targetId: "teams-personal-workspace-icon",
+    teamsOnly: true,
+  },
+  {
     id: "teams-notification-sound",
     title: msg("Team notification sound"),
     to: "/settings/teams",

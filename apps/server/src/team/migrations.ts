@@ -782,6 +782,20 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 14,
+    name: "align_bound_schedule_views",
+    up: Effect.fn("TeamMigrations.alignBoundScheduleViews")(function* (sql) {
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta
+        SET view_id = thread.view_id
+        FROM scheduled_tasks AS task
+        JOIN team_thread_meta AS thread ON thread.thread_id = task.thread_id
+        WHERE task.task_id = meta.task_id AND thread.team_id = meta.team_id
+          AND meta.view_id <> thread.view_id
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

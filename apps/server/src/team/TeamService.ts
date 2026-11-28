@@ -353,6 +353,7 @@ export interface AuthorizedTeamScheduledTaskUpsert {
   readonly teamId: TeamId;
   readonly environmentId: EnvironmentId;
   readonly viewId: TeamViewId;
+  readonly boundThreadId?: ThreadId;
   readonly locked: boolean;
   readonly mcpAccessLevel: TeamScheduledTaskMcpAccessLevel;
   readonly actorMemberId: TeamMemberId | null;
@@ -3366,9 +3367,10 @@ const make = Effect.gen(function* () {
         message: "Team thread attribution could not be found.",
       });
     }
-    yield* publish({ version: 1, type: "threadAttributed", payload: updated.value });
+    yield* publish({ version: 1, type: "threadAttributed", payload: updated.value.attribution });
+    for (const meta of updated.value.scheduledTasks) yield* publishScheduledTaskMeta(meta);
     yield* publishAccessChange({ type: "threadView", threadId: input.payload.threadId });
-    return updated.value;
+    return updated.value.attribution;
   }, withMembershipMutationGate);
 
   const setThreadLocked = Effect.fn("TeamService.setThreadLocked")(function* (input: {
@@ -5756,7 +5758,7 @@ const make = Effect.gen(function* () {
     const boundThreadId =
       effectiveBoundThreadId === null ? null : ThreadId.make(effectiveBoundThreadId);
     const boundThread =
-      ownerKind === "member" && boundThreadId !== null
+      boundThreadId !== null
         ? yield* repository
             .getThreadAttribution(boundThreadId)
             .pipe(
@@ -5764,7 +5766,6 @@ const make = Effect.gen(function* () {
             )
         : Option.none<TeamThreadAttribution>();
     if (
-      ownerKind === "member" &&
       boundThreadId !== null &&
       (Option.isNone(boundThread) ||
         boundThread.value.teamId !== team.id ||
@@ -5841,6 +5842,7 @@ const make = Effect.gen(function* () {
       ownerMemberId,
       environmentId: targetEnv.environmentId,
       viewId: targetView.id,
+      ...(boundThreadId === null ? {} : { boundThreadId }),
       locked: nextLocked,
       mcpAccessLevel: nextMcpAccessLevel,
       actorMemberId: args.actor.kind === "team_automation" ? null : member.id,
@@ -5861,16 +5863,23 @@ const make = Effect.gen(function* () {
   const persistScheduledTaskMeta = Effect.fn("TeamService.persistScheduledTaskMeta")(function* (
     input: AuthorizedTeamScheduledTaskUpsert & { readonly taskId: ScheduledTaskId },
   ) {
-    const [workspace, existing, actor] = yield* Effect.all([
+    const [workspace, existing, actor, boundThread] = yield* Effect.all([
       repository.getWorkspace(),
       repository.getScheduledTaskMeta(input.taskId),
       input.actorMemberId === null
         ? Effect.succeed(Option.none<TeamMember>())
         : repository.getMemberById(input.actorMemberId),
+      input.boundThreadId === undefined
+        ? Effect.succeed(Option.none<TeamThreadAttribution>())
+        : repository.getThreadAttribution(input.boundThreadId),
     ]);
     if (
       Option.isNone(workspace) ||
       workspace.value.id !== input.teamId ||
+      (input.boundThreadId !== undefined &&
+        (Option.isNone(boundThread) ||
+          boundThread.value.teamId !== input.teamId ||
+          boundThread.value.viewId !== input.viewId)) ||
       (Option.isSome(existing) &&
         (existing.value.teamId !== input.teamId ||
           existing.value.ownerKind !== input.ownerKind ||
@@ -11480,6 +11489,10 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(() => reconnect));
           if (Option.isSome(updated)) {
             yield* revoke();
+            yield* TeamGitHubRepository.removeTeamGitHubSecret(
+              secrets,
+              latest.value.secretKey,
+            ).pipe(Effect.ignore);
             yield* onIdentityUpdated(
               TeamGitHubRepository.stripMemberGitHubSecretKey(updated.value),
             );

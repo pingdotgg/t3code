@@ -25,7 +25,9 @@ export function TeamGitHubReconnectNotice() {
       toastManager.add({
         type: "warning",
         title: gt("Reconnect with GitHub"),
-        description: team.name,
+        description: identity.reconnectReason
+          ? `${team.name} · ${identity.reconnectReason}`
+          : team.name,
         actionProps: {
           children: gt("Reconnect"),
           onClick: () =>

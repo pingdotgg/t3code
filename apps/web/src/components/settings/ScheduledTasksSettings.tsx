@@ -1758,7 +1758,7 @@ function ScheduledTaskEditorForm({
             : (task?.threadId ?? null),
         }));
   const readOnly = !canMutateThisTask;
-  const usesBoundThreadView = ownerKind === "member" && draft.threadId !== "";
+  const usesBoundThreadView = draft.threadId !== "";
   const boundThreadViewId = usesBoundThreadView
     ? teamState?.attributionByThreadId.get(draft.threadId as ThreadId)?.viewId
     : undefined;

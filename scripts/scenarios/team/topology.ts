@@ -151,6 +151,7 @@ export interface FakeGitHubHandle {
   readonly gitRequests: () => ReadonlyArray<RecordedFakeGitRequest>;
   readonly apiRequests: () => ReadonlyArray<RecordedFakeGitHubApiRequest>;
   readonly createdPullRequests: () => ReadonlyArray<RecordedFakePullRequest>;
+  readonly revokeToken: (token: string) => void;
   readonly reset: () => void;
 }
 
@@ -743,6 +744,9 @@ function startFakeGitHubServer(input: {
         repoUrl: `http://127.0.0.1:${input.port}/org/repo.git`,
         bareRepoPath,
         tokens,
+        revokeToken: (token) => {
+          delete usersByToken[token];
+        },
         oauth: {
           setNextAuthorizeUser: (user) => {
             nextAuthorizeUser = user;

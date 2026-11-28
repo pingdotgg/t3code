@@ -3,12 +3,24 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
+  makeTeamProviderInstanceId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
-import { rpcClient, runPromise } from "../t3.ts";
+import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
@@ -296,7 +308,29 @@ async function createInviteAndJoin(input: {
     .waitFor({ state: "visible", timeout: 20_000 });
 }
 
-test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, synthetic team-automation MCP containment, and GitHub automation integration", async ({
+async function issueMemberToken(member: TeamMemberHandle, origin: string) {
+  await member.open("/settings/teams");
+  await member.page.getByTestId("team-mobile-pairing-create").click();
+  await member.page.getByTestId("team-mobile-pairing-generated").waitFor({ state: "visible" });
+  const pairingCode = await member.page.getByTestId("team-mobile-pairing-code").inputValue();
+  const response = await member.page.request.post(`${origin}/oauth/token`, {
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    data: new URLSearchParams({
+      grant_type: AuthTokenExchangeGrantType,
+      subject_token_type: AuthEnvironmentBootstrapTokenType,
+      requested_token_type: AuthAccessTokenType,
+      subject_token: pairingCode,
+      client_label: "Scheduled task test",
+      client_device_type: "mobile",
+      client_os: "iOS",
+    }).toString(),
+  });
+  expect(response.status()).toBe(200);
+  const payload: { access_token: string } = await response.json();
+  return payload.access_token;
+}
+
+test("Milestone 8: team and member scheduled-task permissions, attribution, and offline GitHub", async ({
   app,
 }) => {
   await using topology = await startTeamTopology({
@@ -739,4 +773,138 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
 
   // Release the held turn cleanly for process teardown.
   NodeFS.writeFileSync(NodePath.join(projectDir, "automation-probe-release-t4"), "go\n", "utf8");
+
+  const origin = topology.teamServer.origin;
+  const bobToken = await issueMemberToken(bob, origin);
+  const aliceToken = await issueMemberToken(alice, origin);
+  const scheduleForBob = (delayMs: number, title: string) =>
+    runPromise(
+      Effect.gen(function* () {
+        const owner = yield* rpcClientForToken(origin, aliceToken);
+        const creator = yield* rpcClientForToken(origin, bobToken);
+        const state = yield* owner["team.getState"]({});
+        const team = state.team!;
+        const probe = makeTeamProviderInstanceId(team.id, probeInstanceId);
+        const result = yield* creator["scheduledTasks.upsert"]({
+          title,
+          prompt: "Offline member schedule DO_GIT_PUSH",
+          enabled: true,
+          schedule: {
+            type: "once",
+            runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { milliseconds: delayMs })),
+          },
+          projectId: memberProjectId,
+          threadMode: "new_thread",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: probe, model: "default" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          teamMeta: { ownerKind: "member" },
+        });
+        expect(
+          (yield* Effect.result(owner["scheduledTasks.runNow"]({ id: result.task.id })))._tag,
+        ).toBe("Failure");
+        return result.task.id;
+      }).pipe(Effect.scoped),
+    );
+
+  const memberProjectId = await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(origin, aliceToken);
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId: ThreadId.make(adminSecretThreadId),
+      });
+      const projectId = projection.thread.projectId;
+      yield* owner["team.assignProject"]({ projectId });
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        displayName: "Scheduled member probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "proxy",
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+      });
+      yield* creator["team.connectMyGitHub"]({
+        token: fakeGitHub.tokens.bob,
+        apiBaseUrl: fakeGitHub.origin,
+      });
+      return projectId;
+    }).pipe(Effect.scoped),
+  );
+
+  const firstMemberRecord = readProbeRecords(probeLogPath).length;
+  fakeGitHub.reset();
+  await bob.page.close();
+  await scheduleForBob(8_000, "Member nightly");
+  await expect
+    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 35_000 })
+    .toBeGreaterThanOrEqual(firstMemberRecord + 1);
+  const memberRecord = readProbeRecords(probeLogPath)[firstMemberRecord]!;
+  expect(memberRecord.gitAuthorName).toBe("Bob Regular");
+  expect(memberRecord.commitStatus).toBe(0);
+  expect(memberRecord.pushStatus).toBe(0);
+  expect(
+    NodeChildProcess.spawnSync("git", [
+      "--git-dir",
+      fakeGitHub.bareRepoPath,
+      "show-ref",
+      "--verify",
+      `refs/heads/auto-turn-${memberRecord.turnNum}`,
+    ]).status,
+  ).toBe(0);
+  expect(fakeGitHub.gitRequests().some((request) => request.token === fakeGitHub.tokens.bob)).toBe(
+    true,
+  );
+
+  fakeGitHub.revokeToken(fakeGitHub.tokens.bob);
+  const revokedTaskId = await scheduleForBob(8_000, "Revoked member grant");
+  await expect
+    .poll(
+      () =>
+        runPromise(
+          Effect.gen(function* () {
+            const owner = yield* rpcClientForToken(origin, aliceToken);
+            const tasks = yield* owner["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+            const failedTask = Option.getOrUndefined(tasks)?.tasks.find(
+              (task) => task.id === revokedTaskId,
+            );
+            return {
+              status: failedTask?.lastRunStatus,
+              error: failedTask?.lastRunError,
+            };
+          }).pipe(Effect.scoped),
+        ),
+      { timeout: 35_000 },
+    )
+    .toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("GitHub reconnect required"),
+    });
+  expect(readProbeRecords(probeLogPath)).toHaveLength(firstMemberRecord + 1);
+  const needsReconnect = await runPromise(
+    Effect.gen(function* () {
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      return (yield* creator["team.getState"]({})).myGitHubIdentity?.needsReconnect;
+    }).pipe(Effect.scoped),
+  );
+  expect(needsReconnect).toBe(true);
+
+  const moderationTaskId = await scheduleForBob(3_600_000, "Member moderation");
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(origin, aliceToken);
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      const paused = yield* owner["scheduledTasks.setEnabled"]({
+        id: moderationTaskId,
+        enabled: false,
+      });
+      expect(paused.task.enabled).toBe(false);
+      const pausedError = yield* Effect.flip(
+        creator["scheduledTasks.runNow"]({ id: moderationTaskId }),
+      );
+      expect(pausedError.message).toContain("Enable the member-owned task");
+      yield* owner["scheduledTasks.delete"]({ id: moderationTaskId });
+    }).pipe(Effect.scoped),
+  );
 });

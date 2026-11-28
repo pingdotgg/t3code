@@ -90,6 +90,8 @@ type TeamsSettingsTab = "overview" | "access" | "providers" | "skills";
 
 const TARGET_ID_TO_TAB: Readonly<Record<string, TeamsSettingsTab>> = {
   "teams-workspace": "overview",
+  "teams-workspace-icon": "overview",
+  "teams-personal-workspace-icon": "overview",
   "teams-pseudo": "overview",
   "teams-colleagues-filter": "overview",
   "teams-notification-sound": "overview",

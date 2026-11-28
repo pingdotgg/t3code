@@ -4120,6 +4120,25 @@ describe("TeamService", () => {
         );
         expect(boundMemberMeta.viewId).toBe(memberView.id);
         yield* team.saveScheduledTaskMeta({ ...boundMemberMeta, taskId: boundMemberTaskId });
+        const scheduleSql = yield* SqlClient.SqlClient;
+        yield* scheduleSql`
+          INSERT INTO scheduled_tasks (
+            task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+            workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+            created_by, creation_source, created_at, updated_at, last_run_status, run_count
+          ) VALUES (
+            ${boundMemberTaskId}, 'Member schedule', 'Check', 1, '{}', ${projectId},
+            ${boundMemberThreadId}, '{}', '{}', 'full-access', 'default', 'user', 'web',
+            '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0
+          )
+        `;
+        yield* team.setThreadView({
+          sessionId: modoSession.sessionId,
+          payload: { threadId: boundMemberThreadId, viewId: init.team.defaultViewId },
+        });
+        expect(Option.getOrThrow(yield* repo.getScheduledTaskMeta(boundMemberTaskId)).viewId).toBe(
+          init.team.defaultViewId,
+        );
         expect(
           yield* team.authorizeMemberScheduledRun({
             taskId: boundMemberTaskId,
