@@ -24,10 +24,10 @@ import kotlin.math.abs
  * A webview whose loopback is another environment's: `localhost` requests go to a SOCKS listener
  * in this process, which carries each connection over the environment's tunnel.
  *
- * Android's proxy override applies to every WebView in the app, so it is set while this view is
- * attached and cleared when it detaches. Other webviews here never load loopback pages. Each
- * environment gets its own WebView profile, so one environment's localhost cookies and storage
- * never reach another's.
+ * Android's proxy override applies to every WebView in the app, so [TunnelProxyOwner] keeps it on
+ * an attached tunnel view's listener until the last one detaches. Other webviews here never load
+ * loopback pages. Each environment gets its own WebView profile, so one environment's localhost
+ * cookies and storage never reach another's.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -127,15 +127,24 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
       fail("This WebView cannot route localhost.")
       return
     }
-    val listener = SocksListener {
+    listener = SocksListener {
       TunnelAccess.request { requestId ->
         main.post { onAccessRequest(mapOf("requestId" to requestId)) }
       }
     }
-    this.listener = listener
+    if (!proxyOwner.attach(this)) {
+      listener?.close()
+      listener = null
+      fail("This WebView cannot route localhost.")
+    }
+  }
+
+  /** Points the app's proxy override at this view's listener; false when this WebView rejects it. */
+  private fun routeThroughListener(): Boolean {
+    val listener = listener ?: return false
     val onSet = Runnable {
       main.post {
-        // Detached before the override applied; onDetachedFromWindow already cleared it.
+        // Detached before the override applied, so it now belongs to another view or none.
         if (this.listener !== listener) return@post
         proxied = true
         pendingUrl?.let { loadUrl(it) }
@@ -153,17 +162,14 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
       val set = runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)
       }
-      if (set.isSuccess) return
+      if (set.isSuccess) return true
     }
-    fail("This WebView cannot route localhost.")
+    return false
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    // Cleared even when the override has not applied yet, so it never outlives this view.
-    if (listener != null) {
-      ProxyController.getInstance().clearProxyOverride({ it.run() }) {}
-    }
+    proxyOwner.detach(this)
     listener?.close()
     listener = null
     proxied = false
@@ -195,5 +201,10 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
 
   private companion object {
     const val SCROLL_STEP_DP = 24f
+
+    val proxyOwner = TunnelProxyOwner<T3TunnelWebView>(
+      route = { it.routeThroughListener() },
+      clear = { ProxyController.getInstance().clearProxyOverride({ it.run() }) {} },
+    )
   }
 }
