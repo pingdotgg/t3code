@@ -1,7 +1,11 @@
 import { useGT, useMessages } from "gt-react-native";
+import type { ServerProvider } from "@t3tools/contracts";
+import { threadUsagePace } from "@t3tools/shared/usageLimits";
+import { usagePaceLabel } from "@t3tools/shared/usageLimitsCopy";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { useNowMinuteMs } from "../../lib/clock";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -17,6 +21,8 @@ import {
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly usageProvider?: ServerProvider | undefined;
+  readonly usageModel?: string;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -26,6 +32,11 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const now = useNowMinuteMs();
+  const usage = threadUsagePace(props.usageProvider, props.usageModel ?? null, now);
+  const subtitle = usage
+    ? [usagePaceLabel(usage.pace, m), usage.label, props.subtitle].filter(Boolean).join(" · ")
+    : props.subtitle;
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -49,7 +60,7 @@ export function ThreadHeader(props: {
   return (
     <AppBar
       title={props.title}
-      subtitle={props.subtitle}
+      subtitle={subtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

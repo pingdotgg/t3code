@@ -63,19 +63,32 @@ export function barColor(driver: ServerProvider["driver"]): string {
   return presentation?.color ?? "var(--foreground)";
 }
 
-export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
+export function PaceIcon({
+  pace,
+  windowLabel,
+}: {
+  readonly pace: LimitPace;
+  readonly windowLabel?: string;
+}) {
   const Icon = PACE[pace].icon;
   const m = useMessages();
+  const state = m(PACE[pace].label);
+  const label = windowLabel ? `${windowLabel} · ${state}` : state;
   return (
     <SharedTooltipTrigger
       render={
         <span
           role="img"
-          aria-label={m(PACE[pace].label)}
-          className="inline-flex text-muted-foreground"
+          aria-label={label}
+          tabIndex={windowLabel ? 0 : undefined}
+          className={
+            windowLabel
+              ? "inline-flex shrink-0 rounded-sm text-muted-foreground [-webkit-app-region:no-drag] focus-visible:outline-2 focus-visible:outline-ring"
+              : "inline-flex text-muted-foreground"
+          }
         />
       }
-      label={m(PACE[pace].label)}
+      label={label}
     >
       <Icon className="size-3.5" aria-hidden />
     </SharedTooltipTrigger>

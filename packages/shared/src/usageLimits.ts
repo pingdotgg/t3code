@@ -798,6 +798,35 @@ export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPac
   return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
 }
 
+export function threadUsagePace(
+  provider: ServerProvider | undefined,
+  model: string | null,
+  now: number,
+): { readonly label: string; readonly pace: LimitPace } | null {
+  const limits = provider?.usageLimits;
+  if (!provider?.enabled || !limits || limits.needsUsageAccess || limits.unavailable) return null;
+
+  let selected: { label: string; pace: LimitPace; duration: number } | null = null;
+  for (const window of limits.windows) {
+    if (window.modelIds && (model === null || !window.modelIds.includes(model))) continue;
+    if (window.providerIds && !window.providerIds.includes(model?.split("/")[0] ?? "")) continue;
+    if (
+      provider.driver === "opencode" &&
+      window.id.startsWith("go_") &&
+      !model?.startsWith("opencode-go/")
+    ) {
+      continue;
+    }
+    const duration = window.windowDurationMins;
+    const reset = resetMillis(window);
+    if (duration === undefined || reset === null || reset <= now) continue;
+    if (selected && duration >= selected.duration) continue;
+    const pace = paceOf(window, now);
+    if (pace !== null) selected = { label: window.label, pace, duration };
+  }
+  return selected && { label: selected.label, pace: selected.pace };
+}
+
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
   const gap = usedPercent - elapsed * 100;
   if (gap > 5) return "ahead";

@@ -24,6 +24,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  threadUsagePace,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -216,6 +217,26 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+  });
+
+  it("shows the shortest live timed limit that applies to the thread model", () => {
+    const plan = provider({
+      usageLimits: {
+        checkedAt: window.resetsAt,
+        windows: [
+          { ...window, label: "Weekly", windowDurationMins: 10_080 },
+          { ...window, label: "Expired", resetsAt: "2026-09-03T12:00:00.000Z" },
+          { ...window, label: "No duration", windowDurationMins: undefined },
+          { ...window, modelIds: ["gpt-6.2-sol"] },
+        ],
+      },
+    });
+    expect(threadUsagePace(plan, "gpt-6.2-sol", now)).toEqual({
+      label: "Session",
+      pace: "under",
+    });
+    expect(threadUsagePace(plan, "another-model", now)).toEqual({ label: "Weekly", pace: "under" });
+    expect(threadUsagePace(plan, "gpt-6.2-sol", Date.parse(window.resetsAt))).toBeNull();
   });
 });
 
