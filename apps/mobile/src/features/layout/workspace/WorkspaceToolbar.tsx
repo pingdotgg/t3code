@@ -58,6 +58,7 @@ export function WorkspaceToolbar(props: {
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
   const searchHistory = useThreadSearchHistory((query) => {
+    workspace.dispatch({ type: "search", tab: "threads" });
     workspace.dispatch({ type: "query", query, tab: "threads" });
     searchRef.current?.setText(query);
     searchRef.current?.focus();
