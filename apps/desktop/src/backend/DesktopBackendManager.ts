@@ -682,7 +682,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
             readinessProbe,
             httpBaseUrl: new URL(`http://127.0.0.1:${options.bootstrap.port}`),
             timeout: Duration.seconds(10),
-          });
+          }).pipe(
+            Effect.as(true),
+            Effect.catchTags({ BackendReadinessTimeoutError: () => Effect.succeed(false) }),
+            Effect.repeat({ while: (ready) => !ready }),
+          );
           yield* DesktopWslTailscaleServe.publish({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
@@ -691,9 +695,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           Effect.catch((cause) =>
             Effect.logWarning("Could not publish WSL Tailscale HTTPS.", { cause }),
           ),
+          Effect.andThen(Effect.never),
+          Effect.scoped,
         )
       : Effect.void;
-  yield* probeReadiness().pipe(
+  const readinessFiber = yield* probeReadiness().pipe(
     Effect.repeat({ while: (ready) => !ready }),
     Effect.andThen(publishHostServe),
     Effect.forkScoped,
@@ -730,6 +736,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     Effect.exit,
   );
   yield* options.onExitObserved?.() ?? Effect.void;
+  // Retire this route before the supervisor can start the next launch.
+  if (hostServe?.tailscaleServeEnabled) yield* Fiber.interrupt(readinessFiber);
   // A cancelled run may leave a survivor. Only forget after observing a real exit.
   if (tracking && Exit.isSuccess(exit)) {
     const forgetProcess = yield* Fiber.join(tracking);
