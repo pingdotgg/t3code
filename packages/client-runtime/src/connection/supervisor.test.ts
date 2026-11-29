@@ -2852,7 +2852,15 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
-  it.effect.each(["initial", "late", "withdrawn", "withdrawn-upgrade", "omitted"] as const)(
+  const directEndpointReports = [
+    "initial",
+    "late",
+    "withdrawn",
+    "withdrawn-upgrade",
+    "omitted",
+    "retry",
+  ] as const;
+  it.effect.each(directEndpointReports)(
     "learns the %s direct endpoint over T3 Connect",
     (discovery) =>
       Effect.gen(function* () {
@@ -2885,6 +2893,7 @@ describe("EnvironmentSupervisor routes", () => {
         const discoveryProcessed = yield* Deferred.make<void>();
         const discoveryStarted = yield* Deferred.make<void>();
         const finishDiscovery = yield* Deferred.make<void>();
+        const failedSave = yield* Deferred.make<void>();
         const lateAddress = "https://fixture.tail1234.ts.net/";
         const learned = yield* Ref.make<ReadonlyArray<string>>([]);
         const harness = yield* makeHarness({
@@ -2909,7 +2918,10 @@ describe("EnvironmentSupervisor routes", () => {
                       }),
                     ),
                   ),
-                ).pipe(Stream.ensuring(Deferred.succeed(discoveryProcessed, undefined)))
+                ).pipe(
+                  Stream.concat(discovery === "retry" ? Stream.never : Stream.empty),
+                  Stream.ensuring(Deferred.succeed(discoveryProcessed, undefined)),
+                )
               : undefined,
           checkRoute: (route) =>
             route.target._tag === "BearerConnectionTarget"
@@ -2938,6 +2950,9 @@ describe("EnvironmentSupervisor routes", () => {
                 allowInsecure: true,
               });
               if (routes === null) return Option.none();
+              if (discovery === "retry" && (yield* Deferred.succeed(failedSave, undefined))) {
+                return yield* transient("Temporary storage failure.");
+              }
               const next = entryWithRoutes(entry, routes);
               yield* Ref.set(current, next);
               yield* Ref.update(learned, (all) => [
@@ -2956,6 +2971,13 @@ describe("EnvironmentSupervisor routes", () => {
           yield* Deferred.await(discoveryStarted);
         }
         yield* Deferred.succeed(finishDiscovery, undefined);
+        if (discovery === "retry") {
+          yield* Deferred.await(failedSave);
+          yield* TestClock.adjust("5 seconds");
+          expect(yield* Ref.get(learned)).toContain(
+            `learned:${TARGET.environmentId}:https://fixture.tail1234.ts.net`,
+          );
+        }
         if (discovery === "withdrawn-upgrade") {
           yield* Deferred.await(discoveryProcessed);
           yield* TestClock.adjust("60 seconds");
