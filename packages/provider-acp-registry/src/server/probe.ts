@@ -624,8 +624,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
           return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
+            // Agents can publish an empty list while their commands are still loading.
+            Effect.andThen(
+              update.availableCommands.length > 0
+                ? Deferred.succeed(commandsAdvertised, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
           );
         }
         if (update.sessionUpdate === "config_option_update") {
