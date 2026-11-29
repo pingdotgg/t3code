@@ -16,8 +16,9 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PiSettings } from "../settings.ts";
-import { PiDriver } from "./driver.ts";
+import { CodeyDriver, PiDriver } from "./driver.ts";
 
 const layerTest = Layer.mergeAll(
   TestProviderHost.layer({
@@ -54,7 +55,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
       assert.isTrue(ChildProcess.isStandardCommand(command));
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
-      const version = command.args.includes("--version");
+      const piVersion = command.args.includes("--pi-version");
+      const codey = command.command === "codey";
+      const version = piVersion || command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
@@ -102,7 +105,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
             ),
           ).pipe(Effect.asVoid);
         }),
-        stdout: version ? Stream.succeed(encoder.encode("pi 1.0.2\n")) : Stream.fromQueue(stdout),
+        stdout: version
+          ? Stream.succeed(encoder.encode(codey && !piVersion ? "0.1.0\n" : "1.0.2\n"))
+          : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -123,7 +128,57 @@ const create = (config: Partial<PiSettings> = {}, enabled = true) =>
     config: { ...PiDriver.defaultConfig(), binaryPath: "custom-pi", ...config },
   });
 
-it.layer(layerTest)("PiDriver workspace discovery", (it) => {
+it.layer(layerTest)("Pi-family workspace discovery", (it) => {
+  it.effect(
+    "uses Codey's release version and isolates discovery from the host's Pi directories",
+    () =>
+      Effect.gen(function* () {
+        const { spawner, launches } = yield* makePiSpawner();
+        const instance = yield* CodeyDriver.create({
+          instanceId: ProviderInstanceId.make("codey"),
+          displayName: undefined,
+          environment: [{ name: "CODEY_CODING_AGENT_DIR", value: "/ignored", sensitive: false }],
+          enabled: true,
+          config: {
+            ...CodeyDriver.defaultConfig(),
+            homePath: "~/codey-home",
+            sessionDir: "~/codey-sessions",
+          },
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Environment, {
+            PI_CODING_AGENT_DIR: "/ambient-pi",
+            PI_CODING_AGENT_SESSION_DIR: "/ambient-pi-sessions",
+          }),
+          Effect.provideService(HostProcess.HomeDirectory, "/home/test"),
+        );
+        const snapshot = yield* instance.snapshot.refresh;
+        assert.equal(snapshot.driver, "codey");
+        assert.equal(snapshot.status, "ready");
+        assert.equal(snapshot.version, "0.1.0");
+        assert.equal(snapshot.models[0]?.name, "Codey default");
+        assert.equal(instance.orchestrationAdapter.driver, "codey");
+        assert.deepEqual(
+          launches.slice(0, 2).map((launch) => launch.args),
+          [["--version"], ["--pi-version"]],
+        );
+        yield* instance.snapshotForCwd!("/project");
+        const rpc = launches.filter((launch) => launch.args.includes("rpc"));
+        assert.lengthOf(rpc, 2);
+        for (const launch of rpc) {
+          assert.equal(launch.command, "codey");
+          assert.includeMembers([...launch.args], ["--no-mcp", "--no-extensions", "--no-tools"]);
+          assert.equal(launch.options.env?.CODEY_CODING_AGENT_DIR, "/home/test/codey-home");
+          assert.equal(
+            launch.options.env?.CODEY_CODING_AGENT_SESSION_DIR,
+            "/home/test/codey-sessions",
+          );
+          assert.isUndefined(launch.options.env?.PI_CODING_AGENT_DIR);
+          assert.isUndefined(launch.options.env?.PI_CODING_AGENT_SESSION_DIR);
+        }
+      }),
+  );
+
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();

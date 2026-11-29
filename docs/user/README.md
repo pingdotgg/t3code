@@ -86,6 +86,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [OpenCode](./providers-opencode.md) — OpenCode 1.x/2.x, local vs. external servers, compaction, and approvals.
 - [Kiro](./providers-kiro.md) — Kiro CLI V3, custom agents, and permissions.
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
+- [Codey](./providers-codey.md) — Codey setup and separate agent and session directories.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.

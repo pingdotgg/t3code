@@ -1,11 +1,11 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
-  ProviderDriverKind,
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import type { PiSettings } from "../settings.ts";
+import { PI_FAMILY, type PiFamily } from "./family.ts";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
@@ -56,12 +56,13 @@ import {
   type PiDiscoveredCommands,
 } from "./commands.ts";
 
-const PI_PRESENTATION = {
-  displayName: "Pi",
-  showInteractionModeToggle: false,
-  supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
-  reportsContextWindow: true,
-} as const;
+const piPresentation = (family: PiFamily) =>
+  ({
+    displayName: PI_FAMILY[family].label,
+    showInteractionModeToggle: false,
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+    reportsContextWindow: true,
+  }) as const;
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS = 30_000;
@@ -70,13 +71,6 @@ const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS = 5_000;
 const decodePiAuthCheck = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.optional(Schema.String) })),
 );
-
-const PI_DEFAULT_MODEL: ServerProviderModel = {
-  slug: "default",
-  name: "Pi default",
-  isCustom: false,
-  capabilities: EMPTY_PI_MODEL_CAPABILITIES,
-};
 
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
@@ -88,11 +82,20 @@ interface PiDiscovery extends PiDiscoveredCommands {
 }
 
 function piModelsFromSettings(
+  family: PiFamily,
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
-    [PI_DEFAULT_MODEL, ...discovered],
+    [
+      {
+        slug: "default",
+        name: `${PI_FAMILY[family].label} default`,
+        isCustom: false,
+        capabilities: EMPTY_PI_MODEL_CAPABILITIES,
+      },
+      ...discovered,
+    ],
     customModels ?? [],
     EMPTY_PI_MODEL_CAPABILITIES,
   );
@@ -146,6 +149,7 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
   textGenerationLaunch = false,
+  family: PiFamily = "pi",
 ) {
   const launch = buildPiRpcLaunch({
     launchArgs,
@@ -153,12 +157,13 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
     mcpSession: undefined,
     extensionPath: undefined,
     ephemeral: true,
-    disableExtensions: textGenerationLaunch,
-    disableTools: textGenerationLaunch,
+    disableExtensions: textGenerationLaunch || family === "codey",
+    disableTools: textGenerationLaunch || family === "codey",
+    family,
     shortLived: true,
   });
   const connection = yield* makePiRpcConnection({
-    command: piSettings.binaryPath || "pi",
+    command: piSettings.binaryPath || family,
     args: launch.args,
     cwd,
     env: launch.env,
@@ -190,9 +195,17 @@ const readPiInventory = Effect.fn("PiProviderStatus.readPiInventory")(function* 
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   timeoutMs: number,
-  cwd?: string,
+  cwd: string | undefined,
+  family: PiFamily,
 ) {
-  const connection = yield* makePiDiscoveryConnection(piSettings, environment, launchArgs, cwd);
+  const connection = yield* makePiDiscoveryConnection(
+    piSettings,
+    environment,
+    launchArgs,
+    cwd,
+    false,
+    family,
+  );
   const stateData = yield* connection.request({ type: "get_state" }, timeoutMs);
   const modelsData = yield* connection.request({ type: "get_available_models" }, timeoutMs);
   const commandsData = yield* connection
@@ -227,36 +240,37 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
-  cwd?: string,
+  cwd: string | undefined,
+  family: PiFamily,
 ) {
-  const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
+  const timeoutMs = resolveProviderProbeTimeoutMs(family, PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
   // This optional probe must finish before the normal discovery deadline so
   // it cannot discard an otherwise usable catalog and authentication state.
-  const textGenerationModelSlugsFiber = yield* discoverPiTextGenerationModelSlugs(
-    piSettings,
-    environment,
-    launchArgs,
-    cwd,
-  ).pipe(
-    // Pi exits before answering when launch args name a provider only an extension registers.
-    Effect.catchIf(
-      (error) =>
-        error._tag === "PiRpcError" && (error.operation === "read" || error.operation === "exit"),
-      () => Effect.succeed(new Set<string>()),
-    ),
-    Effect.orElseSucceed(() => undefined),
-    Effect.timeoutOrElse({
-      duration: PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS,
-      orElse: () => Effect.void,
-    }),
-    Effect.forkScoped,
-  );
+  const textGenerationModelSlugsFiber =
+    family === "codey"
+      ? undefined
+      : yield* discoverPiTextGenerationModelSlugs(piSettings, environment, launchArgs, cwd).pipe(
+          // Pi exits before answering when launch args name a provider only an extension registers.
+          Effect.catchIf(
+            (error) =>
+              error._tag === "PiRpcError" &&
+              (error.operation === "read" || error.operation === "exit"),
+            () => Effect.succeed(new Set<string>()),
+          ),
+          Effect.orElseSucceed(() => undefined),
+          Effect.timeoutOrElse({
+            duration: PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS,
+            orElse: () => Effect.void,
+          }),
+          Effect.forkScoped,
+        );
   const { stateData, modelsData, commandsData } = yield* readPiInventory(
     piSettings,
     environment,
     launchArgs,
     timeoutMs,
     cwd,
+    family,
   ).pipe(
     // Pi's RPC mode reads stdin only after session_start, so a startup dialog (an MCP adapter asking
     // to approve a project server) can never be answered and Pi exits. Retry declining project trust
@@ -267,12 +281,22 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         (error.operation === "read" || error.operation === "exit") &&
         !launchArgs.some((arg) => PI_PROJECT_TRUST_ARGUMENTS.has(arg)),
       () =>
-        readPiInventory(piSettings, environment, [...launchArgs, "--no-approve"], timeoutMs, cwd),
+        readPiInventory(
+          piSettings,
+          environment,
+          [...launchArgs, "--no-approve"],
+          timeoutMs,
+          cwd,
+          family,
+        ),
     ),
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
-  const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
+  const textGenerationModelSlugs =
+    textGenerationModelSlugsFiber === undefined
+      ? undefined
+      : yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
   // --api-key ones. Turns need only the provider's credentials, so uncatalogued model ids still run.
   const activeModel = recordField(stateData, "model");
@@ -296,13 +320,19 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
       !discoveredModels.some((model) => model.subProvider === activeProvider)
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
-    textGenerationUnavailable: textGenerationModelSlugs?.size === 0,
+    textGenerationUnavailable:
+      family === "codey" ? discoveredModels.length === 0 : textGenerationModelSlugs?.size === 0,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
-    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+  function* (
+    piSettings: PiSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string,
+    family: PiFamily = "pi",
+  ) {
+    const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs, family);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
@@ -311,18 +341,24 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
       providerProbeEnvironment(environment),
       launchArgs.args,
       cwd,
+      false,
+      family,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.
     const commandsData = yield* connection.request(
       { type: "get_commands" },
-      resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
+      resolveProviderProbeTimeoutMs(family, PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
     );
     const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
     return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills };
   },
   Effect.scoped,
-  (effect, _settings, environment) => {
-    const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
+  (effect, _settings, environment, _cwd, family = "pi") => {
+    const timeoutMs = resolveProviderProbeTimeoutMs(
+      family,
+      PI_RPC_DISCOVERY_TIMEOUT_MS,
+      environment,
+    );
     return effect.pipe(
       Effect.timeoutOrElse({
         duration: timeoutMs,
@@ -336,15 +372,18 @@ export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionComma
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   cwd?: string,
+  family: PiFamily = "pi",
+  versionFlag = "--version",
 ) {
-  const command = piSettings.binaryPath || "pi";
-  const spawnCommand = yield* resolveSpawnCommand(command, ["--version"], {
+  const command = piSettings.binaryPath || family;
+  const spawnCommand = yield* resolveSpawnCommand(command, [versionFlag], {
     env: environment,
   });
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
       env: environment,
+      ...(family === "codey" ? { extendEnv: false } : {}),
       shell: spawnCommand.shell,
       ...(cwd === undefined ? {} : { cwd }),
     }),
@@ -363,13 +402,15 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
     environment: NodeJS.ProcessEnv,
     launchArgs: ReadonlyArray<string>,
     model: { readonly provider: string; readonly id: string },
+    family: PiFamily,
   ) {
-    const label = `Pi default (${model.provider}/${model.id})`;
-    const unavailable = `${label} uses ${model.provider}, which has no available models in Pi. Choose another model, or check that provider's setup and the Pi launch arguments.`;
+    const name = PI_FAMILY[family].label;
+    const label = `${name} default (${model.provider}/${model.id})`;
+    const unavailable = `${label} uses ${model.provider}, which has no available models in ${name}. Choose another model, or check that provider's setup and the ${name} launch arguments.`;
     if (launchArgs.includes("--api-key")) {
       return unavailable;
     }
-    const command = piSettings.binaryPath || "pi";
+    const command = piSettings.binaryPath || family;
     const output = yield* resolveSpawnCommand(
       command,
       ["auth", "check", "--provider", model.provider, "--json", "--no-refresh"],
@@ -380,11 +421,12 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
           command,
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             env: environment,
+            ...(family === "codey" ? { extendEnv: false } : {}),
             shell: spawnCommand.shell,
           }),
         ),
       ),
-      Effect.timeout(resolveProviderProbeTimeoutMs("pi", DEFAULT_TIMEOUT_MS, environment)),
+      Effect.timeout(resolveProviderProbeTimeoutMs(family, DEFAULT_TIMEOUT_MS, environment)),
       Effect.option,
     );
     const missingCredentials = Option.exists(
@@ -392,19 +434,23 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
       (check) => check.reason === "credentials_not_configured",
     );
     return missingCredentials
-      ? `${label} has no credentials configured for ${model.provider}. Choose another model, or run \`pi\` in a terminal and use /login or configure its API key.`
+      ? `${label} has no credentials configured for ${model.provider}. Choose another model, or run \`${family}\` in a terminal and use /login or configure its API key.`
       : unavailable;
   },
 );
 
 export const buildInitialPiProviderSnapshot = Effect.fn(
   "PiProviderStatus.buildInitialPiProviderSnapshot",
-)(function* (piSettings: PiSettings): Effect.fn.Return<ServerProviderDraft> {
+)(function* (
+  piSettings: PiSettings,
+  family: PiFamily = "pi",
+): Effect.fn.Return<ServerProviderDraft> {
+  const { label } = PI_FAMILY[family];
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = piModelsFromSettings(piSettings.customModels);
+  const models = piModelsFromSettings(family, piSettings.customModels);
   if (!piSettings.enabled) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: false,
       checkedAt,
       models,
@@ -413,12 +459,12 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Pi is disabled in T3 Code settings.",
+        message: `${label} is disabled in T3 Code settings.`,
       },
     });
   }
   return buildServerProvider({
-    presentation: PI_PRESENTATION,
+    presentation: piPresentation(family),
     enabled: true,
     checkedAt,
     models,
@@ -427,7 +473,7 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
       version: null,
       status: "warning",
       auth: { status: "unknown" },
-      message: "Checking Pi CLI availability...",
+      message: `Checking ${label} CLI availability...`,
     },
   });
 });
@@ -437,13 +483,15 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  family: PiFamily = "pi",
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const { label } = PI_FAMILY[family];
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const fallbackModels = piModelsFromSettings(piSettings.customModels);
+  const fallbackModels = piModelsFromSettings(family, piSettings.customModels);
 
   if (!piSettings.enabled) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: false,
       checkedAt,
       models: fallbackModels,
@@ -452,24 +500,29 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Pi is disabled in T3 Code settings.",
+        message: `${label} is disabled in T3 Code settings.`,
       },
     });
   }
 
   const probeEnvironment = providerProbeEnvironment(environment);
-  const versionResult = yield* runPiVersionCommand(piSettings, probeEnvironment).pipe(
+  const versionResult = yield* runPiVersionCommand(
+    piSettings,
+    probeEnvironment,
+    undefined,
+    family,
+  ).pipe(
     Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("pi", VERSION_PROBE_TIMEOUT_MS, environment),
+      resolveProviderProbeTimeoutMs(family, VERSION_PROBE_TIMEOUT_MS, environment),
     ),
     Effect.result,
   );
 
   if (Result.isFailure(versionResult)) {
     const error = versionResult.failure;
-    yield* Effect.logWarning("Pi CLI health check failed.", { errorTag: error._tag });
+    yield* Effect.logWarning(`${label} CLI health check failed.`, { errorTag: error._tag });
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -479,15 +532,17 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         status: "error",
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
-          ? "Pi CLI (`pi`) is not installed or not on PATH. Install with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`."
-          : "Failed to execute Pi CLI health check.",
+          ? family === "codey"
+            ? "Codey CLI (`codey`) is not installed or not on PATH. Install Codey on the T3 Code server or set its binary path."
+            : "Pi CLI (`pi`) is not installed or not on PATH. Install with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`."
+          : `Failed to execute ${label} CLI health check.`,
       },
     });
   }
 
   if (Option.isNone(versionResult.success)) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -496,7 +551,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: "Pi CLI is installed but timed out while running `pi --version`.",
+        message: `${label} CLI is installed but timed out while running \`${family} --version\`.`,
       },
     });
   }
@@ -505,7 +560,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   const version = parseCliVersionResult(versionOutput);
   if (versionOutput.code !== 0) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -514,14 +569,14 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         status: "error",
         auth: { status: "unknown" },
-        message: "Pi CLI is installed but failed to run.",
+        message: `${label} CLI is installed but failed to run.`,
       },
     });
   }
 
   if (version === null) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -530,21 +585,33 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: "T3 Code could not determine the Pi version. Update Pi, then refresh its status.",
+        message: `T3 Code could not determine the ${label} version. Update ${label}, then refresh its status.`,
       },
     });
   }
 
-  // Stop before discovery: releases the policy rates broken persist background
-  // set_thinking_level requests as the user's global default.
-  const broken = brokenVersionDetail({
-    name: "Pi",
-    version,
-    advisory: yield* compatibility(ProviderDriverKind.make("pi"), version),
-  });
+  const runtimeVersion =
+    family === "pi"
+      ? version
+      : yield* runPiVersionCommand(piSettings, probeEnvironment, cwd, family, "--pi-version").pipe(
+          Effect.timeout(
+            resolveProviderProbeTimeoutMs(family, VERSION_PROBE_TIMEOUT_MS, environment),
+          ),
+          Effect.map((output) => (output.code === 0 ? parseCliVersionResult(output) : null)),
+          Effect.orElseSucceed(() => null),
+        );
+  // Older Pi runtimes persist background set_thinking_level as the user's global default.
+  const broken =
+    runtimeVersion === null
+      ? "T3 Code could not determine Codey's Pi runtime version from `codey --pi-version`. Update Codey, then refresh its status."
+      : brokenVersionDetail({
+          name: family === "pi" ? label : "Codey's Pi runtime",
+          version: runtimeVersion,
+          advisory: yield* compatibility(PI_FAMILY.pi.driver, runtimeVersion),
+        });
   if (broken !== undefined) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -558,10 +625,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+  const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs, family);
   if (!resolvedLaunchArgs.ok) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -580,22 +647,23 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     probeEnvironment,
     resolvedLaunchArgs.args,
     cwd,
+    family,
   ).pipe(
     Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
+      resolveProviderProbeTimeoutMs(family, PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
     ),
     Effect.exit,
   );
   if (Exit.isFailure(discoveryExit)) {
     const failure = Cause.findErrorOption(discoveryExit.cause);
-    yield* Effect.logWarning("Pi RPC discovery failed.", {
+    yield* Effect.logWarning(`${label} RPC discovery failed.`, {
       errorTag: causeErrorTag(discoveryExit.cause),
       ...(Option.isSome(failure) && PI_LOGGED_RPC_OPERATIONS.has(failure.value.operation)
         ? { operation: failure.value.operation }
         : {}),
     });
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -604,14 +672,13 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         status: "ready",
         auth: { status: "unknown" },
-        message:
-          "Pi is available, but T3 Code could not refresh its models and commands. The live session will retry startup.",
+        message: `${label} is available, but T3 Code could not refresh its models and commands. The live session will retry startup.`,
       },
     });
   }
   if (Option.isNone(discoveryExit.value)) {
     return buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
@@ -620,16 +687,17 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         status: "ready",
         auth: { status: "unknown" },
-        message:
-          "Pi is available, but model and command discovery needs interactive input. The live session will handle it.",
+        message: `${label} is available, but model and command discovery needs interactive input. The live session will handle it.`,
       },
     });
   }
 
   const discovery = discoveryExit.value.value;
-  const models = piModelsFromSettings(piSettings.customModels, discovery.models);
+  const models = piModelsFromSettings(family, piSettings.customModels, discovery.models);
   const message = !discovery.authenticated
-    ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
+    ? family === "codey"
+      ? "Codey has no usable models. Run `codey auth login <provider>` on the server using this instance’s agent configuration directory."
+      : "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
     : discovery.unavailableActiveModel === undefined
       ? undefined
       : yield* describeUnavailablePiModel(
@@ -637,10 +705,11 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
           probeEnvironment,
           resolvedLaunchArgs.args,
           discovery.unavailableActiveModel,
+          family,
         );
   return {
     ...buildServerProvider({
-      presentation: PI_PRESENTATION,
+      presentation: piPresentation(family),
       enabled: piSettings.enabled,
       checkedAt,
       models,
@@ -651,7 +720,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         // Other Pi models still work when only the default is unavailable, so keep the picker usable.
         status: discovery.authenticated ? "ready" : "warning",
-        auth: { status: discovery.authenticated ? "authenticated" : "unauthenticated", type: "pi" },
+        auth: {
+          status: discovery.authenticated ? "authenticated" : "unauthenticated",
+          type: family,
+        },
         ...(message === undefined ? {} : { message }),
       },
     }),

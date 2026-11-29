@@ -8,34 +8,55 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const PiSettings = makeProviderSettingsSchema(
-  {
-    enabled: Schema.Boolean.pipe(
-      Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-    ),
-    binaryPath: makeBinaryPathSetting("pi").pipe(
-      Schema.annotateKey({
-        title: "Binary path",
-        description: "Path to the Pi coding agent binary.",
-        providerSettingsForm: { placeholder: "pi", clearWhenEmpty: "omit" },
-      }),
-    ),
-    launchArgs: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("")),
-      Schema.annotateKey({
-        title: "Launch arguments",
-        description: "Additional CLI arguments passed to pi --mode rpc on session start.",
-        providerSettingsForm: { clearWhenEmpty: "omit" },
-      }),
-    ),
-    customModels: Schema.Array(CustomModelSetting).pipe(
-      Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-    ),
-  },
-  {
-    order: ["binaryPath", "launchArgs"],
-  },
-);
+const makePiFamilyFields = (name: string, binary: string) => ({
+  enabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+  ),
+  binaryPath: makeBinaryPathSetting(binary).pipe(
+    Schema.annotateKey({
+      title: "Binary path",
+      description: `Path to the ${name} coding agent binary.`,
+      providerSettingsForm: { placeholder: binary, clearWhenEmpty: "omit" },
+    }),
+  ),
+  launchArgs: TrimmedString.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    Schema.annotateKey({
+      title: "Launch arguments",
+      description: `Additional CLI arguments passed to ${binary} --mode rpc on session start.`,
+      providerSettingsForm: { clearWhenEmpty: "omit" },
+    }),
+  ),
+  customModels: Schema.Array(CustomModelSetting).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+    Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+  ),
+});
+
+export const PiSettings = makeProviderSettingsSchema(makePiFamilyFields("Pi", "pi"), {
+  order: ["binaryPath", "launchArgs"],
+});
 export type PiSettings = typeof PiSettings.Type;
+
+export const CodeySettings = makeProviderSettingsSchema(
+  {
+    ...makePiFamilyFields("Codey", "codey"),
+    homePath: Schema.optionalKey(TrimmedString).pipe(
+      Schema.annotateKey({
+        title: "Agent configuration directory",
+        description: "Directory on the server for Codey settings, credentials, and extensions.",
+        providerSettingsForm: { placeholder: "~/.codey/agent", clearWhenEmpty: "omit" },
+      }),
+    ),
+    sessionDir: Schema.optionalKey(TrimmedString).pipe(
+      Schema.annotateKey({
+        title: "Session directory",
+        description: "Directory on the server for Codey session history.",
+        providerSettingsForm: { placeholder: "~/.codey/agent/sessions", clearWhenEmpty: "omit" },
+      }),
+    ),
+  },
+  { order: ["binaryPath", "homePath", "sessionDir", "launchArgs"] },
+);
+export type CodeySettings = typeof CodeySettings.Type;
