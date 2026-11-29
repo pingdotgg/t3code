@@ -483,3 +483,40 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
   await clickLink(false);
   expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
 });
+
+it("ArrowLeft across a hidden column focuses the merged cell's first cell", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sample" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><cols><col min="3" max="3" width="0" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>42</v></c><c r="D1"><v>99</v></c></row></sheetData><mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>',
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const grid = screen.getByRole("grid", { name: "Sample" });
+  await expect.element(grid).toBeVisible();
+  grid.element().focus();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(grid).toHaveAttribute("aria-activedescendant", "office-cell-0-3");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(grid).toHaveAttribute("aria-activedescendant", "office-cell-0-0");
+  await expect.element(screen.getByRole("gridcell", { name: "A1" })).toHaveTextContent("42");
+});
