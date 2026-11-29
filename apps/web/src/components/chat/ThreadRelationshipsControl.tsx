@@ -61,7 +61,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
-import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { useArchivedThreadSnapshotsOnMount } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -501,10 +501,9 @@ export function ThreadRelationshipsPanel(props: {
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
-  const archivedShells = archived.snapshots.find(
-    (entry) => entry.environmentId === props.environmentId,
-  )?.snapshot.threads;
+  const archived = useArchivedThreadSnapshotsOnMount([props.environmentId]);
+  const archivedShells = archived.find((entry) => entry.environmentId === props.environmentId)
+    ?.snapshot.threads;
   const currentThread =
     projection?.thread ??
     relationshipShells.find((thread) => thread.id === props.threadId) ??
