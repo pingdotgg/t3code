@@ -4789,6 +4789,48 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal = 580
       `;
 
+      // A finished child thread of an old run stays in the window: Lineage lists children from it.
+      const childTaskId = NodeId.make("node:bounded-sql-history:child-task");
+      const childThreadId = ThreadId.make("thread:bounded-sql-history:child");
+      yield* projectionStore.apply({
+        id: EventId.make("event:bounded-sql-history:child-task"),
+        type: "subagent.updated",
+        threadId,
+        nodeId: childTaskId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: childTaskId,
+          threadId,
+          runId: RunId.make("run:bounded-sql-history:1"),
+          parentNodeId: NodeId.make("node:bounded-sql-history:1"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Do the work",
+          title: "Old child thread",
+          model: null,
+          status: "completed",
+          completionDelivery: { state: "delivered", observedByRunId: null },
+          result: "Done",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+      assert.deepEqual(
+        (yield* projectionStore.getThreadSnapshotWindow(threadId, {
+          rowLimit: 76,
+        })).projection.subagents.map((agent) => [agent.id, agent.childThreadId]),
+        [[childTaskId, childThreadId]],
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id = ${childTaskId}`;
+
       // Older pages and timeline pages read the rows near the page, not the whole history. A
       // full index that another read left cached gives the same page.
       const pageStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
