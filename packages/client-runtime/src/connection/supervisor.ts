@@ -4,6 +4,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -373,7 +374,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const activeRoute = lease.activeRoute;
     if (activeRoute === undefined) return;
     let handled: string | undefined;
-    let pendingRetry: Fiber.Fiber<boolean> | undefined;
+    let pendingRetry: { cancel: Deferred.Deferred<void>; fiber: Fiber.Fiber<void> } | undefined;
     const save = Effect.fnUntraced(function* (
       reported: ReadonlyArray<ReportedEndpoint>,
       fingerprint: string,
@@ -397,16 +398,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.runForEach(({ reported, fingerprint }) =>
         Effect.gen(function* () {
           if (pendingRetry !== undefined) {
-            // Interrupting waits for an in-flight save to finish before the newer report applies.
-            yield* Fiber.interrupt(pendingRetry);
+            // Cancel the delay, or let an in-flight save finish before applying the newer report.
+            yield* Deferred.succeed(pendingRetry.cancel, undefined);
+            yield* Fiber.join(pendingRetry.fiber);
             pendingRetry = undefined;
           }
           if (fingerprint === handled) return;
           if (yield* save(reported, fingerprint)) return;
-          pendingRetry = yield* Effect.sleep(LEARNED_ROUTE_SAVE_RETRY_DELAY_MS).pipe(
-            Effect.andThen(Effect.uninterruptible(save(reported, fingerprint))),
-            Effect.forkChild,
-          );
+          const cancel = yield* Deferred.make<void>();
+          const fiber = yield* Effect.gen(function* () {
+            let delay = LEARNED_ROUTE_SAVE_RETRY_DELAY_MS;
+            while (true) {
+              const canceled = yield* Deferred.await(cancel).pipe(Effect.timeoutOption(delay));
+              if (Option.isSome(canceled)) return;
+              if (yield* save(reported, fingerprint)) return;
+              delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
+            }
+          }).pipe(Effect.forkChild);
+          pendingRetry = { cancel, fiber };
         }),
       ),
       Effect.ignoreCause({ log: true }),
