@@ -77,9 +77,13 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
           .open(nextInput)
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(waiting);
-        yield* manager
-          .open({ ...input, cwd: pressureCwd, threadId: "pressure" })
-          .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        yield* manager.open({ ...input, cwd: pressureCwd, threadId: "pressure" }).pipe(
+          // Closing adds a newer inactive session while startup or teardown is still pending.
+          Effect.tap((pressure) =>
+            TestClock.adjust("1 millis").pipe(Effect.andThen(manager.close(pressure))),
+          ),
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+        );
         const started = yield* Fiber.join(opening);
         const reopened = yield* manager.open(nextInput);
         expect(reopened).toMatchObject({ status: "running", pid: started.pid });
