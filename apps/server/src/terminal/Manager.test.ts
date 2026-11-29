@@ -1063,8 +1063,9 @@ it.layer(
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
-      // Opening another terminal completes eviction before the next resumed attach.
-      yield* manager.open(openInput({ threadId: "thread-2" }));
+      // A failed startup adds a second inactive session before the next resumed attach.
+      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+      expect((yield* manager.open(openInput({ threadId: "thread-2" }))).status).toBe("error");
       const unsubscribeEvicted = yield* manager.attachStream(
         { ...openInput(), restartIfNotRunning: true, resume: true },
         (event) => Ref.update(attachEvents, (events) => [...events, event]),
@@ -3280,6 +3281,38 @@ it.layer(
       }
     }),
   );
+  it.effect("keeps a slow terminal available for reattachment after another terminal starts", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = new GatedPtyAdapter();
+      const { manager, baseDir } = yield* createManager(5, {
+        ptyAdapter,
+        maxRetainedInactiveSessions: 1,
+      });
+      const slow = openInput({ threadId: "first", cwd: baseDir });
+      const gate = {
+        spawning: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      yield* Effect.addFinalizer(() => Deferred.succeed(gate.release, undefined));
+      ptyAdapter.gate = gate;
+      const opening = yield* manager.open(slow).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(gate.spawning);
+      yield* Effect.gen(function* () {
+        yield* manager.open(openInput({ threadId: "second" }));
+        ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+        expect((yield* manager.open(openInput({ threadId: "third" }))).status).toBe("error");
+      }).pipe(Effect.ensuring(Deferred.succeed(gate.release, undefined)));
+      expect((yield* Fiber.join(opening)).status).toBe("running");
+
+      const events: TerminalAttachStreamEvent[] = [];
+      const stop = yield* manager.attachStream({ ...slow, resume: true }, (event) =>
+        Effect.sync(() => events.push(event)),
+      );
+      stop();
+      expect(events[0]?.type).toBe("snapshot");
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
