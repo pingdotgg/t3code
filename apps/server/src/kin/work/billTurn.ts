@@ -2,6 +2,7 @@ import type { KinAttachment, KinEvent, KinOrgId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { attachmentFileExtension } from "../../attachmentStore.ts";
 import type { BillBox } from "./billCutterProtocol.ts";
 import { shownAsPicture } from "../lead/turn/content.ts";
 import { listDef, PRESETS } from "./registers.ts";
@@ -35,12 +36,7 @@ export const billTurn = Effect.fn("KinBills.billTurn")(function* (
     const row = rows.find((one) => one.sha256 === hash);
     if (row === undefined) return [];
     const id = `B${index + 1}`;
-    const extension =
-      row.parentSha256 !== null
-        ? ".jpg"
-        : row.name.includes(".")
-          ? `.${row.name.split(".").at(-1)}`
-          : "";
+    const extension = row.parentSha256 !== null ? ".jpg" : attachmentFileExtension(row.name);
     const attachment: KinAttachment = {
       type: row.fileType,
       id: row.attachmentId,
