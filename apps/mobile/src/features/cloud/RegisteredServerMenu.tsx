@@ -13,22 +13,24 @@ export type RegisteredServerMenuProps = {
 
 export function RegisteredServerMenu(props: RegisteredServerMenuProps) {
   return (
-    <Menu actions={props.actions} isAnchoredToRight onPressAction={props.onPressAction}>
-      <Pressable
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityRole="button"
-        disabled={props.disabled}
-        className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
-      >
-        <View className="rotate-90">
-          <SymbolView
-            name="ellipsis"
-            size={18}
-            tintColorClassName={"accent-clerk-foreground-muted"}
-            type="monochrome"
-          />
-        </View>
-      </Pressable>
-    </Menu>
+    <View pointerEvents={props.disabled ? "none" : "auto"}>
+      <Menu actions={props.actions} isAnchoredToRight onPressAction={props.onPressAction}>
+        <Pressable
+          accessibilityLabel={props.accessibilityLabel}
+          accessibilityRole="button"
+          disabled={props.disabled}
+          className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
+        >
+          <View className="rotate-90">
+            <SymbolView
+              name="ellipsis"
+              size={18}
+              tintColorClassName={"accent-clerk-foreground-muted"}
+              type="monochrome"
+            />
+          </View>
+        </Pressable>
+      </Menu>
+    </View>
   );
 }
