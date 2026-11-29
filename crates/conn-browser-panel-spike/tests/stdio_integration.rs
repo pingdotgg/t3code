@@ -11,9 +11,9 @@ use conn_panel_proto::{
 fn find_browser_slot(node: &UiNode) -> Option<&str> {
     match node {
         UiNode::BrowserSlot { surface_id } => Some(surface_id.as_str()),
-        UiNode::Column { children, .. } | UiNode::Row { children, .. } => {
-            children.iter().find_map(find_browser_slot)
-        }
+        UiNode::Column { children, .. }
+        | UiNode::Row { children, .. }
+        | UiNode::PillGroup { children, .. } => children.iter().find_map(find_browser_slot),
         _ => None,
     }
 }
@@ -21,7 +21,9 @@ fn find_browser_slot(node: &UiNode) -> Option<&str> {
 fn find_text_input_value<'a>(node: &'a UiNode, target_id: &str) -> Option<&'a str> {
     match node {
         UiNode::TextInput { id, value, .. } if id == target_id => Some(value.as_str()),
-        UiNode::Column { children, .. } | UiNode::Row { children, .. } => children
+        UiNode::Column { children, .. }
+        | UiNode::Row { children, .. }
+        | UiNode::PillGroup { children, .. } => children
             .iter()
             .find_map(|child| find_text_input_value(child, target_id)),
         _ => None,

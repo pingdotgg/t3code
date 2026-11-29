@@ -500,7 +500,7 @@ impl RightPanel {
             let owner_key = self.declarative_owner_key();
             if let Some(panel) = &self.declarative_browser {
                 panel.update(cx, |p, cx| {
-                    p.navigate_tab(Some(id), &owner_key, url, None, cx)
+                    p.navigate_tab_with_source(Some(id), &owner_key, url, source, None, cx)
                 });
             } else {
                 self.pending_browser_urls.retain(|(tab, ..)| *tab != id);
@@ -540,11 +540,15 @@ impl RightPanel {
             return panel.clone();
         }
         let tokens = self.tokens.clone();
-        let panel =
-            cx.new(|cx| declarative_browser::DeclarativeBrowserPanel::new(tokens, window, cx));
-        cx.subscribe(
+        let connection = self.connection.clone();
+        let panel = cx.new(|cx| {
+            declarative_browser::DeclarativeBrowserPanel::new(tokens, connection, window, cx)
+        });
+        cx.subscribe_in(
             &panel,
-            |_, _, event: &declarative_browser::DeclarativeBrowserEvent, cx| match event {
+            window,
+            |this, _, event: &declarative_browser::DeclarativeBrowserEvent, window, cx| match event
+            {
                 declarative_browser::DeclarativeBrowserEvent::TitleChanged => {
                     cx.emit(RightPanelEvent::BrowserTitleChanged);
                 }
@@ -560,6 +564,13 @@ impl RightPanel {
                         background: request.background,
                     });
                 }
+                declarative_browser::DeclarativeBrowserEvent::Annotation(action) => {
+                    cx.emit(RightPanelEvent::Annotation(action.clone()));
+                }
+                #[cfg(feature = "panel-laravel-toolbar")]
+                declarative_browser::DeclarativeBrowserEvent::OpenDatabaseQuery(sql) => {
+                    this.open_database_query(sql.clone(), window, cx);
+                }
             },
         )
         .detach();
@@ -567,6 +578,9 @@ impl RightPanel {
         let thread_id = self.thread_id.clone();
         let project_id = self.project_id.clone();
         let workspace_root = self.workspace_root.clone();
+        let environment = self.environment_id.clone();
+        let history = (self.history_project.clone(), self.history_hostname.clone());
+        let annotations = self.annotations.clone();
         let visible = self.surface_visible && self.tab == RightPanelTab::Browser;
         let preview_handles = self.preview_handles.clone();
         let active_tab = (self.tab == RightPanelTab::Browser)
@@ -576,20 +590,34 @@ impl RightPanel {
             self.pending_browser_urls
                 .iter()
                 .position(|(tab, ..)| *tab == id)
-                .map(|idx| self.pending_browser_urls.remove(idx).1)
+                .map(|idx| {
+                    let (_, url, source) = self.pending_browser_urls.remove(idx);
+                    (url, source)
+                })
         });
-        let pending_url = pending_for_active.or_else(|| self.pending_declarative_url.take());
+        let pending_url = pending_for_active.or_else(|| {
+            self.pending_declarative_url
+                .take()
+                .map(|url| (url, Navigation::User))
+        });
         panel.update(cx, |p, cx| {
             if let Some(handles) = preview_handles {
                 p.set_preview_handles(handles, cx);
+            }
+            if let Some(environment) = environment {
+                p.set_environment(environment, cx);
+            }
+            p.set_history_context(history.0, history.1, cx);
+            if let Some((records, watching, ready)) = annotations {
+                p.sync_annotations(records, watching, ready, cx);
             }
             p.set_context(owner_key.clone(), thread_id, project_id, workspace_root, cx);
             if let Some(id) = active_tab {
                 p.select_tab(id, &owner_key, Some(window), cx);
             }
             p.set_visible(visible, cx);
-            if let Some(url) = pending_url {
-                p.navigate_tab(active_tab, &owner_key, url, Some(window), cx);
+            if let Some((url, source)) = pending_url {
+                p.navigate_tab_with_source(active_tab, &owner_key, url, source, Some(window), cx);
             }
         });
         self.declarative_browser = Some(panel.clone());
@@ -625,7 +653,7 @@ impl RightPanel {
     pub fn browser_tab_title(&self, id: BrowserTabId, cx: &App) -> String {
         if declarative_browser::is_enabled() {
             if let Some(panel) = &self.declarative_browser
-                && let Some(title) = panel.read(cx).tab_title(id)
+                && let Some(title) = panel.read(cx).tab_title(id, cx)
             {
                 return title;
             }
@@ -815,17 +843,20 @@ impl RightPanel {
     ) {
         if declarative_browser::is_enabled() {
             let owner_key = owner_key.unwrap_or_else(|| self.declarative_owner_key());
-            let pending_url = self
+            let pending = self
                 .pending_browser_urls
                 .iter()
                 .position(|(tab, ..)| *tab == id)
-                .map(|idx| self.pending_browser_urls.remove(idx).1);
+                .map(|idx| {
+                    let (_, url, source) = self.pending_browser_urls.remove(idx);
+                    (url, source)
+                });
             let panel = self.ensure_declarative_browser(window, cx);
             panel.update(cx, |p, cx| {
-                if let Some(url) = pending_url {
-                    p.queue_tab_url(id, url);
+                if let Some((url, source)) = pending {
+                    p.queue_tab_url(id, url, source, cx);
                 }
-                p.materialize_tab(id, &owner_key, None, window, cx);
+                let _ = p.materialize_tab(id, &owner_key, None, window, cx);
             });
             return;
         }
@@ -847,7 +878,7 @@ impl RightPanel {
             let panel = self.ensure_declarative_browser(window, cx);
             panel.update(cx, |p, cx| {
                 p.navigate_tab(Some(id), &owner_key, url, Some(window), cx);
-                p.materialize_tab(id, &owner_key, None, window, cx);
+                let _ = p.materialize_tab(id, &owner_key, None, window, cx);
             });
             return;
         }
@@ -919,6 +950,15 @@ impl RightPanel {
         cx: &mut Context<'_, Self>,
     ) -> Result<Entity<BrowserPanel>, String> {
         let id = id.ok_or_else(|| NO_BROWSER_TAB.to_owned())?;
+        if declarative_browser::is_enabled() {
+            let owner_key = self.declarative_owner_key();
+            let panel = self.ensure_declarative_browser(window, cx);
+            return panel
+                .update(cx, |p, cx| {
+                    p.materialize_tab(id, &owner_key, None, window, cx)
+                })
+                .ok_or_else(|| NO_BROWSER_TAB.to_owned());
+        }
         if let Some(browser) = self.browser(id) {
             return Ok(browser);
         }
@@ -977,7 +1017,14 @@ impl RightPanel {
             .read(cx)
             .automation_state();
         if let Some(object) = state.as_object_mut() {
-            object.insert("tabCount".into(), self.browsers.len().into());
+            let tab_count = if declarative_browser::is_enabled() {
+                self.declarative_browser
+                    .as_ref()
+                    .map_or(0, |panel| panel.read(cx).surface_count())
+            } else {
+                self.browsers.len()
+            };
+            object.insert("tabCount".into(), tab_count.into());
         }
         Ok(state)
     }
@@ -1537,7 +1584,7 @@ impl RightPanel {
             let url = self
                 .declarative_browser
                 .as_ref()
-                .and_then(|panel| panel.read(cx).tab_url(id))
+                .and_then(|panel| panel.read(cx).tab_url(id, cx))
                 .or_else(|| {
                     self.pending_browser_urls
                         .iter()
@@ -1646,6 +1693,9 @@ impl RightPanel {
         for (_, browser) in &self.browsers {
             browser.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
+        }
         if let Some(device) = &self.device {
             device.update(cx, |p, cx| p.set_connection(connection.clone(), cx));
         }
@@ -1733,6 +1783,9 @@ impl RightPanel {
         for (_, browser) in &self.browsers {
             browser.update(cx, |b, cx| b.set_environment(environment_id.clone(), cx));
         }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_environment(environment_id.clone(), cx));
+        }
         self.environment_id = Some(environment_id);
     }
 
@@ -1753,6 +1806,15 @@ impl RightPanel {
         for (_, browser) in &self.browsers {
             browser.update(cx, |b, cx| {
                 b.set_history_context(
+                    self.history_project.clone(),
+                    self.history_hostname.clone(),
+                    cx,
+                );
+            });
+        }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| {
+                p.set_history_context(
                     self.history_project.clone(),
                     self.history_hostname.clone(),
                     cx,
@@ -1821,6 +1883,15 @@ impl RightPanel {
     /// A hidden page catches up from its own thread's project when it shows again.
     fn refresh_shown_browser(&self, cx: &mut Context<'_, Self>) {
         if !self.surface_visible || self.tab != RightPanelTab::Browser {
+            return;
+        }
+        if declarative_browser::is_enabled() {
+            if let Some(panel) = &self.declarative_browser {
+                let annotations = self.annotations.clone();
+                if let Some((records, watching, ready)) = annotations {
+                    panel.update(cx, |p, cx| p.sync_annotations(records, watching, ready, cx));
+                }
+            }
             return;
         }
         let Some(browser) = self.active_browser_entity() else {

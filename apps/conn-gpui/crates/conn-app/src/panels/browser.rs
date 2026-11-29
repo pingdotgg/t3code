@@ -223,12 +223,34 @@ enum RuntimePhase {
 
 static NEXT_ANNOTATOR_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Lightweight fingerprint of toolbar-owned host chrome state (`Annotations` + `Vault`)
+/// so [`super::declarative_browser::DeclarativeBrowserPanel`] only repaints its toolbar
+/// when toolbar-visible state changes, never on 60fps CEF page frames.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BrowserChromeSnapshot {
+    pub(crate) annotating: bool,
+    pub(crate) queue_open: bool,
+    pub(crate) watching: bool,
+    pub(crate) project_ready: bool,
+    pub(crate) confirming_remove: bool,
+    pub(crate) annotations_revision: u64,
+    pub(crate) vault_open: bool,
+    pub(crate) passkey_active: bool,
+    pub(crate) is_https: bool,
+}
+
 /// Browser right-panel surface with navigation toolbar, soft URL field, and
 /// on-demand CEF offscreen-rendered view.
 pub(crate) struct BrowserPanel {
     tokens: Tokens,
     connection: Option<Connection>,
     project_id: Option<String>,
+    /// When true, `DeclarativeBrowserPanel` renders the toolbar chrome around this panel's body.
+    hide_toolbar: bool,
+    /// Persisted color-scheme emulation applied via CDP `Emulation.setEmulatedMedia`.
+    color_scheme: conn_panel_proto::ColorScheme,
+    /// Incremented whenever `sync_annotations` updates the project annotation queue.
+    annotations_revision: u64,
     url_input: Entity<InputState>,
     url: String,
     /// The URL last written into the address field, so it follows navigation.
@@ -422,6 +444,9 @@ impl BrowserPanel {
             tokens,
             connection,
             project_id: None,
+            hide_toolbar: false,
+            color_scheme: conn_panel_proto::ColorScheme::System,
+            annotations_revision: 0,
             url_input,
             shown_url: initial_url.clone(),
             url: initial_url,
@@ -691,18 +716,25 @@ impl BrowserPanel {
     fn page_facts(&self) -> PageFacts {
         let view = self.view.borrow();
         let Some(view) = view.as_ref() else {
+            let blank = is_blank_page(&self.url);
             return PageFacts {
-                url: self.url.clone(),
+                url: if blank {
+                    String::new()
+                } else {
+                    self.url.clone()
+                },
+                loading: self.user_load && !blank,
                 ..PageFacts::default()
             };
         };
         let url = Some(view.url())
             .filter(|u| !u.is_empty())
             .unwrap_or_else(|| self.url.clone());
+        let blank = is_blank_page(&url);
         PageFacts {
-            loading: view.is_loading() && !is_blank_page(&url),
+            loading: view.is_loading() && !blank,
             title: view.title(),
-            url,
+            url: if blank { String::new() } else { url },
             can_go_back: view.can_go_back(),
             can_go_forward: view.can_go_forward(),
             load_error: view
@@ -714,8 +746,150 @@ impl BrowserPanel {
     /// Shares the tab's handle with the preview host, so one handle serves the tab for as long
     /// as the tab lives.
     pub(crate) fn set_host_handle(&mut self, handle: Arc<BrowserHandle>) {
+        if !Arc::ptr_eq(&self.host_handle, &handle) {
+            self.host_handle.set_control(None);
+        }
         handle.set_control(self.view.borrow().as_ref().and_then(BrowserView::control));
+        handle.set_facts(self.page_facts());
         self.host_handle = handle;
+    }
+
+    /// Returns the shared [`BrowserHandle`] attached to this panel.
+    #[cfg(test)]
+    pub(crate) fn host_handle(&self) -> Arc<BrowserHandle> {
+        Arc::clone(&self.host_handle)
+    }
+
+    /// Detaches the current [`BrowserHandle`] (used when a declarative surface is unbound).
+    pub(crate) fn clear_host_handle(&mut self) {
+        self.host_handle.set_control(None);
+        self.host_handle = Arc::new(BrowserHandle::default());
+    }
+
+    /// Hides the built-in toolbar row when `DeclarativeBrowserPanel` supplies the toolbar chrome.
+    pub(crate) fn set_hide_toolbar(&mut self, hide: bool, cx: &mut Context<'_, Self>) {
+        if self.hide_toolbar != hide {
+            self.hide_toolbar = hide;
+            cx.notify();
+        }
+    }
+
+    /// Returns whether page annotation mode is currently active.
+    #[must_use]
+    pub(crate) fn is_annotating(&self) -> bool {
+        self.annotations.annotating
+    }
+
+    /// Returns the persisted color-scheme override for this page.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn color_scheme(&self) -> conn_panel_proto::ColorScheme {
+        self.color_scheme
+    }
+
+    /// Sets the page's emulated `prefers-color-scheme` via CDP and persists it across view creation.
+    pub(crate) fn set_color_scheme(
+        &mut self,
+        scheme: conn_panel_proto::ColorScheme,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.color_scheme = scheme;
+        if let Some(view) = self.view.borrow().as_ref() {
+            apply_color_scheme(view, scheme);
+        }
+        cx.notify();
+    }
+
+    /// Queues an initial URL before CEF creates a view, if the tab is still blank.
+    pub(crate) fn queue_initial_url(&mut self, url: String) -> bool {
+        if self.view.borrow().is_none() && is_blank_page(&self.url) {
+            self.url = normalize_url(&url);
+            self.user_load = !is_blank_page(&self.url);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Syncs navigation facts after an external `preview_host` agent operation.
+    pub(crate) fn sync_from_agent(
+        &mut self,
+        navigated_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(url) = navigated_url
+            && (self.view.borrow().is_none() || is_blank_page(&self.current_url()))
+            && self.url != url
+        {
+            self.url = url;
+            self.user_load = !is_blank_page(&self.url);
+        }
+        self.report_title(cx);
+        cx.notify();
+    }
+
+    /// Dismisses host-rendered toolbar popovers (annotations queue and Vault logins).
+    pub(crate) fn dismiss_chrome_popovers(&mut self, cx: &mut Context<'_, Self>) {
+        let mut changed = false;
+        if self.annotations.queue_open || self.annotations.confirming_remove {
+            self.annotations.queue_open = false;
+            self.annotations.confirming_remove = false;
+            changed = true;
+        }
+        if self.vault_logins.open {
+            self.vault_logins.open = false;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Snapshot of toolbar-visible host chrome state for declarative host change detection.
+    #[must_use]
+    pub(crate) fn chrome_snapshot(&self) -> BrowserChromeSnapshot {
+        BrowserChromeSnapshot {
+            annotating: self.annotations.annotating,
+            queue_open: self.annotations.queue_open,
+            watching: self.annotations.watching,
+            project_ready: self.annotations.project_ready,
+            confirming_remove: self.annotations.confirming_remove,
+            annotations_revision: self.annotations_revision,
+            vault_open: self.vault_logins.open,
+            passkey_active: self.passkeys.is_active(),
+            is_https: https_origin(&self.current_url()).is_some(),
+        }
+    }
+
+    /// Authoritative navigation snapshot formatted for `conn-browser-panel`.
+    #[must_use]
+    pub(crate) fn nav_state_for_declarative(
+        &self,
+        surface_id: &str,
+    ) -> conn_panel_proto::PanelInbound {
+        let url = self.current_url();
+        let blank = is_blank_page(&url);
+        let (title, loading, can_go_back, can_go_forward) = {
+            let guard = self.view.borrow();
+            match guard.as_ref() {
+                Some(view) => (
+                    view.title(),
+                    view.is_loading() && !blank,
+                    view.can_go_back(),
+                    view.can_go_forward(),
+                ),
+                None => (String::new(), self.user_load && !blank, false, false),
+            }
+        };
+        conn_panel_proto::PanelInbound::BrowserState {
+            surface_id: surface_id.to_owned(),
+            url,
+            title,
+            loading,
+            can_go_back,
+            can_go_forward,
+            appearance: Some(self.color_scheme),
+        }
     }
 
     /// A page the view committed while no frame ran, as the CEF view reports one in tests.
@@ -781,6 +955,7 @@ impl BrowserPanel {
             return;
         }
         self.annotations.sync(annotations, watching, project_ready);
+        self.annotations_revision = self.annotations_revision.wrapping_add(1);
         self.notify_overlay_annotations_changed();
         self.maybe_show_existing_pins();
         cx.notify();
@@ -1965,7 +2140,7 @@ impl BrowserPanel {
             .map_or_else(String::new, BrowserView::title)
     }
 
-    fn go_back(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_back(&mut self, cx: &mut Context<'_, Self>) {
         self.user_load = true;
         if let Some(view) = self.view.borrow().as_ref() {
             view.go_back();
@@ -1973,7 +2148,7 @@ impl BrowserPanel {
         }
     }
 
-    fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_forward(&mut self, cx: &mut Context<'_, Self>) {
         self.user_load = true;
         if let Some(view) = self.view.borrow().as_ref() {
             view.go_forward();
@@ -1981,13 +2156,30 @@ impl BrowserPanel {
         }
     }
 
-    fn reload(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
         self.user_load = true;
         if let Some(view) = self.view.borrow().as_ref() {
             view.reload();
             cx.notify();
         } else {
             self.ensure_runtime_and_load(cx);
+        }
+    }
+
+    pub(crate) fn stop_loading(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(view) = self.view.borrow().as_ref() {
+            if let Some(cdp) = view.cdp() {
+                cdp.send("Page.stopLoading", serde_json::json!({}), Box::new(|_| {}));
+            } else {
+                view.execute_javascript("window.stop()");
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_dev_tools(&self) {
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.show_dev_tools(None);
         }
     }
 
@@ -2125,6 +2317,7 @@ impl BrowserPanel {
 
         self.creating_view.set(true);
         let url = self.url.clone();
+        let initial_scheme = self.color_scheme;
         let view_slot = self.view.clone();
         let hit_tester_slot = self.hit_tester.clone();
         let creating_flag = self.creating_view.clone();
@@ -2264,6 +2457,9 @@ impl BrowserPanel {
                         });
                     });
 
+                    if initial_scheme != conn_panel_proto::ColorScheme::System {
+                        apply_color_scheme(&browser_view, initial_scheme);
+                    }
                     let hidden = !visible.get();
                     browser_view.set_hidden(hidden);
                     applied_hidden.set(Some(hidden));
@@ -3063,10 +3259,11 @@ impl BrowserPanel {
             }
         }
 
+        let top_px = if self.hide_toolbar { 4.0 } else { 42.0 };
         Some(
             div()
                 .absolute()
-                .top(px(42.0))
+                .top(px(top_px))
                 .right(px(72.0))
                 .child(list)
                 .into_any_element(),
@@ -3171,29 +3368,81 @@ impl BrowserPanel {
         .into_any_element()
     }
 
-    fn render_annotations_toolbar_group(&self, cx: &mut Context<'_, Self>) -> gpui_kit::Div {
+    /// Renders the address-bar trailing Vault controls (passkey waiting status + HTTPS Vault button).
+    pub(crate) fn render_vault_slot(
+        &self,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let passkey_active = self.passkeys.is_active();
+        let is_https = https_origin(&self.current_url()).is_some();
+        if !passkey_active && !is_https {
+            return None;
+        }
         let fg = to_hsla(self.tokens.foreground);
         let muted = to_hsla(self.tokens.muted_foreground);
+        let vault_hover = to_hsla(self.tokens.shell_highlight);
+
+        let vault_btn = is_https.then(|| {
+            div()
+                .id("browser-vault-logins-btn")
+                .a11y_button("browser.vault.open", "Vault logins")
+                .size(px(22.0))
+                .rounded(px(9999.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(self.vault_logins.open, |el| el.bg(vault_hover))
+                .hover(move |s| s.bg(vault_hover))
+                .conn_tooltip("Fill login from Vault", &self.tokens)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_vault_logins_popover(false, cx);
+                }))
+                .child(superhero_icon(
+                    "superhero/key.svg",
+                    13.0,
+                    if self.vault_logins.open { fg } else { muted },
+                ))
+        });
+
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.0))
+                .children(passkey_active.then(|| {
+                    div()
+                        .id("browser-passkey-status")
+                        .a11y_group("browser.passkey-status", "Waiting for Vault")
+                        .text_size(px(11.0))
+                        .text_color(muted)
+                        .child("Waiting for Vault…")
+                }))
+                .children(vault_btn)
+                .into_any_element(),
+        )
+    }
+
+    /// Renders the toolbar Annotations button (comment icon, active/watching tint, waiting badge).
+    pub(crate) fn render_annotations_button(
+        &self,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui_kit::AnyElement {
+        let fg = to_hsla(self.tokens.foreground);
         let hover_bg = to_hsla(self.tokens.shell_highlight);
-        let control_bg = to_hsla(self.tokens.shell_control);
-        let border = to_hsla(self.tokens.shell_divider_header);
         let primary = to_hsla(self.tokens.primary);
         let primary_fg = to_hsla(self.tokens.primary_foreground);
 
         let counts = self.annotations.counts();
         let annotating = self.annotations.annotating;
-        let entity = cx.entity();
-
-        // One button for everything annotation: it opens the Annotations popover, which holds the
-        // Annotate and Watch switches. The button shows the live state: annotating (primary),
-        // watching (success) and the waiting count.
         let annotations_open = self.annotations.queue_open;
         let annotations_label = if counts.waiting > 0 {
             format!("Annotations ({} waiting)", counts.waiting)
         } else {
             "Annotations".to_owned()
         };
-        let annotations_btn = div()
+
+        div()
             .id("browser-annotations-queue")
             .test_support()
             .a11y_button("browser.annotations.queue", annotations_label.clone())
@@ -3244,7 +3493,91 @@ impl BrowserPanel {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(counts.waiting.to_string()),
                 )
-            });
+            })
+            .into_any_element()
+    }
+
+    /// Renders the floating Annotation Queue popover when open, anchored below-right of the right pill.
+    pub(crate) fn render_annotations_popover(
+        &self,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.annotations.queue_open {
+            return None;
+        }
+        let entity = cx.entity();
+        let callbacks = QueuePopoverCallbacks {
+            on_toggle_annotating: {
+                let entity = entity.clone();
+                Rc::new(move |window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.toggle_annotating_mode(window, cx);
+                    });
+                })
+            },
+            on_send_waiting: {
+                let entity = entity.clone();
+                Rc::new(move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.annotations.queue_open = false;
+                        cx.emit(AnnotationAction::SendWaiting);
+                        cx.notify();
+                    });
+                })
+            },
+            on_toggle_watch: {
+                let entity = entity.clone();
+                Rc::new(move |_, cx| {
+                    entity.update(cx, |_, cx| {
+                        cx.emit(AnnotationAction::ToggleWatch);
+                    });
+                })
+            },
+            on_remove_ids: {
+                let entity = entity.clone();
+                Rc::new(move |ids, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.annotations.confirming_remove = false;
+                        cx.emit(AnnotationAction::Remove { ids });
+                        cx.notify();
+                    });
+                })
+            },
+            on_set_confirming_remove: {
+                let entity = entity.clone();
+                Rc::new(move |confirming, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.annotations.confirming_remove = confirming;
+                        cx.notify();
+                    });
+                })
+            },
+            on_close: Rc::new(move |_, cx| {
+                entity.update(cx, |this, cx| {
+                    this.annotations.queue_open = false;
+                    this.annotations.confirming_remove = false;
+                    cx.notify();
+                });
+            }),
+        };
+        Some(render_queue_popover(
+            &self.annotations,
+            &self.tokens,
+            QueuePopoverAnchor::BelowRight,
+            callbacks,
+        ))
+    }
+
+    fn render_annotations_toolbar_group(&self, cx: &mut Context<'_, Self>) -> gpui_kit::Div {
+        let fg = to_hsla(self.tokens.foreground);
+        let muted = to_hsla(self.tokens.muted_foreground);
+        let hover_bg = to_hsla(self.tokens.shell_highlight);
+        let control_bg = to_hsla(self.tokens.shell_control);
+        let border = to_hsla(self.tokens.shell_divider_header);
+        let primary = to_hsla(self.tokens.primary);
+        let annotating = self.annotations.annotating;
+
+        let annotations_btn = self.render_annotations_button(cx);
 
         let more_open = self.more_menu_open;
         let more_btn = div()
@@ -3287,67 +3620,8 @@ impl BrowserPanel {
             anchor = anchor.child(self.render_more_menu(cx));
         }
 
-        if self.annotations.queue_open {
-            let callbacks = QueuePopoverCallbacks {
-                on_toggle_annotating: {
-                    let entity = entity.clone();
-                    Rc::new(move |window, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.toggle_annotating_mode(window, cx);
-                        });
-                    })
-                },
-                on_send_waiting: {
-                    let entity = entity.clone();
-                    Rc::new(move |_, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.annotations.queue_open = false;
-                            cx.emit(AnnotationAction::SendWaiting);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_toggle_watch: {
-                    let entity = entity.clone();
-                    Rc::new(move |_, cx| {
-                        entity.update(cx, |_, cx| {
-                            cx.emit(AnnotationAction::ToggleWatch);
-                        });
-                    })
-                },
-                on_remove_ids: {
-                    let entity = entity.clone();
-                    Rc::new(move |ids, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.annotations.confirming_remove = false;
-                            cx.emit(AnnotationAction::Remove { ids });
-                            cx.notify();
-                        });
-                    })
-                },
-                on_set_confirming_remove: {
-                    let entity = entity.clone();
-                    Rc::new(move |confirming, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.annotations.confirming_remove = confirming;
-                            cx.notify();
-                        });
-                    })
-                },
-                on_close: Rc::new(move |_, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.annotations.queue_open = false;
-                        this.annotations.confirming_remove = false;
-                        cx.notify();
-                    });
-                }),
-            };
-            anchor = anchor.child(render_queue_popover(
-                &self.annotations,
-                &self.tokens,
-                QueuePopoverAnchor::BelowRight,
-                callbacks,
-            ));
+        if let Some(popover) = self.render_annotations_popover(cx) {
+            anchor = anchor.child(popover);
         }
 
         anchor
@@ -3367,9 +3641,11 @@ impl Render for BrowserPanel {
             .unwrap_or_else(|| self.url.clone());
         if current_url != self.shown_url {
             self.shown_url = current_url.clone();
-            self.url_input.update(cx, |input, cx| {
-                input.set_value(address_text(&current_url), window, cx);
-            });
+            if !self.hide_toolbar {
+                self.url_input.update(cx, |input, cx| {
+                    input.set_value(address_text(&current_url), window, cx);
+                });
+            }
             self.report_title(cx);
         }
 
@@ -3653,31 +3929,6 @@ impl Render for BrowserPanel {
             container
         };
 
-        let is_https = https_origin(&self.url).is_some();
-        let vault_hover = to_hsla(self.tokens.shell_highlight);
-        let vault_btn = is_https.then(|| {
-            div()
-                .id("browser-vault-logins-btn")
-                .a11y_button("browser.vault.open", "Vault logins")
-                .size(px(22.0))
-                .rounded(px(9999.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(self.vault_logins.open, |el| el.bg(vault_hover))
-                .hover(move |s| s.bg(vault_hover))
-                .conn_tooltip("Fill login from Vault", &self.tokens)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_vault_logins_popover(false, cx);
-                }))
-                .child(superhero_icon(
-                    "superhero/key.svg",
-                    13.0,
-                    if self.vault_logins.open { fg } else { muted },
-                ))
-        });
-
         let vault_popover = self.render_vault_logins_popover(cx);
         let inline_picker = self.render_inline_logins_picker(cx);
         #[cfg(feature = "panel-laravel-toolbar")]
@@ -3705,6 +3956,21 @@ impl Render for BrowserPanel {
                 cx,
             ))
         });
+
+        if self.hide_toolbar {
+            return v_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(body)
+                .children(laravel_bar)
+                .children(vault_popover)
+                .children(inline_picker)
+                .children(context_menu);
+        }
+
+        let vault_slot = self.render_vault_slot(cx);
 
         v_flex()
             .relative()
@@ -3753,15 +4019,7 @@ impl Render for BrowserPanel {
                                         .text_size(px(UI_TEXT_PX)),
                                 ),
                             )
-                            .children(self.passkeys.is_active().then(|| {
-                                div()
-                                    .id("browser-passkey-status")
-                                    .a11y_group("browser.passkey-status", "Waiting for Vault")
-                                    .text_size(px(11.0))
-                                    .text_color(muted)
-                                    .child("Waiting for Vault…")
-                            }))
-                            .children(vault_btn),
+                            .children(vault_slot),
                     )
                     .child(self.render_annotations_toolbar_group(cx)),
             )
@@ -3772,6 +4030,27 @@ impl Render for BrowserPanel {
             .children(inline_picker)
             .children(context_menu)
     }
+}
+
+fn apply_color_scheme(view: &BrowserView, scheme: conn_panel_proto::ColorScheme) {
+    let Some(cdp) = view.cdp() else {
+        return;
+    };
+    let value = match scheme {
+        conn_panel_proto::ColorScheme::System => "",
+        conn_panel_proto::ColorScheme::Light => "light",
+        conn_panel_proto::ColorScheme::Dark => "dark",
+    };
+    cdp.send(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({
+            "features": [{
+                "name": "prefers-color-scheme",
+                "value": value,
+            }]
+        }),
+        Box::new(|_| {}),
+    );
 }
 
 /// Logs the browser panel's start-up steps: to stderr with `CONN_WEB_TRACE=1`, and in debug

@@ -3,12 +3,14 @@
 //! Activated only when `CONN_DECLARATIVE_BROWSER=1` (or `CONN_DECLARATIVE_BROWSER_BIN` is set).
 //! Spawns the standalone GPUI-free `conn-browser-panel` binary via [`conn_process::OwnedChild`],
 //! reconciles its declarative [`UiNode`] tree directly into native GPUI elements (`conn-ui`
-//! tokens, `a11y_button`, superheroicons, native `InputState`), and paints live CEF
-//! [`BrowserView`] instances inside [`UiNode::BrowserSlot`].
+//! tokens, `a11y_button`, superheroicons, native `InputState`), and mounts a real host-owned
+//! [`BrowserPanel`] (with its built-in toolbar hidden) inside [`UiNode::BrowserSlot`].
 //!
-//! Live CEF surfaces are owned by this host and keyed by `surface_id`, so restarting or
-//! rebuilding `conn-browser-panel` hot-swaps the native toolbar in place without restarting
-//! `ConnApp` or losing open web pages.
+//! Because every live [`BrowserPanel`] surface is owned by this host and keyed by `surface_id`,
+//! restarting or rebuilding `conn-browser-panel` hot-swaps the native toolbar in place without
+//! restarting `ConnApp` or losing open web pages, while preserving full feature parity with
+//! [`BrowserPanel`] (Annotations, Vault logins & passkeys, Laravel toolbar, context menus,
+//! history/new-tab page, `preview_host`, and macOS Annotator hit-testing).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -19,46 +21,43 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use conn_client::Connection;
 use conn_panel_proto::{
-    BrowserCmd, ColorScheme, IconName, PanelInbound, PanelOutbound, UiEventKind, UiNode,
-    decode_line, encode_line,
+    BrowserCmd, ColorScheme, HostSlotKind, IconName, MenuItem, PanelInbound, PanelOutbound,
+    UiEventKind, UiNode, decode_line, encode_line,
 };
 use conn_process::OwnedChild;
-use conn_state::BrowserTabId;
+use conn_state::{AnnotationRecord, BrowserTabId};
 use conn_theme::Tokens;
 use conn_ui::RT;
 use conn_ui::theme::MONO_FONT;
-use conn_web::{
-    BrowserView, CursorKind, EditCommand, KeyEvent as WebKeyEvent, KeyEventKind,
-    Modifiers as WebModifiers, MouseButton as WebMouseButton, NewTabRequest, Rect as WebRect,
-    WebRuntime, WebRuntimeState,
-};
+use conn_web::{NewTabRequest, Rect as WebRect};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Corners, CursorStyle, Entity, EventEmitter, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, KeyUpEvent, Modifiers as GpuiModifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollEvent, SharedString, Styled, Subscription, Task, Window, canvas, div, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, Entity, EventEmitter, FontWeight,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Transformation,
+    Window, deferred, div, percentage, px,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::JoinHandle;
 
-use super::annotator_surfaces::{self, SurfaceHitTester};
-use super::chrome::{self, ConnTooltipExt as _};
+use super::annotations::AnnotationAction;
+use super::browser::{BrowserChromeSnapshot, BrowserPanel, BrowserTabEvent, Navigation};
+use super::chrome::{self, ConnTooltipExt as _, FloatingSurfaceExt as _};
 use super::color::to_hsla;
-use super::header::superhero_icon;
+use super::header::{dropdown_glass_shadow, superhero_icon};
+#[cfg(feature = "panel-laravel-toolbar")]
+use super::laravel_toolbar::LaravelToolbarEvent;
 use crate::a11y::ConnA11yExt as _;
 use crate::preview_host::{BrowserHandle, Handles, PageFacts};
-use crate::runtime_warmup;
 
 const ENV_ENABLE: &str = "CONN_DECLARATIVE_BROWSER";
 const ENV_BIN: &str = "CONN_DECLARATIVE_BROWSER_BIN";
 const BINARY_NAME: &str = "conn-browser-panel";
-const SCROLL_LINE_PX: f32 = 40.0;
 const DEFAULT_OWNER_KEY: &str = "default";
 const DEFAULT_HIDDEN_BOUNDS: WebRect = WebRect {
     x: 0.0,
@@ -67,14 +66,24 @@ const DEFAULT_HIDDEN_BOUNDS: WebRect = WebRect {
     height: 700.0,
 };
 
+const TOOLBAR_HEIGHT_PX: f32 = 32.0;
+const TOOLBAR_INNER_PADDING_PX: f32 = 3.0;
+const TOOLBAR_BUTTON_SIZE_PX: f32 = 24.0;
+const NAV_ICON_SIZE_PX: f32 = 14.0;
+const UI_TEXT_PX: f32 = 13.0;
+const UI_LINE_HEIGHT_PX: f32 = 20.0;
+
 /// Events emitted by [`DeclarativeBrowserPanel`] so `RightPanel` and `ConnApp` keep the tab strip,
-/// saved thread layout, and `preview_host` status reports in sync.
+/// saved thread layout, annotations queue, Laravel SQL handoff, and `preview_host` in sync.
 #[derive(Clone, Debug)]
 pub(crate) enum DeclarativeBrowserEvent {
     TitleChanged,
     AddressChanged,
     NavChanged,
     OpenTab(NewTabRequest),
+    Annotation(AnnotationAction),
+    #[cfg(feature = "panel-laravel-toolbar")]
+    OpenDatabaseQuery(String),
 }
 
 impl EventEmitter<DeclarativeBrowserEvent> for DeclarativeBrowserPanel {}
@@ -124,7 +133,7 @@ pub(crate) fn set_test_enabled(enabled: Option<bool>) -> TestDeclarativeBrowserG
     }
 }
 
-/// Returns `true` when the opt-in declarative browser panel spike is enabled via environment.
+/// Returns `true` when the opt-in declarative browser panel is enabled via environment.
 #[must_use]
 pub(crate) fn is_enabled() -> bool {
     #[cfg(test)]
@@ -227,37 +236,10 @@ const fn icon_asset(icon: IconName) -> &'static str {
         IconName::Sun => "superhero/theme-light.svg",
         IconName::Moon => "superhero/theme-dark.svg",
         IconName::RotateCw => "superhero/rotate-forward.svg",
+        IconName::MoreVertical => "superhero/more-vertical.svg",
+        IconName::CommentText => "superhero/comment-text.svg",
+        IconName::Key => "superhero/key.svg",
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SurfaceSnapshot {
-    url: String,
-    title: String,
-    loading: bool,
-    can_go_back: bool,
-    can_go_forward: bool,
-}
-
-impl Default for SurfaceSnapshot {
-    fn default() -> Self {
-        Self {
-            url: "about:blank".to_owned(),
-            title: String::new(),
-            loading: false,
-            can_go_back: false,
-            can_go_forward: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RuntimePhase {
-    Idle,
-    Downloading(u8),
-    Starting,
-    Running,
-    Failed(String),
 }
 
 struct ManagedInput {
@@ -268,309 +250,13 @@ struct ManagedInput {
     _subscription: Subscription,
 }
 
-/// Host-owned CEF surface that survives `conn-browser-panel` child restarts.
-struct BrowserSurface {
-    surface_id: String,
-    annotator_id: String,
-    snapshot: SurfaceSnapshot,
-    last_reported: Option<SurfaceSnapshot>,
-    last_reported_scheme: Option<ColorScheme>,
-    reported_tab_title: String,
-    reported_tab_url: String,
-    scheme: ColorScheme,
-    pending_navigate: Option<String>,
-    view: Rc<RefCell<Option<BrowserView>>>,
-    host_handle: Rc<RefCell<Option<Arc<BrowserHandle>>>>,
-    view_while_hidden: Rc<Cell<bool>>,
-    hit_tester: Rc<RefCell<Option<Arc<dyn SurfaceHitTester>>>>,
-    rendered_frame: Option<(u64, Arc<RenderImage>)>,
-    focus_handle: FocusHandle,
-    last_bounds: Rc<Cell<Option<WebRect>>>,
-    last_scale: Rc<Cell<f32>>,
-    creating_view: Rc<Cell<bool>>,
-    applied_size: Rc<Cell<Option<(i32, i32, u32)>>>,
-    applied_hidden: Rc<Cell<Option<bool>>>,
-    wake_task: Option<Task<()>>,
-    open_tab_task: Option<Task<()>>,
-    _focus_subs: Vec<Subscription>,
-}
-
-impl BrowserSurface {
-    fn new(
-        surface_id: String,
-        window: &mut Window,
-        cx: &mut Context<'_, DeclarativeBrowserPanel>,
-    ) -> Self {
-        let focus_handle = cx.focus_handle();
-        let view: Rc<RefCell<Option<BrowserView>>> = Rc::new(RefCell::new(None));
-        let focus_view = view.clone();
-        let blur_view = view.clone();
-        let focus_sub = cx.on_focus(&focus_handle, window, move |_, _, _| {
-            if let Some(v) = focus_view.borrow().as_ref() {
-                v.set_focus(true);
-            }
-        });
-        let blur_sub = cx.on_blur(&focus_handle, window, move |_, _, _| {
-            if let Some(v) = blur_view.borrow().as_ref() {
-                v.set_focus(false);
-            }
-        });
-
-        let annotator_id = format!("declarative-browser.{surface_id}");
-        Self {
-            surface_id,
-            annotator_id,
-            snapshot: SurfaceSnapshot::default(),
-            last_reported: None,
-            last_reported_scheme: None,
-            reported_tab_title: conn_state::browser_tab_title("", ""),
-            reported_tab_url: String::new(),
-            scheme: ColorScheme::System,
-            pending_navigate: None,
-            view,
-            host_handle: Rc::new(RefCell::new(None)),
-            view_while_hidden: Rc::new(Cell::new(false)),
-            hit_tester: Rc::new(RefCell::new(None)),
-            rendered_frame: None,
-            focus_handle,
-            last_bounds: Rc::new(Cell::new(None)),
-            last_scale: Rc::new(Cell::new(window.scale_factor().max(1.0))),
-            creating_view: Rc::new(Cell::new(false)),
-            applied_size: Rc::new(Cell::new(None)),
-            applied_hidden: Rc::new(Cell::new(None)),
-            wake_task: None,
-            open_tab_task: None,
-            _focus_subs: vec![focus_sub, blur_sub],
-        }
-    }
-
-    fn refresh_frame(&mut self, cx: &mut Context<'_, DeclarativeBrowserPanel>) {
-        let last_gen = self
-            .rendered_frame
-            .as_ref()
-            .map_or(0, |(generation, _)| *generation);
-        let snapshot = {
-            let guard = self.view.borrow();
-            let Some(view) = guard.as_ref() else {
-                return;
-            };
-            view.frame_if_newer(last_gen)
-        };
-        let Some(snapshot) = snapshot else {
-            return;
-        };
-        let Some(buffer) =
-            image::RgbaImage::from_raw(snapshot.width, snapshot.height, snapshot.bgra)
-        else {
-            return;
-        };
-        let new_image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        let previous = self
-            .rendered_frame
-            .replace((snapshot.generation, new_image));
-        if let Some((_, old_image)) = previous {
-            cx.defer(move |cx| cx.drop_image(old_image, None));
-        }
-    }
-
-    fn sync_from_view(&mut self) -> bool {
-        let guard = self.view.borrow();
-        let Some(view) = guard.as_ref() else {
-            return false;
-        };
-        let view_url = view.url();
-        let next = SurfaceSnapshot {
-            url: if view_url.is_empty() {
-                self.snapshot.url.clone()
-            } else {
-                view_url
-            },
-            title: view.title(),
-            loading: view.is_loading(),
-            can_go_back: view.can_go_back(),
-            can_go_forward: view.can_go_forward(),
-        };
-        let changed = self.last_reported.as_ref() != Some(&next)
-            || self.last_reported_scheme != Some(self.scheme);
-        self.snapshot = next;
-        changed
-    }
-
-    fn page_facts(&self) -> PageFacts {
-        let guard = self.view.borrow();
-        let Some(view) = guard.as_ref() else {
-            let blank = is_blank_page(&self.snapshot.url);
-            return PageFacts {
-                url: if blank {
-                    String::new()
-                } else {
-                    self.snapshot.url.clone()
-                },
-                title: self.snapshot.title.clone(),
-                loading: self.snapshot.loading && !blank,
-                can_go_back: self.snapshot.can_go_back,
-                can_go_forward: self.snapshot.can_go_forward,
-                load_error: None,
-            };
-        };
-        let view_url = view.url();
-        let url = if view_url.is_empty() {
-            self.snapshot.url.clone()
-        } else {
-            view_url
-        };
-        let blank = is_blank_page(&url);
-        PageFacts {
-            loading: view.is_loading() && !blank,
-            title: view.title(),
-            url: if blank { String::new() } else { url },
-            can_go_back: view.can_go_back(),
-            can_go_forward: view.can_go_forward(),
-            load_error: view
-                .load_error()
-                .map(|error| (i64::from(error.code), error.text)),
-        }
-    }
-
-    fn tab_title(&self) -> String {
-        let guard = self.view.borrow();
-        match guard.as_ref() {
-            Some(view) => {
-                let url = view.url();
-                let url = if url.is_empty() {
-                    self.snapshot.url.as_str()
-                } else {
-                    url.as_str()
-                };
-                conn_state::browser_tab_title(&view.title(), url)
-            }
-            None => conn_state::browser_tab_title(&self.snapshot.title, &self.snapshot.url),
-        }
-    }
-
-    fn page_url(&self) -> String {
-        self.view
-            .borrow()
-            .as_ref()
-            .map(BrowserView::url)
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| {
-                if is_blank_page(&self.snapshot.url) {
-                    String::new()
-                } else {
-                    self.snapshot.url.clone()
-                }
-            })
-    }
-
-    fn set_host_handle(&mut self, handle: Option<Arc<BrowserHandle>>) {
-        let prev = self.host_handle.borrow().clone();
-        let same = match (&prev, &handle) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            if let Some(h) = &handle {
-                let control = self.view.borrow().as_ref().and_then(BrowserView::control);
-                if control.is_some() && h.control().is_none() {
-                    h.set_control(control);
-                }
-                h.set_facts(self.page_facts());
-            }
-            return;
-        }
-        if let Some(old) = prev {
-            old.set_control(None);
-        }
-        if let Some(new_handle) = &handle {
-            let control = self.view.borrow().as_ref().and_then(BrowserView::control);
-            new_handle.set_control(control);
-            new_handle.set_facts(self.page_facts());
-        }
-        *self.host_handle.borrow_mut() = handle;
-    }
-
-    fn sync_facts_and_emit(&mut self, cx: &mut Context<'_, DeclarativeBrowserPanel>) {
-        let title = self.tab_title();
-        if title != self.reported_tab_title {
-            self.reported_tab_title = title;
-            cx.emit(DeclarativeBrowserEvent::TitleChanged);
-        }
-        let url = self.page_url();
-        if url != self.reported_tab_url {
-            self.reported_tab_url = url;
-            cx.emit(DeclarativeBrowserEvent::AddressChanged);
-        }
-        let facts = self.page_facts();
-        if let Some(handle) = self.host_handle.borrow().as_ref()
-            && handle.set_facts(facts)
-        {
-            cx.emit(DeclarativeBrowserEvent::NavChanged);
-        }
-    }
-
-    fn inbound_state(&self) -> PanelInbound {
-        PanelInbound::BrowserState {
-            surface_id: self.surface_id.clone(),
-            url: self.snapshot.url.clone(),
-            title: self.snapshot.title.clone(),
-            loading: self.snapshot.loading,
-            can_go_back: self.snapshot.can_go_back,
-            can_go_forward: self.snapshot.can_go_forward,
-            appearance: Some(self.scheme),
-        }
-    }
-
-    fn apply_scheme(&self) {
-        if let Some(view) = self.view.borrow().as_ref() {
-            apply_color_scheme(view, self.scheme);
-        }
-    }
-
-    fn set_hidden(&self, hidden: bool) {
-        if self.applied_hidden.get() == Some(hidden) {
-            return;
-        }
-        if let Some(view) = self.view.borrow().as_ref() {
-            view.set_hidden(hidden);
-            self.applied_hidden.set(Some(hidden));
-        }
-    }
-
-    fn local_coords(&self, position: Point<Pixels>) -> Option<(i32, i32)> {
-        let bounds = self.last_bounds.get()?;
-        let x = (f32::from(position.x) - bounds.x).round() as i32;
-        let y = (f32::from(position.y) - bounds.y).round() as i32;
-        Some((x.max(0), y.max(0)))
-    }
-
-    fn release(&mut self, cx: &mut gpui_kit::App) {
-        if let Some(handle) = self.host_handle.borrow().as_ref() {
-            handle.set_control(None);
-        }
-        self.hit_tester.borrow_mut().take();
-        annotator_surfaces::remove(&self.annotator_id);
-        if let Some((_, image)) = self.rendered_frame.take() {
-            cx.defer(move |cx| cx.drop_image(image, None));
-        }
-        self.wake_task = None;
-        self.open_tab_task = None;
-        let view = self.view.borrow_mut().take();
-        if let Some(view) = view {
-            view.close();
-        }
-    }
-}
-
-impl Drop for BrowserSurface {
-    fn drop(&mut self) {
-        if let Some(handle) = self.host_handle.borrow().as_ref() {
-            handle.set_control(None);
-        }
-        self.hit_tester.borrow_mut().take();
-        annotator_surfaces::remove(&self.annotator_id);
-    }
+/// Live host-owned [`BrowserPanel`] surface surviving `conn-browser-panel` child restarts.
+struct SurfaceEntry {
+    browser: Entity<BrowserPanel>,
+    host_handle: Option<Arc<BrowserHandle>>,
+    last_nav_state: Option<PanelInbound>,
+    last_chrome: BrowserChromeSnapshot,
+    _subscriptions: Vec<Subscription>,
 }
 
 enum ChildEvent {
@@ -602,24 +288,28 @@ impl Drop for ChildSession {
     }
 }
 
-/// Native GPUI host for the out-of-process declarative browser panel spike.
+/// Native GPUI host for the out-of-process declarative browser panel.
 pub(crate) struct DeclarativeBrowserPanel {
     tokens: Tokens,
+    connection: Option<Connection>,
+    environment_id: Option<String>,
+    history_project: Option<String>,
+    history_hostname: Option<String>,
+    annotations: Option<(Vec<AnnotationRecord>, bool, bool)>,
     owner_key: String,
     thread_id: Option<String>,
     project_id: Option<String>,
     workspace_root: Option<String>,
-    visible: Rc<Cell<bool>>,
-    phase: RuntimePhase,
-    polling_runtime: bool,
+    visible: bool,
     binary_override: Option<PathBuf>,
     child: Option<ChildSession>,
     child_generation: u64,
     child_error: Option<String>,
     restart_count: u64,
     tree: Option<UiNode>,
+    open_menu_id: Option<String>,
     inputs: HashMap<String, ManagedInput>,
-    surfaces: HashMap<String, BrowserSurface>,
+    surfaces: HashMap<String, SurfaceEntry>,
     active_surface_id: Option<String>,
     pending_initial_url: Option<String>,
     preview_handles: Option<Arc<Handles>>,
@@ -627,8 +317,8 @@ pub(crate) struct DeclarativeBrowserPanel {
     tab_surfaces: HashMap<BrowserTabId, String>,
     tab_owners: HashMap<BrowserTabId, String>,
     active_tab_id: Option<BrowserTabId>,
-    pending_tab_urls: HashMap<BrowserTabId, String>,
-    pending_surface_urls: HashMap<String, String>,
+    pending_tab_urls: HashMap<BrowserTabId, (String, Navigation)>,
+    pending_surface_urls: HashMap<String, (String, Navigation)>,
     #[cfg(test)]
     inbound_observer: Option<UnboundedSender<PanelInbound>>,
     _mtime_watcher: Option<Task<()>>,
@@ -647,35 +337,45 @@ impl fmt::Debug for DeclarativeBrowserPanel {
 }
 
 impl DeclarativeBrowserPanel {
-    pub(crate) fn new(tokens: Tokens, _window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        Self::new_with_binary(tokens, None, cx)
+    pub(crate) fn new(
+        tokens: Tokens,
+        connection: Option<Connection>,
+        _window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        Self::new_with_binary(tokens, connection, None, cx)
     }
 
     fn new_with_binary(
         tokens: Tokens,
+        connection: Option<Connection>,
         binary_override: Option<PathBuf>,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        cx.on_release(|this: &mut Self, cx| this.release(cx))
+        cx.on_release(|this: &mut Self, _cx| this.release())
             .detach();
 
         let watcher = start_mtime_watcher(cx);
 
         let mut panel = Self {
             tokens,
+            connection,
+            environment_id: None,
+            history_project: None,
+            history_hostname: None,
+            annotations: None,
             owner_key: DEFAULT_OWNER_KEY.to_owned(),
             thread_id: None,
             project_id: None,
             workspace_root: None,
-            visible: Rc::new(Cell::new(false)),
-            phase: initial_phase(),
-            polling_runtime: false,
+            visible: false,
             binary_override,
             child: None,
             child_generation: 0,
             child_error: None,
             restart_count: 0,
             tree: None,
+            open_menu_id: None,
             inputs: HashMap::new(),
             surfaces: HashMap::new(),
             active_surface_id: None,
@@ -695,15 +395,16 @@ impl DeclarativeBrowserPanel {
         panel
     }
 
-    fn release(&mut self, cx: &mut gpui_kit::App) {
+    fn release(&mut self) {
         self._mtime_watcher = None;
         self.child = None;
+        self.open_menu_id = None;
         self.tab_surfaces.clear();
         self.tab_owners.clear();
         self.active_tab_id = None;
-        for (_, mut surface) in self.surfaces.drain() {
-            surface.release(cx);
-        }
+        // Dropping each SurfaceEntry releases its Entity<BrowserPanel>, whose own on_release
+        // closes CEF, cancels active passkeys, and frees frame atlas textures.
+        self.surfaces.clear();
     }
 
     fn send_to_child(&self, msg: PanelInbound) {
@@ -716,18 +417,92 @@ impl DeclarativeBrowserPanel {
         }
     }
 
+    pub(crate) fn set_connection(
+        &mut self,
+        connection: Option<Connection>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.connection = connection.clone();
+        for entry in self.surfaces.values() {
+            entry
+                .browser
+                .update(cx, |b, cx| b.set_connection(connection.clone(), cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_environment(&mut self, environment_id: String, cx: &mut Context<'_, Self>) {
+        self.environment_id = Some(environment_id.clone());
+        for entry in self.surfaces.values() {
+            entry
+                .browser
+                .update(cx, |b, cx| b.set_environment(environment_id.clone(), cx));
+        }
+    }
+
+    pub(crate) fn set_history_context(
+        &mut self,
+        project: Option<String>,
+        hostname: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.history_project == project && self.history_hostname == hostname {
+            return;
+        }
+        self.history_project = project;
+        self.history_hostname = hostname;
+        for entry in self.surfaces.values() {
+            entry.browser.update(cx, |b, cx| {
+                b.set_history_context(
+                    self.history_project.clone(),
+                    self.history_hostname.clone(),
+                    cx,
+                );
+            });
+        }
+    }
+
+    pub(crate) fn sync_annotations(
+        &mut self,
+        annotations: Vec<AnnotationRecord>,
+        watching: bool,
+        project_ready: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.annotations = Some((annotations, watching, project_ready));
+        self.refresh_active_surface_context(cx);
+        cx.notify();
+    }
+
+    fn refresh_active_surface_context(&self, cx: &mut Context<'_, Self>) {
+        let Some(browser) = self.active_browser() else {
+            return;
+        };
+        let (project, root) = (self.project_id.clone(), self.workspace_root.clone());
+        let annotations = self.annotations.clone();
+        browser.update(cx, |b, cx| {
+            b.set_project(project, cx);
+            b.set_workspace_root(root, cx);
+            if let Some((records, watching, ready)) = annotations {
+                b.sync_annotations(records, watching, ready, cx);
+            }
+        });
+    }
+
     pub(crate) fn set_preview_handles(
         &mut self,
         handles: Arc<Handles>,
         cx: &mut Context<'_, Self>,
     ) {
         self.preview_handles = Some(Arc::clone(&handles));
-        for (&tab_id, surface_id) in &self.tab_surfaces {
+        let bindings: Vec<(BrowserTabId, String)> = self
+            .tab_surfaces
+            .iter()
+            .map(|(&tab_id, sid)| (tab_id, sid.clone()))
+            .collect();
+        for (tab_id, surface_id) in bindings {
             let handle = handles.get_or_create(tab_id);
-            if let Some(surface) = self.surfaces.get_mut(surface_id) {
-                surface.set_host_handle(Some(handle));
-                surface.sync_facts_and_emit(cx);
-            }
+            self.attach_surface_handle(&surface_id, Some(handle), cx);
         }
         if let Some(active_tab) = self.active_tab_id
             && !self.tab_surfaces.contains_key(&active_tab)
@@ -752,12 +527,38 @@ impl DeclarativeBrowserPanel {
         cx: &mut Context<'_, Self>,
     ) {
         self.direct_host_handle = Some(Arc::clone(&handle));
-        if let Some(surface_id) = self.active_surface_id.clone()
-            && let Some(surface) = self.surfaces.get_mut(&surface_id)
-        {
-            surface.set_host_handle(Some(handle));
-            surface.sync_facts_and_emit(cx);
+        if let Some(surface_id) = self.active_surface_id.clone() {
+            self.attach_surface_handle(&surface_id, Some(handle), cx);
         }
+    }
+
+    fn attach_surface_handle(
+        &mut self,
+        surface_id: &str,
+        handle: Option<Arc<BrowserHandle>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(entry) = self.surfaces.get_mut(surface_id) else {
+            return;
+        };
+        let same = match (&entry.host_handle, &handle) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            if let Some(h) = &handle {
+                entry
+                    .browser
+                    .update(cx, |b, _| b.set_host_handle(Arc::clone(h)));
+            }
+            return;
+        }
+        entry.host_handle = handle.clone();
+        entry.browser.update(cx, |b, _| match handle {
+            Some(h) => b.set_host_handle(h),
+            None => b.clear_host_handle(),
+        });
     }
 
     fn allocate_surface_id_for_owner(&self, owner_key: &str) -> String {
@@ -780,8 +581,139 @@ impl DeclarativeBrowserPanel {
             .or_else(|| self.direct_host_handle.clone())
     }
 
-    /// Binds a `RightPanel` [`BrowserTabId`] to a declarative `surface_id`, ensuring its
-    /// `BrowserSurface` (when `window` is provided) and `preview_host` [`BrowserHandle`] are wired.
+    fn create_surface(
+        &mut self,
+        surface_id: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<BrowserPanel> {
+        let tokens = self.tokens.clone();
+        let connection = self.connection.clone();
+        let browser = cx.new(|cx| BrowserPanel::new(tokens, connection, window, cx));
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(
+            cx.subscribe(&browser, |_, _, action: &AnnotationAction, cx| {
+                cx.emit(DeclarativeBrowserEvent::Annotation(action.clone()));
+            }),
+        );
+        let sid_tab = surface_id.to_owned();
+        subscriptions.push(
+            cx.subscribe(&browser, move |this, _, event: &BrowserTabEvent, cx| {
+                match event {
+                    BrowserTabEvent::TitleChanged => {
+                        cx.emit(DeclarativeBrowserEvent::TitleChanged);
+                    }
+                    BrowserTabEvent::AddressChanged => {
+                        cx.emit(DeclarativeBrowserEvent::AddressChanged);
+                    }
+                    BrowserTabEvent::NavChanged => {
+                        cx.emit(DeclarativeBrowserEvent::NavChanged);
+                    }
+                    BrowserTabEvent::OpenTab(request) => {
+                        cx.emit(DeclarativeBrowserEvent::OpenTab(request.clone()));
+                    }
+                }
+                this.sync_surface_state_if_changed(&sid_tab, cx);
+            }),
+        );
+        #[cfg(feature = "panel-laravel-toolbar")]
+        {
+            let toolbar = browser.read(cx).laravel_toolbar();
+            subscriptions.push(
+                cx.subscribe(
+                    &toolbar,
+                    |_, _, event: &LaravelToolbarEvent, cx| match event {
+                        LaravelToolbarEvent::OpenQuery(sql) => {
+                            cx.emit(DeclarativeBrowserEvent::OpenDatabaseQuery(sql.clone()));
+                        }
+                    },
+                ),
+            );
+        }
+        let sid_obs = surface_id.to_owned();
+        subscriptions.push(cx.observe(&browser, move |this, browser, cx| {
+            let (nav_state, chrome) = {
+                let page = browser.read(cx);
+                (
+                    page.nav_state_for_declarative(&sid_obs),
+                    page.chrome_snapshot(),
+                )
+            };
+            let mut should_notify = false;
+            let mut nav_to_send = None;
+            let mut close_overflow = false;
+            if let Some(entry) = this.surfaces.get_mut(&sid_obs) {
+                if entry.last_nav_state.as_ref() != Some(&nav_state) {
+                    entry.last_nav_state = Some(nav_state.clone());
+                    nav_to_send = Some(nav_state);
+                }
+                if entry.last_chrome != chrome {
+                    if (chrome.queue_open && !entry.last_chrome.queue_open)
+                        || (chrome.vault_open && !entry.last_chrome.vault_open)
+                    {
+                        close_overflow = true;
+                    }
+                    entry.last_chrome = chrome;
+                    should_notify = true;
+                }
+            }
+            if close_overflow && this.open_menu_id.take().is_some() {
+                should_notify = true;
+            }
+            if let Some(msg) = nav_to_send {
+                this.send_to_child(msg);
+            }
+            if should_notify {
+                cx.notify();
+            }
+        }));
+
+        let (project, root) = (self.project_id.clone(), self.workspace_root.clone());
+        let environment = self.environment_id.clone();
+        let history = (self.history_project.clone(), self.history_hostname.clone());
+        let annotations = self.annotations.clone();
+        browser.update(cx, |b, cx| {
+            b.set_hide_toolbar(true, cx);
+            b.set_project(project, cx);
+            b.set_workspace_root(root, cx);
+            if let Some(environment) = environment {
+                b.set_environment(environment, cx);
+            }
+            b.set_history_context(history.0, history.1, cx);
+            if let Some((records, watching, ready)) = annotations {
+                b.sync_annotations(records, watching, ready, cx);
+            }
+        });
+
+        let initial_chrome = browser.read(cx).chrome_snapshot();
+        self.surfaces.insert(
+            surface_id.to_owned(),
+            SurfaceEntry {
+                browser: browser.clone(),
+                host_handle: None,
+                last_nav_state: None,
+                last_chrome: initial_chrome,
+                _subscriptions: subscriptions,
+            },
+        );
+        browser
+    }
+
+    fn apply_navigation(
+        browser: &Entity<BrowserPanel>,
+        url: String,
+        source: Navigation,
+        cx: &mut Context<'_, Self>,
+    ) {
+        browser.update(cx, |b, cx| match source {
+            Navigation::User => b.navigate(url, cx),
+            Navigation::Restore => b.restore(url, cx),
+        });
+    }
+
+    /// Binds a `RightPanel` [`BrowserTabId`] to a declarative `surface_id`, ensuring its backing
+    /// [`BrowserPanel`] (when `window` is provided) and `preview_host` [`BrowserHandle`] are wired.
     pub(crate) fn bind_tab(
         &mut self,
         tab_id: BrowserTabId,
@@ -804,45 +736,47 @@ impl DeclarativeBrowserPanel {
         self.tab_surfaces.insert(tab_id, surface_id.clone());
         self.tab_owners.insert(tab_id, normalized_owner);
 
-        if let Some(window) = window
+        let created = if let Some(window) = window
             && !self.surfaces.contains_key(&surface_id)
         {
-            let mut surface = BrowserSurface::new(surface_id.clone(), window, cx);
-            if let Some(url) = self
+            self.create_surface(&surface_id, window, cx);
+            true
+        } else {
+            false
+        };
+
+        if let Some(handle) = self.handle_for_tab(tab_id) {
+            self.attach_surface_handle(&surface_id, Some(handle), cx);
+        }
+
+        if created
+            && let Some((url, source)) = self
                 .pending_tab_urls
                 .remove(&tab_id)
                 .or_else(|| self.pending_surface_urls.remove(&surface_id))
-            {
-                surface.snapshot.url = url.clone();
-                surface.snapshot.loading = !is_blank_page(&url);
-                surface.pending_navigate = Some(url);
-            }
-            self.surfaces.insert(surface_id.clone(), surface);
-        }
-
-        if let Some(handle) = self.handle_for_tab(tab_id)
-            && let Some(surface) = self.surfaces.get_mut(&surface_id)
+            && let Some(browser) = self.surfaces.get(&surface_id).map(|e| e.browser.clone())
         {
-            surface.set_host_handle(Some(handle));
-            surface.sync_facts_and_emit(cx);
+            Self::apply_navigation(&browser, url, source, cx);
+            self.sync_surface_state_if_changed(&surface_id, cx);
         }
 
         surface_id
     }
 
-    pub(crate) fn queue_tab_url(&mut self, tab_id: BrowserTabId, url: String) {
-        if let Some(surface_id) = self.tab_surfaces.get(&tab_id)
-            && let Some(surface) = self.surfaces.get_mut(surface_id)
-            && surface.view.borrow().is_none()
-            && surface.pending_navigate.is_none()
-            && is_blank_page(&surface.snapshot.url)
+    pub(crate) fn queue_tab_url(
+        &mut self,
+        tab_id: BrowserTabId,
+        url: String,
+        source: Navigation,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(surface_id) = self.tab_surfaces.get(&tab_id).cloned()
+            && let Some(browser) = self.surfaces.get(&surface_id).map(|e| e.browser.clone())
+            && browser.update(cx, |b, _| b.queue_initial_url(url.clone()))
         {
-            surface.snapshot.url = url.clone();
-            surface.snapshot.loading = !is_blank_page(&url);
-            surface.pending_navigate = Some(url);
             return;
         }
-        self.pending_tab_urls.insert(tab_id, url);
+        self.pending_tab_urls.insert(tab_id, (url, source));
     }
 
     pub(crate) fn select_tab(
@@ -859,9 +793,11 @@ impl DeclarativeBrowserPanel {
             && self.active_surface_id.as_deref() != Some(surface_id.as_str())
         {
             self.active_surface_id = Some(surface_id.clone());
-            self.sync_surface_visibility();
+            self.open_menu_id = None;
+            self.sync_surface_visibility(cx);
+            self.refresh_active_surface_context(cx);
             if self.surfaces.contains_key(&surface_id) {
-                self.send_surface_state(&surface_id);
+                self.send_surface_state(&surface_id, cx);
             }
             self.send_to_child(PanelInbound::UiEvent {
                 id: format!("tab.select:{surface_id}"),
@@ -872,7 +808,7 @@ impl DeclarativeBrowserPanel {
     }
 
     /// Materializes the CEF [`BrowserView`] for `tab_id` (even while hidden) so `preview_host`
-    /// agents can drive it live via [`BrowserHandle`].
+    /// agents or automation hooks can drive it live.
     pub(crate) fn materialize_tab(
         &mut self,
         tab_id: BrowserTabId,
@@ -880,29 +816,28 @@ impl DeclarativeBrowserPanel {
         bounds: Option<WebRect>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
-    ) {
+    ) -> Option<Entity<BrowserPanel>> {
         let surface_id = self.bind_tab(tab_id, owner_key, Some(window), cx);
         let handle = self.handle_for_tab(tab_id);
-        let pending_url = self.pending_tab_urls.remove(&tab_id);
-        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
-            surface.view_while_hidden.set(true);
-            if surface.last_bounds.get().is_none() {
-                surface
-                    .last_bounds
-                    .set(bounds.or(Some(DEFAULT_HIDDEN_BOUNDS)));
-            }
-            if let Some(pending_url) = pending_url {
-                surface.snapshot.url = pending_url.clone();
-                surface.snapshot.loading = !is_blank_page(&pending_url);
-                surface.pending_navigate = Some(pending_url);
-            }
-            if let Some(handle) = handle {
-                surface.set_host_handle(Some(handle));
-            }
-            surface.sync_facts_and_emit(cx);
+        let pending = self.pending_tab_urls.remove(&tab_id);
+        if let Some(handle) = handle {
+            self.attach_surface_handle(&surface_id, Some(handle), cx);
         }
-        self.ensure_runtime_for_surface(&surface_id, cx);
+        let browser = self.surfaces.get(&surface_id).map(|e| e.browser.clone())?;
+        let target_bounds = bounds
+            .or_else(|| {
+                self.surfaces
+                    .values()
+                    .find_map(|entry| entry.browser.read(cx).web_bounds())
+            })
+            .or(Some(DEFAULT_HIDDEN_BOUNDS));
+        if let Some((url, source)) = pending {
+            Self::apply_navigation(&browser, url, source, cx);
+        }
+        browser.update(cx, |b, cx| b.make_view_while_hidden(target_bounds, cx));
+        self.sync_surface_state_if_changed(&surface_id, cx);
         cx.notify();
+        Some(browser)
     }
 
     /// Navigates `tab_id` (or the active surface) and syncs `PageFacts`, `RightPanel` title/URL,
@@ -915,6 +850,18 @@ impl DeclarativeBrowserPanel {
         window: Option<&mut Window>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.navigate_tab_with_source(tab_id, owner_key, url, Navigation::User, window, cx);
+    }
+
+    pub(crate) fn navigate_tab_with_source(
+        &mut self,
+        tab_id: Option<BrowserTabId>,
+        owner_key: &str,
+        url: String,
+        source: Navigation,
+        window: Option<&mut Window>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let surface_id = match tab_id {
             Some(id) => Some(self.bind_tab(id, owner_key, window, cx)),
             None => self.active_surface_id.clone(),
@@ -923,33 +870,15 @@ impl DeclarativeBrowserPanel {
             self.navigate(url, cx);
             return;
         };
-        if self.surfaces.contains_key(&surface_id) {
-            let mut needs_runtime = false;
-            if let Some(surface) = self.surfaces.get_mut(&surface_id) {
-                surface.snapshot.url = url.clone();
-                surface.snapshot.loading = !is_blank_page(&url);
-                if let Some(view) = surface.view.borrow().as_ref() {
-                    view.load_url(&url);
-                    if self.visible.get() && self.active_surface_id.as_deref() == Some(&surface_id)
-                    {
-                        surface.set_hidden(false);
-                    }
-                } else {
-                    surface.pending_navigate = Some(url);
-                    needs_runtime = true;
-                }
-                surface.sync_facts_and_emit(cx);
-            }
-            if needs_runtime {
-                self.ensure_runtime_for_surface(&surface_id, cx);
-            }
-            self.send_surface_state(&surface_id);
+        if let Some(browser) = self.surfaces.get(&surface_id).map(|e| e.browser.clone()) {
+            Self::apply_navigation(&browser, url, source, cx);
+            self.send_surface_state(&surface_id, cx);
         } else {
             if let Some(id) = tab_id {
-                self.pending_tab_urls.insert(id, url.clone());
+                self.pending_tab_urls.insert(id, (url.clone(), source));
             }
             self.pending_surface_urls
-                .insert(surface_id.clone(), url.clone());
+                .insert(surface_id.clone(), (url.clone(), source));
             if let Some(id) = tab_id
                 && let Some(handle) = self.handle_for_tab(id)
             {
@@ -1001,22 +930,9 @@ impl DeclarativeBrowserPanel {
             }
             return;
         };
-        let mut should_send = false;
-        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
-            if surface.sync_from_view() {
-                should_send = true;
-            }
-            if let Some(url) = navigated_url
-                && (surface.view.borrow().is_none() || is_blank_page(&surface.snapshot.url))
-                && surface.snapshot.url != url
-            {
-                surface.snapshot.url = url;
-                should_send = true;
-            }
-            surface.sync_facts_and_emit(cx);
-        }
-        if should_send {
-            self.send_surface_state(&surface_id);
+        if let Some(browser) = self.surfaces.get(&surface_id).map(|e| e.browser.clone()) {
+            browser.update(cx, |b, cx| b.sync_from_agent(navigated_url, cx));
+            self.sync_surface_state_if_changed(&surface_id, cx);
         }
         cx.notify();
     }
@@ -1038,11 +954,9 @@ impl DeclarativeBrowserPanel {
         else {
             return;
         };
-        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
-            surface.scheme = scheme;
-            surface.apply_scheme();
-            surface.sync_facts_and_emit(cx);
-            self.send_surface_state(&surface_id);
+        if let Some(browser) = self.surfaces.get(&surface_id).map(|e| e.browser.clone()) {
+            browser.update(cx, |b, cx| b.set_color_scheme(scheme, cx));
+            self.send_surface_state(&surface_id, cx);
             cx.notify();
         }
     }
@@ -1059,11 +973,10 @@ impl DeclarativeBrowserPanel {
         };
         let still_bound = self.tab_surfaces.values().any(|sid| sid == &surface_id);
         if !still_bound {
-            if let Some(mut surface) = self.surfaces.remove(&surface_id) {
-                surface.release(cx);
-            }
+            self.surfaces.remove(&surface_id);
             if self.active_surface_id.as_deref() == Some(surface_id.as_str()) {
                 self.active_surface_id = None;
+                self.open_menu_id = None;
             }
             self.send_to_child(PanelInbound::UiEvent {
                 id: format!("tab.close:{surface_id}"),
@@ -1073,7 +986,7 @@ impl DeclarativeBrowserPanel {
         cx.notify();
     }
 
-    fn surface_for_tab(&self, tab_id: BrowserTabId) -> Option<&BrowserSurface> {
+    fn browser_for_tab(&self, tab_id: BrowserTabId) -> Option<&Entity<BrowserPanel>> {
         self.tab_surfaces
             .get(&tab_id)
             .and_then(|sid| self.surfaces.get(sid))
@@ -1086,24 +999,44 @@ impl DeclarativeBrowserPanel {
                     })
                     .flatten()
             })
+            .map(|entry| &entry.browser)
+    }
+
+    fn active_browser(&self) -> Option<Entity<BrowserPanel>> {
+        self.active_surface_id
+            .as_deref()
+            .and_then(|sid| self.surfaces.get(sid))
+            .map(|entry| entry.browser.clone())
     }
 
     /// The tab strip title for `tab_id`, if this panel holds state for it.
-    pub(crate) fn tab_title(&self, tab_id: BrowserTabId) -> Option<String> {
-        if let Some(surface) = self.surface_for_tab(tab_id) {
-            return Some(surface.tab_title());
+    pub(crate) fn tab_title(&self, tab_id: BrowserTabId, cx: &App) -> Option<String> {
+        if let Some(browser) = self.browser_for_tab(tab_id) {
+            return Some(browser.read(cx).tab_title());
         }
         self.pending_tab_urls
             .get(&tab_id)
-            .map(|url| conn_state::browser_tab_title("", url))
+            .map(|(url, _)| conn_state::browser_tab_title("", url))
     }
 
     /// The current URL for `tab_id`, if this panel holds state for it.
-    pub(crate) fn tab_url(&self, tab_id: BrowserTabId) -> Option<String> {
-        if let Some(surface) = self.surface_for_tab(tab_id) {
-            return Some(surface.page_url());
+    pub(crate) fn tab_url(&self, tab_id: BrowserTabId, cx: &App) -> Option<String> {
+        if let Some(browser) = self.browser_for_tab(tab_id) {
+            let url = browser.read(cx).page_url();
+            return Some(if is_blank_page(&url) {
+                String::new()
+            } else {
+                url
+            });
         }
-        self.pending_tab_urls.get(&tab_id).cloned()
+        self.pending_tab_urls
+            .get(&tab_id)
+            .map(|(url, _)| url.clone())
+    }
+
+    #[cfg(feature = "automation")]
+    pub(crate) fn surface_count(&self) -> usize {
+        self.surfaces.len()
     }
 
     fn reconcile_surface_handle(&mut self, surface_id: &str, cx: &mut Context<'_, Self>) {
@@ -1112,11 +1045,8 @@ impl DeclarativeBrowserPanel {
             .iter()
             .find(|(_, sid)| sid.as_str() == surface_id)
         {
-            if let Some(handle) = self.handle_for_tab(tab_id)
-                && let Some(surface) = self.surfaces.get_mut(surface_id)
-            {
-                surface.set_host_handle(Some(handle));
-                surface.sync_facts_and_emit(cx);
+            if let Some(handle) = self.handle_for_tab(tab_id) {
+                self.attach_surface_handle(surface_id, Some(handle), cx);
             }
             return;
         }
@@ -1138,27 +1068,24 @@ impl DeclarativeBrowserPanel {
                 if let Some(old_surface_id) =
                     self.tab_surfaces.insert(active_tab, surface_id.to_owned())
                     && old_surface_id != surface_id
-                    && let Some(old_surface) = self.surfaces.get_mut(&old_surface_id)
                 {
-                    old_surface.set_host_handle(None);
+                    self.attach_surface_handle(&old_surface_id, None, cx);
                 }
                 self.tab_owners.insert(active_tab, self.owner_key.clone());
-                if let Some(handle) = self.handle_for_tab(active_tab)
-                    && let Some(surface) = self.surfaces.get_mut(surface_id)
-                {
-                    surface.set_host_handle(Some(handle));
-                    surface.sync_facts_and_emit(cx);
+                if let Some(handle) = self.handle_for_tab(active_tab) {
+                    self.attach_surface_handle(surface_id, Some(handle), cx);
                 }
                 return;
             }
         }
 
         if let Some(direct) = self.direct_host_handle.clone()
-            && let Some(surface) = self.surfaces.get_mut(surface_id)
-            && surface.host_handle.borrow().is_none()
+            && self
+                .surfaces
+                .get(surface_id)
+                .is_some_and(|entry| entry.host_handle.is_none())
         {
-            surface.set_host_handle(Some(direct));
-            surface.sync_facts_and_emit(cx);
+            self.attach_surface_handle(surface_id, Some(direct), cx);
         }
     }
 
@@ -1179,12 +1106,18 @@ impl DeclarativeBrowserPanel {
     ) -> Option<Arc<BrowserHandle>> {
         self.surfaces
             .get(surface_id)
-            .and_then(|s| s.host_handle.borrow().clone())
+            .and_then(|entry| entry.host_handle.clone())
     }
 
     #[cfg(test)]
-    pub(crate) fn surface_scheme_for_test(&self, surface_id: &str) -> Option<ColorScheme> {
-        self.surfaces.get(surface_id).map(|s| s.scheme)
+    pub(crate) fn surface_scheme_for_test(
+        &self,
+        surface_id: &str,
+        cx: &App,
+    ) -> Option<ColorScheme> {
+        self.surfaces
+            .get(surface_id)
+            .map(|entry| entry.browser.read(cx).color_scheme())
     }
 
     #[cfg(test)]
@@ -1193,16 +1126,24 @@ impl DeclarativeBrowserPanel {
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
-        self.tokens = tokens;
+        self.tokens = tokens.clone();
+        for entry in self.surfaces.values() {
+            entry
+                .browser
+                .update(cx, |b, cx| b.set_tokens(tokens.clone(), cx));
+        }
         cx.notify();
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
-        self.visible.set(visible);
-        if visible {
-            self.prewarm_runtime(cx);
+        self.visible = visible;
+        if !visible {
+            self.open_menu_id = None;
         }
-        self.sync_surface_visibility();
+        self.sync_surface_visibility(cx);
+        if visible {
+            self.refresh_active_surface_context(cx);
+        }
         cx.notify();
     }
 
@@ -1230,6 +1171,8 @@ impl DeclarativeBrowserPanel {
         self.thread_id = thread_id;
         self.project_id = project_id;
         self.workspace_root = workspace_root;
+        self.open_menu_id = None;
+        self.refresh_active_surface_context(cx);
         self.send_to_child(PanelInbound::ContextChanged {
             owner_key: self.owner_key.clone(),
             thread_id: self.thread_id.clone(),
@@ -1251,11 +1194,12 @@ impl DeclarativeBrowserPanel {
         cx.notify();
     }
 
-    /// Restarts the `conn-browser-panel` child in place without dropping any live CEF
-    /// [`BrowserView`] in `self.surfaces`.
+    /// Restarts the `conn-browser-panel` child in place without dropping any live [`BrowserPanel`]
+    /// in `self.surfaces`.
     pub(crate) fn restart_child(&mut self, cx: &mut Context<'_, Self>) {
         self.restart_count = self.restart_count.saturating_add(1);
         self.child = None;
+        self.open_menu_id = None;
         self.spawn_child(cx);
         cx.notify();
     }
@@ -1398,7 +1342,7 @@ impl DeclarativeBrowserPanel {
             _event_task: event_task,
         };
 
-        // Handshake: send Init + current BrowserState of every surviving CEF surface.
+        // Handshake: send Init + current BrowserState of every surviving surface.
         let init_msg = PanelInbound::Init {
             owner_key: self.owner_key.clone(),
             thread_id: self.thread_id.clone(),
@@ -1414,11 +1358,12 @@ impl DeclarativeBrowserPanel {
         let mut surface_ids: Vec<String> = self.surfaces.keys().cloned().collect();
         surface_ids.sort();
         for surface_id in surface_ids {
-            if let Some(surface) = self.surfaces.get_mut(&surface_id) {
-                let _ = surface.sync_from_view();
-                let state_msg = surface.inbound_state();
-                surface.last_reported = Some(surface.snapshot.clone());
-                surface.last_reported_scheme = Some(surface.scheme);
+            if let Some(entry) = self.surfaces.get_mut(&surface_id) {
+                let state_msg = entry
+                    .browser
+                    .read(cx)
+                    .nav_state_for_declarative(&surface_id);
+                entry.last_nav_state = Some(state_msg.clone());
                 #[cfg(test)]
                 if let Some(observer) = &self.inbound_observer {
                     let _ = observer.send(state_msg.clone());
@@ -1481,83 +1426,51 @@ impl DeclarativeBrowserPanel {
         match command {
             BrowserCmd::OpenExternal { url } => {
                 #[cfg(not(test))]
-                super::open_external(&url);
+                cx.open_url(&url);
                 #[cfg(test)]
                 let _ = url;
                 return;
             }
             BrowserCmd::Navigate { url } => {
-                if let Some(surface) = self.surfaces.get_mut(surface_id) {
-                    surface.snapshot.url = url.clone();
-                    surface.snapshot.loading = !is_blank_page(&url);
-                    if let Some(view) = surface.view.borrow().as_ref() {
-                        view.load_url(&url);
-                        if self.visible.get() {
-                            surface.set_hidden(false);
-                        }
-                    } else {
-                        surface.pending_navigate = Some(url);
-                        self.ensure_runtime_for_surface(surface_id, cx);
-                    }
-                    if let Some(surface) = self.surfaces.get_mut(surface_id) {
-                        surface.sync_facts_and_emit(cx);
-                    }
-                    self.send_surface_state(surface_id);
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.navigate(url, cx));
+                    self.send_surface_state(surface_id, cx);
                 } else {
                     // Surface will be created when BrowserSlot renders; remember the target URL.
                     self.pending_initial_url = None;
-                    self.pending_surface_urls.insert(surface_id.to_owned(), url);
+                    self.pending_surface_urls
+                        .insert(surface_id.to_owned(), (url, Navigation::User));
                     self.active_surface_id = Some(surface_id.to_owned());
-                    self.ensure_runtime_for_surface(surface_id, cx);
                 }
             }
             BrowserCmd::Back => {
-                if let Some(surface) = self.surfaces.get(surface_id)
-                    && let Some(view) = surface.view.borrow().as_ref()
-                {
-                    view.go_back();
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.go_back(cx));
                 }
             }
             BrowserCmd::Forward => {
-                if let Some(surface) = self.surfaces.get(surface_id)
-                    && let Some(view) = surface.view.borrow().as_ref()
-                {
-                    view.go_forward();
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.go_forward(cx));
                 }
             }
             BrowserCmd::Reload => {
-                if let Some(surface) = self.surfaces.get(surface_id)
-                    && let Some(view) = surface.view.borrow().as_ref()
-                {
-                    view.reload();
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.reload(cx));
                 }
             }
             BrowserCmd::Stop => {
-                if let Some(surface) = self.surfaces.get(surface_id)
-                    && let Some(view) = surface.view.borrow().as_ref()
-                {
-                    if let Some(cdp) = view.cdp() {
-                        cdp.send("Page.stopLoading", serde_json::json!({}), Box::new(|_| {}));
-                    } else {
-                        view.execute_javascript("window.stop()");
-                    }
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.stop_loading(cx));
                 }
             }
             BrowserCmd::SetAppearance { scheme } => {
-                if let Some(surface) = self.surfaces.get_mut(surface_id) {
-                    surface.scheme = scheme;
-                    surface.apply_scheme();
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.update(cx, |b, cx| b.set_color_scheme(scheme, cx));
                 }
             }
             BrowserCmd::OpenDevTools => {
-                if let Some(surface) = self.surfaces.get(surface_id)
-                    && let Some(view) = surface.view.borrow().as_ref()
-                {
-                    if view.has_dev_tools() {
-                        view.close_dev_tools();
-                    } else {
-                        view.show_dev_tools(None);
-                    }
+                if let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) {
+                    browser.read(cx).open_dev_tools();
                 }
             }
         }
@@ -1568,274 +1481,32 @@ impl DeclarativeBrowserPanel {
         self.send_to_child(PanelInbound::UiEvent { id, kind });
     }
 
-    fn send_surface_state(&mut self, surface_id: &str) {
-        let Some(surface) = self.surfaces.get_mut(surface_id) else {
+    fn send_surface_state(&mut self, surface_id: &str, cx: &App) {
+        let Some(entry) = self.surfaces.get_mut(surface_id) else {
             return;
         };
-        let msg = surface.inbound_state();
-        surface.last_reported = Some(surface.snapshot.clone());
-        surface.last_reported_scheme = Some(surface.scheme);
+        let msg = entry.browser.read(cx).nav_state_for_declarative(surface_id);
+        entry.last_nav_state = Some(msg.clone());
         self.send_to_child(msg);
     }
 
-    fn sync_surface_visibility(&self) {
-        let panel_visible = self.visible.get();
-        for (id, surface) in &self.surfaces {
+    fn sync_surface_state_if_changed(&mut self, surface_id: &str, cx: &App) {
+        let Some(entry) = self.surfaces.get_mut(surface_id) else {
+            return;
+        };
+        let msg = entry.browser.read(cx).nav_state_for_declarative(surface_id);
+        if entry.last_nav_state.as_ref() != Some(&msg) {
+            entry.last_nav_state = Some(msg.clone());
+            self.send_to_child(msg);
+        }
+    }
+
+    fn sync_surface_visibility(&self, cx: &mut Context<'_, Self>) {
+        let panel_visible = self.visible;
+        for (id, entry) in &self.surfaces {
             let show = panel_visible && self.active_surface_id.as_deref() == Some(id.as_str());
-            surface.set_hidden(!show);
-            if !show {
-                annotator_surfaces::remove(&surface.annotator_id);
-            }
+            entry.browser.update(cx, |b, cx| b.set_visible(show, cx));
         }
-    }
-
-    fn prewarm_runtime(&mut self, cx: &mut Context<'_, Self>) {
-        if runtime_warmup::disabled() {
-            return;
-        }
-        if WebRuntime::global().state() == WebRuntimeState::Running {
-            self.phase = RuntimePhase::Running;
-            if let Some(surface_id) = self.active_surface_id.clone() {
-                self.maybe_create_view_deferred(&surface_id, cx);
-            }
-        } else {
-            runtime_warmup::begin(cx);
-            self.phase = runtime_phase(&WebRuntime::global().state());
-            self.poll_runtime_ready(cx);
-        }
-    }
-
-    fn ensure_runtime_for_surface(&mut self, surface_id: &str, cx: &mut Context<'_, Self>) {
-        if runtime_warmup::disabled() {
-            runtime_warmup::begin(cx);
-            self.phase = RuntimePhase::Failed("Chromium is turned off in this run".into());
-            return;
-        }
-        if WebRuntime::global().state() == WebRuntimeState::Running {
-            self.phase = RuntimePhase::Running;
-            self.maybe_create_view_deferred(surface_id, cx);
-        } else {
-            runtime_warmup::begin(cx);
-            self.phase = runtime_phase(&WebRuntime::global().state());
-            self.poll_runtime_ready(cx);
-        }
-    }
-
-    fn poll_runtime_ready(&mut self, cx: &mut Context<'_, Self>) {
-        if self.polling_runtime {
-            return;
-        }
-        self.polling_runtime = true;
-        cx.spawn(async move |this, cx| {
-            let mut starting_since: Option<std::time::Instant> = None;
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(20))
-                    .await;
-                let state = WebRuntime::global().state();
-                let failure = runtime_warmup::failure();
-                let finished = match (&state, failure) {
-                    (WebRuntimeState::Running, _) => Some(RuntimePhase::Running),
-                    (_, Some(why)) => Some(RuntimePhase::Failed(why)),
-                    (WebRuntimeState::Failed(why), None) if !runtime_warmup::active() => {
-                        Some(RuntimePhase::Failed(why.clone()))
-                    }
-                    (WebRuntimeState::Starting, None)
-                        if starting_since
-                            .get_or_insert_with(std::time::Instant::now)
-                            .elapsed()
-                            > Duration::from_secs(60) =>
-                    {
-                        Some(RuntimePhase::Failed(
-                            "timed out waiting for Chromium to start".into(),
-                        ))
-                    }
-                    _ => None,
-                };
-                let alive = this.update(cx, |panel, cx| {
-                    let phase = finished.clone().unwrap_or_else(|| runtime_phase(&state));
-                    let ready = matches!(phase, RuntimePhase::Running);
-                    if panel.phase != phase {
-                        panel.phase = phase;
-                        cx.notify();
-                    }
-                    if finished.is_some() {
-                        panel.polling_runtime = false;
-                        if ready {
-                            let mut targets: Vec<String> = panel
-                                .surfaces
-                                .iter()
-                                .filter(|(id, surface)| {
-                                    panel.active_surface_id.as_deref() == Some(id.as_str())
-                                        || surface.view_while_hidden.get()
-                                })
-                                .map(|(id, _)| id.clone())
-                                .collect();
-                            targets.sort();
-                            for surface_id in targets {
-                                panel.maybe_create_view_deferred(&surface_id, cx);
-                            }
-                        }
-                    }
-                });
-                if alive.is_err() || finished.is_some() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn maybe_create_view_deferred(&self, surface_id: &str, cx: &mut Context<'_, Self>) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        if surface.view.borrow().is_some() || surface.creating_view.get() {
-            return;
-        }
-        let Some(bounds) = surface.last_bounds.get() else {
-            return;
-        };
-        if bounds.width < 1.0 || bounds.height < 1.0 {
-            return;
-        }
-
-        surface.creating_view.set(true);
-        let initial_url = surface
-            .pending_navigate
-            .clone()
-            .unwrap_or_else(|| surface.snapshot.url.clone());
-        let initial_scheme = surface.scheme;
-        let view_slot = surface.view.clone();
-        let host_handle_slot = surface.host_handle.clone();
-        let view_while_hidden = surface.view_while_hidden.clone();
-        let hit_tester_slot = surface.hit_tester.clone();
-        let creating_flag = surface.creating_view.clone();
-        let last_bounds = surface.last_bounds.clone();
-        let last_scale = surface.last_scale.clone();
-        let visible = self.visible.clone();
-        let applied_hidden = surface.applied_hidden.clone();
-        let surface_id_owned = surface_id.to_owned();
-        let entity = cx.entity().downgrade();
-
-        cx.defer(move |cx| {
-            creating_flag.set(false);
-            let wanted = visible.get() || view_while_hidden.get();
-            if view_slot.borrow().is_some() || entity.upgrade().is_none() || !wanted {
-                return;
-            }
-            let rect = last_bounds.get().unwrap_or(bounds);
-            let scale = last_scale.get().max(1.0);
-            match BrowserView::create(rect, scale, &initial_url) {
-                Ok(browser_view) => {
-                    if let Some(handle) = host_handle_slot.borrow().as_ref() {
-                        handle.set_control(browser_view.control());
-                    }
-                    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::channel::<()>(1);
-                    let wake_frame = wake_tx.clone();
-                    browser_view.on_frame(move || {
-                        let _ = wake_frame.try_send(());
-                    });
-                    let wake_start = wake_tx.clone();
-                    browser_view.on_load_start(move |_url| {
-                        let _ = wake_start.try_send(());
-                    });
-                    let wake_end = wake_tx;
-                    browser_view.on_load_end(move |_url, _status| {
-                        let _ = wake_end.try_send(());
-                    });
-                    let (open_tab_tx, mut open_tab_rx) =
-                        tokio::sync::mpsc::unbounded_channel::<NewTabRequest>();
-                    browser_view.on_open_tab(move |request| {
-                        let _ = open_tab_tx.send(request);
-                    });
-
-                    if initial_scheme != ColorScheme::System {
-                        apply_color_scheme(&browser_view, initial_scheme);
-                    }
-                    let hidden = !visible.get();
-                    browser_view.set_hidden(hidden);
-                    applied_hidden.set(Some(hidden));
-
-                    *hit_tester_slot.borrow_mut() =
-                        browser_view.cdp().map(annotator_surfaces::cdp_hit_tester);
-                    *view_slot.borrow_mut() = Some(browser_view);
-                    if let Some(panel) = entity.upgrade() {
-                        panel.update(cx, |panel, cx| {
-                            panel.phase = RuntimePhase::Running;
-                            let surface_key = surface_id_owned.clone();
-                            let wake_task = cx.spawn(async move |this, cx| {
-                                while wake_rx.recv().await.is_some() {
-                                    let alive = this.update(cx, |panel, cx| {
-                                        let changed = panel
-                                            .surfaces
-                                            .get_mut(&surface_key)
-                                            .is_some_and(BrowserSurface::sync_from_view);
-                                        if let Some(surface) = panel.surfaces.get_mut(&surface_key)
-                                        {
-                                            surface.sync_facts_and_emit(cx);
-                                        }
-                                        if changed {
-                                            panel.send_surface_state(&surface_key);
-                                        }
-                                        cx.notify();
-                                    });
-                                    if alive.is_err() {
-                                        break;
-                                    }
-                                }
-                            });
-                            let open_tab_task = cx.spawn(async move |this, cx| {
-                                while let Some(request) = open_tab_rx.recv().await {
-                                    let alive = this.update(cx, |_, cx| {
-                                        cx.emit(DeclarativeBrowserEvent::OpenTab(request));
-                                    });
-                                    if alive.is_err() {
-                                        break;
-                                    }
-                                }
-                            });
-                            let mut changed_on_create = false;
-                            if let Some(surface) = panel.surfaces.get_mut(&surface_id_owned) {
-                                surface.wake_task = Some(wake_task);
-                                surface.open_tab_task = Some(open_tab_task);
-                                if let Some(handle) = surface.host_handle.borrow().as_ref()
-                                    && handle.control().is_none()
-                                {
-                                    handle.set_control(
-                                        surface
-                                            .view
-                                            .borrow()
-                                            .as_ref()
-                                            .and_then(BrowserView::control),
-                                    );
-                                }
-                                if let Some(pending) = surface.pending_navigate.take()
-                                    && pending != initial_url
-                                    && let Some(view) = surface.view.borrow().as_ref()
-                                {
-                                    view.load_url(&pending);
-                                }
-                                changed_on_create = surface.sync_from_view();
-                                surface.sync_facts_and_emit(cx);
-                            }
-                            if changed_on_create {
-                                panel.send_surface_state(&surface_id_owned);
-                            }
-                            cx.notify();
-                        });
-                    }
-                }
-                Err(err) => {
-                    if let Some(panel) = entity.upgrade() {
-                        panel.update(cx, |panel, cx| {
-                            panel.phase = RuntimePhase::Failed(err.to_string());
-                            cx.notify();
-                        });
-                    }
-                }
-            }
-        });
     }
 
     fn ensure_input(
@@ -1926,22 +1597,25 @@ impl DeclarativeBrowserPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.surfaces.contains_key(surface_id) {
-            let mut surface = BrowserSurface::new(surface_id.to_owned(), window, cx);
-            if let Some(pending_url) = self.pending_surface_urls.remove(surface_id) {
-                surface.snapshot.url = pending_url.clone();
-                surface.snapshot.loading = !is_blank_page(&pending_url);
-                surface.pending_navigate = Some(pending_url);
-            }
-            self.surfaces.insert(surface_id.to_owned(), surface);
-        }
+        let created = if !self.surfaces.contains_key(surface_id) {
+            self.create_surface(surface_id, window, cx);
+            true
+        } else {
+            false
+        };
         self.reconcile_surface_handle(surface_id, cx);
+        if created
+            && let Some((url, source)) = self.pending_surface_urls.remove(surface_id)
+            && let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone())
+        {
+            Self::apply_navigation(&browser, url, source, cx);
+        }
         if self.active_surface_id.as_deref() != Some(surface_id) {
             self.active_surface_id = Some(surface_id.to_owned());
-            self.sync_surface_visibility();
-            if let Some(surface) = self.surfaces.get_mut(surface_id) {
-                surface.sync_facts_and_emit(cx);
-            }
+            self.sync_surface_visibility(cx);
+            self.refresh_active_surface_context(cx);
+        } else if created {
+            self.sync_surface_visibility(cx);
         }
     }
 
@@ -1949,7 +1623,6 @@ impl DeclarativeBrowserPanel {
         &mut self,
         node: &UiNode,
         is_root: bool,
-        reserve_top_right_corner: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -1961,9 +1634,8 @@ impl DeclarativeBrowserPanel {
                 } else {
                     col = col.flex_1();
                 }
-                for (idx, child) in children.iter().enumerate() {
-                    let reserve = is_root && idx == 0;
-                    col = col.child(self.render_node(child, false, reserve, window, cx));
+                for child in children {
+                    col = col.child(self.render_node(child, false, window, cx));
                 }
                 col.into_any_element()
             }
@@ -1974,18 +1646,13 @@ impl DeclarativeBrowserPanel {
                 border_bottom,
                 children,
             } => {
-                let pad_right = if reserve_top_right_corner {
-                    padding_x.max(36.0)
-                } else {
-                    *padding_x
-                };
                 let mut row = h_flex()
                     .w_full()
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(*gap))
                     .pl(px(*padding_x))
-                    .pr(px(pad_right))
+                    .pr(px(*padding_x))
                     .py(px(*padding_y));
                 if *border_bottom {
                     row = row
@@ -1993,10 +1660,14 @@ impl DeclarativeBrowserPanel {
                         .border_color(to_hsla(self.tokens.shell_divider));
                 }
                 for child in children {
-                    row = row.child(self.render_node(child, false, false, window, cx));
+                    row = row.child(self.render_node(child, false, window, cx));
                 }
                 row.into_any_element()
             }
+            UiNode::PillGroup {
+                accent_when_annotating,
+                children,
+            } => self.render_pill_group(*accent_when_annotating, children, window, cx),
             UiNode::Spacer => div().flex_1().into_any_element(),
             UiNode::Divider => div()
                 .w(px(1.0))
@@ -2010,7 +1681,25 @@ impl DeclarativeBrowserPanel {
                 tooltip,
                 active,
                 disabled,
-            } => self.render_icon_button(id, *icon, tooltip.as_deref(), *active, *disabled, cx),
+                spinning,
+            } => self.render_icon_button(
+                id,
+                *icon,
+                tooltip.as_deref(),
+                *active,
+                *disabled,
+                *spinning,
+                cx,
+            ),
+            UiNode::MenuButton {
+                id,
+                icon,
+                tooltip,
+                items,
+            } => self.render_menu_button(id, *icon, tooltip.as_deref(), items, cx),
+            UiNode::HostSlot { kind } => self
+                .render_host_slot(*kind, cx)
+                .unwrap_or_else(|| div().into_any_element()),
             UiNode::Button {
                 id,
                 label,
@@ -2022,7 +1711,16 @@ impl DeclarativeBrowserPanel {
                 value,
                 placeholder,
                 submit_id,
-            } => self.render_text_input(id, value, placeholder, submit_id.clone(), window, cx),
+                trailing_slot,
+            } => self.render_text_input(
+                id,
+                value,
+                placeholder,
+                submit_id.clone(),
+                *trailing_slot,
+                window,
+                cx,
+            ),
             UiNode::Text { text, muted, mono } => {
                 let color = if *muted {
                     to_hsla(self.tokens.muted_foreground)
@@ -2056,6 +1754,76 @@ impl DeclarativeBrowserPanel {
         }
     }
 
+    fn render_pill_group(
+        &mut self,
+        accent_when_annotating: bool,
+        children: &[UiNode],
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let control_bg = to_hsla(self.tokens.shell_control);
+        let default_border = to_hsla(self.tokens.shell_divider_header);
+        let primary = to_hsla(self.tokens.primary);
+
+        let active_browser = self.active_browser();
+        let annotating = accent_when_annotating
+            && active_browser
+                .as_ref()
+                .is_some_and(|browser| browser.read(cx).is_annotating());
+        let has_annotations_slot = children.iter().any(|child| {
+            matches!(
+                child,
+                UiNode::HostSlot {
+                    kind: HostSlotKind::Annotations
+                }
+            )
+        });
+
+        let mut pill = h_flex()
+            .flex_shrink_0()
+            .h(px(TOOLBAR_HEIGHT_PX))
+            .px(px(TOOLBAR_INNER_PADDING_PX))
+            .gap(px(2.0))
+            .items_center()
+            .rounded(px(9999.0))
+            .bg(control_bg)
+            .border_1()
+            .border_color(if annotating { primary } else { default_border });
+
+        for child in children {
+            pill = pill.child(self.render_node(child, false, window, cx));
+        }
+
+        let mut anchor = div().relative().flex_shrink_0().child(pill);
+
+        if has_annotations_slot
+            && let Some(browser) = active_browser
+            && let Some(popover) = browser.update(cx, |b, cx| b.render_annotations_popover(cx))
+        {
+            anchor = anchor.child(popover);
+        }
+
+        anchor.into_any_element()
+    }
+
+    fn render_host_slot(
+        &self,
+        kind: HostSlotKind,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let browser = self.active_browser()?;
+        match kind {
+            HostSlotKind::Annotations => {
+                Some(browser.update(cx, |b, cx| b.render_annotations_button(cx)))
+            }
+            HostSlotKind::VaultButton => browser.update(cx, |b, cx| b.render_vault_slot(cx)),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors UiNode::IconButton fields directly"
+    )]
     fn render_icon_button(
         &self,
         id: &str,
@@ -2063,12 +1831,12 @@ impl DeclarativeBrowserPanel {
         tooltip: Option<&str>,
         active: bool,
         disabled: bool,
+        spinning: bool,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let fg = to_hsla(self.tokens.foreground);
         let muted = to_hsla(self.tokens.muted_foreground);
         let hover = to_hsla(self.tokens.shell_highlight);
-        let active_bg = to_hsla(self.tokens.shell_control_raised);
         let primary = to_hsla(self.tokens.primary);
         let icon_color = if active {
             primary
@@ -2077,6 +1845,21 @@ impl DeclarativeBrowserPanel {
         } else {
             fg
         };
+        let icon_svg = superhero_icon(icon_asset(icon), NAV_ICON_SIZE_PX, icon_color);
+        let icon_el = if spinning {
+            icon_svg
+                .with_animation(
+                    SharedString::from(format!("decl-icon-spin-{id}")),
+                    Animation::new(Duration::from_secs(1)).repeat(),
+                    |icon, delta| {
+                        icon.with_transformation(Transformation::rotate(percentage(delta)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            icon_svg.into_any_element()
+        };
+
         let ax_label = tooltip.unwrap_or(id).to_owned();
         let el_id = SharedString::from(format!("decl-icon-{id}"));
         let ax_id = SharedString::from(format!("declarative-browser.{id}"));
@@ -2085,23 +1868,19 @@ impl DeclarativeBrowserPanel {
             .a11y_button(ax_id, ax_label)
             .flex()
             .flex_shrink_0()
-            .size(px(chrome::ICON_BUTTON_PX))
+            .size(px(TOOLBAR_BUTTON_SIZE_PX))
             .items_center()
             .justify_center()
-            .rounded(px(chrome::PILL_RADIUS_PX))
-            .when(active, |el| el.bg(active_bg))
-            .child(superhero_icon(
-                icon_asset(icon),
-                chrome::ICON_BUTTON_GLYPH_PX,
-                icon_color,
-            ));
+            .rounded(px(9999.0))
+            .when(active, |el| el.bg(chrome::alpha(self.tokens.primary, 0.16)))
+            .child(icon_el);
 
         if let Some(tip) = tooltip {
             btn = btn.conn_tooltip(tip.to_owned(), &self.tokens);
         }
 
         if disabled {
-            btn.opacity(0.45).into_any_element()
+            btn.into_any_element()
         } else {
             let click_id = id.to_owned();
             btn.cursor_pointer()
@@ -2111,6 +1890,135 @@ impl DeclarativeBrowserPanel {
                 }))
                 .into_any_element()
         }
+    }
+
+    fn render_menu_button(
+        &self,
+        id: &str,
+        icon: IconName,
+        tooltip: Option<&str>,
+        items: &[MenuItem],
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let fg = to_hsla(self.tokens.foreground);
+        let muted = to_hsla(self.tokens.muted_foreground);
+        let hover = to_hsla(self.tokens.shell_highlight);
+        let text_color = to_hsla(self.tokens.popover_foreground);
+        let is_open = self.open_menu_id.as_deref() == Some(id);
+
+        let menu_id_for_click = id.to_owned();
+        let mut trigger = div()
+            .id(SharedString::from(format!("decl-menu-trigger-{id}")))
+            .a11y_button(
+                SharedString::from(format!("declarative-browser.{id}")),
+                tooltip.unwrap_or("More").to_owned(),
+            )
+            .size(px(TOOLBAR_BUTTON_SIZE_PX))
+            .rounded(px(9999.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(is_open, |el| el.bg(hover))
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.open_menu_id.as_deref() == Some(menu_id_for_click.as_str()) {
+                    this.open_menu_id = None;
+                } else {
+                    if let Some(browser) = this.active_browser() {
+                        browser.update(cx, |b, cx| b.dismiss_chrome_popovers(cx));
+                    }
+                    this.open_menu_id = Some(menu_id_for_click.clone());
+                }
+                cx.notify();
+            }))
+            .child(superhero_icon(
+                icon_asset(icon),
+                NAV_ICON_SIZE_PX,
+                if is_open { fg } else { muted },
+            ));
+
+        if let Some(tip) = tooltip {
+            trigger = trigger.conn_tooltip(tip.to_owned(), &self.tokens);
+        }
+
+        let mut wrapper = div().relative().flex_shrink_0().child(trigger);
+
+        if is_open {
+            let mut popup = v_flex()
+                .id(SharedString::from(format!("decl-menu-popup-{id}")))
+                .a11y(
+                    gpui_kit::Role::Menu,
+                    SharedString::from(format!("declarative-browser.{id}.menu")),
+                    tooltip.unwrap_or("Browser menu").to_owned(),
+                )
+                .min_w(px(200.0))
+                .p(px(4.0))
+                .rounded(px(12.0))
+                .bg(to_hsla(self.tokens.popover))
+                .border_1()
+                .border_color(to_hsla(self.tokens.foreground.with_alpha(0.08)))
+                .shadow(vec![dropdown_glass_shadow(&self.tokens)])
+                .floating_surface()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.open_menu_id = None;
+                    cx.notify();
+                }));
+
+            for item in items {
+                let item_id = item.id.clone();
+                let mut row = div()
+                    .id(SharedString::from(format!("decl-menu-item-{}", item.id)))
+                    .a11y_button(
+                        SharedString::from(format!("declarative-browser.{}", item.id)),
+                        item.label.clone(),
+                    )
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_h(px(28.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(8.0))
+                    .text_size(px(UI_TEXT_PX))
+                    .line_height(px(UI_LINE_HEIGHT_PX))
+                    .text_color(text_color)
+                    .when(!item.disabled, |el| {
+                        el.cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_menu_id = None;
+                                this.send_ui_event(item_id.clone(), UiEventKind::Click);
+                                cx.notify();
+                            }))
+                    })
+                    .when(item.disabled, |el| el.opacity(0.5));
+
+                if let Some(item_icon) = item.icon {
+                    row = row.child(superhero_icon(
+                        icon_asset(item_icon),
+                        NAV_ICON_SIZE_PX,
+                        muted,
+                    ));
+                }
+                row = row.child(item.label.clone());
+                popup = popup.child(row);
+            }
+
+            wrapper = wrapper.child(
+                deferred(
+                    div()
+                        .absolute()
+                        .top(px(TOOLBAR_BUTTON_SIZE_PX + TOOLBAR_INNER_PADDING_PX + 7.0))
+                        .right(px(-(TOOLBAR_INNER_PADDING_PX + 1.0)))
+                        .child(popup),
+                )
+                .with_priority(3),
+            );
+        }
+
+        wrapper.into_any_element()
     }
 
     fn render_button(
@@ -2162,18 +2070,27 @@ impl DeclarativeBrowserPanel {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors UiNode::TextInput fields directly"
+    )]
     fn render_text_input(
         &mut self,
         id: &str,
         value: &str,
         placeholder: &str,
         submit_id: Option<String>,
+        trailing_slot: Option<HostSlotKind>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let state = self.ensure_input(id, value, placeholder, submit_id, window, cx);
         let muted = to_hsla(self.tokens.muted_foreground);
-        chrome::soft_input_group(&self.tokens)
+        let field_bg = to_hsla(self.tokens.shell_field);
+        let field_border = to_hsla(self.tokens.shell_divider_header);
+        let trailing = trailing_slot.and_then(|kind| self.render_host_slot(kind, cx));
+
+        div()
             .id(SharedString::from(format!("decl-input-{id}")))
             .a11y_group(
                 SharedString::from(format!("declarative-browser.{id}")),
@@ -2183,19 +2100,33 @@ impl DeclarativeBrowserPanel {
                     placeholder.to_owned()
                 },
             )
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .h(px(TOOLBAR_HEIGHT_PX))
+            .rounded(px(9999.0))
+            .bg(field_bg)
+            .border_1()
+            .border_color(field_border)
             .pl(px(8.0))
-            .pr(px(8.0))
+            .pr(px(6.0))
             .gap(px(6.0))
-            .child(superhero_icon("superhero/globe.svg", 14.0, muted))
+            .items_center()
+            .child(superhero_icon(
+                "superhero/globe.svg",
+                NAV_ICON_SIZE_PX,
+                muted,
+            ))
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&state)
                         .appearance(false)
                         .px_0()
-                        .py_0()
-                        .text_size(px(chrome::UI_TEXT_PX)),
+                        .text_size(px(UI_TEXT_PX)),
                 ),
             )
+            .children(trailing)
             .into_any_element()
     }
 
@@ -2206,527 +2137,33 @@ impl DeclarativeBrowserPanel {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         self.ensure_surface(surface_id, window, cx);
-
-        let scale = window.scale_factor().max(1.0);
-        let visible = self.visible.get();
-        let (
-            has_view,
-            cursor_style,
-            current_image,
-            view_for_prepaint,
-            hit_tester_for_prepaint,
-            annotator_id,
-            last_bounds,
-            last_scale,
-            applied_size,
-            applied_hidden,
-            focus_handle,
-            current_url,
-        ) = {
-            let Some(surface) = self.surfaces.get_mut(surface_id) else {
-                return div().flex_1().min_h_0().w_full().into_any_element();
-            };
-            surface.last_scale.set(scale);
-            if visible {
-                surface.refresh_frame(cx);
-            }
-            let has_view = surface.view.borrow().is_some();
-            let cursor_style = surface
-                .view
-                .borrow()
-                .as_ref()
-                .map_or(CursorStyle::Arrow, |v| map_cursor_style(v.cursor()));
-            let current_image = surface.rendered_frame.as_ref().map(|(_, img)| img.clone());
-            (
-                has_view,
-                cursor_style,
-                current_image,
-                surface.view.clone(),
-                surface.hit_tester.clone(),
-                surface.annotator_id.clone(),
-                surface.last_bounds.clone(),
-                surface.last_scale.clone(),
-                surface.applied_size.clone(),
-                surface.applied_hidden.clone(),
-                surface.focus_handle.clone(),
-                surface.snapshot.url.clone(),
-            )
+        let Some(browser) = self.surfaces.get(surface_id).map(|e| e.browser.clone()) else {
+            return div().flex_1().min_h_0().w_full().into_any_element();
         };
 
-        let should_create = matches!(self.phase, RuntimePhase::Running) && !has_view;
-        let entity = cx.entity().downgrade();
-        let panel_visible = self.visible.clone();
-        let surface_id_prepaint = surface_id.to_owned();
-
-        let page_canvas = canvas(
-            move |bounds, window, cx| {
-                let scale = window.scale_factor().max(1.0);
-                last_scale.set(scale);
-                let rect = WebRect {
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
-                    width: f32::from(bounds.size.width),
-                    height: f32::from(bounds.size.height),
-                };
-                last_bounds.set(Some(rect));
-                let usable = rect.width >= 1.0 && rect.height >= 1.0;
-
-                if view_for_prepaint.borrow().is_some() {
-                    if usable {
-                        let size_key = (
-                            rect.width.round() as i32,
-                            rect.height.round() as i32,
-                            scale.to_bits(),
-                        );
-                        if applied_size.get() != Some(size_key) {
-                            applied_size.set(Some(size_key));
-                            if let Some(view) = view_for_prepaint.borrow().as_ref() {
-                                view.set_size(rect.width, rect.height, scale);
-                            }
-                        }
-                    }
-                    let hidden = !(usable && panel_visible.get());
-                    if applied_hidden.get() != Some(hidden)
-                        && let Some(view) = view_for_prepaint.borrow().as_ref()
-                    {
-                        view.set_hidden(hidden);
-                        applied_hidden.set(Some(hidden));
-                    }
-                } else if should_create && let Some(panel) = entity.upgrade() {
-                    panel.update(cx, |panel, cx| {
-                        panel.maybe_create_view_deferred(&surface_id_prepaint, cx);
-                    });
-                }
-
-                if usable && panel_visible.get() {
-                    if let Some(tester) = hit_tester_for_prepaint.borrow().as_ref()
-                        && let Some((window_id, global_frame)) =
-                            annotator_surfaces::window_surface_frame(window, bounds)
-                    {
-                        annotator_surfaces::upsert(
-                            &annotator_id,
-                            Some("Browser"),
-                            window_id,
-                            global_frame,
-                            tester,
-                        );
-                    }
-                } else {
-                    annotator_surfaces::remove(&annotator_id);
-                }
-                bounds
-            },
-            move |bounds, _, window, _cx| {
-                if let Some(image) = current_image.as_ref() {
-                    let _ = window.paint_image(
-                        bounds,
-                        bounds,
-                        Corners::default(),
-                        image.clone(),
-                        0,
-                        false,
-                    );
-                }
-            },
-        )
-        .size_full();
-
-        let status_message = match &self.phase {
-            RuntimePhase::Downloading(pct) => Some(format!("Downloading Chromium… {pct}%")),
-            RuntimePhase::Starting => Some("Starting Chromium…".to_owned()),
-            RuntimePhase::Failed(err) => Some(format!("Chromium unavailable: {err}")),
-            RuntimePhase::Idle if !has_view => {
-                Some("Enter a URL above to load a page inside this declarative slot.".to_owned())
-            }
-            RuntimePhase::Running if !has_view => Some("Preparing browser surface…".to_owned()),
-            RuntimePhase::Running | RuntimePhase::Idle => None,
-        };
-
-        let s_down_l = surface_id.to_owned();
-        let s_down_r = surface_id.to_owned();
-        let s_down_m = surface_id.to_owned();
-        let s_up_l = surface_id.to_owned();
-        let s_up_r = surface_id.to_owned();
-        let s_up_m = surface_id.to_owned();
-        let s_move = surface_id.to_owned();
-        let s_scroll = surface_id.to_owned();
-        let s_key_down = surface_id.to_owned();
-        let s_key_up = surface_id.to_owned();
-
-        let mut container = div()
+        div()
             .id(SharedString::from(format!(
                 "decl-browser-slot-{surface_id}"
             )))
-            .a11y(
-                gpui_kit::Role::Document,
-                SharedString::from(format!("declarative-browser.slot.{surface_id}")),
-                format!("Browser surface {current_url}"),
-            )
-            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .overflow_hidden()
-            .track_focus(&focus_handle)
-            .cursor(cursor_style)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.handle_mouse_down(&s_down_l, event, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.handle_mouse_down(&s_down_r, event, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.handle_mouse_down(&s_down_m, event, window, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseUpEvent, _window, _cx| {
-                    this.handle_mouse_up(&s_up_l, event);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseUpEvent, _window, _cx| {
-                    this.handle_mouse_up(&s_up_r, event);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |this, event: &MouseUpEvent, _window, _cx| {
-                    this.handle_mouse_up(&s_up_m, event);
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, _window, _cx| {
-                    this.handle_mouse_move(&s_move, event);
-                }),
-            )
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, _cx| {
-                this.handle_scroll(&s_scroll, event);
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                this.handle_key_down(&s_key_down, event, window, cx);
-            }))
-            .on_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
-                this.handle_key_up(&s_key_up, event, window, cx);
-            }))
-            .child(page_canvas);
-
-        if let Some(message) = status_message {
-            let fg = to_hsla(self.tokens.foreground);
-            let muted = to_hsla(self.tokens.muted_foreground);
-            let tile_bg = to_hsla(self.tokens.shell_tile);
-            let tile_border = to_hsla(self.tokens.shell_tile_border);
-            container = container.child(
-                v_flex()
-                    .absolute()
-                    .inset_0()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .size(px(40.0))
-                            .rounded(px(10.0))
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(tile_border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(superhero_icon("superhero/globe.svg", 18.0, fg)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(chrome::UI_TEXT_PX))
-                            .line_height(px(chrome::UI_LINE_HEIGHT_PX))
-                            .text_color(muted)
-                            .child(message),
-                    ),
-            );
-        }
-
-        container.into_any_element()
-    }
-
-    fn render_restart_corner_button(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let hover = to_hsla(self.tokens.shell_highlight);
-        let muted = to_hsla(self.tokens.muted_foreground);
-        let fg = to_hsla(self.tokens.foreground);
-        let tooltip = match self.restart_count {
-            0 => "Restart panel child (hot-reload toolbar)".to_owned(),
-            n => format!("Restart panel child (hot-reloaded {n}×)"),
-        };
-        div()
-            .id("declarative-browser-restart-btn")
-            .a11y_button(
-                "declarative-browser.restart",
-                "Restart declarative browser panel",
-            )
-            .absolute()
-            .top(px(4.0))
-            .right(px(6.0))
             .flex()
-            .size(px(chrome::ICON_BUTTON_PX))
-            .items_center()
-            .justify_center()
-            .rounded(px(chrome::PILL_RADIUS_PX))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).text_color(fg))
-            .conn_tooltip(tooltip, &self.tokens)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.restart_child(cx);
-            }))
-            .child(superhero_icon(
-                icon_asset(IconName::RotateCw),
-                chrome::ICON_BUTTON_GLYPH_PX,
-                muted,
-            ))
+            .flex_col()
+            .child(browser)
             .into_any_element()
-    }
-
-    fn handle_mouse_down(
-        &mut self,
-        surface_id: &str,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        window.focus(&surface.focus_handle, cx);
-        let Some((x, y)) = surface.local_coords(event.position) else {
-            return;
-        };
-        let Some(button) = map_mouse_button(event.button) else {
-            return;
-        };
-        if let Some(view) = surface.view.borrow().as_ref() {
-            view.set_focus(true);
-            let click_count = i32::try_from(event.click_count).unwrap_or(1).max(1);
-            view.send_mouse_down(
-                x,
-                y,
-                button,
-                click_count,
-                map_modifiers(event.modifiers, Some(event.button), false),
-            );
-        }
-    }
-
-    fn handle_mouse_up(&mut self, surface_id: &str, event: &MouseUpEvent) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        let Some((x, y)) = surface.local_coords(event.position) else {
-            return;
-        };
-        let Some(button) = map_mouse_button(event.button) else {
-            return;
-        };
-        if let Some(view) = surface.view.borrow().as_ref() {
-            let click_count = i32::try_from(event.click_count).unwrap_or(1).max(1);
-            view.send_mouse_up(
-                x,
-                y,
-                button,
-                click_count,
-                map_modifiers(event.modifiers, None, false),
-            );
-        }
-    }
-
-    fn handle_mouse_move(&mut self, surface_id: &str, event: &MouseMoveEvent) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        let Some((x, y)) = surface.local_coords(event.position) else {
-            return;
-        };
-        if let Some(view) = surface.view.borrow().as_ref() {
-            view.send_mouse_move(
-                x,
-                y,
-                map_modifiers(event.modifiers, event.pressed_button, false),
-                false,
-            );
-        }
-    }
-
-    fn handle_scroll(&mut self, surface_id: &str, event: &ScrollEvent) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        let Some((x, y)) = surface.local_coords(event.position) else {
-            return;
-        };
-        let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(p) => {
-                (f32::from(p.x).round() as i32, f32::from(p.y).round() as i32)
-            }
-            ScrollDelta::Lines(l) => (
-                (l.x * SCROLL_LINE_PX).round() as i32,
-                (l.y * SCROLL_LINE_PX).round() as i32,
-            ),
-        };
-        if dx == 0 && dy == 0 {
-            return;
-        }
-        if let Some(view) = surface.view.borrow().as_ref() {
-            view.send_mouse_wheel(x, y, dx, dy, map_modifiers(event.modifiers, None, false));
-        }
-    }
-
-    fn handle_key_down(
-        &mut self,
-        surface_id: &str,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        if !surface.focus_handle.is_focused(window) {
-            return;
-        }
-        let guard = surface.view.borrow();
-        let Some(view) = guard.as_ref() else {
-            return;
-        };
-
-        let ks = &event.keystroke;
-        let mods = map_modifiers(ks.modifiers, None, event.is_held);
-
-        if ks.modifiers.platform && ks.modifiers.alt && !ks.modifiers.control && ks.key == "i" {
-            if view.has_dev_tools() {
-                view.close_dev_tools();
-            } else {
-                view.show_dev_tools(None);
-            }
-            cx.stop_propagation();
-            return;
-        }
-
-        if ks.modifiers.platform && !ks.modifiers.control && !ks.modifiers.alt {
-            let cmd = match ks.key.as_str() {
-                "c" => Some(EditCommand::Copy),
-                "x" => Some(EditCommand::Cut),
-                "v" => Some(EditCommand::Paste),
-                "a" => Some(EditCommand::SelectAll),
-                "z" if ks.modifiers.shift => Some(EditCommand::Redo),
-                "z" => Some(EditCommand::Undo),
-                _ => None,
-            };
-            if let Some(edit_cmd) = cmd {
-                view.execute_edit_command(edit_cmd);
-                cx.stop_propagation();
-                return;
-            }
-        }
-
-        let windows_key_code = gpui_key_to_windows_vk(&ks.key);
-        let first_char = ks
-            .key_char
-            .as_deref()
-            .and_then(|s| s.encode_utf16().next())
-            .unwrap_or(0);
-        let unmodified_char = ks.key.encode_utf16().next().unwrap_or(0);
-
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::RawKeyDown,
-            windows_key_code,
-            native_key_code: 0,
-            character: first_char,
-            unmodified_character: unmodified_char,
-            modifiers: mods,
-            is_system_key: ks.modifiers.alt,
-        });
-
-        if !ks.modifiers.platform && !ks.modifiers.control {
-            if ks.key == "enter" {
-                view.send_key_event(WebKeyEvent {
-                    kind: KeyEventKind::Char,
-                    windows_key_code: 0x0D,
-                    native_key_code: 0,
-                    character: u16::from(b'\r'),
-                    unmodified_character: u16::from(b'\r'),
-                    modifiers: mods,
-                    is_system_key: false,
-                });
-            } else if let Some(text) = ks.key_char.as_deref() {
-                for unit in text.encode_utf16() {
-                    if unit >= 0x20 {
-                        view.send_key_event(WebKeyEvent {
-                            kind: KeyEventKind::Char,
-                            windows_key_code: i32::from(unit),
-                            native_key_code: 0,
-                            character: unit,
-                            unmodified_character: unit,
-                            modifiers: mods,
-                            is_system_key: false,
-                        });
-                    }
-                }
-            }
-        }
-        cx.stop_propagation();
-    }
-
-    fn handle_key_up(
-        &mut self,
-        surface_id: &str,
-        event: &KeyUpEvent,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(surface) = self.surfaces.get(surface_id) else {
-            return;
-        };
-        if !surface.focus_handle.is_focused(window) {
-            return;
-        }
-        let guard = surface.view.borrow();
-        let Some(view) = guard.as_ref() else {
-            return;
-        };
-        let ks = &event.keystroke;
-        let mods = map_modifiers(ks.modifiers, None, false);
-        let windows_key_code = gpui_key_to_windows_vk(&ks.key);
-        let first_char = ks
-            .key_char
-            .as_deref()
-            .and_then(|s| s.encode_utf16().next())
-            .unwrap_or(0);
-        let unmodified_char = ks.key.encode_utf16().next().unwrap_or(0);
-
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::KeyUp,
-            windows_key_code,
-            native_key_code: 0,
-            character: first_char,
-            unmodified_character: unmodified_char,
-            modifiers: mods,
-            is_system_key: ks.modifiers.alt,
-        });
-        cx.stop_propagation();
     }
 }
 
 impl Render for DeclarativeBrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let body = if let Some(tree) = self.tree.clone() {
-            self.render_node(&tree, true, false, window, cx)
+            // Ensure the active BrowserPanel surface exists before rendering the toolbar row so
+            // inline HostSlots (Annotations + Vault) immediately bind to it on the first frame.
+            if let Some(surface_id) = find_browser_slot(&tree) {
+                self.ensure_surface(surface_id, window, cx);
+            }
+            self.render_node(&tree, true, window, cx)
         } else if let Some(err) = self.child_error.clone() {
             v_flex()
                 .size_full()
@@ -2754,7 +2191,6 @@ impl Render for DeclarativeBrowserPanel {
             .relative()
             .size_full()
             .child(body)
-            .child(self.render_restart_corner_button(cx))
     }
 }
 
@@ -2804,6 +2240,16 @@ fn start_mtime_watcher(cx: &mut Context<'_, DeclarativeBrowserPanel>) -> Option<
     }))
 }
 
+fn find_browser_slot(node: &UiNode) -> Option<&str> {
+    match node {
+        UiNode::BrowserSlot { surface_id } => Some(surface_id.as_str()),
+        UiNode::Column { children, .. }
+        | UiNode::Row { children, .. }
+        | UiNode::PillGroup { children, .. } => children.iter().find_map(find_browser_slot),
+        _ => None,
+    }
+}
+
 fn is_blank_page(url: &str) -> bool {
     let trimmed = url.trim();
     trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank")
@@ -2829,151 +2275,6 @@ fn parse_color_scheme(scheme: &str) -> ColorScheme {
         "light" => ColorScheme::Light,
         "dark" => ColorScheme::Dark,
         _ => ColorScheme::System,
-    }
-}
-
-fn apply_color_scheme(view: &BrowserView, scheme: ColorScheme) {
-    let Some(cdp) = view.cdp() else {
-        return;
-    };
-    let value = match scheme {
-        ColorScheme::System => "",
-        ColorScheme::Light => "light",
-        ColorScheme::Dark => "dark",
-    };
-    cdp.send(
-        "Emulation.setEmulatedMedia",
-        serde_json::json!({
-            "features": [{
-                "name": "prefers-color-scheme",
-                "value": value,
-            }]
-        }),
-        Box::new(|_| {}),
-    );
-}
-
-fn runtime_phase(state: &WebRuntimeState) -> RuntimePhase {
-    match state {
-        WebRuntimeState::Running => RuntimePhase::Running,
-        WebRuntimeState::Downloading { progress_percent } => {
-            RuntimePhase::Downloading(*progress_percent)
-        }
-        WebRuntimeState::Failed(why) => RuntimePhase::Failed(why.clone()),
-        WebRuntimeState::Starting | WebRuntimeState::NotInstalled => RuntimePhase::Starting,
-    }
-}
-
-fn initial_phase() -> RuntimePhase {
-    match WebRuntime::global().state() {
-        WebRuntimeState::Running => RuntimePhase::Running,
-        WebRuntimeState::Starting => RuntimePhase::Starting,
-        WebRuntimeState::Downloading { progress_percent } => {
-            RuntimePhase::Downloading(progress_percent)
-        }
-        WebRuntimeState::Failed(why) => RuntimePhase::Failed(why),
-        WebRuntimeState::NotInstalled => RuntimePhase::Idle,
-    }
-}
-
-fn map_mouse_button(button: MouseButton) -> Option<WebMouseButton> {
-    match button {
-        MouseButton::Left => Some(WebMouseButton::Left),
-        MouseButton::Middle => Some(WebMouseButton::Middle),
-        MouseButton::Right => Some(WebMouseButton::Right),
-        MouseButton::Navigate(_) => None,
-    }
-}
-
-fn map_modifiers(
-    modifiers: GpuiModifiers,
-    pressed_button: Option<MouseButton>,
-    is_repeat: bool,
-) -> WebModifiers {
-    WebModifiers {
-        shift: modifiers.shift,
-        control: modifiers.control,
-        alt: modifiers.alt,
-        command: modifiers.platform,
-        left_button: pressed_button == Some(MouseButton::Left),
-        middle_button: pressed_button == Some(MouseButton::Middle),
-        right_button: pressed_button == Some(MouseButton::Right),
-        is_repeat,
-    }
-}
-
-fn map_cursor_style(kind: CursorKind) -> CursorStyle {
-    match kind {
-        CursorKind::Default | CursorKind::Wait => CursorStyle::Arrow,
-        CursorKind::Pointer => CursorStyle::PointingHand,
-        CursorKind::Text => CursorStyle::IBeam,
-        CursorKind::Crosshair => CursorStyle::Crosshair,
-        CursorKind::Move | CursorKind::Grab => CursorStyle::OpenHand,
-        CursorKind::Grabbing => CursorStyle::ClosedHand,
-        CursorKind::NotAllowed => CursorStyle::OperationNotAllowed,
-        CursorKind::ResizeEW => CursorStyle::ResizeLeftRight,
-        CursorKind::ResizeNS => CursorStyle::ResizeUpDown,
-        CursorKind::ResizeNESW => CursorStyle::ResizeUpLeftDownRight,
-        CursorKind::ResizeNWSE => CursorStyle::ResizeUpRightDownLeft,
-        CursorKind::ResizeCol => CursorStyle::ResizeColumn,
-        CursorKind::ResizeRow => CursorStyle::ResizeRow,
-        CursorKind::VerticalText => CursorStyle::IBeamCursorForVerticalLayout,
-        CursorKind::ContextMenu => CursorStyle::ContextualMenu,
-        CursorKind::Alias => CursorStyle::DragLink,
-        CursorKind::Copy => CursorStyle::DragCopy,
-    }
-}
-
-fn gpui_key_to_windows_vk(key: &str) -> i32 {
-    match key {
-        "backspace" => 0x08,
-        "tab" => 0x09,
-        "enter" => 0x0D,
-        "escape" => 0x1B,
-        "space" | " " => 0x20,
-        "pageup" => 0x21,
-        "pagedown" => 0x22,
-        "end" => 0x23,
-        "home" => 0x24,
-        "left" => 0x25,
-        "up" => 0x26,
-        "right" => 0x27,
-        "down" => 0x28,
-        "insert" => 0x2D,
-        "delete" => 0x2E,
-        "f1" => 0x70,
-        "f2" => 0x71,
-        "f3" => 0x72,
-        "f4" => 0x73,
-        "f5" => 0x74,
-        "f6" => 0x75,
-        "f7" => 0x76,
-        "f8" => 0x77,
-        "f9" => 0x78,
-        "f10" => 0x79,
-        "f11" => 0x7A,
-        "f12" => 0x7B,
-        ";" => 0xBA,
-        "=" => 0xBB,
-        "," => 0xBC,
-        "-" => 0xBD,
-        "." => 0xBE,
-        "/" => 0xBF,
-        "`" => 0xC0,
-        "[" => 0xDB,
-        "\\" => 0xDC,
-        "]" => 0xDD,
-        "'" => 0xDE,
-        other => {
-            let mut chars = other.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) if ch.is_ascii_alphabetic() => {
-                    i32::from(ch.to_ascii_uppercase() as u8)
-                }
-                (Some(ch), None) if ch.is_ascii_digit() => i32::from(ch as u8),
-                _ => 0,
-            }
-        }
     }
 }
 
@@ -3063,6 +2364,9 @@ mod tests {
             IconName::Sun,
             IconName::Moon,
             IconName::RotateCw,
+            IconName::MoreVertical,
+            IconName::CommentText,
+            IconName::Key,
         ];
         for icon in icons {
             let path = icon_asset(icon);
@@ -3077,7 +2381,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn renders_declarative_tree_preserves_input_state_and_surfaces_across_restart(
+    fn renders_three_pill_toolbar_with_host_slots_and_preserves_surfaces_across_restart(
         cx: &mut TestAppContext,
     ) {
         let tokens = conn_theme::Tokens::derive(
@@ -3102,6 +2406,7 @@ mod tests {
                     cx.new(|cx| {
                         DeclarativeBrowserPanel::new_with_binary(
                             tokens.clone(),
+                            None,
                             Some(PathBuf::from("/nonexistent/conn-browser-panel-test")),
                             cx,
                         )
@@ -3115,27 +2420,73 @@ mod tests {
             gap: 0.0,
             children: vec![
                 UiNode::Row {
-                    gap: 6.0,
+                    gap: 8.0,
                     padding_x: 8.0,
-                    padding_y: 6.0,
+                    padding_y: 7.5,
                     border_bottom: true,
                     children: vec![
-                        UiNode::IconButton {
-                            id: "nav.back".into(),
-                            icon: IconName::ArrowLeft,
-                            tooltip: Some("Back".into()),
-                            active: false,
-                            disabled: true,
+                        UiNode::PillGroup {
+                            accent_when_annotating: false,
+                            children: vec![
+                                UiNode::IconButton {
+                                    id: "nav.back".into(),
+                                    icon: IconName::ArrowLeft,
+                                    tooltip: Some("Back".into()),
+                                    active: false,
+                                    disabled: true,
+                                    spinning: false,
+                                },
+                                UiNode::IconButton {
+                                    id: "nav.reload".into(),
+                                    icon: IconName::Refresh,
+                                    tooltip: Some("Reload".into()),
+                                    active: false,
+                                    disabled: false,
+                                    spinning: true,
+                                },
+                            ],
                         },
                         UiNode::TextInput {
                             id: "url.input".into(),
                             value: url_val.into(),
                             placeholder: "Search or enter URL".into(),
                             submit_id: Some("url.submit".into()),
+                            trailing_slot: Some(HostSlotKind::VaultButton),
                         },
-                        UiNode::Spacer,
-                        UiNode::Badge {
-                            text: "Declarative".into(),
+                        UiNode::PillGroup {
+                            accent_when_annotating: true,
+                            children: vec![
+                                UiNode::IconButton {
+                                    id: "appearance.toggle".into(),
+                                    icon: IconName::Moon,
+                                    tooltip: Some("Appearance: Dark".into()),
+                                    active: true,
+                                    disabled: false,
+                                    spinning: false,
+                                },
+                                UiNode::HostSlot {
+                                    kind: HostSlotKind::Annotations,
+                                },
+                                UiNode::MenuButton {
+                                    id: "browser.more".into(),
+                                    icon: IconName::MoreVertical,
+                                    tooltip: Some("More".into()),
+                                    items: vec![
+                                        MenuItem {
+                                            id: "nav.devtools".into(),
+                                            label: "Open DevTools".into(),
+                                            icon: Some(IconName::Code),
+                                            disabled: false,
+                                        },
+                                        MenuItem {
+                                            id: "nav.external".into(),
+                                            label: "Open in system browser".into(),
+                                            icon: Some(IconName::ExternalLink),
+                                            disabled: false,
+                                        },
+                                    ],
+                                },
+                            ],
                         },
                     ],
                 },
@@ -3147,6 +2498,7 @@ mod tests {
 
         cx.update(|cx| {
             panel.update(cx, |p, cx| {
+                p.sync_annotations(Vec::new(), false, true, cx);
                 p.handle_child_outbound(
                     PanelOutbound::Render {
                         tree: sample_tree("https://example.com"),
@@ -3157,6 +2509,16 @@ mod tests {
         });
         cx.update_window(window, |_, w, cx| w.render_frame(cx))
             .unwrap_or_else(|err| panic!("render frame 1 failed: {err}"));
+
+        // Open the overflow MenuButton and verify popup renders cleanly.
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.open_menu_id = Some("browser.more".to_owned());
+                cx.notify();
+            });
+        });
+        cx.update_window(window, |_, w, cx| w.render_frame(cx))
+            .unwrap_or_else(|err| panic!("render frame with open menu failed: {err}"));
 
         // Simulate user typing into the host InputState while child re-renders with the same value.
         let input_entity = cx.read(|cx| {
@@ -3193,7 +2555,23 @@ mod tests {
             "re-rendering with unchanged child value must not clobber user typing"
         );
 
-        // Restarting the child must preserve the live surface entry and bump restart_count.
+        // Verify annotations state was forwarded into the backing BrowserPanel.
+        let browser_entity = cx.read(|cx| {
+            panel
+                .read(cx)
+                .surfaces
+                .get("default:tab-1")
+                .map(|s| s.browser.clone())
+                .unwrap_or_else(|| panic!("backing BrowserPanel must exist for default:tab-1"))
+        });
+        cx.read(|cx| {
+            assert!(
+                browser_entity.read(cx).annotations_for_test().project_ready,
+                "sync_annotations must reach the backing BrowserPanel"
+            );
+        });
+
+        // Restarting the child must preserve the exact live BrowserPanel entity and bump restart_count.
         cx.update(|cx| {
             panel.update(cx, |p, cx| {
                 p.restart_child(cx);
@@ -3202,9 +2580,15 @@ mod tests {
         cx.read(|cx| {
             let p = panel.read(cx);
             assert_eq!(p.restart_count, 1, "restart_child increments restart_count");
-            assert!(
-                p.surfaces.contains_key("default:tab-1"),
-                "live browser surface must survive child restart"
+            let surviving = p
+                .surfaces
+                .get("default:tab-1")
+                .map(|s| s.browser.clone())
+                .unwrap_or_else(|| panic!("live browser surface must survive child restart"));
+            assert_eq!(
+                surviving.entity_id(),
+                browser_entity.entity_id(),
+                "exact live BrowserPanel entity must survive child restart"
             );
         });
     }
@@ -3235,6 +2619,7 @@ mod tests {
                     cx.new(|cx| {
                         DeclarativeBrowserPanel::new_with_binary(
                             tokens.clone(),
+                            None,
                             Some(PathBuf::from("/nonexistent/conn-browser-panel-test")),
                             cx,
                         )
@@ -3258,6 +2643,9 @@ mod tests {
                     DeclarativeBrowserEvent::AddressChanged => "address",
                     DeclarativeBrowserEvent::NavChanged => "nav",
                     DeclarativeBrowserEvent::OpenTab(_) => "open_tab",
+                    DeclarativeBrowserEvent::Annotation(_) => "annotation",
+                    #[cfg(feature = "panel-laravel-toolbar")]
+                    DeclarativeBrowserEvent::OpenDatabaseQuery(_) => "open_db_query",
                 };
                 events_sub.borrow_mut().push(tag);
             })
@@ -3292,6 +2680,15 @@ mod tests {
                 Arc::ptr_eq(&attached, &expected_handle),
                 "surface must hold the exact preview_host BrowserHandle for tab_id"
             );
+            let browser_handle = p
+                .surfaces
+                .get("thread:t1:tab-1")
+                .map(|e| e.browser.read(cx).host_handle())
+                .unwrap_or_else(|| panic!("backing BrowserPanel missing"));
+            assert!(
+                Arc::ptr_eq(&browser_handle, &expected_handle),
+                "backing BrowserPanel must hold the exact preview_host BrowserHandle"
+            );
         });
 
         // Drain setup messages before testing agent navigate + appearance updates.
@@ -3325,12 +2722,12 @@ mod tests {
         cx.read(|cx| {
             let p = panel.read(cx);
             assert_eq!(
-                p.tab_url(tab_id).as_deref(),
+                p.tab_url(tab_id, cx).as_deref(),
                 Some("https://www.bol.com/"),
                 "tab_url must reflect active navigated URL"
             );
             assert_eq!(
-                p.tab_title(tab_id).as_deref(),
+                p.tab_title(tab_id, cx).as_deref(),
                 Some("www.bol.com"),
                 "tab_title must derive host label for top RightPanel tab strip"
             );
@@ -3406,7 +2803,7 @@ mod tests {
                 "the exact preview_host BrowserHandle must survive child restart"
             );
             assert_eq!(
-                p.surface_scheme_for_test("thread:t1:tab-1"),
+                p.surface_scheme_for_test("thread:t1:tab-1", cx),
                 Some(ColorScheme::Dark),
                 "color scheme must survive child restart"
             );
@@ -3437,6 +2834,7 @@ mod tests {
                     cx.new(|cx| {
                         DeclarativeBrowserPanel::new_with_binary(
                             tokens.clone(),
+                            None,
                             Some(PathBuf::from("/nonexistent/conn-browser-panel-test")),
                             cx,
                         )

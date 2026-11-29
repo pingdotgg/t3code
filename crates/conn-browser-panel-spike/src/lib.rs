@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
 use conn_panel_proto::{
-    BrowserCmd, ColorScheme, IconName, PanelInbound, PanelOutbound, UiEventKind, UiNode,
-    decode_line, encode_line,
+    BrowserCmd, ColorScheme, HostSlotKind, IconName, MenuItem, PanelInbound, PanelOutbound,
+    UiEventKind, UiNode, decode_line, encode_line,
 };
 
 const DEFAULT_OWNER: &str = "default";
@@ -45,18 +45,6 @@ impl TabState {
             can_go_forward: false,
             appearance: ColorScheme::System,
         }
-    }
-
-    fn label(&self) -> String {
-        let title = self.title.trim();
-        if !title.is_empty() {
-            return truncate_label(title, 24);
-        }
-        let host = host_label(&self.url);
-        if !host.is_empty() {
-            return truncate_label(&host, 24);
-        }
-        "New Tab".to_owned()
     }
 
     fn has_openable_url(&self) -> bool {
@@ -304,13 +292,16 @@ impl BrowserPanelApp {
             }];
         }
         if let Some(surface_id) = id.strip_prefix(TAB_SELECT_PREFIX) {
-            if owner.tabs.iter().any(|t| t.surface_id == surface_id) {
-                owner.active_surface_id = surface_id.to_owned();
-                return vec![PanelOutbound::Render {
-                    tree: self.render_tree(),
-                }];
+            if !owner.tabs.iter().any(|t| t.surface_id == surface_id) {
+                if let Some(seq) = parse_surface_seq(surface_id) {
+                    owner.next_tab_seq = owner.next_tab_seq.max(seq.saturating_add(1));
+                }
+                owner.tabs.push(TabState::new(surface_id.to_owned()));
             }
-            return Vec::new();
+            owner.active_surface_id = surface_id.to_owned();
+            return vec![PanelOutbound::Render {
+                tree: self.render_tree(),
+            }];
         }
         if let Some(surface_id) = id.strip_prefix(TAB_CLOSE_PREFIX) {
             if owner.close_tab(surface_id) {
@@ -405,52 +396,14 @@ impl BrowserPanelApp {
             };
         };
 
-        let multi_tab = owner.tabs.len() > 1;
-        let mut tab_strip_children = Vec::with_capacity(owner.tabs.len() * 2 + 3);
-        for tab in &owner.tabs {
-            let is_active = tab.surface_id == active.surface_id;
-            tab_strip_children.push(UiNode::Button {
-                id: format!("{TAB_SELECT_PREFIX}{}", tab.surface_id),
-                label: tab.label(),
-                active: is_active,
-                disabled: false,
-            });
-            if multi_tab {
-                tab_strip_children.push(UiNode::IconButton {
-                    id: format!("{TAB_CLOSE_PREFIX}{}", tab.surface_id),
-                    icon: IconName::X,
-                    tooltip: Some("Close tab".to_owned()),
-                    active: false,
-                    disabled: false,
-                });
-            }
-        }
-        tab_strip_children.push(UiNode::IconButton {
-            id: "tab.new".to_owned(),
-            icon: IconName::Plus,
-            tooltip: Some("New browser tab".to_owned()),
-            active: false,
-            disabled: false,
-        });
-        tab_strip_children.push(UiNode::Spacer);
-        let badge_text = if active.loading {
-            "Loading".to_owned()
-        } else {
-            format!("Declarative · {}", active.appearance.as_str())
-        };
-        tab_strip_children.push(UiNode::Badge { text: badge_text });
-
         let (appearance_icon, appearance_tooltip) = match active.appearance {
             ColorScheme::System => (IconName::Globe, "Appearance: System (click for Dark)"),
             ColorScheme::Dark => (IconName::Moon, "Appearance: Dark (click for Light)"),
             ColorScheme::Light => (IconName::Sun, "Appearance: Light (click for System)"),
         };
 
-        let nav_row = UiNode::Row {
-            gap: 6.0,
-            padding_x: 8.0,
-            padding_y: 6.0,
-            border_bottom: true,
+        let nav_pill = UiNode::PillGroup {
+            accent_when_annotating: false,
             children: vec![
                 UiNode::IconButton {
                     id: "nav.back".to_owned(),
@@ -458,6 +411,7 @@ impl BrowserPanelApp {
                     tooltip: Some("Back".to_owned()),
                     active: false,
                     disabled: !active.can_go_back,
+                    spinning: false,
                 },
                 UiNode::IconButton {
                     id: "nav.forward".to_owned(),
@@ -465,14 +419,11 @@ impl BrowserPanelApp {
                     tooltip: Some("Forward".to_owned()),
                     active: false,
                     disabled: !active.can_go_forward,
+                    spinning: false,
                 },
                 UiNode::IconButton {
                     id: "nav.reload".to_owned(),
-                    icon: if active.loading {
-                        IconName::X
-                    } else {
-                        IconName::Refresh
-                    },
+                    icon: IconName::Refresh,
                     tooltip: Some(
                         if active.loading {
                             "Stop loading"
@@ -483,50 +434,67 @@ impl BrowserPanelApp {
                     ),
                     active: false,
                     disabled: false,
+                    spinning: active.loading,
                 },
-                UiNode::TextInput {
-                    id: URL_INPUT_ID.to_owned(),
-                    value: active.url_draft.clone(),
-                    placeholder: "Search or enter URL".to_owned(),
-                    submit_id: Some(URL_SUBMIT_ID.to_owned()),
-                },
+            ],
+        };
+
+        let address_bar = UiNode::TextInput {
+            id: URL_INPUT_ID.to_owned(),
+            value: active.url_draft.clone(),
+            placeholder: "Search or enter URL".to_owned(),
+            submit_id: Some(URL_SUBMIT_ID.to_owned()),
+            trailing_slot: Some(HostSlotKind::VaultButton),
+        };
+
+        let actions_pill = UiNode::PillGroup {
+            accent_when_annotating: true,
+            children: vec![
                 UiNode::IconButton {
                     id: "appearance.toggle".to_owned(),
                     icon: appearance_icon,
                     tooltip: Some(appearance_tooltip.to_owned()),
                     active: active.appearance != ColorScheme::System,
                     disabled: false,
+                    spinning: false,
                 },
-                UiNode::IconButton {
-                    id: "nav.devtools".to_owned(),
-                    icon: IconName::Code,
-                    tooltip: Some("Toggle DevTools".to_owned()),
-                    active: false,
-                    disabled: false,
+                UiNode::HostSlot {
+                    kind: HostSlotKind::Annotations,
                 },
-                UiNode::IconButton {
-                    id: "nav.external".to_owned(),
-                    icon: IconName::ExternalLink,
-                    tooltip: Some("Open in external browser".to_owned()),
-                    active: false,
-                    disabled: !active.has_openable_url(),
+                UiNode::MenuButton {
+                    id: "browser.more".to_owned(),
+                    icon: IconName::MoreVertical,
+                    tooltip: Some("More".to_owned()),
+                    items: vec![
+                        MenuItem {
+                            id: "nav.devtools".to_owned(),
+                            label: "Open DevTools".to_owned(),
+                            icon: Some(IconName::Code),
+                            disabled: false,
+                        },
+                        MenuItem {
+                            id: "nav.external".to_owned(),
+                            label: "Open in system browser".to_owned(),
+                            icon: Some(IconName::ExternalLink),
+                            disabled: !active.has_openable_url(),
+                        },
+                    ],
                 },
             ],
         };
 
-        let tab_row = UiNode::Row {
-            gap: 4.0,
+        let toolbar_row = UiNode::Row {
+            gap: 8.0,
             padding_x: 8.0,
-            padding_y: 4.0,
+            padding_y: 7.5,
             border_bottom: true,
-            children: tab_strip_children,
+            children: vec![nav_pill, address_bar, actions_pill],
         };
 
         UiNode::Column {
             gap: 0.0,
             children: vec![
-                tab_row,
-                nav_row,
+                toolbar_row,
                 UiNode::BrowserSlot {
                     surface_id: active.surface_id.clone(),
                 },
@@ -634,29 +602,6 @@ fn parse_surface_seq(surface_id: &str) -> Option<u64> {
     suffix.parse::<u64>().ok()
 }
 
-fn host_label(url: &str) -> String {
-    let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
-        return String::new();
-    }
-    let without_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
-    without_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_owned()
-}
-
-fn truncate_label(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let collected: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{collected}…")
-    } else {
-        collected
-    }
-}
-
 fn has_scheme_with_authority(text: &str) -> bool {
     let Some((scheme, _)) = text.split_once("://") else {
         return false;
@@ -746,11 +691,106 @@ mod tests {
     fn find_browser_slot(node: &UiNode) -> Option<&str> {
         match node {
             UiNode::BrowserSlot { surface_id } => Some(surface_id.as_str()),
-            UiNode::Column { children, .. } | UiNode::Row { children, .. } => {
-                children.iter().find_map(find_browser_slot)
-            }
+            UiNode::Column { children, .. }
+            | UiNode::Row { children, .. }
+            | UiNode::PillGroup { children, .. } => children.iter().find_map(find_browser_slot),
             _ => None,
         }
+    }
+
+    #[test]
+    fn render_tree_matches_three_pill_toolbar_without_inner_tabs() {
+        let mut app = BrowserPanelApp::new();
+        let out = app.handle(PanelInbound::Init {
+            owner_key: "thread-a".into(),
+            thread_id: Some("thread-a".into()),
+            project_id: None,
+            workspace_root: None,
+        });
+        let PanelOutbound::Render { tree } = &out[0] else {
+            panic!("expected Render after Init");
+        };
+        let UiNode::Column { children, .. } = tree else {
+            panic!("root must be a Column");
+        };
+        assert_eq!(
+            children.len(),
+            2,
+            "root column must contain only [toolbar_row, BrowserSlot] with no inner tab strip"
+        );
+        let UiNode::Row {
+            children: toolbar, ..
+        } = &children[0]
+        else {
+            panic!("first root child must be toolbar Row");
+        };
+        assert_eq!(
+            toolbar.len(),
+            3,
+            "toolbar must have exactly [nav_pill, address_bar, actions_pill]"
+        );
+        assert!(
+            matches!(&toolbar[0], UiNode::PillGroup { accent_when_annotating: false, children } if children.len() == 3),
+            "left pill must hold back/forward/reload"
+        );
+        assert!(
+            matches!(
+                &toolbar[1],
+                UiNode::TextInput {
+                    trailing_slot: Some(HostSlotKind::VaultButton),
+                    ..
+                }
+            ),
+            "center pill must be the address bar with VaultButton trailing slot"
+        );
+        let UiNode::PillGroup {
+            accent_when_annotating: true,
+            children: actions,
+        } = &toolbar[2]
+        else {
+            panic!("right pill must be PillGroup with accent_when_annotating");
+        };
+        assert_eq!(
+            actions.len(),
+            3,
+            "right pill must hold theme toggle, Annotations HostSlot, and overflow MenuButton"
+        );
+        assert!(
+            matches!(
+                &actions[1],
+                UiNode::HostSlot {
+                    kind: HostSlotKind::Annotations
+                }
+            ),
+            "middle action must be Annotations HostSlot"
+        );
+        assert!(
+            matches!(&actions[2], UiNode::MenuButton { id, items, .. } if id == "browser.more" && items.len() == 2),
+            "rightmost action must be overflow MenuButton with DevTools + Open in system browser"
+        );
+    }
+
+    #[test]
+    fn tab_select_adopts_host_managed_surfaces_immediately() {
+        let mut app = BrowserPanelApp::new();
+        let _ = app.handle(PanelInbound::Init {
+            owner_key: "thread-a".into(),
+            thread_id: Some("thread-a".into()),
+            project_id: None,
+            workspace_root: None,
+        });
+        let out = app.handle(PanelInbound::UiEvent {
+            id: "tab.select:thread-a:tab-5".into(),
+            kind: UiEventKind::Click,
+        });
+        let PanelOutbound::Render { tree } = &out[0] else {
+            panic!("expected Render after selecting unseen host surface");
+        };
+        assert_eq!(
+            find_browser_slot(tree),
+            Some("thread-a:tab-5"),
+            "tab.select must adopt and render a host-created surface immediately"
+        );
     }
 
     #[test]

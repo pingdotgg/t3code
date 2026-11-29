@@ -128,6 +128,30 @@ pub enum IconName {
     Sun,
     Moon,
     RotateCw,
+    MoreVertical,
+    CommentText,
+    Key,
+}
+
+/// Host-rendered chrome slot embedded inside a declarative panel tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostSlotKind {
+    /// Project annotations button (waiting count badge, active/watching tint, queue popover).
+    Annotations,
+    /// HTTPS Vault logins button and active passkey ceremony status inside the address bar.
+    VaultButton,
+}
+
+/// One entry inside a [`UiNode::MenuButton`] popup menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<IconName>,
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// Minimal declarative UI node tree reconciled into native GPUI elements by `ConnApp`.
@@ -152,6 +176,13 @@ pub enum UiNode {
         #[serde(default)]
         children: Vec<UiNode>,
     },
+    /// Rounded toolbar pill container (`rounded-full`, `shell_control`, `1px` border).
+    PillGroup {
+        #[serde(default)]
+        accent_when_annotating: bool,
+        #[serde(default)]
+        children: Vec<UiNode>,
+    },
     Spacer,
     Divider,
     IconButton {
@@ -163,6 +194,21 @@ pub enum UiNode {
         active: bool,
         #[serde(default)]
         disabled: bool,
+        #[serde(default)]
+        spinning: bool,
+    },
+    /// Icon trigger that opens a glass popup menu of [`MenuItem`] actions on the host.
+    MenuButton {
+        id: String,
+        icon: IconName,
+        #[serde(default)]
+        tooltip: Option<String>,
+        #[serde(default)]
+        items: Vec<MenuItem>,
+    },
+    /// Inline slot filled by host-owned chrome (e.g. annotations queue trigger or Vault logins).
+    HostSlot {
+        kind: HostSlotKind,
     },
     Button {
         id: String,
@@ -179,6 +225,8 @@ pub enum UiNode {
         placeholder: String,
         #[serde(default)]
         submit_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trailing_slot: Option<HostSlotKind>,
     },
     Text {
         text: String,
@@ -226,17 +274,31 @@ mod tests {
             gap: 0.0,
             children: vec![
                 UiNode::Row {
-                    gap: 6.0,
+                    gap: 8.0,
                     padding_x: 8.0,
-                    padding_y: 6.0,
+                    padding_y: 7.5,
                     border_bottom: true,
                     children: vec![
-                        UiNode::IconButton {
-                            id: "nav.back".into(),
-                            icon: IconName::ArrowLeft,
-                            tooltip: Some("Back".into()),
-                            active: false,
-                            disabled: true,
+                        UiNode::PillGroup {
+                            accent_when_annotating: false,
+                            children: vec![
+                                UiNode::IconButton {
+                                    id: "nav.back".into(),
+                                    icon: IconName::ArrowLeft,
+                                    tooltip: Some("Back".into()),
+                                    active: false,
+                                    disabled: true,
+                                    spinning: false,
+                                },
+                                UiNode::IconButton {
+                                    id: "nav.reload".into(),
+                                    icon: IconName::Refresh,
+                                    tooltip: Some("Reload".into()),
+                                    active: false,
+                                    disabled: false,
+                                    spinning: true,
+                                },
+                            ],
                         },
                         UiNode::Button {
                             id: "tab.1".into(),
@@ -247,8 +309,36 @@ mod tests {
                         UiNode::TextInput {
                             id: "url.input".into(),
                             value: "https://example.com".into(),
-                            placeholder: "Enter URL".into(),
+                            placeholder: "Search or enter URL".into(),
                             submit_id: Some("url.submit".into()),
+                            trailing_slot: Some(HostSlotKind::VaultButton),
+                        },
+                        UiNode::PillGroup {
+                            accent_when_annotating: true,
+                            children: vec![
+                                UiNode::HostSlot {
+                                    kind: HostSlotKind::Annotations,
+                                },
+                                UiNode::MenuButton {
+                                    id: "browser.more".into(),
+                                    icon: IconName::MoreVertical,
+                                    tooltip: Some("More".into()),
+                                    items: vec![
+                                        MenuItem {
+                                            id: "nav.devtools".into(),
+                                            label: "Open DevTools".into(),
+                                            icon: Some(IconName::Code),
+                                            disabled: false,
+                                        },
+                                        MenuItem {
+                                            id: "nav.external".into(),
+                                            label: "Open in system browser".into(),
+                                            icon: Some(IconName::ExternalLink),
+                                            disabled: true,
+                                        },
+                                    ],
+                                },
+                            ],
                         },
                         UiNode::Spacer,
                         UiNode::Divider,
