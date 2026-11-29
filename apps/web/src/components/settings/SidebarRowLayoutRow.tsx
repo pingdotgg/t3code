@@ -288,7 +288,10 @@ function SidebarRowLayoutEditor() {
       focusKeyRef.current = neighbour?.key ?? null;
       setAnnouncement(gt("Removed {item}.", { item }));
     } else {
-      focusKeyRef.current = key;
+      // Saving renumbers spacers by position, so focus the token now at the moved one's place.
+      const moved = findSidebarRowToken(next, key)!;
+      focusKeyRef.current =
+        resolveSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
       setAnnouncement(
         gt("{item} moved to {line}, position {position} of {count}.", {
           item,

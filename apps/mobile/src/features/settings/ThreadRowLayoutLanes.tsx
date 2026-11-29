@@ -181,19 +181,30 @@ export function ThreadRowLayoutLanes(props: {
 
   const dragged = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const draggedRect = drag ? rects?.chips.get(drag.key) : undefined;
-  const slot = draggedRect ? (
-    <View
-      className="rounded-full border border-dashed border-primary"
-      style={{ width: draggedRect.width, height: draggedRect.height }}
-    />
-  ) : null;
+  // Drawn over the lanes rather than inside them: an extra child could wrap a full lane and move
+  // the lanes below away from the rectangles the drop is hit-tested against.
+  const insertion = (() => {
+    const target = drag?.target;
+    if (!target || !rects) return null;
+    const others = shown(target.line).filter((token) => token.key !== drag.key);
+    const before = target.beforeKey === null ? undefined : rects.chips.get(target.beforeKey);
+    const lastKey = others.at(-1)?.key;
+    const after = before || lastKey === undefined ? undefined : rects.chips.get(lastKey);
+    const rect = before ?? after;
+    // An empty lane shows its highlight alone.
+    if (!rect) return null;
+    return {
+      left: (before ? rect.x - 5 : rect.x + rect.width + 3) - rects.container.x,
+      top: rect.y - rects.container.y,
+      height: rect.height,
+    };
+  })();
 
   return (
     <View ref={container}>
       {LINES.map((line, lineIndex) => {
         const tokens = shown(line);
         const target = drag?.target?.line === line ? drag.target : null;
-        const others = drag ? tokens.filter((token) => token.key !== drag.key) : tokens;
         return (
           <View
             key={line}
@@ -227,9 +238,7 @@ export function ThreadRowLayoutLanes(props: {
                   (other) => other !== line,
                 );
                 const canHide = line !== "hidden" && token.id !== "title";
-                const slotHere = target && others[target.index]?.key === token.key && !lifted;
-                return [
-                  slotHere ? <View key="slot">{slot}</View> : null,
+                return (
                   <LaneChip
                     key={token.key}
                     onView={(view) => {
@@ -304,14 +313,20 @@ export function ThreadRowLayoutLanes(props: {
                     onDragEnd={(dx, dy, cancelled) => endDrag(token.key, dx, dy, cancelled)}
                   >
                     <LayoutChip token={token} content={props.sample} />
-                  </LaneChip>,
-                ];
+                  </LaneChip>
+                );
               })}
-              {target && target.beforeKey === null ? slot : null}
             </View>
           </View>
         );
       })}
+      {insertion ? (
+        <View
+          pointerEvents="none"
+          className="absolute w-0.5 rounded-full bg-primary"
+          style={insertion}
+        />
+      ) : null}
       {dragged && draggedRect && rects ? (
         <Reanimated.View
           pointerEvents="none"
