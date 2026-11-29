@@ -908,9 +908,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (trigger.schedule.type === "interval") {
       return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
     }
-    const days = trigger.schedule.weekdays;
+    // Read as the schedule does: repeats once, in order, and all seven are every day.
+    const days = [...new Set(trigger.schedule.weekdays)].toSorted();
     return `daily at ${trigger.schedule.timeOfDay}${
-      days?.length ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}` : ""
+      days.length > 0 && days.length < 7
+        ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+        : ""
     }`;
   };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
