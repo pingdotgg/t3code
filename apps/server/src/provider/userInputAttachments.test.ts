@@ -1872,8 +1872,9 @@ describe("question answer paths", () => {
             [
               "odt",
               '<office:text><text:p>Ferries leave from pier A<draw:frame text:anchor-type="char"><draw:image xlink:href="Pictures/map.png"/><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame>daily.</text:p>' +
-                '<text:p><draw:frame text:anchor-type="paragraph"><draw:image xlink:href="Pictures/times.png"/><svg:desc>Timetable</svg:desc></draw:frame>Boats run hourly.</text:p></office:text>',
-              "Ferries leave from pier A Harbour map Piers A to D daily.\nTimetable Boats run hourly.",
+                '<text:p><draw:frame text:anchor-type="paragraph"><draw:image xlink:href="Pictures/times.png"/><svg:desc>Timetable</svg:desc></draw:frame>Boats run hourly.</text:p>' +
+                '<text:p>See <draw:frame text:anchor-type="as-char"><draw:image xlink:href="Pictures/key.png"/><svg:desc>Key.</svg:desc></draw:frame> (left)</text:p></office:text>',
+              "Ferries leave from pier A Harbour map Piers A to D daily.\nTimetable Boats run hourly.\nSee Key. (left)",
             ],
             [
               "odp",
