@@ -99,7 +99,9 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const accounts = providers.filter(canManageProvider);
+  const accounts = providers.filter(
+    (provider) => canManageProvider(provider) || provider.driver === "codex",
+  );
   // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
@@ -159,9 +161,11 @@ function ProviderAccount({
   const gt = useGT();
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
-  const instance = environment.serverConfig.settings.providerInstances[instanceId];
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const supportsAuth = canManageProvider(provider);
+  const auth = useEnvironmentQuery(
+    supportsAuth ? serverEnvironment.providerAuthState(target) : null,
+  );
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
@@ -196,7 +200,8 @@ function ProviderAccount({
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
+    (!supportsAuth ||
+      provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
@@ -447,7 +452,7 @@ function ProviderAccount({
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
       </View>
-      <CliProxySwitchRow environment={environment} instanceId={instanceId} instance={instance} />
+      <CliProxySwitchRow environment={environment} provider={provider} />
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||

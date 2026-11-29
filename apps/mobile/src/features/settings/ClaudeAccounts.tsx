@@ -160,11 +160,7 @@ export function ClaudeAccount({
           </Menu>
         )}
       </View>
-      <CliProxySwitchRow
-        environment={environment}
-        instanceId={provider.instanceId}
-        instance={instance}
-      />
+      <CliProxySwitchRow environment={environment} provider={provider} />
       {editing ? (
         <ClaudeAccountForm
           environment={environment}

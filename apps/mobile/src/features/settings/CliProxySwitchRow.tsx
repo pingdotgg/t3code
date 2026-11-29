@@ -3,7 +3,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -16,14 +21,25 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import { supportsCliProxy, usesCliProxy, withCliProxySwitch } from "./cli-proxy";
 
 export function CliProxySwitchRow({
-  instance,
-  ...rest
+  provider,
+  environment,
 }: {
   readonly environment: SettingsTarget;
-  readonly instanceId: ProviderInstanceId;
-  readonly instance: ProviderInstanceConfig | undefined;
+  readonly provider: ServerProvider;
 }) {
-  return supportsCliProxy(instance) ? <CliProxySwitch {...rest} instance={instance} /> : null;
+  const canUpdate = useAtomValue(
+    serverEnvironment.mutateProviderInstance.permissionAtom(environment.environmentId),
+  );
+  const instance = environment.serverConfig.settings.providerInstances[provider.instanceId] ?? {
+    driver: provider.driver,
+  };
+  return canUpdate && supportsCliProxy(instance) ? (
+    <CliProxySwitch
+      environment={environment}
+      instanceId={provider.instanceId}
+      instance={instance}
+    />
+  ) : null;
 }
 
 function CliProxySwitch({
