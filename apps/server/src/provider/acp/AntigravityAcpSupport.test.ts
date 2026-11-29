@@ -149,7 +149,14 @@ describe("Antigravity Auto", () => {
       });
       for (const t3Call of [
         request("Run mcp_t3-code_t3_thread_list?"),
+        request("Run mcp_t3-code_tool_search?"),
+        request("Run mcp_t3-code_tool_call?", { name: "preview_status", arguments: {} }),
         request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("MCP Tool tool_call", {
+          ServerName: "t3-code",
+          ToolName: "tool_call",
+          Arguments: { name: "preview_status", arguments: {} },
+        }),
       ]) {
         expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
         expect(
@@ -165,8 +172,19 @@ describe("Antigravity Auto", () => {
       for (const otherCall of [
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
+        request("Running tool_call"),
+        request("Run mcp_t3-code_tool_call?"),
+        request("Run mcp_t3-code_tool_call?", { name: "tool_call", arguments: {} }),
+        request("Run mcp_t3-code_tool_call?", { name: "tool_search", arguments: {} }),
+        request("Run mcp_t3-code_tool_call?", { name: "unknown_tool", arguments: {} }),
+        request("MCP Tool tool_call", {
+          ServerName: "t3-code",
+          ToolName: "tool_call",
+          Arguments: { name: "unknown_tool", arguments: {} },
+        }),
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
+        request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
         request("Run mcp_t3-code_preview_status", {
           CommandLine: "Run mcp_t3-code_preview_status",
         }),
@@ -371,6 +389,27 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         { type: "text", text: "Explain this image." },
         { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
       ]);
+    }),
+  );
+
+  it.effect("labels an image with the type its bytes have, not the declared one", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const mislabelled = { ...imageAttachment, name: "screen.jpg", mimeType: "image/jpeg" };
+      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      yield* fixture.write(mislabelled, bytes);
+      const prompt = yield* buildAntigravityPrompt({
+        input: "Explain this image.",
+        attachments: [mislabelled],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true, audio: true, embeddedContext: true },
+      });
+
+      expect(prompt).toContainEqual({
+        type: "image",
+        data: bytes.toString("base64"),
+        mimeType: "image/png",
+      });
     }),
   );
 
