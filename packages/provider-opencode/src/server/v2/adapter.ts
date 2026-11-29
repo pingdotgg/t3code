@@ -81,6 +81,7 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
@@ -867,6 +868,7 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
 
 export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
   const server = yield* OpenCode2Server.OpenCode2Server;
+  const hostPlatform = yield* HostProcess.Platform;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -1586,6 +1588,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status === "completed" || result?.nativeTaskId !== undefined
               ? result?.metadata
               : undefined,
+          hostPlatform,
         },
       );
       yield* emit({ type: "turn_item.updated", driver, turnItem });

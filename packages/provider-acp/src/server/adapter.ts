@@ -2291,7 +2291,6 @@ function buildAcpStandardToolTurnItem(input: {
   readonly monitorCommand: string | undefined;
   readonly projectAsCommandExecution: boolean;
   readonly inputVariant: string;
-  readonly hostPlatform: NodeJS.Platform;
 }): OrchestrationV2TurnItem {
   const {
     base,
@@ -2393,8 +2392,6 @@ function buildAcpStandardToolTurnItem(input: {
         ...base,
         type: "command_execution",
         input: toolCall.command ?? monitorCommand ?? "",
-        // ACP names no shell. The agent runs on this host, and off Windows its shell is POSIX.
-        ...(input.hostPlatform === "win32" ? {} : { shell: "posix" as const }),
         ...(textFromUnknown(rawOutput) === undefined ? {} : { output: textFromUnknown(rawOutput) }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -4659,7 +4656,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       monitorCommand,
                       projectAsCommandExecution,
                       inputVariant,
-                      hostPlatform,
                     });
               yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
               return true;
@@ -6162,7 +6158,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               monitorCommand,
               projectAsCommandExecution,
               inputVariant,
-              hostPlatform,
             });
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });

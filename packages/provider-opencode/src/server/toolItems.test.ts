@@ -87,10 +87,51 @@ describe("openCodeToolTurnItem", () => {
         input: { filePath: "src/index.ts", ...input },
         output: undefined,
         completedMetadata: undefined,
+        hostPlatform: "linux",
       },
     );
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
+
+  it.each([
+    { toolName: "bash", hostPlatform: "linux" as const, shell: "posix" },
+    { toolName: "bash", hostPlatform: "win32" as const, shell: undefined },
+    { toolName: "shell", hostPlatform: "linux" as const, shell: undefined },
+  ])(
+    "marks $toolName commands on $hostPlatform with shell $shell",
+    ({ toolName, hostPlatform, shell }) => {
+      const item = openCodeToolTurnItem(
+        {
+          id: TurnItemId.make("command-item"),
+          threadId: ThreadId.make("thread"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: toolName,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+        },
+        {
+          name: toolName,
+          input: { command: String.raw`cd x\ #tag; git --version` },
+          output: undefined,
+          completedMetadata: undefined,
+          hostPlatform,
+        },
+      );
+      expect(item).toMatchObject({
+        type: "command_execution",
+        input: String.raw`cd x\ #tag; git --version`,
+      });
+      expect("shell" in item ? item.shell : undefined).toBe(shell);
+    },
+  );
 
   it("splits grep output into one result per matched line", () => {
     const item = openCodeToolTurnItem(
@@ -117,6 +158,7 @@ describe("openCodeToolTurnItem", () => {
         output:
           'Found 2 matches\n/repo/src/one.ts:\n  Line 1: export const heading = "intro";\n\n\n/repo/src/two.ts:\n  Line 1: export const second = 2;',
         completedMetadata: undefined,
+        hostPlatform: "linux",
       },
     );
     expect(item).toMatchObject({
