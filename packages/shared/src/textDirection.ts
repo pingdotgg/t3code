@@ -1,4 +1,6 @@
-import { markdownLinkDestinationRanges } from "./markdownLinks.ts";
+import type { Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
 export type TextDirection = "ltr" | "rtl";
 
@@ -56,21 +58,46 @@ export function textDirection(text: string): TextDirection | undefined {
 }
 
 const MARKDOWN_CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)/;
-const MARKDOWN_CODE_OR_URL = new RegExp(
-  String.raw`${MARKDOWN_CODE.source}|<https?://[^${WORD_SEPARATOR_CHARACTERS}<>]+>|https?://[^${WORD_SEPARATOR_CHARACTERS}]+`,
-  "gi",
+const HTTP_URL = /^https?:\/\//i;
+// A separator inside a URL starts prose only if the next word's first letter is RTL.
+const URL_PROSE_BREAK = new RegExp(
+  String.raw`${URL_WORD_BREAK.source}[^\p{L}${WORD_SEPARATOR_CHARACTERS}]*(?=${RTL_LETTER.source})\p{L}`,
+  "u",
 );
+const NOT_URL_PROSE_BREAK = `(?!${URL_PROSE_BREAK.source})`;
+const MARKDOWN_CODE_OR_URL = new RegExp(
+  String.raw`${MARKDOWN_CODE.source}|<https?://(?:${NOT_URL_PROSE_BREAK}[^\s<>])+>|https?://(?:${NOT_URL_PROSE_BREAK}\S)+`,
+  "giu",
+);
+const markdownParser = unified().use(remarkParse).freeze();
 
 function withoutExplicitHttpDestinations(markdown: string): string {
-  if (!markdown.includes("](") || !URL_WORD_BREAK.test(markdown)) return markdown;
+  if (!markdown.includes("[") || !URL_PROSE_BREAK.test(markdown)) return markdown;
   let prose = "";
   let copied = 0;
-  for (const { hrefStart, hrefEnd } of markdownLinkDestinationRanges(markdown)) {
-    const href = markdown.slice(hrefStart, hrefEnd);
-    if (!/^https?:\/\//i.test(href) || !URL_WORD_BREAK.test(href)) continue;
-    prose += markdown.slice(copied, hrefStart) + " ";
-    copied = hrefEnd;
+
+  function visit(node: Nodes) {
+    if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+    if (node.type !== "link" && node.type !== "image" && node.type !== "definition") return;
+    if (!HTTP_URL.test(node.url) || !URL_PROSE_BREAK.test(node.url)) return;
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined || markdown[start] === "<") return;
+
+    // The parser accounts for container prefixes and supplies the source end of the label.
+    const hiddenStart =
+      node.type === "link" ? (node.children.at(-1)?.position?.end.offset ?? start + 1) : start;
+    const replacement = node.type === "image" ? (node.alt ?? "") : "";
+    prose +=
+      markdown.slice(copied, hiddenStart) +
+      replacement +
+      markdown.slice(hiddenStart, end).replace(/[^\r\n]+/g, " ");
+    copied = end;
   }
+
+  visit(markdownParser.parse(markdown));
   return prose + markdown.slice(copied);
 }
 
