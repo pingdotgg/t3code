@@ -2463,7 +2463,30 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
-  it.effect("keeps the last 256 KiB of streamed shell output when the result carries none", () =>
+  const asciiShellChunks = Array.from(
+    { length: 3000 },
+    (_, index) => `${index}`.padEnd(255, ".") + "\n",
+  );
+  it.effect.each([
+    {
+      name: "keeps the last 256 KiB of streamed shell output when the result carries none",
+      chunks: asciiShellChunks,
+      expected: asciiShellChunks.join("").slice(-256 * 1024),
+      completes: true,
+    },
+    {
+      name: "drops a split emoji at the start of the retained shell output",
+      chunks: ["😀" + "a".repeat(256 * 1024 - 1)],
+      expected: "a".repeat(256 * 1024 - 1),
+      completes: false,
+    },
+    {
+      name: "drops a split emoji when compacting streamed shell output",
+      chunks: ["x".repeat(256 * 1024) + "😀" + "a".repeat(256 * 1024 - 1)],
+      expected: "a".repeat(256 * 1024 - 1),
+      completes: false,
+    },
+  ])("$name", ({ chunks, expected, completes }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-shell-" });
@@ -2475,7 +2498,6 @@ describe("CursorAdapterV2", () => {
         interactionMode: "default",
         cwd: workspace,
       });
-      const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");
       const shell = {
         type: "shell" as const,
         args: { command: "yes", workingDirectory: workspace },
@@ -2504,6 +2526,19 @@ describe("CursorAdapterV2", () => {
                       type: "shell-output-delta",
                       event: { case: "stdout", value: { data: chunk }, toolCallId: "shell-call" },
                     });
+                  }
+                  if (!completes) {
+                    return {
+                      agentId: "native-cursor-shell",
+                      runId: "native-cursor-run",
+                      wait: Effect.succeed({
+                        id: "native-cursor-run",
+                        requestId: "native-request",
+                        status: "cancelled" as const,
+                        durationMs: 1,
+                      }),
+                      cancel: Effect.void,
+                    };
                   }
                   yield* input.onDelta!({
                     type: "tool-call-completed",
@@ -2600,12 +2635,12 @@ describe("CursorAdapterV2", () => {
         .flatMap((event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "command_execution" &&
-          event.turnItem.status === "completed"
+          event.turnItem.completedAt !== null
             ? [event.turnItem.output]
             : [],
         )
         .at(-1);
-      assert.equal(output, chunks.join("").slice(-256 * 1024));
+      assert.equal(output, expected);
     }).pipe(
       Effect.scoped,
       Effect.provide(
