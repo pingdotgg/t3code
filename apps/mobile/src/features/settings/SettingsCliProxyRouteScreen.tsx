@@ -12,9 +12,13 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 export function SettingsCliProxyRouteScreen() {
   const gt = useGT();
   const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
-  const [choice, setChoice] = useState<EnvironmentId>();
+  const [choice, setChoice] = useState<EnvironmentId | undefined>(
+    selectedTargets[0]?.environmentId,
+  );
   const target =
-    availableTargets.find((entry) => entry.environmentId === choice) ?? selectedTargets[0];
+    choice === undefined
+      ? selectedTargets[0]
+      : availableTargets.find((entry) => entry.environmentId === choice);
   const labelFor = (entry: (typeof availableTargets)[number]) =>
     availableTargets.some(
       (other) => other.environmentId !== entry.environmentId && other.label === entry.label,
@@ -26,7 +30,7 @@ export function SettingsCliProxyRouteScreen() {
     <SettingsScreen
       title={gt("CLI proxy")}
       menus={
-        availableTargets.length > 1
+        availableTargets.length > 1 || (!target && availableTargets.length > 0)
           ? [
               {
                 title: gt("Environment"),
