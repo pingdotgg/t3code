@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "node:crypto";
 
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
+import { itemSource, stampEvent } from "../lead/OutsideContent.ts";
 import {
   everyOf,
   LOOSE_AFTER_MINUTES,
@@ -387,7 +388,12 @@ export const queueCheckIn = Effect.fn("KinPulse.checkIn")(function* (input: {
         Effect.tap((result) =>
           result.duplicate
             ? Effect.void
-            : markTold({ ...told, eventId, facts: tell }).pipe(
+            : readSchedule(sql, orgId, input.scheduleId).pipe(
+                Effect.flatMap((schedule) =>
+                  itemSource(orgId, input.scheduleId, schedule?.sourceEvent),
+                ),
+                Effect.flatMap((source) => stampEvent(orgId, eventId, source)),
+                Effect.andThen(markTold({ ...told, eventId, facts: tell })),
                 Effect.andThen(reserveLeft({ ...told, eventId, holdIds: left })),
                 Effect.andThen(reserveDeclines({ ...declines, eventId })),
                 Effect.andThen(

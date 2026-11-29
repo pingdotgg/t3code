@@ -181,6 +181,7 @@ export interface MemoryChange {
   readonly path: string;
   readonly content: string;
   readonly sourceEventId?: string;
+  readonly createOnly?: true;
   readonly supersedes?: string;
   /** Open items of the same kind sharing a link that the caller read and says are another matter. */
   readonly besides?: ReadonlyArray<string>;
@@ -212,6 +213,16 @@ export class MemoryWriter extends Context.Service<
       orgId: KinOrgId,
       wakeupId: string,
       change: MemoryChange,
+    ) => Effect.Effect<void, Failure>;
+    readonly stagedDeferral: (
+      orgId: KinOrgId,
+      wakeupId: string,
+      itemId: KinMemoryItemId,
+    ) => Effect.Effect<MemoryCache.MemoryItem | undefined, Failure>;
+    readonly dropStagedDeferral: (
+      orgId: KinOrgId,
+      wakeupId: string,
+      itemId: KinMemoryItemId,
     ) => Effect.Effect<void, Failure>;
     readonly appendJournal: (
       orgId: KinOrgId,
@@ -952,6 +963,12 @@ const make = Effect.gen(function* () {
     }
     const existing = items.find((item) => item.id === fm.id);
     if (
+      change.createOnly &&
+      existing !== undefined &&
+      (recordedFiles.has(change.path) || state.changes.get(change.path)?.createOnly !== true)
+    )
+      return yield* new MemoryConflict({ existingId: fm.id });
+    if (
       existing !== undefined &&
       existing.sensitive !== false &&
       fm.sensitive === false &&
@@ -1137,6 +1154,33 @@ const make = Effect.gen(function* () {
             yield* stageChange(orgId, wakeupId, ctx, state, change);
           }),
         ),
+      ),
+    ),
+    stagedDeferral: Effect.fn("MemoryWriter.stagedDeferral")((orgId, wakeupId, itemId) =>
+      locked(
+        orgId,
+        Effect.gen(function* () {
+          const { state } = yield* session(orgId, wakeupId);
+          const path = `deferrals/${itemId}.md`;
+          const content =
+            state.changes.get(path)?.createOnly === true ? state.files.get(path) : undefined;
+          if (content === undefined) return undefined;
+          const { frontMatter, body } = yield* parseFrontMatter(orgId, path, content);
+          return { head: { ...frontMatter, orgId, path, duplicate: false }, body };
+        }),
+      ),
+    ),
+    dropStagedDeferral: Effect.fn("MemoryWriter.dropStagedDeferral")((orgId, wakeupId, itemId) =>
+      locked(
+        orgId,
+        Effect.gen(function* () {
+          const { state } = yield* session(orgId, wakeupId);
+          const path = `deferrals/${itemId}.md`;
+          if (state.changes.get(path)?.createOnly !== true)
+            return yield* new MemoryNotFound({ orgId, id: itemId });
+          state.files.delete(path);
+          state.changes.delete(path);
+        }),
       ),
     ),
     appendJournal: Effect.fn("MemoryWriter.appendJournal")((orgId, wakeupId, lines) => {

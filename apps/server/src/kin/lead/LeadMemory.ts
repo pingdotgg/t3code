@@ -89,8 +89,12 @@ import { turnSensitive } from "../work/sensitiveReads.ts";
 import { TurnEvent } from "./eventIds.ts";
 import {
   OUTSIDE_REFUSAL,
+  OUTSIDE_SCHEDULE_REFUSAL,
   followsOutsideRead,
   outsideRead,
+  outsideToolAllowed,
+  recordSetup,
+  setUpHere,
   snapshotSource,
 } from "./OutsideContent.ts";
 import { validZone } from "../triggers/quietHold.ts";
@@ -100,8 +104,8 @@ import { ownerZone } from "../work/recordRows.ts";
 import { pauseTriggers } from "../triggers/KinTriggerStore.ts";
 import { DAY_MS } from "../durations.ts";
 import { keySentSql } from "../chat/keySent.ts";
-import { knownArguments } from "../mcp/knownArguments.ts";
 import { ownTypedSql } from "./awaySet.ts";
+import { knownArguments } from "../mcp/knownArguments.ts";
 
 const text = Schema.String.check(Schema.isMaxLength(100_000));
 const date = Schema.String.check(
@@ -536,8 +540,8 @@ export const authority = Layer.effect(
               row.startedAt < serverStartedAt &&
               (yield* sql`SELECT 1 FROM kin_lead_tool_calls WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}
                 -- A schedule is saved, and a review posted, when its call runs; neither waits for the turn's end.
-                AND call_key NOT LIKE 'schedule:%' AND call_key NOT LIKE 'github-review:%' LIMIT 1`)
-                .length > 0,
+                AND call_key NOT LIKE 'schedule:%' AND call_key NOT LIKE 'github-review:%'
+                AND call_key NOT LIKE 'setup:%' LIMIT 1`).length > 0,
           };
         },
         Effect.mapError((error) =>
@@ -995,6 +999,13 @@ const make = Effect.gen(function* () {
     if (setter !== undefined && setter.personId !== asker.person) return undefined;
     return { chatId: KinChatId.make(head.chat), by: maker.by, asker: asker.name };
   });
+  const checkCancel = Effect.fn("LeadMemory.checkCancel")(function* (
+    ctx: Effect.Success<ReturnType<typeof resolve>>,
+    itemId: KinMemoryItemId,
+  ) {
+    if (!(yield* outsideToolAllowed(ctx, "kin_cancel", { itemId }).pipe(provideSql)))
+      return yield* invalid(OUTSIDE_REFUSAL);
+  });
   /**
    * Only the lead that set an item up cancels it, asked from the chat it was set up in or that
    * lead's owner chat, or another lead's on the owner's word (`ownersOther`). The run stops in the
@@ -1011,7 +1022,17 @@ const make = Effect.gen(function* () {
     // A turn someone else reads learns nothing of an item that isn't its asker's own reminder.
     const sharedTurn = (yield* effectiveAudience(ctx).pipe(provideSql)) !== "owner_only";
     // The view triggers arm from, so the lead cancels what would fire, whichever branch holds it.
-    const read = yield* Effect.exit(memory.readItemQuietly(ctx.orgId, itemId, "triggers"));
+    const staged = (yield* setUpHere(ctx, itemId, "deferral").pipe(provideSql))
+      ? yield* writer.stagedDeferral(ctx.orgId, ctx.wakeupId, itemId)
+      : undefined;
+    // An armed item with the same id cannot stand in for a staged deferral after it is gone.
+    if (staged === undefined && (yield* outsideRead(ctx).pipe(provideSql)))
+      return yield* invalid(OUTSIDE_REFUSAL);
+    const read = yield* Effect.exit(
+      staged === undefined
+        ? memory.readItemQuietly(ctx.orgId, itemId, "triggers")
+        : Effect.succeed(staged),
+    );
     if (Exit.isFailure(read) && sharedTurn) return yield* invalid(SHARED_REFUSAL);
     const item = yield* read;
     const head = item.head;
@@ -1033,6 +1054,9 @@ const make = Effect.gen(function* () {
     const allowed = yield* sql.withTransaction(
       Effect.gen(function* () {
         // Checked again where the run stops: a join may have aborted the turn since `notes`.
+        if (staged === undefined && (yield* outsideRead(ctx).pipe(provideSql)))
+          return yield* invalid(OUTSIDE_REFUSAL);
+        yield* checkCancel(ctx, itemId);
         if (yield* aborted(ctx).pipe(provideSql)) return "shared" as const;
         const shared =
           (yield* effectiveAudience(ctx).pipe(Effect.provideService(SqlClient.SqlClient, sql))) !==
@@ -1056,6 +1080,7 @@ const make = Effect.gen(function* () {
           );
           if (asked !== undefined && asked.chatId !== head.chat) return false;
         }
+        if (staged !== undefined) return { outcome: "stopped" as const };
         const now = yield* Clock.currentTimeMillis;
         if (head.every !== undefined) {
           yield* pauseTriggers(ctx.orgId, [scheduledTaskTriggerId(itemId)], now).pipe(
@@ -1092,6 +1117,14 @@ const make = Effect.gen(function* () {
       ...(head.due === null ? {} : { due: head.due }),
       note: cancelNote(allowed),
     };
+    if (staged !== undefined) {
+      const digest = yield* hash({ cancel: itemId, sourceEventId });
+      yield* writer.dropStagedDeferral(ctx.orgId, ctx.wakeupId, itemId);
+      // An identical retry of the setup must not stage the cancelled deferral again.
+      yield* sql`UPDATE kin_lead_tool_calls SET request_hash = ${digest}
+        WHERE org_id = ${ctx.orgId} AND wakeup_id = ${ctx.wakeupId} AND call_key = ${`item:${itemId}`}`;
+      return { ...cancelled, told: Effect.void };
+    }
     // Already cancelled, or past stopping: a cancel that stopped nothing changes nothing.
     if (already || allowed.outcome === "handed_off") return { ...cancelled, told: Effect.void };
     const { orgId: _org, path, ...frontMatter } = head;
@@ -1651,6 +1684,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // Again under the lock: a join may have aborted the turn since.
           const { ctx, chatId, forChat } = yield* reminderTurn(scope, input);
+          if (!(yield* outsideToolAllowed(ctx, "kin_defer", input).pipe(provideSql)))
+            return yield* invalid(OUTSIDE_REFUSAL);
           yield* checkSource(ctx, input.sourceEventId);
           const source = (yield* writerAuthority.resolve(ctx.orgId, ctx.wakeupId)).sources.get(
             input.sourceEventId,
@@ -1670,6 +1705,7 @@ const make = Effect.gen(function* () {
           const retried =
             input.replaces !== undefined &&
             (yield* receipted(ctx, `item:${id}`, { ...input, itemId: id }));
+          if (input.replaces !== undefined && !retried) yield* checkCancel(ctx, input.replaces);
           const replaced =
             input.replaces === undefined || retried
               ? undefined
@@ -1711,15 +1747,19 @@ const make = Effect.gen(function* () {
             { ...input, itemId: id },
             writer.stage(ctx.orgId, ctx.wakeupId, {
               path: `deferrals/${id}.md`,
+              createOnly: true,
               content: `---\n${stringify(fields)}---\n${input.what}\n`,
               sourceEventId: input.sourceEventId,
             }),
           );
+          yield* recordSetup(ctx, id, "deferral").pipe(provideSql);
           if (cut !== undefined) yield* cut.told;
           // What it was set up after, as of now: a later read in this turn is not its source.
           yield* snapshotSource(ctx, id).pipe(provideSql);
-          if (replaced !== undefined && replaced.deletedAt === null)
+          if (replaced !== undefined && replaced.deletedAt === null) {
+            yield* checkCancel(ctx, replaced.scheduleId);
             yield* schedules.cancel(ctx.orgId, replaced.scheduleId);
+          }
           const other = asked !== undefined && asked !== source.saidBy;
           const scheduled =
             input.onDue === "remind"
@@ -1784,6 +1824,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // Again under the lock: a join may have aborted the turn since.
           const { ctx, chatId, forChat } = yield* routineTurn(scope, input);
+          if (!(yield* outsideToolAllowed(ctx, "kin_schedule", input).pipe(provideSql)))
+            return yield* invalid(OUTSIDE_SCHEDULE_REFUSAL);
           // A feed of watched numbers is the numbers card's to change, and its ids are its own.
           if (
             input.replaces !== undefined &&
@@ -1811,7 +1853,7 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               "Only the owner's own message can set up a scheduled task. Ask the owner to say what to run and when.",
             );
-          const [message] = yield* sql<{ body: string }>`SELECT body FROM kin_messages
+          const [message] = yield* sql`SELECT 1 FROM kin_messages
             WHERE org_id = ${ctx.orgId} AND message_id = ${decoded.messageId}
               AND chat_id = ${decoded.chatId} ORDER BY message_id`;
           const [chat] =
@@ -1858,6 +1900,17 @@ const make = Effect.gen(function* () {
                 }),
               ),
             );
+          const saveNew = Effect.fn("LeadMemory.saveNewSchedule")(function* (
+            kept?: KinSchedules.KinSchedule,
+          ) {
+            if (
+              (yield* KinSchedules.readSchedule(sql, ctx.orgId, id)) !== undefined &&
+              !(yield* setUpHere(ctx, id, "schedule").pipe(provideSql))
+            )
+              return yield* new Writer.MemoryConflict({ existingId: id });
+            yield* save(id, false, kept);
+            yield* recordSetup(ctx, id, "schedule").pipe(provideSql);
+          });
           const replaced =
             input.replaces === undefined
               ? undefined
@@ -1872,7 +1925,7 @@ const make = Effect.gen(function* () {
               ctx,
               `schedule:${id}`,
               { ...input, itemId: id },
-              save(id, false, replaced).pipe(
+              saveNew(replaced).pipe(
                 Effect.andThen(schedules.cancel(ctx.orgId, replaced.scheduleId)),
               ),
             );
@@ -1895,7 +1948,7 @@ const make = Effect.gen(function* () {
             input.replaces === undefined
               ? undefined
               : yield* cancelOwn(ctx, input.replaces, input.sourceEventId, true);
-          yield* receipt(ctx, `schedule:${id}`, { ...input, itemId: id }, save(id, false));
+          yield* receipt(ctx, `schedule:${id}`, { ...input, itemId: id }, saveNew());
           if (cut !== undefined) yield* cut.told;
           yield* snapshotSource(ctx, id).pipe(provideSql);
           return { itemId: id };
@@ -1910,6 +1963,7 @@ const make = Effect.gen(function* () {
         ctx.agentId,
         Effect.gen(function* () {
           const { ctx } = yield* turn(scope);
+          yield* checkCancel(ctx, input.itemId);
           const schedule = yield* KinSchedules.readSchedule(sql, ctx.orgId, input.itemId);
           if (schedule === undefined) {
             const { told: _told, ...cancelled } = yield* cancelOwn(
@@ -1922,7 +1976,10 @@ const make = Effect.gen(function* () {
           yield* ownSchedule(ctx, schedule, input.sourceEventId, true);
           // Read first: the cancel deletes the native task, and Kin's tick then its row.
           const task = yield* KinSchedules.readNativeTask(sql, schedule.taskId);
-          if (schedule.deletedAt === null) yield* schedules.cancel(ctx.orgId, schedule.scheduleId);
+          if (schedule.deletedAt === null) {
+            yield* checkCancel(ctx, schedule.scheduleId);
+            yield* schedules.cancel(ctx.orgId, schedule.scheduleId);
+          }
           const source = (yield* writerAuthority.resolve(ctx.orgId, ctx.wakeupId)).sources.get(
             input.sourceEventId,
           );
