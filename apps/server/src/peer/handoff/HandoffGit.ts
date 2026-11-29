@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
@@ -257,6 +258,9 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // One apply at a time: two racing for a path would each see it free, and the loser's
+  // forced cleanup would take the winner's checkout.
+  const applying = yield* Semaphore.make(1);
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
     const fetched = handoffRef(input.handoffId, "snapshot");
     const undo: Array<Effect.Effect<void>> = [];
@@ -362,7 +366,10 @@ const make = Effect.gen(function* () {
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
       return { branch, undo: rollback };
       // An interrupted apply is taken back like a failed one.
-    }).pipe(Effect.onError(() => rollback));
+    }).pipe(
+      Effect.onError(() => rollback),
+      applying.withPermits(1),
+    );
   });
 
   return HandoffGit.of({ pack, apply });
