@@ -442,10 +442,11 @@ function interpreterArgs(
         if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
           return { scripts, scriptFromFile: true };
         }
+        // zsh and ksh attach `-o` names (`-oshwordsplit`).
+        const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
         // `-c` makes the first operand the script, so more options may follow it.
-        if (interpreter.inline(name)) shellInline = true;
-        // `-s` reads the script from stdin even with operands; zsh and ksh attach `-o` names (`-oshwordsplit`).
-        const opts = program === "zsh" || program === "ksh" ? flag.split(/[oO]/u, 1)[0]! : flag;
+        if (interpreter.inline(opts)) shellInline = true;
+        // `-s` reads the script from stdin even with operands.
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
