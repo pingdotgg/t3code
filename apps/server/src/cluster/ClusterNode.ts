@@ -83,6 +83,8 @@ const make = Effect.gen(function* () {
   const cluster = yield* Ref.make<ReadonlyArray<ClusterHost>>([]);
   const handled = yield* Ref.make<ReadonlySet<string>>(new Set());
   const checkedStopped = yield* Ref.make<ReadonlySet<string>>(new Set());
+  /** When the current run of failed heartbeats began, so an outage is logged once, not per tick. */
+  const failingSince = yield* Ref.make<number | null>(null);
   const tasks = yield* Ref.make<ReadonlyMap<string, { key: string; text: string | null }>>(
     new Map(),
   );
@@ -398,7 +400,26 @@ const make = Effect.gen(function* () {
   const loop: Effect.Effect<never> = restoreMoves.pipe(
     Effect.andThen(
       tick.pipe(
-        Effect.catchCause((cause) => Effect.logDebug("cluster heartbeat failed", { cause })),
+        Effect.andThen(
+          Effect.gen(function* () {
+            const since = yield* Ref.getAndSet(failingSince, null);
+            if (since === null) return;
+            const now = yield* Clock.currentTimeMillis;
+            yield* Effect.logWarning("cluster heartbeat works again", {
+              silentForSec: Math.round((now - since) / 1000),
+            });
+          }),
+        ),
+        // Two minutes without a heartbeat and the registry counts this host as dead, so an outage
+        // must show in the log: it explains threads that other hosts take over.
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const since = yield* Ref.getAndUpdate(failingSince, (current) => current ?? now);
+            if (since === null) yield* Effect.logWarning("cluster heartbeat failed", { cause });
+            else yield* Effect.logDebug("cluster heartbeat still failing", { cause });
+          }),
+        ),
         Effect.andThen(Effect.sleep(HEARTBEAT_INTERVAL)),
         Effect.forever,
       ),

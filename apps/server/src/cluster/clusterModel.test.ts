@@ -7,6 +7,7 @@ import {
   clusterHosts,
   nextPlacement,
   RESUME_FALLBACK_DELAY_MS,
+  RESUME_MIN_GONE_MS,
   resumeCandidates,
   resumedElsewhere,
   resumedOnOtherEnvironment,
@@ -77,7 +78,7 @@ const host = (
 describe("resumeCandidates", () => {
   const lost = host("pop-os", {
     alive: false,
-    lastSeen: NOW - 130_000,
+    lastSeen: NOW - RESUME_MIN_GONE_MS,
     threads: [thread("a"), thread("idle", false)],
   });
 
@@ -96,7 +97,7 @@ describe("resumeCandidates", () => {
   });
 
   it("lets the others step in once the best one had its chance", () => {
-    const late = { ...lost, lastSeen: NOW - RESUME_FALLBACK_DELAY_MS * 2 };
+    const late = { ...lost, lastSeen: NOW - RESUME_MIN_GONE_MS - RESUME_FALLBACK_DELAY_MS };
     const hosts = [late, host("pc", { freeGiB: 12 }), host("laptop", { freeGiB: 4 })];
     expect(
       resumeCandidates({
@@ -128,6 +129,23 @@ describe("resumeCandidates", () => {
     ).toHaveLength(1);
     expect(run({ handled: new Set(["a"]) })).toEqual([]);
     expect(run({ hosts: [lost, host("pc", { repositories: [] })] })).toEqual([]);
+  });
+
+  it("waits out a short outage: a host silent for a few minutes keeps its threads", () => {
+    // gerrit-pc lost its internet for about two minutes and had its working threads taken.
+    const blip = { ...lost, lastSeen: NOW - 130_000 };
+    const almost = { ...lost, lastSeen: NOW - RESUME_MIN_GONE_MS + 1 };
+    for (const from of [blip, almost]) {
+      expect(
+        resumeCandidates({
+          hosts: [from, host("pc", { freeGiB: 12 })],
+          selfEnvironmentId: "pc",
+          leases: [],
+          handled: new Set(),
+          now: NOW,
+        }),
+      ).toEqual([]);
+    }
   });
 
   it("leaves hosts lost long ago alone", () => {

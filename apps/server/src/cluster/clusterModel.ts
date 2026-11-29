@@ -44,7 +44,14 @@ const MAX_THREADS = 40;
 const MAX_MOVES = 20;
 /** Threads of a host lost longer ago are history, not work to pick up. */
 const RESUME_HORIZON_MS = 24 * 3_600_000;
-/** The best-placed survivor tries first; the others wait this long past the registry's verdict. */
+/**
+ * How long a host must have been silent before anyone resumes its threads. The registry calls a
+ * host dead after two minutes without a heartbeat, but a host that loses its internet for that long
+ * or reboots is not lost: resuming its threads then interrupts sessions that were working fine
+ * (gerrit-pc lost its internet for two minutes and had eight sessions taken).
+ */
+export const RESUME_MIN_GONE_MS = 5 * 60_000;
+/** The best-placed survivor tries first; the others wait this much longer. */
 export const RESUME_FALLBACK_DELAY_MS = 90_000;
 
 export const registryHostKey = (environmentId: string) => `t3:${environmentId}`;
@@ -158,8 +165,9 @@ export interface ResumeCandidate {
 
 /**
  * Working threads of lost hosts that this host could resume: it has their repository, and no
- * lease shows another host on it. The best-scored survivor with the repository goes first; the
- * others follow only after `RESUME_FALLBACK_DELAY_MS`, so one stuck survivor does not block it.
+ * lease shows another host on it, and the host has been silent for `RESUME_MIN_GONE_MS`. The
+ * best-scored survivor with the repository goes first; the others follow `RESUME_FALLBACK_DELAY_MS`
+ * later, so one stuck survivor does not block it.
  */
 export function resumeCandidates(input: {
   readonly hosts: ReadonlyArray<ClusterHost>;
@@ -191,11 +199,8 @@ export function resumeCandidates(input: {
         .filter((host) => host.report.repositories.includes(repository))
         .toSorted((a, b) => scoreOf(b) - scoreOf(a) || a.host.localeCompare(b.host))[0];
       const goneFor = now - from.lastSeen;
-      if (
-        best?.report.environmentId !== selfEnvironmentId &&
-        goneFor < RESUME_FALLBACK_DELAY_MS * 2
-      )
-        continue;
+      const isBest = best?.report.environmentId === selfEnvironmentId;
+      if (goneFor < RESUME_MIN_GONE_MS + (isBest ? 0 : RESUME_FALLBACK_DELAY_MS)) continue;
       out.push({ from, thread });
     }
   }
