@@ -64,6 +64,8 @@ const clientSettings: ClientSettings = {
   boringSidebarMultilineRows: false,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
+  threadDetailsOrder: [],
+  sidebarRowLayout: {},
   hideWindowControlsWhenSidebarCollapsed: false,
   sidebarWorkingShelfEnabled: false,
   loadBalancingEnabled: false,
