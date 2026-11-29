@@ -268,13 +268,20 @@ it("keeps the picked project after backing out and reopening while No project is
   using screen = renderWithSavedDraft();
 
   act(() => screen.row("No project").click());
-  act(() => screen.root.render(null));
+  await act(async () => screen.opening.resolve({ _tag: "Success", value: scratch }));
+  const scratchSignal = vi.mocked(retargetSavedNewTaskDraft).mock.lastCall?.[2];
+  act(() =>
+    screen.root.render(
+      <div
+        ref={(node) => {
+          if (node) expect(scratchSignal?.aborted).toBe(true);
+        }}
+      />,
+    ),
+  );
   act(() => screen.root.render(<NewTaskRouteScreen key="second" route={screen.route} />));
   await act(async () => screen.row("app").click());
-  await act(async () => {
-    screen.opening.resolve({ _tag: "Success", value: scratch });
-    screen.retargeting.resolve(true);
-  });
+  await act(async () => screen.retargeting.resolve(true));
 
   expect(harness.selectDetail.mock.calls).toEqual(appDraftSelection);
 });

@@ -24,7 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -276,6 +276,8 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels scratch navigation in the commit that unmounts the chooser
+  useLayoutEffect(() => cancelPendingScratch, [cancelPendingScratch]);
   useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
   async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
