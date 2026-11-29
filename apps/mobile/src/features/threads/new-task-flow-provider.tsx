@@ -8,6 +8,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import React, { useRef, useState } from "react";
 
 import type {
+  ThreadEnvMode,
   EnvironmentId,
   ModelSelection,
   ProviderOptionSelection,
@@ -116,8 +117,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
-type WorkspaceMode = "local" | "worktree";
-
 export function branchBadgeLabel(
   input: {
     readonly branch: VcsRef;
@@ -146,7 +145,7 @@ type NewTaskFlowContextValue = {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
-  readonly workspaceMode: WorkspaceMode;
+  readonly workspaceMode: ThreadEnvMode;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
   /** The project tracks a Git folder, so a worktree is possible without a Git project folder. */
@@ -206,7 +205,7 @@ type NewTaskFlowContextValue = {
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
   ) => void;
-  readonly setWorkspaceMode: (mode: WorkspaceMode) => void;
+  readonly setWorkspaceMode: (mode: ThreadEnvMode) => void;
   readonly selectBranch: (branch: VcsRef) => void;
   readonly setStartFromOrigin: (value: boolean) => void;
   readonly buildPendingTaskMessage: (
@@ -400,7 +399,7 @@ export function NewTaskFlowProvider(
     useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
   const canChooseWorkspace = !isScratchDraft;
-  const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
+  const defaultWorkspaceMode: ThreadEnvMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
     cwd: selectedProject?.workspaceRoot || null,
@@ -678,7 +677,7 @@ export function NewTaskFlowProvider(
     return false;
   };
 
-  const setWorkspaceMode = (mode: WorkspaceMode) => {
+  const setWorkspaceMode = (mode: ThreadEnvMode) => {
     if (!selectedProjectDraftKey) {
       return;
     }

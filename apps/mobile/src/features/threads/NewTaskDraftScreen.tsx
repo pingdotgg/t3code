@@ -13,7 +13,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ThreadId } from "@t3tools/contracts";
+import { type ThreadEnvMode, ThreadId } from "@t3tools/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -108,7 +108,7 @@ const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
-  readonly workspaceMode: "local" | "worktree";
+  readonly workspaceMode: ThreadEnvMode;
   readonly worktreePath: string | null;
   readonly size: number;
 }) {

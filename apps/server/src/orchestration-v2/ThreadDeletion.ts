@@ -1,3 +1,4 @@
+import { isUnfinishedRunStatus } from "@t3tools/contracts";
 import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
@@ -66,9 +67,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     },
   });
 
-  const activeRuns = projection.runs.filter((run) =>
-    ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
-  );
+  const activeRuns = projection.runs.filter((run) => isUnfinishedRunStatus(run.status));
   const activeRunById = new Map(activeRuns.map((run) => [run.id, run]));
   for (const run of activeRuns) {
     yield* emitEvent({

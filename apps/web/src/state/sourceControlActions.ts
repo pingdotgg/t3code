@@ -11,6 +11,7 @@ import {
   type RunVcsStackedActionInput,
 } from "@t3tools/client-runtime/state/vcs";
 import {
+  type ThreadEnvMode,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
@@ -313,11 +314,7 @@ export function usePreparePullRequestThreadAction(scope: SourceControlActionScop
   const preparePullRequestThread = useAtomCommand(gitEnvironment.preparePullRequestThread, {
     reportFailure: false,
   });
-  const action = async (input: {
-    reference: string;
-    mode: "local" | "worktree";
-    threadId?: ThreadId;
-  }) => {
+  const action = async (input: { reference: string; mode: ThreadEnvMode; threadId?: ThreadId }) => {
     const target = resolveScope(scope);
     if (target === null) {
       return AsyncResult.failure<never, VcsActionUnavailableError>(

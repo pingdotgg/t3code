@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { ThreadEnvMode, EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   let completeProjectFileRead: (value: null) => void = () => undefined;
@@ -7,7 +7,7 @@ const testState = vi.hoisted(() => {
   let projectRemoved = false;
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
   let targetSettings = {
-    defaultThreadEnvMode: "local" as "local" | "worktree" | null,
+    defaultThreadEnvMode: "local" as ThreadEnvMode | null,
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
@@ -93,7 +93,7 @@ const testState = vi.hoisted(() => {
     reset(
       nextStoredDraft: typeof storedDraft,
       workspaceDefaults = {
-        envMode: "local" as "local" | "worktree" | null,
+        envMode: "local" as ThreadEnvMode | null,
         startFromOrigin: false,
       },
     ) {
@@ -165,7 +165,7 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
     settings: Record<string, unknown>,
     _projectId: unknown,
     _project: unknown,
-    projectFile?: { defaultThreadEnvMode?: "local" | "worktree" } | null,
+    projectFile?: { defaultThreadEnvMode?: ThreadEnvMode } | null,
   ) => ({
     settings:
       projectFile === undefined
@@ -179,7 +179,7 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
     overrides: {},
   }),
   resolveNewThreadEnvMode: (input: {
-    projectSettings: { settings: { defaultThreadEnvMode: "local" | "worktree" } };
+    projectSettings: { settings: { defaultThreadEnvMode: ThreadEnvMode } };
   }) => input.projectSettings.settings.defaultThreadEnvMode,
 }));
 vi.mock("@tanstack/react-router", () => ({

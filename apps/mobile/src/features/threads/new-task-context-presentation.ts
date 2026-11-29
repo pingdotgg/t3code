@@ -1,3 +1,4 @@
+import type { ThreadEnvMode } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -6,8 +7,6 @@ import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-drafts";
-
-type WorkspaceMode = "local" | "worktree";
 
 export function resolveNewTaskWorkspaceSelection(input: {
   readonly selection: ComposerDraftWorkspaceSelection | undefined;
@@ -33,7 +32,7 @@ export function resolveNewTaskWorkspaceSelection(input: {
 
 export function resolveNewTaskWorkspaceLabel(
   input: {
-    readonly workspaceMode: WorkspaceMode;
+    readonly workspaceMode: ThreadEnvMode;
     readonly worktreePath: string | null;
   },
   resolve: MessageResolver = m,
@@ -45,7 +44,7 @@ export function resolveNewTaskWorkspaceLabel(
 }
 
 export function resolveNewTaskBranchWorktreePath(input: {
-  readonly workspaceMode: WorkspaceMode;
+  readonly workspaceMode: ThreadEnvMode;
   readonly projectCwd: string;
   readonly branchWorktreePath: string | null | undefined;
 }): string | null {
@@ -95,7 +94,7 @@ export function resolveNewTaskBranchLabel(
   input: {
     readonly branchName: string | null;
     readonly startFromOrigin: boolean;
-    readonly workspaceMode: WorkspaceMode;
+    readonly workspaceMode: ThreadEnvMode;
     readonly pullRequestReference?: string;
   },
   resolve: MessageResolver = m,
@@ -130,7 +129,7 @@ export function resolveNewTaskBranchLabel(
 export function shouldCheckoutNewTaskBranch(input: {
   readonly branchIsCurrent: boolean;
   readonly branchWorktreePath: string | null | undefined;
-  readonly workspaceMode: WorkspaceMode;
+  readonly workspaceMode: ThreadEnvMode;
 }): boolean {
   return input.workspaceMode === "local" && !input.branchIsCurrent && !input.branchWorktreePath;
 }
@@ -194,7 +193,7 @@ export function fillNewTaskWorkspaceBranch(input: {
 export function resolveNewTaskDraftWorkspace(input: {
   readonly selection: ComposerDraftWorkspaceSelection | undefined;
   readonly canChooseWorkspace: boolean;
-  readonly defaultMode: WorkspaceMode;
+  readonly defaultMode: ThreadEnvMode;
   readonly defaultModeSettled: boolean;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean | undefined;

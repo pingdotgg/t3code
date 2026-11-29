@@ -12,6 +12,10 @@ import {
   TrimmedNonEmptyString,
 } from "./index.ts";
 import {
+  isActiveRunStatus,
+  isUnfinishedRunStatus,
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadShell,
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
@@ -47,6 +51,27 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("keeps active, queued and terminal run classifications distinct in shell activity", () => {
+    const activity = Schema.decodeUnknownSync(
+      Schema.Struct({ activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus }),
+    );
+    for (const status of OrchestrationV2RunStatus.literals) {
+      const active = ["preparing", "starting", "running", "waiting"].includes(status);
+      expect(isActiveRunStatus(status)).toBe(active);
+      expect(isUnfinishedRunStatus(status)).toBe(active || status === "queued");
+      if (active) expect(activity({ activityRunStatus: status }).activityRunStatus).toBe(status);
+      else expect(() => activity({ activityRunStatus: status })).toThrow();
+    }
+    expect(activity({})).toEqual({});
+    expect(activity({ activityRunStatus: undefined }).activityRunStatus).toBeUndefined();
+    expect(activity({ activityRunStatus: null })).toEqual({ activityRunStatus: null });
+    for (const status of [null, "", "future-status"]) {
+      expect(isActiveRunStatus(status)).toBe(false);
+      expect(isUnfinishedRunStatus(status)).toBe(false);
+    }
+    expect(() => activity({ activityRunStatus: "future-status" })).toThrow();
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

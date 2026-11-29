@@ -7,6 +7,7 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
+  isActiveRunStatus,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
@@ -56,7 +57,7 @@ import { mFallback, msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { MFunctionType } from "gt-i18n/types";
 
-const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
+// Waiting drains checkpoints after the provider turn ends, so there is nothing left to interrupt.
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
@@ -132,7 +133,7 @@ function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ThreadProjection["runs"][number],
 ): ThreadRunSummary {
-  const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
+  const turnStatus = isActiveRunStatus(run.status)
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
     : undefined;
   return {
@@ -184,7 +185,7 @@ export function deriveLatestThreadRun(projection: ThreadStructure): ThreadRunSum
 
 export function deriveThreadActivityRun(projection: ThreadStructure): ThreadRunSummary | null {
   const run =
-    latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
+    latestMatchingRun(projection, (candidate) => isActiveRunStatus(candidate.status)) ??
     presentedLatestRun(projection);
   return run === null ? null : summarizeThreadRun(projection, run);
 }
@@ -416,9 +417,7 @@ export function deriveThreadStructureRuntime(
   const usageLimitedRun = presentedUsageLimitRun(projection);
   const latestRunProjection = presentedLatestRun(projection);
   const activityRun = deriveThreadActivityRun(projection);
-  const liveActivityRun = latestMatchingRun(projection, (run) =>
-    ACTIVITY_RUN_STATUSES.has(run.status),
-  );
+  const liveActivityRun = latestMatchingRun(projection, (run) => isActiveRunStatus(run.status));
   const backgroundWorkHoldsRun = backgroundWorkHoldsCompletion(
     derivePendingBackgroundWork({
       latestRun: latestRunProjection,

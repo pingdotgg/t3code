@@ -1,4 +1,5 @@
 import {
+  type ThreadEnvMode,
   CommandId,
   MessageId,
   ThreadId,
@@ -32,7 +33,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  readonly workspaceMode: "local" | "worktree";
+  readonly workspaceMode: ThreadEnvMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin: boolean;

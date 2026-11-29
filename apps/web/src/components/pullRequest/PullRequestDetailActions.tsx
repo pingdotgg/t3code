@@ -1,4 +1,5 @@
 import type {
+  ThreadEnvMode,
   EnvironmentId,
   PullRequestAction,
   PullRequestMergeMethod,
@@ -90,7 +91,7 @@ export function PullRequestCheckoutMenu({
   checkoutRoot: string | null;
   canPrepareWorktree: boolean;
   canCheckoutHere: boolean;
-  onCheckout: (mode: "worktree" | "local") => void;
+  onCheckout: (mode: ThreadEnvMode) => void;
   pickableEnvironments: ReadonlyArray<PickableEnvironment>;
   actingEnvironmentId: EnvironmentId;
   onActingEnvironmentChange: (environmentId: EnvironmentId) => void;
