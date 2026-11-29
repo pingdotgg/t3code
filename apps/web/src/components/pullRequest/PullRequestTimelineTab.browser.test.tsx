@@ -101,10 +101,17 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
 
-it.each(["review", "issue-comment", "resolved-reply"] as const)(
+it.each(["review", "bodyless-review", "issue-comment", "resolved-reply"] as const)(
   "reveals a linked %s below the virtual viewport",
   async (kind) => {
-    const url = `${detail.url}#${kind === "review" ? "pullrequestreview-123" : kind === "issue-comment" ? "issuecomment-123" : "discussion_r123"}`;
+    const isReview = kind === "review" || kind === "bodyless-review";
+    const hash = {
+      review: "pullrequestreview-123",
+      "bodyless-review": "pullrequestreview-999",
+      "issue-comment": "issuecomment-123",
+      "resolved-reply": "discussion_r123",
+    }[kind];
+    const url = `${detail.url}#${hash}`;
     const linkedDetail: PullRequestDetailView = {
       ...detail,
       comments:
@@ -113,14 +120,36 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
           : [
               {
                 id: "linked",
-                kind,
+                kind: isReview ? "review" : "issue-comment",
                 author: detail.author,
-                body: "Linked reply",
+                body: kind === "bodyless-review" ? "" : "Linked reply",
                 createdAt: "2026-10-01T00:00:00Z",
                 url,
                 path: null,
-                reviewState: kind === "review" ? "CHANGES_REQUESTED" : null,
+                reviewState:
+                  kind === "review"
+                    ? "CHANGES_REQUESTED"
+                    : kind === "bodyless-review"
+                      ? "APPROVED"
+                      : null,
               },
+              ...(isReview
+                ? [
+                    {
+                      id: "other-review",
+                      kind: "review" as const,
+                      author: detail.author,
+                      body: "Other review",
+                      createdAt: "2026-10-01T00:01:00Z",
+                      url: `${detail.url}#pullrequestreview-124`,
+                      path: null,
+                      reviewState:
+                        kind === "bodyless-review"
+                          ? ("CHANGES_REQUESTED" as const)
+                          : ("APPROVED" as const),
+                    },
+                  ]
+                : []),
             ],
       reviewThreads:
         kind !== "resolved-reply"
@@ -168,8 +197,33 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
         />
       </div>,
     );
-    await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
+    const visibleLocator =
+      kind === "bodyless-review"
+        ? screen.getByText(/^approved$/i)
+        : screen.getByText("Linked reply", { exact: true });
+    await expect.element(visibleLocator).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+    const targets = screen.container.querySelectorAll<HTMLElement>("[data-pr-link-target=true]");
+    expect(targets).toHaveLength(1);
+    const target = targets[0]!;
+    if (kind === "bodyless-review") {
+      const heading = target.querySelector("h2");
+      expect(heading?.textContent).toMatch(/approved/i);
+      expect(heading?.textContent).toContain("author");
+    } else {
+      expect(target.textContent).toContain("Linked reply");
+    }
+    expect(target.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(target);
+    if (isReview) {
+      await expect.element(screen.getByText("Other review", { exact: true })).toBeVisible();
+      expect(
+        screen
+          .getByText("Other review", { exact: true })
+          .element()
+          .closest("[data-pr-link-target]"),
+      ).toBeNull();
+    }
     await screen.rerender(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab
@@ -184,7 +238,8 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
         />
       </div>,
     );
-    await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
+    await expect.element(visibleLocator).toBeVisible();
+    expect(screen.container.querySelectorAll("[data-pr-link-target=true]")).toHaveLength(1);
   },
 );
 
