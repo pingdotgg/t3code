@@ -25,6 +25,7 @@ import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useNavigation } from "@react-navigation/native";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -212,6 +213,7 @@ export function IssuesScreen(
   ];
 
   const paneRole = usePaneRole();
+  const hasAmbient = useHasAmbientBackdrop();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
@@ -298,7 +300,7 @@ export function IssuesScreen(
       : null;
 
   const content = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
+    <View className={hasAmbient ? "flex-1" : sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
         data={entries}

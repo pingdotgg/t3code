@@ -17,9 +17,11 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { use, type ComponentProps } from "react";
+import { use, type ComponentProps, type ReactNode } from "react";
 
+import { AppAmbientSurface } from "../../components/ui/AppAmbientBackground";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
+import { usePaneRole } from "../../components/ui/Pane";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 
 import {
@@ -89,6 +91,14 @@ function WorkspaceStackView(props: ViewProps) {
   );
 }
 
+function AndroidStackScreenSurface(props: { readonly children: ReactNode }) {
+  return (
+    <AppAmbientSurface surface={usePaneRole() === "sidebar" ? "drawer" : "screen"}>
+      {props.children}
+    </AppAmbientSurface>
+  );
+}
+
 function WorkspaceStackNavigator({
   id,
   initialRouteName,
@@ -143,7 +153,11 @@ function WorkspaceStackNavigator({
                         </BottomSheetContext>
                       ),
                     }
-                  : undefined),
+                  : {
+                      render: () => (
+                        <AndroidStackScreenSurface>{descriptor.render()}</AndroidStackScreenSurface>
+                      ),
+                    }),
               },
             ]),
           )}

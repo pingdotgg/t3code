@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
+import { CODEY_TASK_LIST_ENV } from "./codeyTaskList.ts";
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
@@ -98,25 +99,29 @@ describe("pi T3 MCP injection", () => {
     );
   });
 
-  it("sets the provider family from the adapter and ignores an inherited family label", () => {
+  it("scopes Codey branding and task-list settings to eligible launches", () => {
     const common = {
       launchArgs: [],
-      environment: { [T3_PI_PROVIDER_FAMILY_ENV]: "codey" },
+      environment: { [T3_PI_PROVIDER_FAMILY_ENV]: "codey", [CODEY_TASK_LIST_ENV]: "1" },
       mcpSession: undefined,
       extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
     };
-    assert.isUndefined(
-      buildPiRpcLaunch({ ...common, family: "pi" }).env[T3_PI_PROVIDER_FAMILY_ENV],
-    );
-    assert.equal(
-      buildPiRpcLaunch({ ...common, family: "codey" }).env[T3_PI_PROVIDER_FAMILY_ENV],
-      "codey",
-    );
-    assert.isUndefined(
-      buildPiRpcLaunch({ ...common, family: "codey", disableExtensions: true }).env[
-        T3_PI_PROVIDER_FAMILY_ENV
-      ],
-    );
+    const pi = buildPiRpcLaunch({ ...common, family: "pi" }).env;
+    assert.isUndefined(pi[T3_PI_PROVIDER_FAMILY_ENV]);
+    assert.isUndefined(pi[CODEY_TASK_LIST_ENV]);
+    const codey = buildPiRpcLaunch({ ...common, family: "codey" }).env;
+    assert.equal(codey[T3_PI_PROVIDER_FAMILY_ENV], "codey");
+    assert.equal(codey[CODEY_TASK_LIST_ENV], "1");
+    const shortLived = buildPiRpcLaunch({ ...common, family: "codey", shortLived: true }).env;
+    assert.equal(shortLived[T3_PI_PROVIDER_FAMILY_ENV], "codey");
+    assert.isUndefined(shortLived[CODEY_TASK_LIST_ENV]);
+    const noExtensions = buildPiRpcLaunch({
+      ...common,
+      family: "codey",
+      disableExtensions: true,
+    }).env;
+    assert.isUndefined(noExtensions[T3_PI_PROVIDER_FAMILY_ENV]);
+    assert.isUndefined(noExtensions[CODEY_TASK_LIST_ENV]);
   });
 
   it("forces tools and user extensions off for unattended text generation", () => {

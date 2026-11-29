@@ -5,6 +5,7 @@ import { Platform, Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { NewThreadButton } from "../../components/NewThreadButton";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
@@ -15,16 +16,17 @@ export function WorkspaceEmptyDetail(props: {
   readonly onAddConnection?: () => void;
 }) {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   const pullRequests = props.tab === "pullRequests";
   const issues = props.tab === "issues";
   const settings = props.tab === "settings";
   if (props.tab !== undefined && props.tab !== "settings" && !workspaceUsesColumns(props.tab))
-    return <View className="flex-1 bg-screen" />;
+    return <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"} />;
   return (
     <ScreenContent surface="screen">
       <View
         className={
-          Platform.OS === "android"
+          Platform.OS === "android" || hasAmbient
             ? "flex-1 items-center justify-center px-10"
             : "flex-1 items-center justify-center bg-screen px-10"
         }

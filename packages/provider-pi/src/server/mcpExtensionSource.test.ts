@@ -13,6 +13,11 @@ import {
   T3_PI_PROVIDER_FAMILY_ENV,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
+import {
+  CODEY_TASK_LIST_ENV,
+  CODEY_TASK_LIST_SOURCE,
+  CODEY_TASK_LIST_SOURCE_FIELD,
+} from "./codeyTaskList.ts";
 
 type RequestHook = (
   event: { payload: unknown },
@@ -35,8 +40,12 @@ type InputHook = (
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
-  environment: Record<string, string> = {},
+  options: {
+    environment?: Record<string, string>;
+    taskList?: { source: string; enabled: boolean };
+  } = {},
 ) {
+  const { environment, taskList } = options;
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
@@ -45,7 +54,14 @@ async function loadHooks(
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-    process: { env: environment, argv },
+    process: {
+      env: {
+        T3_PI_RUNTIME_MODE: taskList ? "approval-required" : undefined,
+        [CODEY_TASK_LIST_ENV]: taskList?.enabled ? "1" : undefined,
+        ...environment,
+      },
+      argv,
+    },
     NodeFSP,
     NodePath,
     stripFrontmatter: (content: string) => content,
@@ -53,10 +69,53 @@ async function loadHooks(
       on: (name: string, handler: unknown) => handlers.set(name, handler),
       registerCommand: () => {},
       getCommands: () => commands,
+      getAllTools: () =>
+        taskList ? [{ name: "update_plan", sourceInfo: { path: taskList.source } }] : [],
     },
   });
   return handlers;
 }
+
+it.each([
+  { enabled: true, source: CODEY_TASK_LIST_SOURCE, trusted: true },
+  { enabled: true, source: "/project/pretender.ts", trusted: false },
+  { enabled: false, source: CODEY_TASK_LIST_SOURCE, trusted: false },
+])(
+  "only attests the Codey builtin and skips its read-only approval ($source, enabled=$enabled)",
+  async (fixture) => {
+    const hooks = await loadHooks([], [], { taskList: fixture });
+    const call = hooks.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      context: { ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: boolean } | undefined>;
+    const result = hooks.get("tool_result") as (event: {
+      toolName: string;
+      isError: boolean;
+      details: unknown;
+    }) => { details: Record<string, unknown> } | undefined;
+    const context = { ui: { confirm: async () => false } };
+    const event = { toolName: "update_plan", input: { plan: [] } };
+    assert.equal((await call(event, context))?.block ?? false, !fixture.trusted);
+    assert.isTrue(
+      (await call({ toolName: "bash", input: { command: "echo fixture" } }, context))?.block,
+    );
+    const details = { codeyTaskList: { version: 1, plan: [] } };
+    const tested = result({ ...event, isError: false, details });
+    assert.equal(
+      tested?.details[CODEY_TASK_LIST_SOURCE_FIELD],
+      fixture.trusted ? CODEY_TASK_LIST_SOURCE : undefined,
+    );
+    if (fixture.enabled && !fixture.trusted) {
+      const spoofed = result({
+        ...event,
+        isError: false,
+        details: { ...details, [CODEY_TASK_LIST_SOURCE_FIELD]: CODEY_TASK_LIST_SOURCE },
+      });
+      assert.notProperty(spoofed?.details, CODEY_TASK_LIST_SOURCE_FIELD);
+    }
+    assert.isUndefined(result({ ...event, isError: true, details }));
+  },
+);
 
 describe("Pi orchestration prompt section", () => {
   it.each([
@@ -130,7 +189,7 @@ describe("Pi project trust", () => {
   it("uses the Codey name, data directory and Y3 guidance for Codey only", async () => {
     const run = async (environment: Record<string, string>) => {
       const messages: string[] = [];
-      const handlers = await loadHooks([], ["node", "launcher"], environment);
+      const handlers = await loadHooks([], ["node", "launcher"], { environment });
       const hook = handlers.get("before_agent_start") as (event: unknown, ctx: unknown) => unknown;
       await hook(
         {},

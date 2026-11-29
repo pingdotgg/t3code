@@ -1,3 +1,4 @@
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -180,6 +181,7 @@ export function PullRequestsScreen(
     result.updateEntry,
   );
   const paneRole = usePaneRole();
+  const hasAmbient = useHasAmbientBackdrop();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedPullRequestKey ?? primaryColumn?.selectedPullRequestKey;
   const connectedKey = connectedTargets.map((target) => target.environmentId).join("\n");
@@ -271,7 +273,7 @@ export function PullRequestsScreen(
     />
   );
   const list = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
+    <View className={hasAmbient ? "flex-1" : sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
         data={entries}

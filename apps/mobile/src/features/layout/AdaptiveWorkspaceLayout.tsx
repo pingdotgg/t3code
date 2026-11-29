@@ -4,7 +4,10 @@ import {
   WorkspacePresentationHostContext,
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
-import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
@@ -96,6 +99,7 @@ import { HomeListOptionsProvider } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
+import { AppAmbientBackground } from "../../components/ui/AppAmbientBackground";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
@@ -275,6 +279,8 @@ function AdaptiveWorkspaceLayoutContent(
 ) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const { themeAppearance } = useAppearancePreferences();
+  const dark = themeAppearance === "dark";
   const projectGroupingMode = props.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
   const usesPresentationHost = use(WorkspacePresentationHostContext);
@@ -1016,8 +1022,11 @@ function AdaptiveWorkspaceLayoutContent(
   const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
     <View
       testID="adaptive-workspace-layout"
-      className={Platform.OS === "android" ? "flex-1 flex-row bg-header" : "flex-1 flex-row"}
+      className={
+        Platform.OS === "android" && !dark ? "flex-1 flex-row bg-header" : "flex-1 flex-row"
+      }
     >
+      {dark ? <AppAmbientBackground /> : null}
       <AndroidHingeObserver onChange={handleHingeChange} />
       {shouldRenderNavigationRail ? (
         <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />
@@ -1072,8 +1081,12 @@ function AdaptiveWorkspaceLayoutContent(
       <Animated.View
         className={
           Platform.OS === "android"
-            ? "max-w-full shrink-0 overflow-hidden bg-header"
-            : "flex-1 overflow-hidden bg-screen"
+            ? dark
+              ? "max-w-full shrink-0 overflow-hidden"
+              : "max-w-full shrink-0 overflow-hidden bg-header"
+            : dark
+              ? "flex-1 overflow-hidden"
+              : "flex-1 overflow-hidden bg-screen"
         }
         style={Platform.OS === "android" ? androidContentSlotStyle : undefined}
         collapsable={false}

@@ -4,6 +4,7 @@ import { memo } from "react";
 import { Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
@@ -26,6 +27,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   const gt = useGT();
   const { item } = props;
   const stockDark = useMobileStockDark();
+  const hasAmbient = useHasAmbientBackdrop();
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
     : props.sidebar
@@ -61,8 +63,9 @@ export const IssueListRow = memo(function IssueListRow(props: {
         className={cn(
           "flex-row gap-3 overflow-hidden",
           !props.sidebar && "px-4 active:bg-row-hover",
-          props.sidebar && !stockDark && "bg-drawer",
-          stockDark && "my-0.5 border border-focus/15 bg-card",
+          props.sidebar && !stockDark && !hasAmbient && "bg-drawer",
+          stockDark && "my-0.5 border border-focus/15",
+          stockDark && (hasAmbient ? "bg-card/70" : "bg-card"),
           stockDark && !props.sidebar && "mx-3 mb-1 rounded-2xl",
           props.sidebar && !props.selected && "active:bg-thread-hover",
           props.selected && "bg-thread-selected",

@@ -3,6 +3,7 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
@@ -66,6 +67,7 @@ export const PullRequestListRow = memo(
   }) {
     const { item } = props;
     const stockDark = useMobileStockDark();
+    const hasAmbient = useHasAmbientBackdrop();
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
       : props.sidebar
@@ -150,8 +152,9 @@ export const PullRequestListRow = memo(
             className={cn(
               "flex-row gap-3 overflow-hidden",
               !props.sidebar && "px-4 active:bg-row-hover",
-              props.sidebar && !stockDark && "bg-drawer",
-              stockDark && "my-0.5 border border-focus/15 bg-card",
+              props.sidebar && !stockDark && !hasAmbient && "bg-drawer",
+              stockDark && "my-0.5 border border-focus/15",
+              stockDark && (hasAmbient ? "bg-card/70" : "bg-card"),
               stockDark && !props.sidebar && "mx-3 mb-1 rounded-2xl",
               props.sidebar && !props.selected && "active:bg-thread-hover",
               props.selected && "bg-thread-selected",

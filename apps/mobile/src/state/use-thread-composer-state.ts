@@ -6,6 +6,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import { deriveThreadActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -382,6 +383,10 @@ export function useThreadComposerState(input: {
   const activeRunId =
     selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
       ? selectedThreadRuntime.activeRunId
+      : null;
+  const activeSteps =
+    selectedThreadProjection && !selectedThreadDetailBehindShell
+      ? deriveThreadActiveSteps(selectedThreadProjection.projection, activeRunId)
       : null;
   const compactCommandIsActive = (() => {
     const queuedCompact = selectedThreadQueuedMessages.some(
@@ -1051,6 +1056,7 @@ export function useThreadComposerState(input: {
     dismissFeedback,
     selectedThreadFeed,
     selectedThreadActivityRun,
+    activeSteps,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,

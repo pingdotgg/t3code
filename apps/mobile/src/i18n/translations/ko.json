@@ -5693,5 +5693,15 @@
   "3ee30a50b70fffab": "{by}에서 철회했습니다: {reason}",
   "201490988858b511": "{by}에서 철회함",
   "46d614fa7b4bf1e5": "워크플로 실행",
-  "3fe1ce4db810d638": "로컬 네트워크, 테일넷 또는 Y3 Connect 게이트웨이를 통해 연결하세요. 제공업체 인증 정보는 호스트에 저장됩니다."
+  "3fe1ce4db810d638": "로컬 네트워크, 테일넷 또는 Y3 Connect 게이트웨이를 통해 연결하세요. 제공업체 인증 정보는 호스트에 저장됩니다.",
+  "3ab002fe08aee2bf": "단계 {current}/{total}",
+  "d3d88b57e60bcc26": "전체 {total}단계 중 {current}단계: {step}",
+  "7342bfc328008926": "진행 중",
+  "353b08f4363dbb2c": "대기 중",
+  "cb17fafa0411fe90": "실패",
+  "251ca8cfb8abb0af": "건너뜀",
+  "4002125178aa9216": "실패 {current}/{total}",
+  "3e52fa00e66bdcdc": "완료 {current}/{total}",
+  "ac6ca14e97c5d0de": "전체 {total}단계 중 {current}단계: {step}({status})",
+  "70a90661aff45644": "{step}({status})"
 }

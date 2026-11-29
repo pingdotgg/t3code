@@ -320,7 +320,7 @@ import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ActiveStepsBar } from "./chat/ActiveStepsBar";
-import { deriveActiveSteps } from "./chat/ActiveStepsBar.logic";
+import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -2179,6 +2179,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? activeActivityRun.runId
                 : null))
           : null,
+        serverProjection?.runs ?? [],
       );
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,

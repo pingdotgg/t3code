@@ -2,6 +2,7 @@ import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
 import { AppBar } from "../../components/ui/AppBar";
@@ -363,8 +364,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     });
   }, [incomingShare, isFocused, reservedDestinationProject, selectDetail]);
 
+  const hasAmbient = useHasAmbientBackdrop();
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <View collapsable={false} className={hasAmbient ? "flex-1" : "flex-1 bg-sheet"}>
       <NewTaskHeader
         title={screenTitle}
         subtitle={incomingShareSubtitle}

@@ -1,6 +1,7 @@
 import { RNHostView, TopAppBar } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, height } from "@expo/ui/jetpack-compose/modifiers";
 import type { ReactElement } from "react";
+import { useHasAmbientBackdrop } from "./AmbientSurfaceContext";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
@@ -14,6 +15,7 @@ export function NativeAppBar(props: {
   readonly nativeActions?: ReactElement;
 }) {
   const { colors } = useControlTheme();
+  const hasAmbient = useHasAmbientBackdrop();
   const layout = useToolbarLayout();
   return (
     // The bar's height is fixed, so React Native lays out the screen below it from the first frame
@@ -24,7 +26,7 @@ export function NativeAppBar(props: {
         // Every header shares the list toolbar's height, so titles line up across panes.
         modifiers={[fillMaxWidth(), height(layout.height)]}
         colors={{
-          containerColor: colors["--color-header"],
+          containerColor: hasAmbient ? "transparent" : colors["--color-header"],
           titleContentColor: colors["--color-header-foreground"],
           navigationIconContentColor: colors["--color-header-foreground"],
           actionIconContentColor: colors["--color-header-foreground"],

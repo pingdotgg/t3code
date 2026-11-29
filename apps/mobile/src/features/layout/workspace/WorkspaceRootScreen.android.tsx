@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { useHasAmbientBackdrop } from "../../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../../components/ui/AppBar";
 import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
@@ -37,6 +38,7 @@ export function WorkspaceRootScreen() {
 
 function WorkspaceRoot() {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const workspace = useWorkspaceTabs()!;
@@ -69,7 +71,11 @@ function WorkspaceRoot() {
 
   return (
     <WorkspaceTabsContext value={context}>
-      <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
+      <View
+        className={
+          hasAmbient ? "flex-1" : layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"
+        }
+      >
         {!layout.usesSplitView ? (
           <NativeStackScreenOptions options={{ headerShown: false }} />
         ) : null}
@@ -86,7 +92,7 @@ function WorkspaceRoot() {
         >
           {enabled.length === 0 ? (
             layout.usesSplitView ? (
-              <View className="flex-1 bg-screen" />
+              <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"} />
             ) : (
               <WorkspaceNoTabs />
             )

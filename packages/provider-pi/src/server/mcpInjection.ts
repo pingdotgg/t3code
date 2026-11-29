@@ -2,6 +2,7 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
+import { CODEY_TASK_LIST_ENV } from "./codeyTaskList.ts";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import {
@@ -328,6 +329,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[CODEY_TASK_LIST_ENV];
   delete environment[T3_PI_PROVIDER_FAMILY_ENV];
 
   return {
@@ -339,6 +341,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasT3Extension && input.family === "codey"
         ? { [T3_PI_PROVIDER_FAMILY_ENV]: "codey" }
+        : {}),
+      ...(hasT3Extension && input.family === "codey" && !input.shortLived
+        ? { [CODEY_TASK_LIST_ENV]: "1" }
         : {}),
       ...(hasT3Extension && input.runtimeMode !== undefined
         ? {

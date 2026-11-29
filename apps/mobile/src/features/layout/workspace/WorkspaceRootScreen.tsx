@@ -13,6 +13,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CompactBrandTitle } from "../../../components/CompactBrandTitle";
+import { useHasAmbientBackdrop } from "../../../components/ui/AmbientSurfaceContext";
 import { HeaderItemsWidthContext } from "../../../native/header-items-width";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import {
@@ -89,6 +90,7 @@ function WorkspaceRootTitle(props: {
 function WorkspaceRootContent() {
   const gt = useGT();
   const m = useMessages();
+  const hasAmbient = useHasAmbientBackdrop();
   const navigation = useNavigation();
   const { width: windowWidth } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
@@ -139,7 +141,9 @@ function WorkspaceRootContent() {
 
   return (
     <WorkspaceTabsContext value={context}>
-      <View className={sidebarPicker ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
+      <View
+        className={hasAmbient ? "flex-1" : sidebarPicker ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+      >
         <NativeStackScreenOptions
           optionsVersion={[
             settingsOpen,
