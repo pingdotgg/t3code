@@ -502,7 +502,8 @@ const make = Effect.gen(function* () {
       .map((item) => row(item, `was due ${timeLabel(due(item))}, still open`));
     const [failed] = yield* sql<{ n: number }>`
       SELECT COUNT(*) AS n FROM kin_wakeups
-      WHERE org_id = ${orgId} AND status IN ('failed', 'timed_out') AND started_at >= ${dayStart}
+      WHERE org_id = ${orgId} AND status IN ('failed', 'timed_out') AND kind = 'turn'
+        AND started_at >= ${dayStart}
       ORDER BY n`;
     const [dreams] = yield* sql<{ n: number }>`
       SELECT COUNT(*) AS n FROM kin_dream_runs

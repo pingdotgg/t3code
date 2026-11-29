@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
 import * as ClaudeAdapterV2 from "../../../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ServerSettingsService } from "../../../../serverSettings.ts";
@@ -12,6 +13,8 @@ import {
   sessionEnvironment,
   withConfinementHook,
 } from "../../../claudeConfinement.ts";
+import { cacheSessionsOf } from "../../../host/cacheSessions.ts";
+import { KinServer } from "../../../KinServer.ts";
 import { type KinSessionPlan, KinSessions } from "../session.ts";
 import * as SessionContext from "../sessionContext.ts";
 import type { KinProvider } from "./provider.ts";
@@ -333,7 +336,8 @@ const decisionHook = (plan: KinSessionPlan): HookCallbackMatcher => ({
       const reason = await Effect.runPromise(plan.refusal);
       if (reason !== undefined) return refused(reason);
       if (input.tool_name === "Read" && plan.fileRead !== undefined) {
-        const marked = await Effect.runPromise(plan.fileRead);
+        const file = (input.tool_input as { file_path?: unknown } | undefined)?.file_path;
+        const marked = await Effect.runPromise(plan.fileRead(file));
         return marked === undefined ? {} : refused(marked);
       }
       if (!WEB_READS.has(input.tool_name)) return {};
@@ -352,10 +356,12 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
       const sessions = yield* KinSessions;
       if (!sessions.enabled) return runner;
       const confiner = yield* makeConfiner();
+      const path = yield* Path.Path;
       const context = Option.getOrUndefined(
         yield* Effect.serviceOption(SessionContext.KinSessionContext),
       );
       const settings = yield* Effect.serviceOption(ServerSettingsService);
+      const cache = cacheSessionsOf(Option.getOrUndefined(yield* Effect.serviceOption(KinServer)));
       let reportedMissingContext = false;
       const runHook = Effect.runPromiseWith(yield* Effect.context<never>());
       return ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
@@ -405,23 +411,53 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                 }),
               ),
           });
+          if (plan.seat === "owner" && context !== undefined && !input.refresh) {
+            const home = options.env?.HOME ?? (yield* HostProcess.HomeDirectory);
+            const configured = options.env?.CLAUDE_CONFIG_DIR?.trim();
+            const root = configured
+              ? path.resolve(options.cwd ?? ".", configured)
+              : path.join(home, ".claude");
+            context.trackConfig(plan.thread, path.join(root, "projects"));
+          }
           const ttl = options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL;
-          return yield* runner.open({
+          const block =
+            leadingInstructions === undefined
+              ? undefined
+              : {
+                  type: "text" as const,
+                  text: leadingInstructions,
+                  cache_control: {
+                    type: "ephemeral" as const,
+                    ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
+                  },
+                };
+          const query = yield* runner.open({
             ...input,
             options,
-            ...(leadingInstructions === undefined || input.refresh || options.resume !== undefined
+            ...(block === undefined || input.refresh || options.resume !== undefined
               ? {}
-              : {
-                  leadingCacheBlock: {
-                    type: "text",
-                    text: leadingInstructions,
-                    cache_control: {
-                      type: "ephemeral",
-                      ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
-                    },
-                  },
-                }),
+              : { leadingCacheBlock: block }),
           });
+          if (
+            cache === undefined ||
+            input.refresh ||
+            block === undefined ||
+            (plan.seat !== "owner" && plan.seat !== "confined") ||
+            Option.isNone(settings)
+          )
+            return query;
+          const host = yield* settings.value.getSettings.pipe(Effect.option);
+          if (Option.isNone(host)) return query;
+          return yield* cache.observeQuery(
+            {
+              options,
+              block,
+              threadId: plan.thread,
+              seat: plan.seat,
+            },
+            host.value,
+            query,
+          );
         }),
       });
     }),

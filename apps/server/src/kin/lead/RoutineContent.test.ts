@@ -983,6 +983,24 @@ it.effect("an evening whose only news is in Kin's records is summed up, by the c
       assert.deepStrictEqual(JSON.parse(facts ?? "{}").today, {
         finished: ["W-6 Beta release to two pilot clinics (task): marked done by Owner (owner)"],
       });
+      // Failed cache maintenance is not a failed wake-up.
+      const at = Date.parse("2026-11-09T00:40:00.000Z");
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+          status, event_ids, kind, carry_json)
+        VALUES ('kin-upkeep:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep', NULL),
+          ('kin-compaction:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep', '{"action":"compaction"}')`;
+      yield* sql`UPDATE kin_wakeups SET tokens_json = '{"read":31000,"written":100,"input":4,"output":1,"cost":0.008}'
+        WHERE wakeup_id = 'kin-upkeep:fixture'`;
+      yield* sql`INSERT INTO kin_budget (org_id, day, lead_units) VALUES (${orgId}, '2026-11-09', 3208)`;
+      yield* sql`INSERT INTO kin_budget_charges (org_id, wakeup_id, day, units, tokens_json)
+        VALUES (${orgId}, 'kin-upkeep:fixture', '2026-11-09', 3208,
+          '[{"turnTokenUsage":{"inputTokens":31104,"cachedInputTokens":31000,"outputTokens":1}}]')`;
+      const after = yield* content.eveningFacts(orgId, agentId);
+      assert.include(JSON.parse(after ?? "{}"), {
+        failedWakeups: 0,
+        units: 3208,
+        cacheHitRate: 31_000 / 31_104,
+      });
     }).pipe(Effect.orDie),
   ),
 );

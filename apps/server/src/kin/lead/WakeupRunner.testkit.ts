@@ -65,6 +65,7 @@ import {
   CARRIED_TURN_NOTE,
   KinLeadPrompt,
   KinLeadPromptError,
+  renderSessionDelta,
   type KinLeadPromptInput,
 } from "./LeadPrompt.ts";
 import { KinTurnContent } from "./turn/content.ts";
@@ -301,6 +302,9 @@ type HarnessOptions = {
   readonly steering?: Deferred.Deferred<void>;
   /** Every prompt the runner builds, in order. */
   readonly prompts?: Array<KinLeadPromptInput>;
+  readonly standingRules?: () => string;
+  readonly includeRulebook?: boolean;
+  readonly memoryIndex?: () => string;
   /** Called on every `readyLeads` pass the runner makes. */
   readonly onReadyLeads?: () => void;
   readonly afterSteerClaim?: Effect.Effect<void>;
@@ -876,7 +880,12 @@ function parts(options: HarnessOptions) {
         const build = Effect.fn("test.buildLeadPrompt")(
           function* (input: KinLeadPromptInput) {
             yield* recordAudience(input, yield* turnAudience(input));
-            input.observePrompt?.(fingerprintPrompt(["invented standing"], "invented index"));
+            input.observePrompt?.(
+              fingerprintPrompt(
+                [options.standingRules?.() ?? "invented standing"],
+                options.memoryIndex?.() ?? "invented index",
+              ),
+            );
             options.prompts?.push(input);
             return "Wake up";
           },
@@ -887,17 +896,26 @@ function parts(options: HarnessOptions) {
           build,
           buildSession: Effect.fn("test.buildLeadSession")(function* (input) {
             const full = yield* build(input);
+            const index = yield* encodeJson(options.memoryIndex?.() ?? "invented index").pipe(
+              Effect.orDie,
+            );
+            const sections = { header: "Tidewater Freight" };
             return {
-              full,
+              full: options.includeRulebook
+                ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
+                : full,
               message: "Tidewater message",
               standing: "Tidewater standing",
+              standingRules: options.standingRules?.() ?? "invented standing",
               standingKey: "tidewater",
-              sections: { header: "Tidewater Freight" },
-              index: "invented index",
+              sections,
+              index,
               delta:
                 input.previous === undefined
                   ? "Tidewater Freight"
-                  : `${CARRIED_TURN_NOTE}\n\nTidewater Freight`,
+                  : options.memoryIndex === undefined
+                    ? `${CARRIED_TURN_NOTE}\n\nTidewater Freight`
+                    : renderSessionDelta({ sections, index }, input.previous).delta,
               indexChanged: 0,
               compactInstructions: "",
               workChanges: undefined,
@@ -936,6 +954,8 @@ function parts(options: HarnessOptions) {
           })),
       checkoutPaths: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
       ensureCheckouts: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
+      readRules: () => Effect.sync(() => options.standingRules?.() ?? "invented standing"),
+      standingChange: () => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at }))),
       readPromptSnapshot: () =>
         Effect.succeed({ rules: "rules", index: "index", items: [], bodies: new Map() }),
       readItemQuietly:

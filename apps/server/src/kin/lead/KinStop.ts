@@ -372,7 +372,10 @@ const make = Effect.gen(function* () {
             : yield* sql`UPDATE kin_org_state SET stop_managed = 1, paused = 1, paused_at = ${now},
                 paused_by = ${person.personId}, reason = ${reason}
               WHERE org_id = ${input.orgId} AND paused = 0 RETURNING org_id`;
-        if (changed.length > 0) yield* (yield* KinRefreshObserver).touch(input.orgId, "stop");
+        if (changed.length > 0) {
+          yield* sql`DELETE FROM kin_session_seen WHERE org_id = ${input.orgId}`;
+          yield* (yield* KinRefreshObserver).touch(input.orgId, "stop");
+        }
         const messages: ReadonlyArray<KinMessage> =
           changed.length === 0 ? [] : yield* notice(input.orgId, now, "pause", PAUSED_NOTICE);
         return { state: yield* state(input.orgId), messages };

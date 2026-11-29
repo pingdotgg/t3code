@@ -153,10 +153,12 @@ export class KinTurnContent extends Context.Service<
           let chars = TURN_TEXT_CHARS;
           let fileShown = false;
           // Margins, line breaks and page marks count against the budget; the cut counts the file's own.
+          // Only a PDF's text is a bill bills_add could read; a spreadsheet or note is not.
           const quoted = (
             name: string,
             heading: string,
             parts: ReadonlyArray<{ readonly mark?: string; readonly text: string }>,
+            pdf = false,
           ) => {
             const shown: Array<string> = [];
             let kept = 0;
@@ -181,7 +183,7 @@ export class KinTurnContent extends Context.Service<
                 const before = index === 0 ? 0 : breaks[index - 1]!.length;
                 if (fits(`${FILE_LINE}${line}`)) {
                   kept += before + line.length;
-                  fileShown ||= line.trim() !== "";
+                  if (pdf) fileShown ||= line.trim() !== "";
                   continue;
                 }
                 let room = chars - (shown.length > 0 ? 1 : 0) - FILE_LINE.length;
@@ -191,7 +193,7 @@ export class KinTurnContent extends Context.Service<
                   const part = line.slice(0, room);
                   fits(`${FILE_LINE}${part}`);
                   kept += before + part.length;
-                  fileShown ||= part.trim() !== "";
+                  if (pdf) fileShown ||= part.trim() !== "";
                 }
                 cut = true;
                 break;
@@ -246,6 +248,7 @@ export class KinTurnContent extends Context.Service<
                     name,
                     `Text of "${name}", ${read.length} pages`,
                     read.map((text, index) => ({ mark: `--- Page ${index + 1} ---`, text })),
+                    true,
                   ),
                 );
               else if (read._tag === "scanned" && images.length > 0)

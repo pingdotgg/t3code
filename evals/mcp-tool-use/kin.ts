@@ -187,6 +187,8 @@ import {
   renderSessionDelta,
   workForText,
   changeNoteLine,
+  isStandingRuleChange,
+  renderStandingRuleChanges,
   KEEP_WARM_PROMPT,
   summaryNote,
   type ChangeNote,
@@ -1068,7 +1070,7 @@ const fillJson = (text: string, name: string, render: (input: never) => string) 
 
 type CaseChangeNote = ChangeNote extends infer Note
   ? Note extends ChangeNote
-    ? Omit<Note, "at"> & { readonly at: string }
+    ? Omit<Note, "at"> & { readonly at?: string }
     : never
   : never;
 /**
@@ -1081,13 +1083,24 @@ const fillNotes = (text: string) =>
     fillJson(
       text,
       "SESSION_CHANGES",
-      (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) =>
-        renderSessionChanges(
-          input.notes.map((note) =>
-            changeNoteLine({ ...note, at: Date.parse(note.at) }, Date.parse(input.now), input.zone),
-          ),
-          [],
-        ) ?? "",
+      (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) => {
+        const now = Date.parse(input.now);
+        const notes = input.notes.map(({ at, ...note }) => ({
+          ...note,
+          ...(at === undefined ? {} : { at: Date.parse(at) }),
+        }));
+        const standing = renderStandingRuleChanges(
+          notes.filter(isStandingRuleChange),
+          now,
+          input.zone,
+        );
+        if (standing._tag === "overflow")
+          throw new Error("Standing rule notes exceed the carry bound");
+        const data = notes
+          .filter((note) => !isStandingRuleChange(note))
+          .map((note) => changeNoteLine(note, now, input.zone));
+        return renderSessionChanges(data, [], standing.text) ?? "";
+      },
     ),
     "SUMMARY_NOTE",
     (input: { summary: string; at: string; now: string; zone: string }) =>

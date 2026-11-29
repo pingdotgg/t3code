@@ -29,6 +29,7 @@ const layer = Layer.mergeAll(
     owner: { _tag: "person", orgId: KinOrgId.make("invented"), personId: KinPersonId.make("rhea") },
     resolve: () => Effect.succeed([]),
     resolveAgent: () => Effect.die("Not an identity test"),
+    admitUpkeep: () => Effect.die("Not an identity test"),
     agentForWakeup: () => Effect.succeedNone,
     registerAgentThread: () => Effect.void,
     endAgentThread: () => Effect.succeed(false),

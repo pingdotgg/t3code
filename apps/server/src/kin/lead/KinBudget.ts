@@ -727,7 +727,9 @@ const make = Effect.gen(function* () {
             Math.max(0, before.leadUnits - before.teammates) + delta * (1 - teammate);
           if (limit !== null && limit > 0 && teammate === 0 && ownerSpent >= WARN_AT * limit)
             yield* ownerNotice(input.orgId, "warning");
-          yield* sql`UPDATE kin_wakeups SET tokens_json = ${tokensJson} WHERE org_id = ${input.orgId} AND wakeup_id = ${input.wakeupId}`;
+          // Upkeep keeps its raw SDK price sample; this charge owns the accounting ledger.
+          yield* sql`UPDATE kin_wakeups SET tokens_json = ${tokensJson} WHERE org_id = ${input.orgId}
+            AND wakeup_id = ${input.wakeupId} AND kind = 'turn'`;
           return {
             orgId: input.orgId,
             wakeupId: input.wakeupId,

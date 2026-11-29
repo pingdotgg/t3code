@@ -1,0 +1,274 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the provider uses independent native UUIDs.
+import * as NodeCrypto from "node:crypto";
+import { KinWakeupId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { KinBudget } from "../lead/KinBudget.ts";
+import { KinDevClock } from "../DevClock.ts";
+import {
+  instructionPlacement,
+  type InstructionPlacement,
+} from "../lead/turn/providers/provider.ts";
+import type { CachePart } from "./cacheParts.ts";
+import { tick as compactIdleSessions } from "./sessionCompaction.ts";
+import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
+import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
+
+const MINUTE = 60_000;
+const EVERY_MS = 5 * MINUTE;
+const PING_AT = 50 * MINUTE;
+const LOOKBACK = 14 * 24 * 60 * MINUTE;
+
+const UsageJson = Schema.fromJsonString(PingUsage);
+const encodeUsage = Schema.encodeEffect(UsageJson);
+const decodeUsage = Schema.decodeUnknownOption(UsageJson);
+
+interface Candidate extends CachePart {
+  readonly modelsJson: string;
+  readonly lastRequestAt: number;
+  readonly lastTurnAt: number;
+}
+
+interface Due extends Candidate {
+  readonly idleMinutes: number;
+  readonly share: number;
+  readonly coldRead: number;
+}
+
+type SendPing = (due: Due, stillDue: Effect.Effect<boolean>) => Effect.Effect<Ping>;
+
+const costUnits = (usage: Omit<typeof PingUsage.Type, "cost">) =>
+  usage.read * 0.1 + usage.written * 2 + usage.input + usage.output * 5;
+
+const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candidate, now: number) {
+  const sql = yield* SqlClient.SqlClient;
+  // Pings extend cache lifetime but are not demand; they must not reset the observed idle gap.
+  const idle = now - part.lastTurnAt;
+  const cutoff = now - LOOKBACK;
+  const [gaps] = yield* sql<{
+    atRisk: number;
+    ended: number;
+    warmRead: number | null;
+    warmCost: number | null;
+    coldRead: number | null;
+    coldWrite: number | null;
+  }>`
+    WITH requests AS (
+      SELECT cache_request_started_at AS started, cache_measurement AS usage,
+        MAX(last_request_at) OVER (
+          ORDER BY cache_request_started_at, wakeup_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+        ) AS preceding
+      FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'turn'
+        AND cache_request_started_at BETWEEN ${cutoff} AND ${now}
+        AND last_request_at IS NOT NULL
+    ), gaps AS (
+      SELECT started - preceding AS gap,
+        json_extract(usage, '$.read') AS read, json_extract(usage, '$.written') AS written,
+        COALESCE(json_extract(usage, '$.input'), 0) AS input
+      FROM requests WHERE preceding IS NOT NULL AND started > preceding
+    )
+    SELECT COUNT(CASE WHEN gap >= ${idle} THEN 1 END) AS "atRisk",
+      COUNT(CASE WHEN gap BETWEEN ${idle} AND ${idle + PING_AT} THEN 1 END) AS ended,
+      MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read END) AS "warmRead",
+      MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read * 0.1 + written * 2 + input END) AS "warmCost",
+      MAX(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN read END) AS "coldRead",
+      MIN(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN written END) AS "coldWrite"
+    FROM gaps`;
+  if (
+    gaps === undefined ||
+    gaps.atRisk < 20 ||
+    gaps.warmRead === null ||
+    gaps.warmCost === null ||
+    gaps.coldRead === null ||
+    gaps.coldWrite === null
+  )
+    return undefined;
+  const rewrite = Math.min(gaps.warmRead - gaps.coldRead, gaps.coldWrite) * 2;
+  if (rewrite <= 0) return undefined;
+  const [measured] = yield* sql<{
+    tokens: string | null;
+    endedAt: number;
+    status: "failed" | "completed";
+  }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", status
+    FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
+      AND status IN ('completed', 'failed') AND started_at >= ${cutoff}
+    ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
+  // A warm ordinary opening bounds the ping's shorter input until the ping has its own measurement.
+  // A ping that missed and rewrote the block prices the next one, so a prefix that never matches stops.
+  const sample = Option.getOrUndefined(decodeUsage(measured?.tokens));
+  // An unfinished request can cost a full rewrite; even certainty cannot justify repeating it.
+  const priced = sample !== undefined && (sample.cost !== null || measured?.status === "completed");
+  if (!priced && measured !== undefined && measured.endedAt >= part.lastTurnAt) return undefined;
+  const ping = priced ? costUnits(sample) : gaps.warmCost + 5;
+  const share = gaps.ended / gaps.atRisk;
+  return share >= ping / rewrite ? { share, coldRead: gaps.coldRead } : undefined;
+});
+
+export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
+  readonly enabled: boolean;
+  readonly placement: InstructionPlacement;
+  readonly current: (part: Candidate) => string | undefined;
+  readonly ping: SendPing;
+  readonly wallMillis?: Effect.Effect<number>;
+}) {
+  if (!input.enabled || input.placement === "system") return;
+  const sql = yield* SqlClient.SqlClient;
+  const budget = yield* KinBudget;
+  const time = input.wallMillis ?? Clock.currentTimeMillis;
+  const now = yield* time;
+  const parts = yield* sql<Candidate>`
+    SELECT p.fingerprint, p.seat, p.model, p.org_id AS "orgId", p.agent_id AS "agentId",
+      p.last_request_at AS "lastRequestAt", p.last_turn_at AS "lastTurnAt", l.models_json AS "modelsJson"
+    FROM kin_cache_parts p JOIN kin_leads l USING (org_id, agent_id)
+    WHERE p.last_request_at > ${now - CACHE_LIFETIME_MS} AND p.last_request_at <= ${now - PING_AT}
+    ORDER BY p.last_request_at, p.fingerprint`;
+  for (const part of parts) {
+    if (input.current(part) !== part.fingerprint) continue;
+    const stillDue = Effect.gen(function* () {
+      const currentTime = yield* time;
+      if (currentTime - part.lastRequestAt >= CACHE_LIFETIME_MS) return false;
+      const [active] = yield* sql`SELECT 1 FROM kin_cache_parts p
+        JOIN kin_agents a USING (org_id, agent_id)
+        JOIN kin_leads l USING (org_id, agent_id)
+        LEFT JOIN kin_org_state s USING (org_id)
+        WHERE p.fingerprint = ${part.fingerprint} AND p.last_request_at = ${part.lastRequestAt}
+          AND l.models_json = ${part.modelsJson}
+          AND COALESCE(s.paused, 0) = 0 AND a.retired_at IS NULL AND a.paused_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM kin_wakeups w WHERE w.org_id = p.org_id AND w.status = 'running')`;
+      return (
+        active !== undefined &&
+        input.current(part) === part.fingerprint &&
+        !(yield* budget.admit(part.orgId, "P1")).atLimit
+      );
+    });
+    if (!(yield* stillDue)) continue;
+    const result = yield* estimate(part, now);
+    if (result === undefined) continue;
+    const idleMinutes = (now - part.lastRequestAt) / MINUTE;
+    const startedAt = yield* time;
+    const sent = yield* input.ping(
+      { ...part, ...result, idleMinutes },
+      stillDue.pipe(Effect.orElseSucceed(() => false)),
+    );
+    const { fingerprint } = part;
+    if (sent.status === "skipped") {
+      yield* Effect.logInfo("kin.session.upkeep", {
+        action: "skipped",
+        fingerprint,
+        idleMinutes,
+        share: result.share,
+      });
+      continue;
+    }
+    const endedAt = yield* time;
+    const requested = sent.status === "completed" && sent.usage !== null;
+    const warmed = requested && (sent.usage?.read ?? 0) > result.coldRead;
+    const wakeupId = KinWakeupId.make(`kin-upkeep:${NodeCrypto.randomUUID()}`);
+    const tokens = sent.usage === null ? null : yield* encodeUsage(sent.usage);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+        status, event_ids, kind, tokens_json, last_request_at, cache_part, cache_request_started_at)
+        VALUES (${wakeupId}, ${part.orgId}, ${part.agentId}, ${part.model}, ${startedAt}, ${endedAt},
+          ${sent.status}, '[]', 'upkeep', ${tokens},
+          ${requested ? endedAt : null}, ${fingerprint}, ${startedAt})`;
+        if (sent.usage !== null) {
+          const { input, read, written, output } = sent.usage;
+          yield* budget.charge({
+            orgId: part.orgId,
+            wakeupId,
+            usage: [
+              {
+                providerTurnId: wakeupId,
+                turnTokenUsage: {
+                  usageScope: "main_agent",
+                  usageStatus: "complete",
+                  hasSubagents: false,
+                  inputTokens: input + read + written,
+                  cachedInputTokens: read,
+                  cacheCreationTokens: written,
+                  outputTokens: output,
+                },
+              },
+            ],
+          });
+        }
+        if (requested)
+          yield* sql`UPDATE kin_cache_parts SET last_request_at = MAX(last_request_at, ${endedAt})
+        WHERE fingerprint = ${fingerprint}`;
+      }),
+    );
+    yield* (sent.status === "failed" ? Effect.logWarning : Effect.logInfo)("kin.session.upkeep", {
+      action: sent.status === "failed" ? "failed" : warmed ? "ping" : "miss",
+      fingerprint,
+      idleMinutes,
+      share: result.share,
+      tokensRead: sent.usage?.read ?? null,
+      tokensWritten: sent.usage?.written ?? null,
+      cost: sent.usage?.cost ?? null,
+    });
+  }
+});
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const cache = Option.getOrUndefined(yield* Effect.serviceOption(KinCacheSessions));
+    if (cache === undefined) return;
+    const server = yield* ServerSettingsService;
+    const clock = Option.getOrUndefined(yield* Effect.serviceOption(KinDevClock));
+    let nextAt = 0;
+    yield* (yield* Scheduler.Scheduler).register(
+      "kin-session-upkeep",
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        if (now < nextAt) return;
+        nextAt = now + EVERY_MS;
+        cache.prune(yield* clock?.wallMillis ?? Clock.currentTimeMillis);
+        yield* compactIdleSessions(server.getSettings, clock?.wallMillis).pipe(
+          Effect.provideService(KinCacheSessions, cache),
+        );
+        const settings = yield* server.getSettings;
+        const current = (part: Candidate) => cache.current(part, part.modelsJson, settings);
+        yield* check({
+          enabled: settings.kinSessionUpkeep,
+          placement: instructionPlacement("claudeAgent"),
+          current: (part) => current(part)?.part.fingerprint,
+          ...(clock === undefined ? {} : { wallMillis: clock.wallMillis }),
+          ping: Effect.fn("KinSessionUpkeep.ping")(function* (part, stillDue) {
+            const session = current(part);
+            if (session === undefined) return { status: "skipped" } as const;
+            const result = yield* send(
+              cache,
+              session,
+              Effect.gen(function* () {
+                const latest = yield* server.getSettings.pipe(Effect.option);
+                return (
+                  Option.exists(
+                    latest,
+                    (value) =>
+                      value.kinSessionUpkeep &&
+                      cache.current(part, part.modelsJson, value)?.part.fingerprint ===
+                        part.fingerprint,
+                  ) && (yield* stillDue)
+                );
+              }),
+            ).pipe(
+              Effect.scoped,
+              Effect.orElseSucceed(() => ({ status: "failed", usage: null }) as const),
+            );
+            if (result.status === "completed" && result.usage !== null)
+              cache.keep(session, yield* clock?.wallMillis ?? Clock.currentTimeMillis);
+            return result;
+          }),
+        });
+      }).pipe(Effect.catch(() => Effect.logWarning("Kin session upkeep check failed"))),
+    );
+  }),
+);

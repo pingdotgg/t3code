@@ -26,9 +26,9 @@ it("defaults Claude instructions to the first block and round-trips explicit pla
   }
 });
 
-it("defaults upkeep off and accepts bounded compaction patches", () => {
+it("defaults upkeep on and accepts bounded compaction patches", () => {
   expect(decodeServerSettings({})).toMatchObject({
-    kinSessionUpkeep: false,
+    kinSessionUpkeep: true,
     kinSessionCompactAtTokens: 500_000,
   });
   expect(
@@ -42,6 +42,10 @@ it("defaults upkeep off and accepts bounded compaction patches", () => {
     kinSessionUpkeep: true,
     kinSessionCompactAtTokens: 100_000,
   });
+  expect(
+    decodeServerSettings(encodeServerSettings(decodeServerSettings({ kinSessionUpkeep: false })))
+      .kinSessionUpkeep,
+  ).toBe(false);
   expect(
     decodeServerSettings({ kinSessionCompactAtTokens: 900_000 }).kinSessionCompactAtTokens,
   ).toBe(800_000);

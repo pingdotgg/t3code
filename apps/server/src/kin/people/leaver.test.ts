@@ -877,6 +877,9 @@ const HOLDS_SOMEONE: Record<string, string> = {
   kin_bill_requests: "person_id",
   // Past decisions stay company history; they are not ongoing authority for the decider.
   kin_bill_senders: "decided_by_person_id",
+  // Cache history grants nothing; paused or retired agents cannot send an upkeep request.
+  kin_cache_parts: "agent_id",
+  kin_session_seen: "agent_id",
   kin_chat_levels: "agent_id",
   kin_chat_members: "agent_id member_id person_id",
   // Who pinned a card, shown like a message's author; any writable member unpins, readers' access decides.

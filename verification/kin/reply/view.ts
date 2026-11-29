@@ -220,6 +220,21 @@ export const variants = [
     breaks: "SessionOnlyToEntitled",
     what: "an aborted turn is accepted as the source of a carried session",
   },
+  {
+    name: "summary-other-chat",
+    breaks: "SessionOnlyToEntitled",
+    what: "a chat reads a different chat's summary",
+  },
+  {
+    name: "compact-marked",
+    breaks: "SessionOnlyToEntitled",
+    what: "a session that read outside text is compacted",
+  },
+  {
+    name: "resume-large-cold",
+    breaks: "SessionOnlyToEntitled",
+    what: "a large cold session is resumed",
+  },
 ];
 
 export const state = (vars: Vars) => {

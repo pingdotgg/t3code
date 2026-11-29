@@ -1444,6 +1444,19 @@ describe("KinLeadProvision", () => {
       assert.strictEqual(page.model.model, "claude-opus-4-6");
       assert.deepStrictEqual(page.runsOn, page.model);
       assert.isNull(page.modelNote);
+      yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, kind, started_at, status, event_ids, carry_json)
+        VALUES (${tech.orgId}, ${tech.agentId}, 'agent-page-turn', ${page.model.model}, 'turn', 0, 'completed', '[]', NULL),
+          (${tech.orgId}, ${tech.agentId}, 'agent-page-ping', ${page.model.model}, 'upkeep', 0, 'completed', '[]', NULL),
+          (${tech.orgId}, ${tech.agentId}, 'agent-page-compact', ${page.model.model}, 'upkeep', 0, 'completed', '[]', '{"action":"compaction"}')`;
+      yield* sql`INSERT INTO kin_budget (org_id, day, lead_units) VALUES (${tech.orgId}, '1970-01-01', 5308)`;
+      yield* sql`INSERT INTO kin_budget_charges (org_id, wakeup_id, day, units, tokens_json)
+        VALUES (${tech.orgId}, 'agent-page-turn', '1970-01-01', 100, '[]'),
+          (${tech.orgId}, 'agent-page-ping', '1970-01-01', 3208, '[]'),
+          (${tech.orgId}, 'agent-page-compact', '1970-01-01', 2000, '[]')`;
+      assert.deepStrictEqual((yield* ownerLevelAgentPage(target)).usedThisMonth, {
+        turns: 1,
+        tokens: 5308,
+      });
       assert.include(page.character?.body ?? "", "# Ada");
       // Each page lists the playbooks its area works by: code review is Ada's, not Social's.
       yield* seedPlaybooks(tech.orgId, (yield* KinIdentity).owner.personId);
