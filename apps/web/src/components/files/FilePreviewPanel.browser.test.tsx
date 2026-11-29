@@ -2342,6 +2342,32 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
 });
 
 describe("missing file search", () => {
+  it.each(["report.pdf", "diagram.png", "report.docx"])(
+    "refreshes the failed read before reopening %s",
+    async (relativePath) => {
+      using _settings = setup();
+      localStorage.setItem("t3code.fileExplorerOpen", "true");
+      state.readError = new ProjectReadFileError({
+        cwd: "/workspace",
+        relativePath,
+        failure: "operation_failed",
+        operation: "realpath-target",
+        operationPath: `/workspace/${relativePath}`,
+      });
+      await using screen = await render(filePreview(relativePath));
+      await expect
+        .element(screen.getByRole("button", { name: "Search projects for file" }))
+        .toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+      expect(state.fileRefresh).toHaveBeenCalledOnce();
+      state.readError = null;
+      await screen.rerender(filePreview(relativePath));
+      await expect
+        .element(screen.getByRole("button", { name: "Search projects for file" }))
+        .not.toBeInTheDocument();
+    },
+  );
+
   it("only searches when requested, then opens the matching file", async () => {
     using _settings = setup();
     state.readError = new ProjectReadFileError({

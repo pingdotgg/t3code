@@ -2033,7 +2033,9 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
+                        if (recoverableFileFailure || (!isDocument && !isPdf && !isMedia)) {
+                          file.refresh();
+                        }
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
