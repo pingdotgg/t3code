@@ -17,6 +17,7 @@ import {
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
+  ThreadPullRequestWireLink,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -784,6 +785,54 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
           return true;
         }),
       ),
+    );
+  });
+}
+
+const samePullRequests = Schema.toEquivalence(Schema.Array(ThreadPullRequestWireLink));
+
+/**
+ * For `omitUnchangedPullRequests`: a `thread.updated` whose links equal the ones this subscription
+ * last sent for that thread leaves them out and is marked. It must run on what the client
+ * receives, after coalescing, and forgets a thread whenever the client may no longer hold its
+ * links: a removal, an archive delta, or an authoritative snapshot that replaces every row.
+ */
+export function omitUnchangedPullRequests<E, R>(
+  stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
+  return Stream.suspend(() => {
+    const lastSent = new Map<ThreadId, NonNullable<OrchestrationV2ThreadShell["pullRequests"]>>();
+    return stream.pipe(
+      Stream.map((item): OrchestrationV2ShellStreamItem => {
+        switch (item.kind) {
+          case "snapshot":
+            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
+            return item;
+          case "thread.removed":
+            lastSent.delete(item.threadId);
+            return item;
+          case "thread.updated": {
+            const { id, pullRequests } = item.thread;
+            if (
+              item.location !== "active" ||
+              pullRequests === undefined ||
+              pullRequests.length === 0
+            ) {
+              lastSent.delete(id);
+              return item;
+            }
+            const previous = lastSent.get(id);
+            if (previous === undefined || !samePullRequests(previous, pullRequests)) {
+              lastSent.set(id, pullRequests);
+              return item;
+            }
+            const { pullRequests: _unchanged, ...thread } = item.thread;
+            return { ...item, thread, pullRequestsUnchanged: true };
+          }
+          default:
+            return item;
+        }
+      }),
     );
   });
 }

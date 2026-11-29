@@ -2653,6 +2653,11 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     thread: OrchestrationV2ThreadShell,
+    /**
+     * The thread's links equal the ones this subscription last sent for it, so `thread` leaves
+     * them out and the client keeps its own. Only sent with `omitUnchangedPullRequests`.
+     */
+    pullRequestsUnchanged: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     kind: Schema.Literal("thread.removed"),
@@ -4292,6 +4297,11 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A `thread.updated` whose links are unchanged since this subscription last sent them leaves
+   * them out and sets `pullRequestsUnchanged`. Older servers ignore it and always send them.
+   */
+  omitUnchangedPullRequests: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
 

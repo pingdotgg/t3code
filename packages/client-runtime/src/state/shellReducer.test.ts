@@ -420,6 +420,44 @@ describe("applyShellStreamEvents", () => {
     expect(applyShellStreamEvents(seed, [])).toBe(seed);
   });
 
+  it("keeps the links it holds for an update marked unchanged", () => {
+    const link: ThreadPullRequestLink = {
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 3,
+      url: "https://github.com/pingdotgg/t3code/pull/3",
+      source: "agent",
+      linkedAt: "2026-06-20T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
+    const linked = { ...a, pullRequests: [link] };
+    const seed = { ...v2ShellSnapshot, threads: [linked, b], snapshotSequence: 4 };
+    const { pullRequests: _links, ...withoutLinks } = linked;
+    const renamed = { ...withoutLinks, title: "Renamed" };
+    const marked = (sequence: number, thread: typeof v2ThreadShell): ShellStreamEvent => ({
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread,
+      pullRequestsUnchanged: true,
+    });
+    // A single delta and a batch take separate paths.
+    const single = applyShellStreamEvent(seed, marked(5, renamed));
+    const batched = applyShellStreamEvents(seed, [
+      marked(5, renamed),
+      update(6, { ...b, title: "Other" }),
+    ]);
+    for (const next of [single, batched]) {
+      expect(next.threads[0]).toEqual({ ...linked, title: "Renamed" });
+    }
+    expect(applyShellStreamEvent(seed, marked(5, withoutLinks)).threads).toBe(seed.threads);
+    // Unmarked, a row without links has none.
+    expect(
+      applyShellStreamEvent(seed, update(5, renamed)).threads[0]?.pullRequests,
+    ).toBeUndefined();
+  });
+
   it("does not advance the cursor for an unknown future event", () => {
     const events = [
       { kind: "future.event", sequence: 99 } as never,

@@ -23,11 +23,13 @@ import {
   dedupeShellEnrichment,
   omitIdleSubagentShells,
   omitOlderSettledShells,
+  omitUnchangedPullRequests,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
 } from "./ShellStream.ts";
+import { v2PullRequestThread } from "./testkit/pullRequestFixtures.ts";
 
 const emptyShellSnapshot = {
   schemaVersion: 1,
@@ -707,6 +709,79 @@ describe("skipUnchangedThreadShells", () => {
         updated(3, shell("a")),
       ]);
       expect(sent).toEqual([1, 2, 3]);
+    }),
+  );
+});
+
+describe("omitUnchangedPullRequests", () => {
+  const now = "2026-10-01T00:00:00.000Z";
+  const threadId = ThreadId.make("lead");
+  const updated = (
+    sequence: number,
+    numbers: ReadonlyArray<number>,
+    location: "active" | "archive" = "active",
+  ): OrchestrationV2ShellStreamItem => ({
+    kind: "thread.updated",
+    sequence,
+    location,
+    thread: v2PullRequestThread({
+      id: threadId,
+      projectId: ProjectId.make("project-a"),
+      title: `Update ${sequence}`,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      pullRequests: numbers.map((number) => ({
+        host: "github.com",
+        repository: "t3/code",
+        number,
+        url: `https://github.com/t3/code/pull/${number}`,
+        source: "manual",
+        linkedAt: now,
+        snapshot: null,
+        stack: null,
+      })),
+      latestUserMessageAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+    }),
+  });
+
+  it.effect("resends links after anything that can leave the client without them", () =>
+    Effect.gen(function* () {
+      const items = yield* Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+        updated(1, [1]),
+        updated(2, [1]),
+        // A metadata refresh leaves the client's rows alone.
+        { kind: "snapshot", snapshot: emptyShellSnapshot, resolvedRepositoryIdentityRoots: [] },
+        updated(3, [1]),
+        { kind: "snapshot", snapshot: emptyShellSnapshot },
+        updated(4, [1]),
+        { kind: "thread.removed", sequence: 5, location: "active", threadId },
+        updated(6, [1]),
+        updated(7, [1], "archive"),
+        updated(8, [1]),
+        updated(9, []),
+        updated(10, [1]),
+        updated(11, [1, 2]),
+      ]).pipe(omitUnchangedPullRequests, Stream.runCollect);
+      // Each update's links, or "unchanged" when they were left out and marked.
+      expect(
+        Array.from(items).flatMap((item) =>
+          item.kind !== "thread.updated"
+            ? []
+            : [
+                item.pullRequestsUnchanged === true && !("pullRequests" in item.thread)
+                  ? "unchanged"
+                  : item.thread.pullRequests?.map((link) => link.number),
+              ],
+        ),
+      ).toEqual([[1], "unchanged", "unchanged", [1], [1], [1], [1], [], [1], [1, 2]]);
     }),
   );
 });
