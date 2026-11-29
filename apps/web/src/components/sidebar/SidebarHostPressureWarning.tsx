@@ -58,7 +58,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         render={
           <Button
             variant="warning-outline"
-            size="compact"
+            size="xs"
             data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
             className="w-full shrink-0 justify-start"
           />
