@@ -2360,7 +2360,7 @@ describe("AcpRegistryAdapterV2", () => {
       yield* Queue.take(session.offered);
       assert.isTrue(yield* pendingWork);
       const error = yield* session.runtime.ensureThread(replaceThread).pipe(Effect.flip);
-      assert.include(String(error.cause), "background work is active");
+      assert.include(String(error.cause), "SessionReplacementBackgroundWorkError");
     }).pipe(Effect.provide(layerTest)),
   );
 
