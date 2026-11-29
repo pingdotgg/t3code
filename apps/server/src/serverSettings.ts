@@ -63,6 +63,7 @@ import {
   readSecretFieldValues,
   sourceControlHostSecretName,
 } from "./sourceControl/sourceControlHostSecrets.ts";
+import { namesEnvironmentVariables } from "./mcp/mcpEnvironmentReferences.ts";
 import {
   forgetMissingMcpServerSecrets,
   materializeMcpServerSecrets,
@@ -438,7 +439,12 @@ function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
   const variables = (values: unknown) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive: true }))
+      ? Object.entries(values).map(([name, value]) => ({
+          name,
+          value,
+          // A value naming an environment variable holds no secret, so it stays as written.
+          sensitive: typeof value !== "string" || !namesEnvironmentVariables(value),
+        }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
