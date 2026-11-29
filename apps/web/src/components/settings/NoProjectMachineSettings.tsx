@@ -1,3 +1,4 @@
+import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
@@ -25,7 +26,9 @@ export function NoProjectMachineSettings({
   const gt = useGT();
 
   const offering = environments.filter(
-    (environment) => (environment.serverConfig?.scratchWorkspaceRoot ?? null) !== null,
+    (environment) =>
+      availableScratchWorkspaceRoot(environment.connection.phase, environment.serverConfig) !==
+      null,
   );
   // A saved choice keeps the row visible so it can still be reset after its machine goes away.
   if (offering.length < 2 && preferred === null) return null;
