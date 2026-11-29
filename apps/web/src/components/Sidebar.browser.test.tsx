@@ -31,7 +31,11 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -881,7 +885,36 @@ describe("sidebar thread card layout", () => {
       },
       heights: [62, 62, 62, 62, 62],
     },
-  ])("$name: every card fits the height it reserves", async ({ layout, heights }) => {
+    // Threads on two machines show the environment; the long thread lives on the second one.
+    {
+      name: "two environments, default layout",
+      layout: {},
+      heights: [82, 82, 82, 82, 82],
+      environments: 2,
+    },
+    {
+      name: "two environments, wide environment on the bottom line",
+      layout: {
+        top: ["projectIcon", "projectName", "spacer", "time"],
+        middle: ["title"],
+        bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
+      },
+      heights: [82, 82, 82, 82, 82],
+      environments: 2,
+    },
+    {
+      name: "two environments, wide environment crowding the title's line",
+      layout: {
+        top: ["projectIcon", "title", "environment:wide", "spacer", "time"],
+        middle: [],
+        bottom: ["branch", "spacer", "pullRequest", "agents"],
+      },
+      heights: [40, 58, 58, 58, 58],
+      environments: 2,
+    },
+  ])("$name: every card fits the height it reserves", async (row) => {
+    const { layout, heights } = row;
+    const environments = "environments" in row ? row.environments : 1;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -893,11 +926,22 @@ describe("sidebar thread card layout", () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
-    const longProject = { ...project("long"), title: longName };
+    const remoteId = EnvironmentId.make("remote");
+    const remoteLabel = "Studio Mac mini in the back office";
+    const longProject = {
+      ...project("long"),
+      title: longName,
+      ...(environments === 2 && { environmentId: remoteId }),
+    };
     const environmentId = shortProject.environmentId;
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId, label: "This Mac" },
+      ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     const thread = (state: (typeof states)[number]) =>
       makeThreadFixture({
-        environmentId,
+        environmentId: state === "long" ? longProject.environmentId : environmentId,
         id: ThreadId.make(`thread-${state}`),
         projectId: state === "long" ? longProject.id : shortProject.id,
         title:
@@ -955,12 +999,13 @@ describe("sidebar thread card layout", () => {
     );
     stack.defer(() => vi.mocked(useThreadRunningTerminalIds).mockRestore());
     // A server config is what lets rows show linked pull requests and issues.
+    const serverConfig = {
+      environment: { capabilities: {} },
+    } as unknown as EnvironmentServerConfig;
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
-        [
-          environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
-        ],
+        [environmentId, serverConfig],
+        [remoteId, serverConfig],
       ]),
     );
     vi.mocked(useProjects).mockReturnValue([shortProject, longProject]);
@@ -1004,6 +1049,12 @@ describe("sidebar thread card layout", () => {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
         expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
       }
+      // The environment shows only once threads span machines, as an icon or with its name.
+      const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";
+      const showsEnvironment =
+        card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
+        card.textContent?.includes(environmentLabel) === true;
+      expect(showsEnvironment, `${state}: environment shown`).toBe(environments === 2);
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.

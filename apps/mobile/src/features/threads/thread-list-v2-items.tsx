@@ -1841,7 +1841,8 @@ export function threadRowItemNode(
               tintColorClassName={tone.icon}
             />
           ) : null}
-          {token.form === "compact" ? null : (
+          {/* Icon only needs an icon: a machine of unknown kind shows its name instead. */}
+          {token.form === "compact" && content.environmentMachine ? null : (
             <Text className={cn("shrink text-xs", tone.text)} numberOfLines={1}>
               {content.environmentLabel}
             </Text>
