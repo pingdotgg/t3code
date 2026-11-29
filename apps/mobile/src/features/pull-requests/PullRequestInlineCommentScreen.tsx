@@ -84,7 +84,8 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     const result = await settlePromise(() => store.flush());
     pending.current = false;
     setBusy(false);
-    if (AsyncResult.isSuccess(result) && result.value) navigation.goBack();
+    if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
+      navigation.goBack();
   };
   return (
     <PullRequestSheetContent
