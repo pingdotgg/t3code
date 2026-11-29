@@ -69,6 +69,13 @@ describe("commandProgramName", () => {
     ["cd $(find . -type d | head -1) && git status", "git"],
     ["cd /tmp && # use the selected workspace\nnpm test", "npm"],
     ["cd ${ROOT:-path;with;semicolons} && bun test", "bun"],
+    ["cd /tmp || exit 1; vp test run", "vp"],
+    ["cd /tmp || exit 1\nnpm test", "npm"],
+    ["cd /tmp || exit; make", "make"],
+    ["cd /tmp || return 1; make", "make"],
+    ["cd /tmp || exit 1 && make", "make"],
+    ["builtin cd /tmp || exit 1; make", "make"],
+    ["bash -c 'cd /tmp || exit 1; vp test run'", "vp"],
   ])("skips leading cd commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -92,6 +99,10 @@ describe("commandProgramName", () => {
     ["sudo -n [ -d /opt ] && pytest", "pytest"],
     ["sudo [[ -f /etc/hosts ]] && git status", "git"],
     ["true && git --version", "git"],
+    ["[ -d /tmp ] || exit 1; make", "make"],
+    ["test -d /tmp || exit 1\nmake", "make"],
+    ["set -e\ncd /repo || exit 1\npnpm test", "pnpm"],
+    ["work=$(mktemp -d) || exit 1; make", "make"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -130,6 +141,13 @@ describe("commandProgramName", () => {
     ": || git --version",
     "builtin : || git --version",
     "command : || git --version",
+    "cd /tmp || exit 1",
+    "cd /tmp || return",
+    "cd /tmp && exit 1; make",
+    "cd /tmp; exit 1; make",
+    "cd /tmp || exit 1 || make",
+    "cd /tmp || exit 1 | make",
+    "false || exit 1; make",
   ])("does not treat shell lookup and commandless wrapper forms as executions: %s", (command) => {
     expect(commandProgramName(command)).toBeNull();
   });
