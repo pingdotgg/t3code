@@ -36,7 +36,9 @@ async function serve(): Promise<void> {
   await closeLeftoverProcess(whisperPidFile, "whisper-server");
   const whisper = new WhisperServer(config, whisperPidFile, log);
   const engines = engineOrder(config).map((name): Engine =>
-    name === "cloud" ? new CloudEngine(config, run) : new LocalEngine(config, whisper, run, log),
+    name === "cloud"
+      ? new CloudEngine(config, run, Date.now, log)
+      : new LocalEngine(config, whisper, run, log),
   );
   log(`engines: ${engines.map((engine) => engine.name).join(", ")}`);
   const vocabulary = new VocabularyClient(config.cloud);
@@ -86,6 +88,7 @@ async function serve(): Promise<void> {
       whisper.warm().catch((error: unknown) => log(`warm-up failed: ${String(error)}`));
     },
     live,
+    log,
   });
   server.requestTimeout = 0;
   server.listen(config.port, "127.0.0.1", () => {

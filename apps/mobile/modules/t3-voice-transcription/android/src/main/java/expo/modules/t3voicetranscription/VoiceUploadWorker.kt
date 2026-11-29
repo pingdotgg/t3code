@@ -15,12 +15,16 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 
 private const val KEY_AUDIO = "audio"
 private const val KEY_META = "meta"
@@ -28,6 +32,7 @@ private const val KEY_ENDPOINT = "endpoint"
 private const val KEY_PATH = "path"
 private const val CONNECT_TIMEOUT_MS = 30_000
 private const val READ_TIMEOUT_MS = 120_000
+private const val PROBE_TIMEOUT_MS = 10_000
 private const val NEWLINE = 10
 private const val FOREGROUND_NOTIFICATION_ID = 0x7601
 
@@ -63,27 +68,62 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
   /**
    * A rejected upload retries too: the audio must stay deliverable until it is on the server.
    * The base URL is read per attempt, since the app renews it whenever it reconnects to T3.
+   * The live preview streamed most of the recording already, so only the rest is sent when the
+   * service still holds it; its hash check sends the whole file again on any doubt.
    */
   private fun upload(audio: File, meta: File, endpoint: File): Boolean {
     if (!endpoint.exists()) return false
     val base = endpoint.readText().trim()
     if (base.isEmpty()) return false
+    val path = requireNotNull(inputData.getString(KEY_PATH))
+    val size = audio.length()
+    val sha256 = sha256Hex(audio)
+    val streamed = streamedBytes(base + path.replaceFirst("/v1/jobs/", "/v1/live/"))
+    if (streamed in 1..size) {
+      val status = put(base + path, audio, meta, streamed, size, sha256)
+      if (status != HttpURLConnection.HTTP_CONFLICT) return status in 200..299
+    }
+    return put(base + path, audio, meta, 0, size, sha256) in 200..299
+  }
+
+  /** Zero when the service has no preview of it, including services from before resuming. */
+  private fun streamedBytes(url: String): Long {
+    val connection = URL(url).openConnection() as HttpURLConnection
+    return try {
+      connection.connectTimeout = PROBE_TIMEOUT_MS
+      connection.readTimeout = PROBE_TIMEOUT_MS
+      if (connection.responseCode != HttpURLConnection.HTTP_OK) return 0
+      JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        .optLong("received", 0)
+    } catch (_: IOException) {
+      0
+    } catch (_: JSONException) {
+      0
+    } finally {
+      connection.disconnect()
+    }
+  }
+
+  private fun put(url: String, audio: File, meta: File, from: Long, size: Long, sha256: String): Int {
     val metaBytes = meta.readBytes()
     val connection =
-      URL(base + requireNotNull(inputData.getString(KEY_PATH))).openConnection() as HttpURLConnection
+      URL("$url?from=$from&size=$size&sha256=$sha256").openConnection() as HttpURLConnection
     try {
       connection.requestMethod = "PUT"
       connection.doOutput = true
       connection.connectTimeout = CONNECT_TIMEOUT_MS
       connection.readTimeout = READ_TIMEOUT_MS
       connection.setRequestProperty("Content-Type", "application/octet-stream")
-      connection.setFixedLengthStreamingMode(metaBytes.size + 1L + audio.length())
+      connection.setFixedLengthStreamingMode(metaBytes.size + 1L + size - from)
       connection.outputStream.use { output ->
         output.write(metaBytes)
         output.write(NEWLINE)
-        audio.inputStream().use { it.copyTo(output) }
+        FileInputStream(audio).use { input ->
+          input.channel.position(from)
+          input.copyTo(output)
+        }
       }
-      return connection.responseCode in 200..299
+      return connection.responseCode
     } finally {
       connection.disconnect()
     }
@@ -132,4 +172,17 @@ class VoiceUploadWorker(context: Context, parameters: WorkerParameters) :
       )
     }
   }
+}
+
+private fun sha256Hex(file: File): String {
+  val digest = MessageDigest.getInstance("SHA-256")
+  FileInputStream(file).use { input ->
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+      val count = input.read(buffer)
+      if (count < 0) break
+      digest.update(buffer, 0, count)
+    }
+  }
+  return digest.digest().joinToString("") { "%02x".format(it) }
 }

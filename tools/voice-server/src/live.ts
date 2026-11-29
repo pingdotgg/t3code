@@ -53,7 +53,7 @@ const textOf = (segments: ReadonlyArray<SpeechSegment>) =>
 
 /**
  * A preview of the words while they are spoken. It is strictly best effort: the
- * final transcript comes from the uploaded recording and never reads this state.
+ * final transcript comes from the uploaded recording and never reads this text.
  * Only the recent window is recognized again, so the cost stays flat as a talk grows.
  */
 export class LiveTranscriber {
@@ -87,6 +87,12 @@ export class LiveTranscriber {
     session.hasNewAudio = bytes.length > 0 || session.hasNewAudio;
     void this.pump();
     return this.result(session, true);
+  }
+
+  /** What has streamed in so far, so the final upload can send only the rest. */
+  recorded(id: string): { readonly path: string; readonly received: number } | null {
+    const session = this.sessions.get(id);
+    return session ? { path: this.audioPath(id), received: session.received } : null;
   }
 
   async end(id: string): Promise<void> {
