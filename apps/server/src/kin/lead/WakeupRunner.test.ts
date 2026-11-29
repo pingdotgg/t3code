@@ -3642,6 +3642,62 @@ describe("WakeupRunner", () => {
     ),
   );
 
+  it.effect.each([
+    ["mcp__kin__list_tasks", "fresh", "standing"],
+    ["ToolSearch", "carried", null],
+  ] as const)("a confined room after a %s call", ([tool, sent, reason]) =>
+    Effect.gen(function* () {
+      yield* seedCarryRoom;
+      yield* wake("tidewater-first", "room");
+      yield* wake("tidewater-second", "room");
+      assert.include((yield* carryRows).at(-1), { sent, reason });
+    }).pipe(
+      Effect.provide(carryHarness({ toolOutputs: [{ tool, output: "Invented task W-6" }] })),
+      provideDeterministicTestRuntime,
+    ),
+  );
+
+  // Pins J3c's restart answer: only the owner seat re-proves its saved roster before its tools
+  // are listed again, so a confined chat with the same readers starts fresh after a restart.
+  it.effect("after a restart a confined room has no tool-list proof and starts fresh", () => {
+    let restarted = false;
+    return Effect.gen(function* () {
+      yield* seedCarryRoom;
+      yield* wake("tidewater-first", "room");
+      restarted = true;
+      yield* wake("tidewater-second", "room").pipe(
+        Effect.provide(
+          Layer.fresh(WakeupRunner.layer).pipe(
+            Layer.provideMerge(
+              Layer.merge(
+                Layer.fresh(KinSessionContext.layer).pipe(Layer.provide(presentFixtureSession)),
+                Layer.succeed(KinBoot, "new-boot"),
+              ),
+            ),
+          ),
+        ),
+      );
+      const [, second] = yield* carryRows;
+      assert.include(second, { reason: "tool_list", sent: "fresh" });
+    }).pipe(
+      Effect.provide(
+        harnessWith(
+          { settings: { kinSessionCarry: true } },
+          Layer.mergeAll(
+            KinSessionContext.layer.pipe(Layer.provide(presentFixtureSession)),
+            Layer.succeed(KinBoot, "fixture-boot"),
+            Layer.mock(KinAgentSessions)({
+              recordToolList: () => {},
+              lastToolList: () => (restarted ? null : "a".repeat(64)),
+            }),
+            Layer.mock(KinWorkspace)({ recipes: () => Effect.succeed([]) }),
+          ),
+        ),
+      ),
+      provideDeterministicTestRuntime,
+    );
+  });
+
   it.effect(
     "teammates carry only their own chat; a co-owner seat with file tools starts fresh",
     () =>

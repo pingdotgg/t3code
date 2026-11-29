@@ -1,6 +1,6 @@
 import type { InstructionPlacement } from "./turn/providers/provider.ts";
 
-export const instructionVersion = 123;
+export const instructionVersion = 122;
 
 /**
  * Kin's own lines are the application's, as the SDK asks a custom prompt to say. Where a real

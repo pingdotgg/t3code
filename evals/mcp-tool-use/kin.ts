@@ -1118,8 +1118,8 @@ const fillRuleCopies = (text: string) =>
           Date.parse(now),
           zone,
         );
-        if (section._tag !== "ready" || section.text === undefined)
-          throw new Error(`${file}: a rule-change copy must fit the carry bound`);
+        if (section.text === undefined)
+          throw new Error(`${file}: a rule-change copy needs Kin's rule-change section`);
         let shown: string = section.text;
         for (const escape of how === "" ? [] : how.split("."))
           shown = (escape === "json" ? JSON.stringify(shown) : encoded(shown)).slice(1, -1);
