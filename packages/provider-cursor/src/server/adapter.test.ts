@@ -31,7 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -966,6 +966,7 @@ describe("CursorAdapterV2", () => {
       const sentServers: Array<Record<string, unknown> | undefined> = [];
       let teamBlocksT3 = false;
       let outage = false;
+      const question = "What version is in the setup docs?";
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -979,6 +980,16 @@ describe("CursorAdapterV2", () => {
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
           capabilities: new Set(device ? ["device"] : []),
+          tools: {
+            servers: [
+              {
+                name: "docs",
+                transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "docs",
+          },
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1048,11 +1059,19 @@ describe("CursorAdapterV2", () => {
                     agentId,
                     runId,
                     wait: Effect.gen(function* () {
+                      if (sentMessages.at(-1)?.includes(question)) {
+                        yield* input.onDelta!({
+                          type: "text-delta",
+                          text: input.options?.mcpServers?.docs
+                            ? "The setup docs say version 4."
+                            : "The docs tool is unavailable.",
+                        });
+                      }
                       if (summaryCompleted !== undefined) {
                         yield* input.onDelta!({
                           type: "summary-completed",
                           ...summaryCompleted,
-                        }).pipe(Effect.orDie);
+                        });
                       }
                       return {
                         id: runId,
@@ -1062,7 +1081,7 @@ describe("CursorAdapterV2", () => {
                         model: { id: input.options?.model?.id ?? "composer-2.5" },
                         durationMs: 1,
                       };
-                    }),
+                    }).pipe(Effect.orDie),
                     cancel: Effect.void,
                   });
                 }),
@@ -1110,6 +1129,7 @@ describe("CursorAdapterV2", () => {
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
+      let answer: string | undefined;
       const send = Effect.fnUntraced(function* (
         compact = false,
         nativeThreadHasTurns?: boolean,
@@ -1140,7 +1160,7 @@ describe("CursorAdapterV2", () => {
             messageId: MessageId.make(`cursor-device-message-${runOrdinal}`),
             createdBy: "user" as const,
             creationSource: "web" as const,
-            text: "Open the app.",
+            text: teamBlocksT3 ? question : "Open the app.",
             attachments: [],
           },
         };
@@ -1155,6 +1175,13 @@ describe("CursorAdapterV2", () => {
         notices = events.filter(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
         ).length;
+        answer = events
+          .flatMap((event) =>
+            event.type === "message.updated" && event.message.role === "assistant"
+              ? [event.message.text]
+              : [],
+          )
+          .at(-1);
         const sent = sentMessages.at(-1)!;
         return {
           orchestration: sent.includes("## T3 Code orchestration"),
@@ -1306,12 +1333,14 @@ describe("CursorAdapterV2", () => {
         told(false, false, true),
         "a turn without T3's server leaves out its instructions",
       );
-      assert.isUndefined(sentServers.at(-1));
+      assert.notProperty(sentServers.at(-1) ?? {}, "t3-code");
       assert.property(sentServers.at(-2), "t3-code");
       assert.equal(notices, 1);
+      expect(answer).toBe("The setup docs say version 4.");
       assert.deepEqual(yield* send(), told(false, false, false));
-      assert.isUndefined(sentServers.at(-1));
+      assert.notProperty(sentServers.at(-1) ?? {}, "t3-code");
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
+      expect(answer).toBe("The setup docs say version 4.");
     }).pipe(
       Effect.scoped,
       Effect.provide(
