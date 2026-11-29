@@ -3,7 +3,7 @@ import { use, useState, type ReactNode } from "react";
 import { View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
-import type { NativeLayoutMetrics } from "../lib/reserved-regions";
+import { areNativeLayoutMetricsEqual, type NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
 import {
   NativeWorkspaceTabActivityContext,
@@ -24,7 +24,7 @@ export function NativeColumnContent(props: {
   const onMetrics = (next: NativeLayoutMetrics) => {
     // A hidden tab's insets lack the bars UIKit lays out only for the selected tab.
     if (tabActivity && !tabActivity.isActive()) return;
-    setMeasured(next);
+    setMeasured((current) => (areNativeLayoutMetricsEqual(current, next) ? current : next));
     if (props.column !== undefined) shared?.publish(props.column, next);
   };
   const metrics =

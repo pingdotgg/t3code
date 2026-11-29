@@ -7,8 +7,10 @@ import {
   deriveThreadWorkLogSizing,
   deriveWorkspacePaneLayout,
   nativeInspectorColumnWidth,
+  nativeInspectorWidthBounds,
   isPrimarySidebarPinned,
 } from "./layout";
+import { areNativeLayoutMetricsEqual, type NativeLayoutMetrics } from "./reserved-regions";
 
 describe("thread arrangement text sizing", () => {
   it("fits two title lines and section labels with combined app and system text scaling", () => {
@@ -241,5 +243,86 @@ describe("alignListPaneToHinge", () => {
     };
     expect(alignListPaneToHinge(narrowList)).toBe(layout);
     expect(alignListPaneToHinge(narrowDetail)).toBe(layout);
+  });
+});
+
+describe("nativeInspectorWidthBounds and sidebar suppression override", () => {
+  it("computes consistent min/max bounds matching nativeInspectorColumnWidth", () => {
+    const bounds = nativeInspectorWidthBounds({ viewportWidth: 1_024, horizontalSafeArea: 0 });
+    expect(bounds.minWidth).toBe(260);
+    expect(bounds.maxWidth).toBeCloseTo(614.4, 2);
+    expect(
+      nativeInspectorColumnWidth({ viewportWidth: 1_024, horizontalSafeArea: 0, fraction: 1 }),
+    ).toBe(bounds.maxWidth);
+    expect(
+      nativeInspectorColumnWidth({ viewportWidth: 1_024, horizontalSafeArea: 0, fraction: 0 }),
+    ).toBe(bounds.minWidth);
+  });
+
+  it("honors precomputed nativeInspectorSuppressesSidebar boolean without needing raw width", () => {
+    const layout = deriveLayout({ width: 1_194, height: 834 });
+    expect(
+      deriveWorkspacePaneLayout({
+        layout,
+        viewportWidth: 1_194,
+        nativeWorkspace: true,
+        primarySidebarPreferredVisible: true,
+        auxiliaryPanePreferredVisible: true,
+        nativeInspectorSuppressesSidebar: true,
+      }),
+    ).toMatchObject({
+      primarySidebarVisible: false,
+      primarySidebarSuppressedByAuxiliary: true,
+    });
+    expect(
+      deriveWorkspacePaneLayout({
+        layout,
+        viewportWidth: 1_194,
+        nativeWorkspace: true,
+        primarySidebarPreferredVisible: true,
+        auxiliaryPanePreferredVisible: true,
+        nativeInspectorSuppressesSidebar: false,
+      }),
+    ).toMatchObject({
+      primarySidebarVisible: true,
+      primarySidebarSuppressedByAuxiliary: false,
+    });
+  });
+});
+
+describe("areNativeLayoutMetricsEqual", () => {
+  const sample: NativeLayoutMetrics = {
+    width: 1024,
+    height: 1366,
+    hasHinge: false,
+    horizontalSizeClass: "regular",
+    verticalBarEdge: "none",
+    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+    reservedRegions: [{ kind: "occlusion", x: 0, y: 0, width: 100, height: 24 }],
+  };
+
+  it("treats structurally identical metrics as equal and detects nested differences", () => {
+    expect(
+      areNativeLayoutMetricsEqual(sample, {
+        ...sample,
+        safeArea: { ...sample.safeArea },
+        reservedRegions: [{ ...sample.reservedRegions[0]! }],
+      }),
+    ).toBe(true);
+    expect(areNativeLayoutMetricsEqual(sample, { ...sample, width: 1025 })).toBe(false);
+    expect(
+      areNativeLayoutMetricsEqual(sample, {
+        ...sample,
+        safeArea: { ...sample.safeArea, top: 25 },
+      }),
+    ).toBe(false);
+    expect(
+      areNativeLayoutMetricsEqual(sample, {
+        ...sample,
+        reservedRegions: [{ ...sample.reservedRegions[0]!, width: 101 }],
+      }),
+    ).toBe(false);
+    expect(areNativeLayoutMetricsEqual(null, sample)).toBe(false);
+    expect(areNativeLayoutMetricsEqual(null, null)).toBe(true);
   });
 });

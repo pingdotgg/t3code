@@ -20,19 +20,31 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { Fragment, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  use,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import {
   currentWorkspaceSelections,
   workspaceSelectionCheck,
 } from "./workspace/workspace-selection-store";
 import { workspaceTabColumns, workspaceTabPage } from "./workspace/workspace-tab-navigation";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Split, Stack, type SplitHostCommands } from "react-native-screens";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/layout";
+import {
+  INSPECTOR_MIN_MAIN_WIDTH,
+  nativeInspectorWidthBounds,
+  nativeSidebarColumnWidth,
+} from "../../lib/layout";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
@@ -47,7 +59,11 @@ import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-s
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
-import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
+import {
+  useAdaptiveWorkspaceLayout,
+  useNativeInspectorWidth,
+  useWorkspacePaneState,
+} from "./AdaptiveWorkspaceLayout";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
@@ -73,6 +89,7 @@ import {
   isPresentedRoute,
 } from "../../native/workspace-stack-projection";
 import {
+  NativeInspectorDragPreviewContext,
   NativePrimaryColumnContext,
   NativeWorkspaceInspectorContext,
   NativeWorkspaceModeContext,
@@ -220,12 +237,18 @@ function WorkspaceColumns(
     toggleAuxiliaryPane,
     startNewTask,
     openWorkspaceTab,
-    nativeInspectorWidth,
     setNativeInspectorWidth,
   } = useAdaptiveWorkspaceLayout();
+  const inspectorWidth = useNativeInspectorWidth();
+  const dragPreview = use(NativeInspectorDragPreviewContext);
+  const windowDimensions = useWindowDimensions();
+  const nativeMetrics = useNativeLayoutMetrics();
+  const viewportWidth = nativeMetrics?.width ?? windowDimensions.width;
+  const horizontalSafeArea =
+    (nativeMetrics?.safeArea.left ?? 0) + (nativeMetrics?.safeArea.right ?? 0);
+  const inspectorBounds = nativeInspectorWidthBounds({ viewportWidth, horizontalSafeArea });
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
-  const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
@@ -331,8 +354,34 @@ function WorkspaceColumns(
   };
 
   const primary = props.descriptors[props.primary.key];
-  if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
+  const columnMetrics = useMemo(
+    () => ({
+      minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
+      maximumPrimaryColumnWidth:
+        layout.variant === "medium" ? primaryColumnWidth : Math.max(380, primaryColumnWidth),
+      preferredPrimaryColumnWidthOrFraction: primaryColumnWidth,
+      minimumSecondaryColumnWidth: INSPECTOR_MIN_MAIN_WIDTH,
+      // UIKit can retain its automatic width despite a new preference; constrain both edges.
+      minimumInspectorColumnWidth: inspectorWidth,
+      maximumInspectorColumnWidth: inspectorWidth,
+      preferredInspectorColumnWidthOrFraction: inspectorWidth,
+    }),
+    [inspectorWidth, layout.variant, primaryColumnWidth],
+  );
+  const dividerPreview = useMemo(
+    () =>
+      dragPreview
+        ? {
+            active: dragPreview.active,
+            width: dragPreview.width,
+            minWidth: inspectorBounds.minWidth,
+            maxWidth: inspectorBounds.maxWidth,
+          }
+        : undefined,
+    [dragPreview, inspectorBounds.maxWidth, inspectorBounds.minWidth],
+  );
+  if (!primary) return null;
   return (
     <Split.Host
       ref={hostRef}
@@ -381,17 +430,7 @@ function WorkspaceColumns(
       presentsWithGesture
       showInspector={inspector.visible}
       onInspectorHide={hideInspector}
-      columnMetrics={{
-        minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
-        maximumPrimaryColumnWidth:
-          layout.variant === "medium" ? primaryColumnWidth : Math.max(380, primaryColumnWidth),
-        preferredPrimaryColumnWidthOrFraction: primaryColumnWidth,
-        minimumSecondaryColumnWidth: INSPECTOR_MIN_MAIN_WIDTH,
-        // UIKit can retain its automatic width despite a new preference; constrain both edges.
-        minimumInspectorColumnWidth: inspectorWidth,
-        maximumInspectorColumnWidth: inspectorWidth,
-        preferredInspectorColumnWidthOrFraction: inspectorWidth,
-      }}
+      columnMetrics={columnMetrics}
     >
       <Split.Column>
         <Stack.Host>
@@ -467,6 +506,8 @@ function WorkspaceColumns(
                       accessibilityLabel={gt("Resize inspector")}
                       currentWidth={inspectorWidth}
                       resizeDirection={-1}
+                      preview={dividerPreview}
+                      onResizeCommit={setNativeInspectorWidth}
                       onResizeStart={() => {
                         resizeStartWidth.current = inspectorWidth;
                       }}

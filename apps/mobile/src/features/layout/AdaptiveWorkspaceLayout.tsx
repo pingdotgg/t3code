@@ -8,8 +8,10 @@ import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePrefere
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
+  NativeInspectorWidthContext,
   WorkspacePaneStateContext,
   useAdaptiveWorkspaceLayout,
+  useNativeInspectorWidth,
   useWorkspacePaneState,
   type AdaptiveWorkspaceActions,
 } from "./adaptive-workspace-context";
@@ -59,6 +61,7 @@ import {
   deriveWorkspacePaneLayout,
   isPrimarySidebarPinned,
   isWorkspaceListPath,
+  INSPECTOR_MIN_MAIN_WIDTH,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
@@ -132,7 +135,7 @@ import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
-export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
+export { useAdaptiveWorkspaceLayout, useNativeInspectorWidth, useWorkspacePaneState };
 
 /**
  * Shows these panes in the workspace's inspector while this screen is focused. Register on focus
@@ -418,6 +421,15 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceInspector?.active === true &&
     workspaceInspector.routeKey === inspectorSheetRoute;
   const inspectorActive = workspaceInspector?.active ?? false;
+  const nativeInspectorSuppressesSidebar =
+    nativeWorkspace &&
+    layout.listPaneWidth !== null &&
+    width -
+      horizontalSafeArea -
+      layout.listPaneWidth -
+      (layout.listPaneGap ?? 0) -
+      nativeInspectorWidth <
+      INSPECTOR_MIN_MAIN_WIDTH;
   const panes = useMemo(
     () =>
       deriveWorkspacePaneLayout({
@@ -431,10 +443,10 @@ function AdaptiveWorkspaceLayoutContent(
         auxiliaryPanePreferredVisible:
           !workspacePage && inspectorActive && fileInspectorPreferredVisible,
         auxiliaryPanePreferredWidth: fileInspectorPreferredWidth ?? undefined,
-        nativeInspectorWidth,
+        nativeInspectorSuppressesSidebar,
       }),
     [
-      nativeInspectorWidth,
+      nativeInspectorSuppressesSidebar,
       horizontalSafeArea,
       fileInspectorPreferredVisible,
       fileInspectorPreferredWidth,
@@ -968,8 +980,8 @@ function AdaptiveWorkspaceLayoutContent(
       setNativeInspectorWidthFraction(inspectorWidthFor(width / viewportWidth) / viewportWidth),
   });
   const contextValue = useMemo(
-    () => ({ ...actions, layout, nativeInspectorWidth, workspacePageWidth }),
-    [actions, layout, nativeInspectorWidth, workspacePageWidth],
+    () => ({ ...actions, layout, workspacePageWidth }),
+    [actions, layout, workspacePageWidth],
   );
   const sidebarToggleable = layout.usesSplitView && !primarySidebarPinned && !workspacePage;
   const paneState = useMemo(
@@ -983,6 +995,18 @@ function AdaptiveWorkspaceLayoutContent(
     [panes, fileInspector, primarySidebarSearchQuery, sidebarToggleable, sidebarByOrientation],
   );
 
+  const inspectorContentForNative = fileInspector.supported
+    ? workspaceInspector?.content
+    : undefined;
+  const inspectorColumnVisible = inspectorColumnTargetWidth > 0;
+  const nativeWorkspaceInspectorValue = useMemo(
+    () => ({
+      // Without a column the sheet shows it; the hidden native column must not mount it too.
+      content: inspectorContentForNative,
+      visible: inspectorColumnVisible,
+    }),
+    [inspectorContentForNative, inspectorColumnVisible],
+  );
   const inspectorSheet = (
     <WorkspaceInspectorSheet
       open={inspectorSheetOpen}
@@ -997,18 +1021,14 @@ function AdaptiveWorkspaceLayoutContent(
         savedFilters={props.savedThreadListFilters}
       >
         <AdaptiveWorkspaceContext value={contextValue}>
-          <WorkspacePaneStateContext value={paneState}>
-            <NativeWorkspaceInspectorContext
-              value={{
-                // Without a column the sheet shows it; the hidden native column must not mount it too.
-                content: fileInspector.supported ? workspaceInspector?.content : undefined,
-                visible: inspectorColumnTargetWidth > 0,
-              }}
-            >
-              {props.children}
-              {inspectorSheet}
-            </NativeWorkspaceInspectorContext>
-          </WorkspacePaneStateContext>
+          <NativeInspectorWidthContext value={nativeInspectorWidth}>
+            <WorkspacePaneStateContext value={paneState}>
+              <NativeWorkspaceInspectorContext value={nativeWorkspaceInspectorValue}>
+                {props.children}
+                {inspectorSheet}
+              </NativeWorkspaceInspectorContext>
+            </WorkspacePaneStateContext>
+          </NativeInspectorWidthContext>
         </AdaptiveWorkspaceContext>
       </HomeListOptionsProvider>
     );

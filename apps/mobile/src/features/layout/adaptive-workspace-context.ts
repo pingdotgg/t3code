@@ -38,10 +38,9 @@ export interface AdaptiveWorkspaceActions {
   readonly setNativeInspectorWidth: (width: number) => void;
 }
 
-/** Changes only with the window (size, fold, hinge), never with a pane toggle or the keyboard. */
+/** Changes only with the window (size, fold, hinge), never with a pane toggle, resize, or the keyboard. */
 interface AdaptiveWorkspaceLayoutValue extends AdaptiveWorkspaceActions {
   readonly layout: Layout;
-  readonly nativeInspectorWidth: number;
   /** Android split: the width a workspace page (Usage) opens at; null without columns. */
   readonly workspacePageWidth?: number | null;
 }
@@ -86,9 +85,10 @@ export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutVal
   setPrimarySidebarVisible: () => undefined,
   openWorkspaceTab: () => undefined,
   setAuxiliaryPaneWidth: () => undefined,
-  nativeInspectorWidth: 0,
   setNativeInspectorWidth: () => undefined,
 });
+/** Narrow context for the native iOS inspector width so resizing never re-renders the workspace tree. */
+export const NativeInspectorWidthContext = createContext<number>(0);
 export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>({
   panes: compactPanes,
   fileInspector: compactFileInspector,
@@ -105,4 +105,9 @@ export function useAdaptiveWorkspaceLayout(): AdaptiveWorkspaceLayoutValue {
 /** Which panes show, and the keyboard's hold on them. Re-renders on every pane toggle. */
 export function useWorkspacePaneState(): WorkspacePaneStateValue {
   return use(WorkspacePaneStateContext);
+}
+
+/** The native iOS inspector column's settled width. Consumed only by the native split host. */
+export function useNativeInspectorWidth(): number {
+  return use(NativeInspectorWidthContext);
 }

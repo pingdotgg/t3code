@@ -143,6 +143,26 @@ export const COMPOSER_TRANSITION_DURATION_MS = 220;
 // Side panes animate dock width; nested horizontal transitions would make the surface trail the toolbar.
 const composerHeightTransition: LayoutAnimationFunction = (values) => {
   "worklet";
+  // Skip launching 220ms height animations when only width/horizontal position changed (e.g. pane resize).
+  if (
+    Math.abs(values.currentHeight - values.targetHeight) < 0.5 &&
+    Math.abs(values.currentOriginY - values.targetOriginY) < 0.5
+  ) {
+    return {
+      initialValues: {
+        originX: values.targetOriginX,
+        originY: values.targetOriginY,
+        width: values.targetWidth,
+        height: values.targetHeight,
+      },
+      animations: {
+        originX: values.targetOriginX,
+        originY: values.targetOriginY,
+        width: values.targetWidth,
+        height: values.targetHeight,
+      },
+    };
+  }
   const timing = {
     duration: COMPOSER_TRANSITION_DURATION_MS,
     reduceMotion: ReduceMotion.System,

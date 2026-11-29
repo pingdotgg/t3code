@@ -23,6 +23,44 @@ export interface NativeLayoutMetrics {
   readonly bottomBarInset?: number;
 }
 
+/** Fast structural equality for NativeLayoutMetrics without JSON.stringify allocations. */
+export function areNativeLayoutMetricsEqual(
+  a: NativeLayoutMetrics | null | undefined,
+  b: NativeLayoutMetrics | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.hasHinge !== b.hasHinge ||
+    a.horizontalSizeClass !== b.horizontalSizeClass ||
+    a.verticalBarEdge !== b.verticalBarEdge ||
+    a.bottomBarInset !== b.bottomBarInset ||
+    a.safeArea.top !== b.safeArea.top ||
+    a.safeArea.bottom !== b.safeArea.bottom ||
+    a.safeArea.left !== b.safeArea.left ||
+    a.safeArea.right !== b.safeArea.right ||
+    a.reservedRegions.length !== b.reservedRegions.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.reservedRegions.length; i++) {
+    const ra = a.reservedRegions[i]!;
+    const rb = b.reservedRegions[i]!;
+    if (
+      ra.kind !== rb.kind ||
+      ra.x !== rb.x ||
+      ra.y !== rb.y ||
+      ra.width !== rb.width ||
+      ra.height !== rb.height
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isFullHeightDivision(region: ReservedRegion, metrics: NativeLayoutMetrics) {
   return region.kind === "division" && region.height >= metrics.height / 2;
 }

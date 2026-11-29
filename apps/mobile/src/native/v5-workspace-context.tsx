@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { SharedValue } from "react-native-reanimated";
 
 import type { InspectorContent } from "../features/layout/inspector-panes";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
@@ -14,6 +15,18 @@ export interface WorkspaceSlotOptions {
   readonly set: (routeKey: string, options: object) => void;
 }
 export const WorkspaceSlotOptionsContext = createContext<WorkspaceSlotOptions | null>(null);
+
+/**
+ * UI-thread drag-preview shared values for resizing the iOS native inspector column without
+ * re-rendering React or re-laying out UISplitViewController on intermediate drag frames.
+ */
+export interface NativeInspectorDragPreview {
+  readonly active: SharedValue<number>;
+  readonly width: SharedValue<number>;
+}
+export const NativeInspectorDragPreviewContext = createContext<NativeInspectorDragPreview | null>(
+  null,
+);
 
 /** A route's options with whatever its screens set within this slot on top. */
 export function slotScreenOptions<Options extends object>(

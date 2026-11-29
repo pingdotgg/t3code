@@ -7,6 +7,7 @@ final class T3LayoutMetricsView: ExpoView {
   let onMetricsChange = EventDispatcher()
   private var lastMetrics: NSDictionary?
   private var hasHinge: Bool? = false
+  private var publishScheduled = false
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -54,12 +55,28 @@ final class T3LayoutMetricsView: ExpoView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    publishMetrics()
+    schedulePublishMetrics()
   }
 
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
-    publishMetrics()
+    schedulePublishMetrics()
+  }
+
+  /// Initial metrics publish synchronously so the navigator attaches on the first frame;
+  /// subsequent layout/safe-area bursts within the same runloop turn coalesce into one event.
+  private func schedulePublishMetrics() {
+    if lastMetrics == nil {
+      publishMetrics()
+      return
+    }
+    guard !publishScheduled else { return }
+    publishScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.publishScheduled = false
+      self.publishMetrics()
+    }
   }
 
   private func publishMetrics() {
