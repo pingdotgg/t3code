@@ -549,6 +549,13 @@ const make = Effect.gen(function* () {
     const errors: IssueListProjectError[] = [];
     const nextCursors: Record<string, string> = {};
 
+    const standaloneHosts = new Set<string>();
+    for (const project of projectSupported) {
+      if (isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api)) {
+        standaloneHosts.add(project.host.toLowerCase());
+      }
+    }
+
     // Connected standalone trackers (Jira, Linear) can be browsed straight from the Issues page
     // without linking each T3 project in Settings. Single-project queries keep project bindings only.
     if (input.projectId === undefined && Option.isSome(connections)) {
@@ -589,7 +596,7 @@ const make = Effect.gen(function* () {
         ...(connectionList?.trackers ?? []),
         ...(connectionList?.accounts ?? []),
       ].filter((conn) => conn.connected);
-      const standaloneHosts = new Set(connectedAccounts.map((conn) => conn.host.toLowerCase()));
+      for (const conn of connectedAccounts) standaloneHosts.add(conn.host.toLowerCase());
 
       for (const conn of connectedAccounts) {
         const api = registry.get(conn.tracker);
@@ -597,6 +604,21 @@ const make = Effect.gen(function* () {
         const accountId = conn.accountId ?? null;
         const connHost = conn.host.toLowerCase();
         const healthy = conn.account !== null;
+        const cursorKey = accountId === null ? `${conn.host} *` : `${conn.host} ${accountId}/*`;
+        if (!healthy && continuing?.[cursorKey] !== undefined) {
+          nextCursors[cursorKey] = continuing[cursorKey];
+          if (defaultProject !== undefined) {
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: conn.displayName,
+              message:
+                conn.detail ??
+                "Could not refresh connected issue tracker account. Retry to load more.",
+              tracker: conn.tracker,
+              host: conn.host,
+            });
+          }
+        }
 
         const boundProjectByScope = new Map<string, OrchestrationProjectShell>();
         const hiddenBoundScopes = new Set<string>();
@@ -692,6 +714,18 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const hostsWithMatchedBoundScope = new Set<string>();
+    if (requestedScopes !== null) {
+      for (const project of projectSupported) {
+        if (
+          isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+          requestedScopes.has(project.scope.toLowerCase())
+        ) {
+          hostsWithMatchedBoundScope.add(project.host.toLowerCase());
+        }
+      }
+    }
+
     const supported = projectSupported.filter((project) => {
       if (
         coveredDirectScopes.has(coveredScopeKey(project.tracker, project.accountId, project.scope))
@@ -699,9 +733,12 @@ const make = Effect.gen(function* () {
         return false;
       }
       if (
-        input.projectId !== undefined &&
         requestedScopes !== null &&
         isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+        (input.projectId !== undefined ||
+          host === project.host.toLowerCase() ||
+          standaloneHosts.size <= 1 ||
+          hostsWithMatchedBoundScope.has(project.host.toLowerCase())) &&
         !requestedScopes.has(project.scope.toLowerCase())
       ) {
         return false;

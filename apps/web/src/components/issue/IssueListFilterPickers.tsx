@@ -66,8 +66,8 @@ export function IssueFiltersMenu(props: {
     props.assignee,
     ...props.labels,
   ].filter(Boolean).length;
-  // Read when the menu opens, not with every listing: one request per scope, bounded so large workspaces stay snappy.
-  const scopes = open ? props.scopes.slice(0, 10) : [];
+  // Read when the menu opens, not with every listing: one request per scope.
+  const scopes = open ? props.scopes : [];
   return (
     <Menu onOpenChange={setOpen}>
       <MenuTrigger render={<Button variant="outline" />}>
