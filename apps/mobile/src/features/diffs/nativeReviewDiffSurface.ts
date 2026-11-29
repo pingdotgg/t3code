@@ -344,7 +344,10 @@ function NativeReviewDiffContent(
     ...nativeProps
   } = props;
   const nativeRef = useRef<NativeReviewDiffViewRef>(null);
-  const [readyContentResetKey, setReadyContentResetKey] = useState<string | null>(null);
+  const contentResetKey = props.contentResetKey ?? "";
+  // Native clears its rows on every key change, so each change waits for its own rows-decoded.
+  const [readiness, setReadiness] = useState({ key: contentResetKey, ready: false });
+  if (readiness.key !== contentResetKey) setReadiness({ key: contentResetKey, ready: false });
   useNativeReviewDiffPayload(
     nativeRef,
     "setRowsJson",
@@ -425,8 +428,11 @@ function NativeReviewDiffContent(
         console.error("[native-review-diff] rows decode failed", event.nativeEvent.error);
         onRowsFailure();
       }
-      if (message === "rows-decoded" && typeof event.nativeEvent.contentResetKey === "string") {
-        setReadyContentResetKey(event.nativeEvent.contentResetKey);
+      const decodedKey = event.nativeEvent.contentResetKey;
+      if (message === "rows-decoded" && typeof decodedKey === "string") {
+        setReadiness((current) =>
+          current.key === decodedKey ? { key: decodedKey, ready: true } : current,
+        );
       }
       onDebug?.(event);
     },
@@ -434,7 +440,7 @@ function NativeReviewDiffContent(
   });
   /* oxlint-enable react/refs */
   if (loadingFallback === undefined) return nativeView;
-  const isLoading = readyContentResetKey !== (props.contentResetKey ?? "");
+  const isLoading = !readiness.ready;
   return createElement(
     View,
     { style: props.style },

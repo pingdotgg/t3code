@@ -378,7 +378,12 @@ it("keeps the loading status until the current section's rows are decoded", asyn
   await screen.deliverPayloads();
   screen.rowsDecoded("thread:git:changes");
   expect(screen.container.textContent).toContain("Loading diff…");
-  screen.rowsDecoded("thread:git:working-tree");
+
+  // Native clears its rows on every key change, so returning to a decoded section waits again.
+  await screen.showSection("thread:git:changes", "Loading diff…");
+  await screen.deliverPayloads();
+  expect(screen.container.textContent).toContain("Loading diff…");
+  screen.rowsDecoded("thread:git:changes");
   expect(screen.container.textContent).toBe("Rendered diff");
 });
 
