@@ -71,13 +71,18 @@ import { ThreadListRow, threadRowContextsEqual, type ThreadRowContext } from "./
 
 type ShelfKind = "working" | "snoozed" | "settled";
 
+interface ThreadRowData {
+  readonly item: ThreadListV2ThreadListItem;
+  readonly context: ThreadRowContext;
+  readonly onOpen: (thread: EnvironmentThreadShell) => void;
+}
+
+// Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
+// already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   chips: { readonly groups: ReadonlyArray<FilterGroup> };
-  thread: {
-    readonly item: ThreadListV2ThreadListItem;
-    readonly context: ThreadRowContext;
-    readonly onOpen: (thread: EnvironmentThreadShell) => void;
-  };
+  thread: ThreadRowData;
+  threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
     readonly showDivider: boolean;
@@ -105,6 +110,9 @@ const renderers: ListRenderers<Rows> = {
   thread: ({ item }) => (
     <ThreadListRow item={item.data.item} context={item.data.context} onOpen={item.data.onOpen} />
   ),
+  threadSlim: ({ item }) => (
+    <ThreadListRow item={item.data.item} context={item.data.context} onOpen={item.data.onOpen} />
+  ),
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -126,6 +134,10 @@ const renderers: ListRenderers<Rows> = {
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
+
+const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowData }) =>
+  threadListV2ListItemsAreEqual(left.data.item, right.data.item) &&
+  threadRowContextsEqual(left.data.context, right.data.context);
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 
@@ -476,9 +488,8 @@ export function HomeScreen() {
     createListDataSource<Rows>({
       isContentEqualByType: {
         chips: (left, right) => left.key === right.key,
-        thread: (left, right) =>
-          threadListV2ListItemsAreEqual(left.data.item, right.data.item) &&
-          threadRowContextsEqual(left.data.context, right.data.context),
+        thread: sameThreadRow,
+        threadSlim: sameThreadRow,
         pending: (left, right) =>
           left.data.task === right.data.task &&
           left.data.showDivider === right.data.showDivider &&
@@ -509,7 +520,7 @@ export function HomeScreen() {
     for (const entry of items) {
       if (entry.type === "v2-thread") {
         listRows.push({
-          type: "thread",
+          type: entry.item.variant === "slim" ? "threadSlim" : "thread",
           key: entry.key,
           data: { item: entry, context: contextFor(entry), onOpen: openThread },
         });
