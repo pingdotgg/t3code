@@ -200,9 +200,10 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     const stoppedFork = yield* orchestrator.getThreadShell(targetThreadId);
     const [forkLink] = fork.pullRequests ?? [];
     assert.isDefined(forkLink);
-    assert.deepEqual(stoppedFork?.pullRequests, [
-      { ...forkLink, endedWatch: watchingFork.pullRequests[0].watch },
-    ]);
+    assert.deepEqual(
+      (yield* orchestrator.getThreadProjection(targetThreadId)).thread.pullRequests,
+      [{ ...forkLink, endedWatch: watchingFork.pullRequests[0].watch }],
+    );
     assert.deepEqual(stoppedFork?.pendingBackgroundTasks, []);
     assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
   }).pipe(Effect.provide(forkCases[0]!.layer)),

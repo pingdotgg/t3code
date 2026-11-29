@@ -891,6 +891,7 @@ describe("environment shell synchronization", () => {
         afterSequence: 1,
         omitIdleSubagents: true,
         omitOlderSettled: true,
+        omitUnchangedPullRequests: true,
       });
       expect(yield* Ref.get(loadOptions)).toEqual([
         { omitIdleSubagents: true, omitOlderSettled: true },

@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  cancelProvisionRequest,
   drainProvisionCancellations,
   forgetProvisionRequest,
   isProvisionRequestActive,
@@ -109,7 +110,33 @@ describe("draft deletion and promotion", () => {
     ).toEqual([draftId]);
   });
 
-  it("keeps an environment when its draft is promoted into a thread", async () => {
+  it("still disposes a cancelled request's machine after its draft is promoted", async () => {
+    const draftId = DraftId.make("cancelled-then-promoted");
+    const saved = reserveProvisionRequest(draftId, request);
+    const store = useComposerDraftStore.getState();
+    const environmentId = EnvironmentId.make("manager");
+    store.setProjectDraftThreadId(
+      scopeProjectRef(environmentId, ProjectId.make("cancel-promotion-project")),
+      draftId,
+      { threadId: ThreadId.make("cancel-promotion-thread") },
+    );
+    cancelProvisionRequest(draftId);
+    store.markDraftThreadPromoting(
+      draftId,
+      scopeThreadRef(environmentId, ThreadId.make("cancel-promotion-thread")),
+    );
+    store.finalizePromotedDraftThread(draftId);
+    const disposed: string[] = [];
+    expect(
+      await drainProvisionCancellations(async (pending) => {
+        disposed.push(pending.input.requestId);
+        return { kind: "disposed" };
+      }),
+    ).toEqual([draftId]);
+    expect(disposed).toEqual([saved.input.requestId]);
+  });
+
+  it("forgets the request but keeps the environment when its draft is promoted into a thread", async () => {
     const draftId = DraftId.make("promoted-draft");
     reserveProvisionRequest(draftId, request);
     const store = useComposerDraftStore.getState();
@@ -124,7 +151,8 @@ describe("draft deletion and promotion", () => {
       scopeThreadRef(environmentId, ThreadId.make("promotion-thread")),
     );
     store.finalizePromotedDraftThread(draftId);
-    expect(isProvisionRequestActive(draftId)).toBe(true);
+    expect(isProvisionRequestActive(draftId)).toBe(false);
+    expect(JSON.parse(persisted.get("t3code:draft-provision-requests:v1")!)).toEqual({});
     const dispose = vi.fn(async () => ({ kind: "disposed" as const }));
     expect(await drainProvisionCancellations(dispose)).toEqual([]);
     expect(dispose).not.toHaveBeenCalled();

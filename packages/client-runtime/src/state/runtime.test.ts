@@ -1601,6 +1601,49 @@ describe("environment query lifecycle", () => {
       expect(yield* archivedIds).toEqual([]);
     }),
   );
+
+  it.effect("reads the on-mount archive once while threads leave the shell", () =>
+    Effect.gen(function* () {
+      const requests =
+        yield* Queue.unbounded<Deferred.Deferred<OrchestrationV2ArchivedShellSnapshot>>();
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: () =>
+              Effect.gen(function* () {
+                const answer = yield* Deferred.make<OrchestrationV2ArchivedShellSnapshot>();
+                yield* Queue.offer(requests, answer);
+                return yield* Deferred.await(answer);
+              }),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const shellState = Atom.make<Pick<EnvironmentShellState, "removedAt">>({
+        removedAt: new Map(),
+      }).pipe(Atom.keepAlive);
+      const runtime = harness.runtime as unknown as Atom.AtomRuntime<
+        EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient
+      >;
+      const atom = createOrchestrationEnvironmentAtoms(runtime, {
+        shellState: () => shellState,
+      }).archivedShellSnapshotOnMount({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {},
+      });
+      const registry = yield* mountEnvironmentQuery(atom);
+      yield* Deferred.succeed(yield* Queue.take(requests), {
+        schemaVersion: 1,
+        snapshotSequence: 1,
+        projects: [v2Project],
+        threads: [],
+      });
+      yield* readEnvironmentQuery(registry, atom);
+
+      registry.set(shellState, { removedAt: new Map([[v2ThreadId, 2]]) });
+      expect(registry.get(atom).waiting).toBe(false);
+      expect(yield* Queue.size(requests)).toBe(0);
+    }),
+  );
 });
 
 describe("executeAtomQuery", () => {

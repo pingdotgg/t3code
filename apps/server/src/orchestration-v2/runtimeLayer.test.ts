@@ -6331,7 +6331,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* reactor.sweep;
       const ended = yield* watchOf;
       assert.isUndefined(ended?.watch);
-      assert.isFalse(ended?.endedWatch?.passed);
+      const [stored] =
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests ?? [];
+      assert.isFalse(stored?.endedWatch?.passed);
       assert.deepEqual(yield* summaries, ["#13: new comments, stopped watching"]);
 
       status = "success";

@@ -27,6 +27,25 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   labelPrefix: "web:archived-thread-snapshots",
 });
 
+const archivedSnapshotsOnMountAtom = createArchivedThreadSnapshotsAtomFamily({
+  getSnapshotAtom: (environmentId) =>
+    orchestrationEnvironment.archivedShellSnapshotOnMount({ environmentId, input: {} }),
+  hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
+  liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
+  anyEnvironmentHidingAtom: environmentThreadShells.anyEnvironmentHidingAtom,
+  labelPrefix: "web:archived-thread-snapshots-on-mount",
+});
+
+/** Archived shells as of mount, for views that only look up a few threads in them. */
+export function useArchivedThreadSnapshotsOnMount(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<ArchivedSnapshotEntry> {
+  return useAtomValue(
+    archivedSnapshotsOnMountAtom(makeArchivedThreadsEnvironmentKey(environmentIds)),
+  ).snapshots;
+}
+
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
 }

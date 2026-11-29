@@ -68,6 +68,7 @@ import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
+  ThreadPullRequestWireLink,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
   ThreadPullRequestSnapshot,
@@ -2446,7 +2447,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
-  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestWireLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -2652,6 +2653,11 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     thread: OrchestrationV2ThreadShell,
+    /**
+     * The thread's links equal the ones this subscription last sent for it, so `thread` leaves
+     * them out and the client keeps its own. Only sent with `omitUnchangedPullRequests`.
+     */
+    pullRequestsUnchanged: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     kind: Schema.Literal("thread.removed"),
@@ -4291,6 +4297,11 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A `thread.updated` whose links are unchanged since this subscription last sent them leaves
+   * them out and sets `pullRequestsUnchanged`. Older servers ignore it and always send them.
+   */
+  omitUnchangedPullRequests: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
 

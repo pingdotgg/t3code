@@ -177,9 +177,17 @@ export const cloudSends = createCloudSendDriver({
   exclusive,
 });
 
+let sweptOrphanedRequests = false;
+
 /** Picks up every draft whose cloud send a closed or reloaded page left mid-setup. */
 export function resumeCloudSends(): void {
   const { draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  // Builds before promotion forgot requests left one behind for every promoted draft. Only the
+  // drafts loaded with this page are known here, so later calls could drop another tab's send.
+  if (!sweptOrphanedRequests) {
+    sweptOrphanedRequests = true;
+    provisionRequests.forgetOrphans((draftId) => Object.hasOwn(draftThreadsByThreadKey, draftId));
+  }
   for (const [draftId, draft] of Object.entries(draftThreadsByThreadKey)) {
     const phase = draft.pendingEnvironmentSend?.phase;
     if (phase === "creating" || phase === "pairing" || phase === "loading-project") {

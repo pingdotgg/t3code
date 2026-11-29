@@ -249,6 +249,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         return Atom.make((get) => get(state).removedAt);
       },
     }),
+    // Every shell removal refreshes the archive above, and settling subagents remove constantly.
+    // Readers that tolerate a copy from when they mounted read this one instead.
+    archivedShellSnapshotOnMount: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:archived-shell-snapshot-on-mount",
+      tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+    }),
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-family-for-delete",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
