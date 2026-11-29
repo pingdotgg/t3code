@@ -608,13 +608,9 @@ export function filterSidebarV2VisibleThreads<
   scopedProjectKeys: ReadonlySet<string> | null,
   delegatedUnderParent: ReadonlySet<string>,
 ): T[] {
-  const movedCopies = movedThreadCopyKeys(threads);
-  return threads.filter(
+  const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
@@ -622,6 +618,14 @@ export function filterSidebarV2VisibleThreads<
       ) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+  );
+  // Only a continuation the sidebar lists hides its source; otherwise both would vanish.
+  const movedCopies = movedThreadCopyKeys(listed);
+  return listed.filter(
+    (thread) =>
+      !movedCopies.has(
+        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
   );
 }
 

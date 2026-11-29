@@ -222,9 +222,9 @@ function PendingHandoffRequest(props: {
           <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} />
         </div>
       ) : null}
-      {error !== null ? (
+      {(error ?? targets.error) !== null ? (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {error ?? targets.error}
         </p>
       ) : !canMove ? (
         <p className="text-xs text-muted-foreground">

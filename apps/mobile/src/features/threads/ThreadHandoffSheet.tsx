@@ -52,7 +52,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     const result = await start({ environmentId, input: { threadId, environmentId: target } });
     setStarting(null);
     if (result._tag === "Success") {
-      close();
+      // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
+      if (navigation.isFocused()) close();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;

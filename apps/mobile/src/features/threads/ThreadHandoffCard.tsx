@@ -104,7 +104,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const follow = useEffectEvent((reachable: boolean) => {
-    if (moved === null) return;
+    // Another screen the user opened on top is theirs to keep.
+    if (moved === null || !navigation.isFocused()) return;
     if (reachable) {
       navigation.dispatch(
         StackActions.replace("Thread", {
