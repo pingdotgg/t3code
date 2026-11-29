@@ -58,6 +58,19 @@ export function topLevelIndentedCodeLines(source: string): ReadonlySet<number> {
   return lines;
 }
 
+export function markdownParagraphLines(source: string): ReadonlySet<number> {
+  const lines = new Set<number>();
+  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+  const nodes = [...flowParser.parse(source).children];
+  for (const node of nodes) {
+    if (node.type === "paragraph" && node.position) {
+      for (let line = node.position.start.line; line <= node.position.end.line; line++)
+        lines.add(line);
+    } else if ("children" in node) nodes.push(...node.children);
+  }
+  return lines;
+}
+
 function indentationColumn(whitespace: string, column = 0): number {
   for (const character of whitespace) {
     column += character === "\t" ? 4 - (column % 4) : 1;
