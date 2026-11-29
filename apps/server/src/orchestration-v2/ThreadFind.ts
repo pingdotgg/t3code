@@ -7,7 +7,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
@@ -99,7 +98,11 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+// Untraced: cache misses parse each message inside the surrounding search operation.
+const parseText = Effect.fnUntraced(function* (key: TextKey) {
+  const { searchableMessageSegments, searchablePlanSegments } = yield* Effect.promise(
+    () => import("@t3tools/shared/threadFindText"),
+  );
   return key.role === "plan"
     ? searchablePlanSegments(key.text, key.cwd, key.theme)
     : (searchableMessageSegments(
@@ -113,7 +116,7 @@ function parseText(key: TextKey): readonly string[] {
         key.skills,
         key.theme,
       ) ?? []);
-}
+});
 
 function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): FindDocument {
   return {
@@ -271,8 +274,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           });
     });
   });
-  const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+  const makeTextCache = (capacity: number) => Cache.make({ capacity, lookup: parseText });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.

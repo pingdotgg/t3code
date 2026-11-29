@@ -19,7 +19,6 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import type * as Schema from "effect/Schema";
 
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
@@ -92,6 +91,9 @@ export const make = Effect.gen(function* () {
     environment: string,
     path: string,
   ) {
+    const { ProjectToolkit } = yield* Effect.promise(
+      () => import("../mcp/toolkits/project/tools.ts"),
+    );
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -125,6 +127,9 @@ export const make = Effect.gen(function* () {
     const title = isWindowsDrivePath(path)
       ? fileBasename(path)
       : (path.split("/").findLast((part) => part.length > 0) ?? path);
+    const { ProjectToolkit } = yield* Effect.promise(
+      () => import("../mcp/toolkits/project/tools.ts"),
+    );
     const created = yield* call(
       environment,
       "t3_project_create",
@@ -221,6 +226,9 @@ export const make = Effect.gen(function* () {
     const projectId = isProjectPath(input.project)
       ? yield* projectAt(environment, input.project)
       : input.project;
+    const { ProjectToolkit } = yield* Effect.promise(
+      () => import("../mcp/toolkits/project/tools.ts"),
+    );
     const launched = yield* call(
       environment,
       "t3_thread_launch",

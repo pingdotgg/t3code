@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient } from "effect/http";
-import { OtlpSerialization } from "effect/observability";
+import type * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -77,6 +77,9 @@ const make = Effect.gen(function* () {
         (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
     const target = isRunning ? runningUrl : isSaved ? saved : url;
     const headers = isRunning ? signalExport.headers : undefined;
+    const OtlpSerialization = yield* Effect.promise(
+      () => import("effect/observability/OtlpSerialization"),
+    );
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       return emptyExport(serialization, signal);

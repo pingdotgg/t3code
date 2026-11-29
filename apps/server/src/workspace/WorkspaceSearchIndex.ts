@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -43,7 +44,6 @@ import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnoreP
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
-const { FileFinder } = requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node");
 
 // A glob intersects existing extension constraints; fff ORs bare `*.ext` constraints together.
 const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extension) =>
@@ -58,7 +58,8 @@ const WORKSPACE_INDEX_PAGE_SIZE = WORKSPACE_INDEX_MAX_ENTRIES + 2;
 const WORKSPACE_INDEX_SCAN_TIMEOUT = "15 seconds";
 const WORKSPACE_INDEX_SCAN_TIMEOUT_MS = 15_000;
 const PASSIVE_REFRESH_INTERVAL_MS = 60_000;
-export const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
+export const WORKSPACE_INDEX_IDLE_TTL = "5 minutes";
+const CONTENT_INDEX_IDLE_TTL = "3 minutes";
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -892,7 +893,7 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
 ) {
   const result = yield* Effect.try({
     try: () =>
-      FileFinder.create({
+      (requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node")).FileFinder.create({
         basePath: cwd,
         disableMmapCache: true,
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.
@@ -1855,10 +1856,58 @@ export const layer = (key: string) => {
   return Layer.effect(WorkspaceSearchIndex, make(cwd, variant));
 };
 
-export class WorkspaceSearchIndexMap extends LayerMap.Service<WorkspaceSearchIndexMap>()(
-  "t3/workspace/WorkspaceSearchIndexMap",
-  {
-    lookup: layer,
-    idleTimeToLive: WORKSPACE_INDEX_IDLE_TTL,
-  },
-) {}
+export const makeIndexMap = Effect.gen(function* () {
+  const indexes = yield* LayerMap.make(layer, {
+    idleTimeToLive: (key) =>
+      parseWorkspaceSearchIndexKey(key).variant === "content"
+        ? CONTENT_INDEX_IDLE_TTL
+        : WORKSPACE_INDEX_IDLE_TTL,
+  });
+  const idle = new Map<string, WorkspaceSearchIndexVariant>();
+  const isIdle = (key: string) => {
+    if (indexes.rcMap.state._tag === "Closed") return false;
+    const entry = MutableHashMap.get(indexes.rcMap.state.map, key);
+    return Option.isSome(entry) && entry.value.refCount === 0;
+  };
+  const trimIdle = Effect.fn("WorkspaceSearchIndex.trimIdle")(function* (key: string) {
+    if (isIdle(key)) {
+      idle.delete(key);
+      idle.set(key, parseWorkspaceSearchIndexKey(key).variant);
+    }
+    for (const variant of WORKSPACE_SEARCH_INDEX_VARIANTS) {
+      const keys: string[] = [];
+      for (const [key, retainedVariant] of idle) {
+        if (!isIdle(key)) idle.delete(key);
+        else if (retainedVariant === variant) keys.push(key);
+      }
+      const limit = variant === "content" ? 2 : 4;
+      for (const key of keys.slice(0, Math.max(0, keys.length - limit))) {
+        idle.delete(key);
+        yield* indexes.invalidate(key);
+      }
+    }
+  });
+  const borrow = Effect.fn("WorkspaceSearchIndex.borrow")(function* <A, E, R>(
+    key: string,
+    acquire: Effect.Effect<A, E, R>,
+  ) {
+    idle.delete(key);
+    // Registered first so RcMap releases its reference before the idle cap is enforced.
+    yield* Effect.addFinalizer(() => trimIdle(key));
+    return yield* acquire;
+  });
+  const contextEffect = (key: string) => borrow(key, indexes.contextEffect(key));
+  return {
+    ...indexes,
+    contextEffect,
+    contextEffectOption: (key: string) => borrow(key, indexes.contextEffectOption(key)),
+    get: (key: string) => Layer.effectContext(contextEffect(key)),
+  };
+});
+
+export class WorkspaceSearchIndexMap extends Context.Service<
+  WorkspaceSearchIndexMap,
+  Effect.Success<typeof makeIndexMap>
+>()("t3/workspace/WorkspaceSearchIndex/WorkspaceSearchIndexMap") {
+  static readonly layer = Layer.effect(this, makeIndexMap);
+}

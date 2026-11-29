@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import { HttpClient } from "effect/http";
 import type { HttpBody } from "effect/http";
-import { OtlpSerialization } from "effect/observability";
 
 import { otlpExportAttemptFailuresTotal } from "./Metrics.ts";
 
@@ -17,6 +16,9 @@ import { otlpExportAttemptFailuresTotal } from "./Metrics.ts";
 export const layer = (signal: OtlpSignal) =>
   Layer.effectContext(
     Effect.gen(function* () {
+      const OtlpSerialization = yield* Effect.promise(
+        () => import("effect/observability/OtlpSerialization"),
+      );
       const context = yield* Effect.context<never>();
       const client = yield* HttpClient.HttpClient;
       const serialization = yield* OtlpSerialization.OtlpSerialization;

@@ -1,5 +1,5 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/attachmentOnlyPrompt";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

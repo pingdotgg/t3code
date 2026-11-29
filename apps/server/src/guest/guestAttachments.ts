@@ -4,8 +4,6 @@ import {
   isProviderSendTurnSupportedImageMimeType,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 
 /** A file from a guest's message request, saved by the multipart parser to a temporary path. */
@@ -68,24 +66,6 @@ const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
 export function guestHostImageType(path: string): string | null {
   if (!isAbsolutePath(path) || isNetworkPath(path)) return null;
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
-}
-
-/**
- * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
- * lets the caller reuse a reply's parse across requests.
- */
-export function repliesShowImage<Reply extends { readonly text: string }>(
-  path: string,
-  replies: ReadonlyArray<Reply>,
-  imageSources: (reply: Reply) => ReadonlyArray<string> = (reply) =>
-    chatMarkdownImageSources(reply.text),
-) {
-  // Parsing is the slow part; a reply with no image syntax shows no image.
-  return replies.some(
-    (reply) =>
-      (reply.text.includes("![") || /<img/i.test(reply.text)) &&
-      imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
-  );
 }
 
 /**

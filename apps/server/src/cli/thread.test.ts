@@ -26,14 +26,14 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { threadCommand } from "./thread.ts";
 import {
   launchModelSelection,
   readLatestMessages,
   resolveProject,
-  threadCommand,
   type ThreadTools,
   waitForRun,
-} from "./thread.ts";
+} from "./threadRuntime.ts";
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();

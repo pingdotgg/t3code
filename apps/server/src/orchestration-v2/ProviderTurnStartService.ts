@@ -1,7 +1,6 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
@@ -978,7 +977,9 @@ export const layer: Layer.Layer<
           : yield* Effect.result(
               providerAuth.tryHandlePromptCommand({
                 instanceId: authInstanceId,
-                text: projectComposerContextForProvider({
+                text: (yield* Effect.promise(
+                  () => import("@t3tools/shared/composerContextReferences"),
+                )).projectComposerContextForProvider({
                   text: providerMessage.text,
                   records: providerMessage.context?.records ?? [],
                 }),
@@ -1442,7 +1443,9 @@ export const layer: Layer.Layer<
       let resumeFellBack = false;
       const messageText = withMessageSenderNote(
         providerMessage,
-        projectComposerContextForProvider({
+        (yield* Effect.promise(
+          () => import("@t3tools/shared/composerContextReferences"),
+        )).projectComposerContextForProvider({
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),

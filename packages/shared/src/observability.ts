@@ -14,14 +14,22 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Tracer from "effect/Tracer";
-import { OtlpResource, OtlpTracer, OtlpSerialization } from "effect/observability";
+import type * as OtlpResource from "effect/observability/OtlpResource";
+import type * as OtlpTracer from "effect/observability/OtlpTracer";
+import * as Layer from "effect/Layer";
 
 import { makeAsyncRotatingFileSink } from "./logging.ts";
 
 export const OtlpProtocol = Schema.Literals(["http/json", "http/protobuf"]);
 export type OtlpProtocol = typeof OtlpProtocol.Type;
 export const layerOtlpSerialization = (protocol: OtlpProtocol) =>
-  protocol === "http/protobuf" ? OtlpSerialization.layerProtobuf : OtlpSerialization.layerJson;
+  Layer.unwrap(
+    Effect.promise(() => import("effect/observability/OtlpSerialization")).pipe(
+      Effect.map((serialization) =>
+        protocol === "http/protobuf" ? serialization.layerProtobuf : serialization.layerJson,
+      ),
+    ),
+  );
 
 export interface SignalExport {
   readonly protocol: OtlpProtocol;

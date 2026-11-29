@@ -1,3 +1,6 @@
+const lazyMigration = <A, E, R>(
+  load: () => Promise<{ readonly default: Effect.Effect<A, E, R> }>,
+) => Effect.promise(load).pipe(Effect.flatMap((module) => module.default));
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -11,139 +14,251 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
-import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
-import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
-import Migration0003 from "./Migrations/003_CheckpointDiffBlobs.ts";
-import Migration0004 from "./Migrations/004_ProviderSessionRuntime.ts";
-import Migration0005 from "./Migrations/005_Projections.ts";
-import Migration0006 from "./Migrations/006_ProjectionThreadSessionRuntimeModeColumns.ts";
-import Migration0007 from "./Migrations/007_ProjectionThreadMessageAttachments.ts";
-import Migration0008 from "./Migrations/008_ProjectionThreadActivitySequence.ts";
-import Migration0009 from "./Migrations/009_ProviderSessionRuntimeMode.ts";
-import Migration0010 from "./Migrations/010_ProjectionThreadsRuntimeMode.ts";
-import Migration0011 from "./Migrations/011_OrchestrationThreadCreatedRuntimeMode.ts";
-import Migration0012 from "./Migrations/012_ProjectionThreadsInteractionMode.ts";
-import Migration0013 from "./Migrations/013_ProjectionThreadProposedPlans.ts";
-import Migration0014 from "./Migrations/014_ProjectionThreadProposedPlanImplementation.ts";
-import Migration0015 from "./Migrations/015_ProjectionTurnsSourceProposedPlan.ts";
-import Migration0016 from "./Migrations/016_CanonicalizeModelSelections.ts";
-import Migration0017 from "./Migrations/017_ProjectionThreadsArchivedAt.ts";
-import Migration0018 from "./Migrations/018_ProjectionThreadsArchivedAtIndex.ts";
-import Migration0019 from "./Migrations/019_ProjectionSnapshotLookupIndexes.ts";
-import Migration0020 from "./Migrations/020_AuthAccessManagement.ts";
-import Migration0021 from "./Migrations/021_AuthSessionClientMetadata.ts";
-import Migration0022 from "./Migrations/022_AuthSessionLastConnectedAt.ts";
-import Migration0023 from "./Migrations/023_ProjectionThreadShellSummary.ts";
-import Migration0024 from "./Migrations/024_BackfillProjectionThreadShellSummary.ts";
-import Migration0025 from "./Migrations/025_CleanupInvalidProjectionPendingApprovals.ts";
-import Migration0026 from "./Migrations/026_CanonicalizeModelSelectionOptions.ts";
-import Migration0027 from "./Migrations/027_ProviderSessionRuntimeInstanceId.ts";
-import Migration0028 from "./Migrations/028_ProjectionThreadSessionInstanceId.ts";
-import Migration0029 from "./Migrations/029_ProjectionThreadDetailOrderingIndexes.ts";
-import Migration0030 from "./Migrations/030_ProjectionThreadShellArchiveIndexes.ts";
-import Migration0031 from "./Migrations/031_AuthAuthorizationScopes.ts";
-import Migration0032 from "./Migrations/032_AuthPairingProofKeyThumbprint.ts";
-import Migration0033 from "./Migrations/033_ProjectionThreadsSettled.ts";
-import Migration0034 from "./Migrations/034_ProjectionThreadsSnoozed.ts";
-import Migration0035 from "./Migrations/035_ProjectionThreadTitleRegeneration.ts";
-import Migration0036 from "./Migrations/036_ProjectionThreadsPinned.ts";
-import Migration0037 from "./Migrations/037_ProjectionTurnsKeysetIndex.ts";
-import Migration0038 from "./Migrations/038_ProjectionThreadsPinOrderKey.ts";
-import Migration0039 from "./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts";
-import Migration0040 from "./Migrations/040_ProjectionProjectFaviconPath.ts";
-import Migration0041 from "./Migrations/041_AuthSessionClientConnection.ts";
-import Migration0042 from "./Migrations/042_ProjectionThreadLinkedPullRequest.ts";
-import Migration0043 from "./Migrations/043_ProjectionThreadsUnsettledAt.ts";
-import Migration0044 from "./Migrations/044_ClearAutomaticProjectModelDefaults.ts";
-import Migration0045 from "./Migrations/045_ProjectionProjectsAutoPull.ts";
-import Migration0046 from "./Migrations/046_RepairAutomaticSettlementTimestamps.ts";
-import Migration0047 from "./Migrations/047_ProjectionProjectIcon.ts";
-import Migration0048 from "./Migrations/048_ProjectionThreadBranchPullRequest.ts";
-import Migration0049 from "./Migrations/049_ProjectionThreadsActiveOrderKey.ts";
-import Migration0050 from "./Migrations/050_ProjectionThreadPullRequests.ts";
-import Migration0051 from "./Migrations/051_ProjectionThreadMessageContext.ts";
-import Migration0052 from "./Migrations/052_ProjectionThreadTitleState.ts";
-import Migration0053 from "./Migrations/053_PullRequestFilesViewed.ts";
-import Migration0054 from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
-import Migration0055 from "./Migrations/055_OrchestrationV2.ts";
-import Migration0056 from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
-import Migration0057 from "./Migrations/057_ScheduledTaskWebhooks.ts";
-import Migration0058 from "./Migrations/058_WebhookRelayDeliveries.ts";
-import Migration0059 from "./Migrations/059_McpAppModelContext.ts";
-import Migration0060 from "./Migrations/060_ThreadSnapshotWindowIndexes.ts";
-import Migration0061 from "./Migrations/061_PullRequestReviewGuides.ts";
-import Migration0062 from "./Migrations/062_ThreadFailureLookupIndex.ts";
-import Migration0063 from "./Migrations/063_DropUnusedV1Projections.ts";
-import Migration0064 from "./Migrations/064_CanonicalizeThreadPullRequestLinks.ts";
-import Migration0065 from "./Migrations/065_CodexUsageNativeTurnIndex.ts";
-import Migration0066 from "./Migrations/066_RepairClientSettlementTimestamps.ts";
-import Migration0067 from "./Migrations/067_WebhookDedupe.ts";
-import Migration0068 from "./Migrations/068_ShellStopRequestIndex.ts";
-import Migration0069 from "./Migrations/069_ThreadMessageSearch.ts";
-import Migration0070 from "./Migrations/070_PeerLinks.ts";
-import Migration0071 from "./Migrations/071_PeerLinkFence.ts";
-import Migration0072 from "./Migrations/072_WaitingLinkRequestIndex.ts";
-import Migration0073 from "./Migrations/073_ActiveTurnItemIndexes.ts";
-import Migration0074 from "./Migrations/074_ExcludeAttachmentPlaceholdersFromSearch.ts";
-import Migration0075 from "./Migrations/075_SubagentDeliveryState.ts";
-import Migration0076 from "./Migrations/076_ProjectionProjectsPinArchive.ts";
-import Migration0077 from "./Migrations/077_RepairBooleanSettledOverride.ts";
-import Migration0078 from "./Migrations/078_DropOrchestrationEventCorrelationIndex.ts";
-import Migration0079 from "./Migrations/079_DelegatedRecoveryIndexes.ts";
-import Migration0080 from "./Migrations/080_ScheduledTaskThreadMode.ts";
-import Migration0081 from "./Migrations/081_ProjectionMessageSearchText.ts";
-import Migration0082 from "./Migrations/082_TurnItemConversationIndex.ts";
-import Migration0083 from "./Migrations/083_CommandReadIndexes.ts";
-import Migration0084 from "./Migrations/084_LastExecutedRunIndex.ts";
-import Migration0085 from "./Migrations/085_TurnItemCounts.ts";
-import Migration0086 from "./Migrations/086_QueuedTurnInputIndex.ts";
-import Migration0087 from "./Migrations/087_ProjectionProjectsCustomTitle.ts";
-import Migration0088 from "./Migrations/088_TurnItemTypeStatusIndex.ts";
-import Migration0089 from "./Migrations/089_ShellThreadReadIndexes.ts";
-import Migration0090 from "./Migrations/090_AuthConnectDevices.ts";
-import Migration0091 from "./Migrations/091_AuthConnectDeniedRequests.ts";
-import Migration0092 from "./Migrations/092_QueuedTurnInputIndexJsonValid.ts";
-import Migration0093 from "./Migrations/093_ProviderTurnAttemptIndex.ts";
-import Migration0094 from "./Migrations/094_TurnItemMessageOrdinalIndex.ts";
-import Migration0095 from "./Migrations/095_TurnItemInlineWorkOutput.ts";
-import Migration0096 from "./Migrations/096_RepairStaleTitleRegeneration.ts";
-import Migration0097 from "./Migrations/097_IssueTrackerBindings.ts";
-import Migration0098 from "./Migrations/098_ActiveShellIndexIndexes.ts";
-import Migration0099 from "./Migrations/099_BackgroundRecoveryIndexes.ts";
-import Migration0100 from "./Migrations/100_TurnStartReadIndexes.ts";
-import Migration0101 from "./Migrations/101_DelegatedTaskReadIndexes.ts";
-import Migration0102 from "./Migrations/102_ThreadItemCounts.ts";
-import Migration0103 from "./Migrations/103_IssueTrackerAdditionalScopes.ts";
-import Migration0104 from "./Migrations/104_ProjectionProjectsTrackedFolders.ts";
-import Migration0105 from "./Migrations/105_TaskFolders.ts";
-import Migration0106 from "./Migrations/106_WorktreePathKeyIndex.ts";
-import Migration0107 from "./Migrations/107_DeferredSlashCommandIndex.ts";
-import Migration0108 from "./Migrations/108_AgentFeedback.ts";
-import Migration0109 from "./Migrations/109_IssueTrackerAccounts.ts";
-import Migration0110 from "./Migrations/110_Workflows.ts";
-import Migration0111 from "./Migrations/111_SupersededRunAttemptIndex.ts";
-import Migration0112 from "./Migrations/112_LayoutCommandApprovals.ts";
-import Migration0113 from "./Migrations/113_WorkflowSkippedRuns.ts";
-import Migration0114 from "./Migrations/114_WorkflowRunIndexes.ts";
-import Migration0115 from "./Migrations/115_WorkflowRunTags.ts";
-import Migration0116 from "./Migrations/116_ForkHistoryMembership.ts";
-import Migration0117 from "./Migrations/117_WorkflowMailSender.ts";
-import Migration0118 from "./Migrations/118_WorkflowPools.ts";
-import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
-import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
-import Migration0121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
-import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
-import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
-import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
-import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
-import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
-import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
-import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
-import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
-import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
-import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
-import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
-import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+const Migration0001 = lazyMigration(() => import("./Migrations/001_OrchestrationEvents.ts"));
+const Migration0002 = lazyMigration(
+  () => import("./Migrations/002_OrchestrationCommandReceipts.ts"),
+);
+const Migration0003 = lazyMigration(() => import("./Migrations/003_CheckpointDiffBlobs.ts"));
+const Migration0004 = lazyMigration(() => import("./Migrations/004_ProviderSessionRuntime.ts"));
+const Migration0005 = lazyMigration(() => import("./Migrations/005_Projections.ts"));
+const Migration0006 = lazyMigration(
+  () => import("./Migrations/006_ProjectionThreadSessionRuntimeModeColumns.ts"),
+);
+const Migration0007 = lazyMigration(
+  () => import("./Migrations/007_ProjectionThreadMessageAttachments.ts"),
+);
+const Migration0008 = lazyMigration(
+  () => import("./Migrations/008_ProjectionThreadActivitySequence.ts"),
+);
+const Migration0009 = lazyMigration(() => import("./Migrations/009_ProviderSessionRuntimeMode.ts"));
+const Migration0010 = lazyMigration(
+  () => import("./Migrations/010_ProjectionThreadsRuntimeMode.ts"),
+);
+const Migration0011 = lazyMigration(
+  () => import("./Migrations/011_OrchestrationThreadCreatedRuntimeMode.ts"),
+);
+const Migration0012 = lazyMigration(
+  () => import("./Migrations/012_ProjectionThreadsInteractionMode.ts"),
+);
+const Migration0013 = lazyMigration(
+  () => import("./Migrations/013_ProjectionThreadProposedPlans.ts"),
+);
+const Migration0014 = lazyMigration(
+  () => import("./Migrations/014_ProjectionThreadProposedPlanImplementation.ts"),
+);
+const Migration0015 = lazyMigration(
+  () => import("./Migrations/015_ProjectionTurnsSourceProposedPlan.ts"),
+);
+const Migration0016 = lazyMigration(
+  () => import("./Migrations/016_CanonicalizeModelSelections.ts"),
+);
+const Migration0017 = lazyMigration(
+  () => import("./Migrations/017_ProjectionThreadsArchivedAt.ts"),
+);
+const Migration0018 = lazyMigration(
+  () => import("./Migrations/018_ProjectionThreadsArchivedAtIndex.ts"),
+);
+const Migration0019 = lazyMigration(
+  () => import("./Migrations/019_ProjectionSnapshotLookupIndexes.ts"),
+);
+const Migration0020 = lazyMigration(() => import("./Migrations/020_AuthAccessManagement.ts"));
+const Migration0021 = lazyMigration(() => import("./Migrations/021_AuthSessionClientMetadata.ts"));
+const Migration0022 = lazyMigration(() => import("./Migrations/022_AuthSessionLastConnectedAt.ts"));
+const Migration0023 = lazyMigration(
+  () => import("./Migrations/023_ProjectionThreadShellSummary.ts"),
+);
+const Migration0024 = lazyMigration(
+  () => import("./Migrations/024_BackfillProjectionThreadShellSummary.ts"),
+);
+const Migration0025 = lazyMigration(
+  () => import("./Migrations/025_CleanupInvalidProjectionPendingApprovals.ts"),
+);
+const Migration0026 = lazyMigration(
+  () => import("./Migrations/026_CanonicalizeModelSelectionOptions.ts"),
+);
+const Migration0027 = lazyMigration(
+  () => import("./Migrations/027_ProviderSessionRuntimeInstanceId.ts"),
+);
+const Migration0028 = lazyMigration(
+  () => import("./Migrations/028_ProjectionThreadSessionInstanceId.ts"),
+);
+const Migration0029 = lazyMigration(
+  () => import("./Migrations/029_ProjectionThreadDetailOrderingIndexes.ts"),
+);
+const Migration0030 = lazyMigration(
+  () => import("./Migrations/030_ProjectionThreadShellArchiveIndexes.ts"),
+);
+const Migration0031 = lazyMigration(() => import("./Migrations/031_AuthAuthorizationScopes.ts"));
+const Migration0032 = lazyMigration(
+  () => import("./Migrations/032_AuthPairingProofKeyThumbprint.ts"),
+);
+const Migration0033 = lazyMigration(() => import("./Migrations/033_ProjectionThreadsSettled.ts"));
+const Migration0034 = lazyMigration(() => import("./Migrations/034_ProjectionThreadsSnoozed.ts"));
+const Migration0035 = lazyMigration(
+  () => import("./Migrations/035_ProjectionThreadTitleRegeneration.ts"),
+);
+const Migration0036 = lazyMigration(() => import("./Migrations/036_ProjectionThreadsPinned.ts"));
+const Migration0037 = lazyMigration(() => import("./Migrations/037_ProjectionTurnsKeysetIndex.ts"));
+const Migration0038 = lazyMigration(
+  () => import("./Migrations/038_ProjectionThreadsPinOrderKey.ts"),
+);
+const Migration0039 = lazyMigration(
+  () => import("./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts"),
+);
+const Migration0040 = lazyMigration(
+  () => import("./Migrations/040_ProjectionProjectFaviconPath.ts"),
+);
+const Migration0041 = lazyMigration(
+  () => import("./Migrations/041_AuthSessionClientConnection.ts"),
+);
+const Migration0042 = lazyMigration(
+  () => import("./Migrations/042_ProjectionThreadLinkedPullRequest.ts"),
+);
+const Migration0043 = lazyMigration(
+  () => import("./Migrations/043_ProjectionThreadsUnsettledAt.ts"),
+);
+const Migration0044 = lazyMigration(
+  () => import("./Migrations/044_ClearAutomaticProjectModelDefaults.ts"),
+);
+const Migration0045 = lazyMigration(() => import("./Migrations/045_ProjectionProjectsAutoPull.ts"));
+const Migration0046 = lazyMigration(
+  () => import("./Migrations/046_RepairAutomaticSettlementTimestamps.ts"),
+);
+const Migration0047 = lazyMigration(() => import("./Migrations/047_ProjectionProjectIcon.ts"));
+const Migration0048 = lazyMigration(
+  () => import("./Migrations/048_ProjectionThreadBranchPullRequest.ts"),
+);
+const Migration0049 = lazyMigration(
+  () => import("./Migrations/049_ProjectionThreadsActiveOrderKey.ts"),
+);
+const Migration0050 = lazyMigration(
+  () => import("./Migrations/050_ProjectionThreadPullRequests.ts"),
+);
+const Migration0051 = lazyMigration(
+  () => import("./Migrations/051_ProjectionThreadMessageContext.ts"),
+);
+const Migration0052 = lazyMigration(() => import("./Migrations/052_ProjectionThreadTitleState.ts"));
+const Migration0053 = lazyMigration(() => import("./Migrations/053_PullRequestFilesViewed.ts"));
+const Migration0054 = lazyMigration(
+  () => import("./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts"),
+);
+const Migration0055 = lazyMigration(() => import("./Migrations/055_OrchestrationV2.ts"));
+const Migration0056 = lazyMigration(
+  () => import("./Migrations/056_RemoveRedundantProjectionIndexes.ts"),
+);
+const Migration0057 = lazyMigration(() => import("./Migrations/057_ScheduledTaskWebhooks.ts"));
+const Migration0058 = lazyMigration(() => import("./Migrations/058_WebhookRelayDeliveries.ts"));
+const Migration0059 = lazyMigration(() => import("./Migrations/059_McpAppModelContext.ts"));
+const Migration0060 = lazyMigration(
+  () => import("./Migrations/060_ThreadSnapshotWindowIndexes.ts"),
+);
+const Migration0061 = lazyMigration(() => import("./Migrations/061_PullRequestReviewGuides.ts"));
+const Migration0062 = lazyMigration(() => import("./Migrations/062_ThreadFailureLookupIndex.ts"));
+const Migration0063 = lazyMigration(() => import("./Migrations/063_DropUnusedV1Projections.ts"));
+const Migration0064 = lazyMigration(
+  () => import("./Migrations/064_CanonicalizeThreadPullRequestLinks.ts"),
+);
+const Migration0065 = lazyMigration(() => import("./Migrations/065_CodexUsageNativeTurnIndex.ts"));
+const Migration0066 = lazyMigration(
+  () => import("./Migrations/066_RepairClientSettlementTimestamps.ts"),
+);
+const Migration0067 = lazyMigration(() => import("./Migrations/067_WebhookDedupe.ts"));
+const Migration0068 = lazyMigration(() => import("./Migrations/068_ShellStopRequestIndex.ts"));
+const Migration0069 = lazyMigration(() => import("./Migrations/069_ThreadMessageSearch.ts"));
+const Migration0070 = lazyMigration(() => import("./Migrations/070_PeerLinks.ts"));
+const Migration0071 = lazyMigration(() => import("./Migrations/071_PeerLinkFence.ts"));
+const Migration0072 = lazyMigration(() => import("./Migrations/072_WaitingLinkRequestIndex.ts"));
+const Migration0073 = lazyMigration(() => import("./Migrations/073_ActiveTurnItemIndexes.ts"));
+const Migration0074 = lazyMigration(
+  () => import("./Migrations/074_ExcludeAttachmentPlaceholdersFromSearch.ts"),
+);
+const Migration0075 = lazyMigration(() => import("./Migrations/075_SubagentDeliveryState.ts"));
+const Migration0076 = lazyMigration(
+  () => import("./Migrations/076_ProjectionProjectsPinArchive.ts"),
+);
+const Migration0077 = lazyMigration(
+  () => import("./Migrations/077_RepairBooleanSettledOverride.ts"),
+);
+const Migration0078 = lazyMigration(
+  () => import("./Migrations/078_DropOrchestrationEventCorrelationIndex.ts"),
+);
+const Migration0079 = lazyMigration(() => import("./Migrations/079_DelegatedRecoveryIndexes.ts"));
+const Migration0080 = lazyMigration(() => import("./Migrations/080_ScheduledTaskThreadMode.ts"));
+const Migration0081 = lazyMigration(
+  () => import("./Migrations/081_ProjectionMessageSearchText.ts"),
+);
+const Migration0082 = lazyMigration(() => import("./Migrations/082_TurnItemConversationIndex.ts"));
+const Migration0083 = lazyMigration(() => import("./Migrations/083_CommandReadIndexes.ts"));
+const Migration0084 = lazyMigration(() => import("./Migrations/084_LastExecutedRunIndex.ts"));
+const Migration0085 = lazyMigration(() => import("./Migrations/085_TurnItemCounts.ts"));
+const Migration0086 = lazyMigration(() => import("./Migrations/086_QueuedTurnInputIndex.ts"));
+const Migration0087 = lazyMigration(
+  () => import("./Migrations/087_ProjectionProjectsCustomTitle.ts"),
+);
+const Migration0088 = lazyMigration(() => import("./Migrations/088_TurnItemTypeStatusIndex.ts"));
+const Migration0089 = lazyMigration(() => import("./Migrations/089_ShellThreadReadIndexes.ts"));
+const Migration0090 = lazyMigration(() => import("./Migrations/090_AuthConnectDevices.ts"));
+const Migration0091 = lazyMigration(() => import("./Migrations/091_AuthConnectDeniedRequests.ts"));
+const Migration0092 = lazyMigration(
+  () => import("./Migrations/092_QueuedTurnInputIndexJsonValid.ts"),
+);
+const Migration0093 = lazyMigration(() => import("./Migrations/093_ProviderTurnAttemptIndex.ts"));
+const Migration0094 = lazyMigration(
+  () => import("./Migrations/094_TurnItemMessageOrdinalIndex.ts"),
+);
+const Migration0095 = lazyMigration(() => import("./Migrations/095_TurnItemInlineWorkOutput.ts"));
+const Migration0096 = lazyMigration(
+  () => import("./Migrations/096_RepairStaleTitleRegeneration.ts"),
+);
+const Migration0097 = lazyMigration(() => import("./Migrations/097_IssueTrackerBindings.ts"));
+const Migration0098 = lazyMigration(() => import("./Migrations/098_ActiveShellIndexIndexes.ts"));
+const Migration0099 = lazyMigration(() => import("./Migrations/099_BackgroundRecoveryIndexes.ts"));
+const Migration0100 = lazyMigration(() => import("./Migrations/100_TurnStartReadIndexes.ts"));
+const Migration0101 = lazyMigration(() => import("./Migrations/101_DelegatedTaskReadIndexes.ts"));
+const Migration0102 = lazyMigration(() => import("./Migrations/102_ThreadItemCounts.ts"));
+const Migration0103 = lazyMigration(
+  () => import("./Migrations/103_IssueTrackerAdditionalScopes.ts"),
+);
+const Migration0104 = lazyMigration(
+  () => import("./Migrations/104_ProjectionProjectsTrackedFolders.ts"),
+);
+const Migration0105 = lazyMigration(() => import("./Migrations/105_TaskFolders.ts"));
+const Migration0106 = lazyMigration(() => import("./Migrations/106_WorktreePathKeyIndex.ts"));
+const Migration0107 = lazyMigration(() => import("./Migrations/107_DeferredSlashCommandIndex.ts"));
+const Migration0108 = lazyMigration(() => import("./Migrations/108_AgentFeedback.ts"));
+const Migration0109 = lazyMigration(() => import("./Migrations/109_IssueTrackerAccounts.ts"));
+const Migration0110 = lazyMigration(() => import("./Migrations/110_Workflows.ts"));
+const Migration0111 = lazyMigration(() => import("./Migrations/111_SupersededRunAttemptIndex.ts"));
+const Migration0112 = lazyMigration(() => import("./Migrations/112_LayoutCommandApprovals.ts"));
+const Migration0113 = lazyMigration(() => import("./Migrations/113_WorkflowSkippedRuns.ts"));
+const Migration0114 = lazyMigration(() => import("./Migrations/114_WorkflowRunIndexes.ts"));
+const Migration0115 = lazyMigration(() => import("./Migrations/115_WorkflowRunTags.ts"));
+const Migration0116 = lazyMigration(() => import("./Migrations/116_ForkHistoryMembership.ts"));
+const Migration0117 = lazyMigration(() => import("./Migrations/117_WorkflowMailSender.ts"));
+const Migration0118 = lazyMigration(() => import("./Migrations/118_WorkflowPools.ts"));
+const Migration0119 = lazyMigration(() => import("./Migrations/119_WorkflowRunSubject.ts"));
+const Migration0120 = lazyMigration(() => import("./Migrations/120_PeerLinkReachabilityErrors.ts"));
+const Migration0121 = lazyMigration(() => import("./Migrations/121_AgentFeedbackErrorCode.ts"));
+const Migration0122 = lazyMigration(() => import("./Migrations/122_WorkflowOpenedRunReceipts.ts"));
+const Migration0123 = lazyMigration(() => import("./Migrations/123_WorkflowRunTagIndex.ts"));
+const Migration0124 = lazyMigration(() => import("./Migrations/124_PullRequestThreadIndex.ts"));
+const Migration0125 = lazyMigration(() => import("./Migrations/125_WorkflowRunReferenceLookup.ts"));
+const Migration0126 = lazyMigration(
+  () => import("./Migrations/126_ScheduledTaskPendingOutcome.ts"),
+);
+const Migration0127 = lazyMigration(() => import("./Migrations/127_ScheduledRunPromptIndex.ts"));
+const Migration0128 = lazyMigration(
+  () => import("./Migrations/128_RunRestartContinuationIndex.ts"),
+);
+const Migration0129 = lazyMigration(() => import("./Migrations/129_PendingSettleScripts.ts"));
+const Migration0130 = lazyMigration(() => import("./Migrations/130_CleanMessageSearchIndex.ts"));
+const Migration0131 = lazyMigration(() => import("./Migrations/131_WorkflowRunResultPreviews.ts"));
+const Migration0132 = lazyMigration(
+  () => import("./Migrations/132_DropCommandReceiptSequenceIndex.ts"),
+);
+const Migration0133 = lazyMigration(
+  () => import("./Migrations/133_StripStoredToolOutputImageBytes.ts"),
+);
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],

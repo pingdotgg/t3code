@@ -1,5 +1,5 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/attachmentOnlyPrompt";
 import {
   CommandId,
   type ChatAttachment,

@@ -1,6 +1,7 @@
+import { repliesShowImage } from "./guestAttachmentImages.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { guestHostImageType, repliesShowImage } from "./guestAttachments.ts";
+import { guestHostImageType } from "./guestAttachments.ts";
 
 describe("guest host images", () => {
   it.each([

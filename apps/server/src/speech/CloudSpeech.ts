@@ -1,3 +1,6 @@
+import type { ServerSettingsError } from "@t3tools/contracts";
+export { CloudSpeech } from "./CloudSpeechContract.ts";
+import { CloudSpeech } from "./CloudSpeechContract.ts";
 import {
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
@@ -9,13 +12,10 @@ import {
 import {
   CloudSpeechApiKey,
   CloudSpeechError,
-  CloudSpeechModel,
   CloudSpeechModelId,
   SettingsSecretValue,
   isSecretReference,
   type SecretReference,
-  type ServerSettingsError,
-  type CloudSpeechKeys,
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
@@ -23,7 +23,6 @@ import {
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
-import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -294,33 +293,6 @@ function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
     provider: { zdr: true },
   });
 }
-
-export class CloudSpeech extends Context.Service<
-  CloudSpeech,
-  {
-    readonly synthesisModels: (
-      provider: CloudSpeechSynthesisProvider,
-    ) => Effect.Effect<SpeechSynthesisCatalog, SpeechSynthesisError | ServerSettingsError>;
-    /** MP3 that streams through as the provider produces it, with word timings where it has them. */
-    readonly stream: (
-      provider: CloudSpeechSynthesisProvider,
-      request: SpeechSynthesisRequest,
-    ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>;
-    readonly configured: Effect.Effect<CloudSpeechKeys, ServerSettingsError>;
-    /** OpenRouter's public transcription catalog, cached briefly on this server. */
-    readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
-    readonly setKey: (
-      provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | SecretReference | null,
-    ) => Effect.Effect<void, ServerSettingsError>;
-    readonly transcribe: (
-      provider: CloudSpeechProvider,
-      pcm: Uint8Array,
-      options: SpeechTranscriptionOptions,
-      model?: string | undefined,
-    ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
-  }
->()("t3/speech/CloudSpeech") {}
 
 export const layer = Layer.effect(
   CloudSpeech,

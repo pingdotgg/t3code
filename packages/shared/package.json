@@ -16,6 +16,14 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./threadLinkHref": {
+      "types": "./src/threadLinkHref.ts",
+      "import": "./src/threadLinkHref.ts"
+    },
+    "./attachmentOnlyPrompt": {
+      "types": "./src/attachmentOnlyPrompt.ts",
+      "import": "./src/attachmentOnlyPrompt.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

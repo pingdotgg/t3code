@@ -18,8 +18,7 @@ import {
   hasThreadLinks,
   parseThreadLinkHref,
   threadLinkCandidates,
-  threadLinkRefs,
-} from "@t3tools/shared/threadLinks";
+} from "@t3tools/shared/threadLinkHref";
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -59,7 +58,10 @@ const suggestedThreadId = (threadId: ThreadId) => {
 const attachedThreadContextPrefix = "thread_";
 
 // A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
-const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
+const candidateThreadIds = Effect.fn("threadAccess.candidateThreadIds")(function* (
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+) {
   if (!hasThreadLinks(threadId)) {
     const ids = [threadId];
     if (
@@ -77,10 +79,13 @@ const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) =>
   const link = parseThreadLinkHref(threadId);
   const refs =
     link === null
-      ? threadLinkRefs(threadId, environmentId)
+      ? (yield* Effect.promise(() => import("@t3tools/shared/threadLinks"))).threadLinkRefs(
+          threadId,
+          environmentId,
+        )
       : threadLinkCandidates(link, environmentId);
   return refs.filter((ref) => ref.environmentId === environmentId).map((ref) => ref.threadId);
-};
+});
 
 /**
  * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, `thread_` attached-thread context ids, and thread links.
@@ -95,7 +100,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   message: string,
 ) {
   let suggested: ThreadId | null = null;
-  for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
+  for (const candidate of yield* candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
     if (shell !== null && shell.deletedAt === null) {
       suggested = candidate;

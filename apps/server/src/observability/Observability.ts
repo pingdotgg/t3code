@@ -8,9 +8,6 @@ import * as Layer from "effect/Layer";
 import * as LogLevel from "effect/LogLevel";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
-import * as OtlpExporter from "effect/observability/OtlpExporter";
-import * as OtlpMetrics from "effect/observability/OtlpMetrics";
-import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
@@ -24,10 +21,10 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
 
+    const otlpTracesUrl = config.otlpTracesUrl;
+    const otlpMetricsUrl = config.otlpMetricsUrl;
     const traces = config.otlpTracesExport;
     const metrics = config.otlpMetricsExport;
-    // Keep serialization in context for the browser trace forwarder's exporter.
-    const layerSerialization = SharedObservability.layerOtlpSerialization(traces.protocol);
     const resource = ServerConfig.otlpResource(config, yield* HostProcess.Hostname);
     const attribution = yield* ResourceAttribution.ResourceAttribution;
 
@@ -56,14 +53,28 @@ export const layer = Layer.unwrap(
             }),
         });
         const delegate =
-          config.otlpTracesUrl === undefined
+          otlpTracesUrl === undefined
             ? undefined
-            : yield* OtlpTracer.make({
-                url: config.otlpTracesUrl,
-                exportInterval: `${traces.exportIntervalMs} millis`,
-                headers: traces.headers,
-                resource,
-              }).pipe(Effect.provide(OtlpExportFailures.layer("traces")));
+            : yield* Effect.gen(function* () {
+                const OtlpTracer = yield* Effect.promise(
+                  () => import("effect/observability/OtlpTracer"),
+                );
+                const OtlpExporter = yield* Effect.promise(
+                  () => import("effect/observability/OtlpExporter"),
+                );
+                return yield* OtlpTracer.make({
+                  url: otlpTracesUrl,
+                  exportInterval: `${traces.exportIntervalMs} millis`,
+                  headers: traces.headers,
+                  resource,
+                }).pipe(
+                  Effect.provide(
+                    Layer.merge(OtlpExportFailures.layer("traces"), OtlpExporter.layerFlusher).pipe(
+                      Layer.provide(SharedObservability.layerOtlpSerialization(traces.protocol)),
+                    ),
+                  ),
+                );
+              });
 
         const tracer = yield* makeLocalFileTracer({
           filePath: config.serverTracePath,
@@ -85,19 +96,25 @@ export const layer = Layer.unwrap(
           BrowserTraceCollector.layer(sink),
         );
       }),
-    ).pipe(Layer.provide(OtlpExporter.layerFlusher), Layer.provideMerge(layerSerialization));
+    );
 
     const metricsLayer =
-      config.otlpMetricsUrl === undefined
+      otlpMetricsUrl === undefined
         ? Layer.empty
-        : OtlpMetrics.layer({
-            url: config.otlpMetricsUrl,
-            exportInterval: `${metrics.exportIntervalMs} millis`,
-            headers: metrics.headers,
-            resource,
-          }).pipe(
-            Layer.provide(OtlpExportFailures.layer("metrics")),
-            Layer.provide(SharedObservability.layerOtlpSerialization(metrics.protocol)),
+        : Layer.unwrap(
+            Effect.promise(() => import("effect/observability/OtlpMetrics")).pipe(
+              Effect.map((OtlpMetrics) =>
+                OtlpMetrics.layer({
+                  url: otlpMetricsUrl,
+                  exportInterval: `${metrics.exportIntervalMs} millis`,
+                  headers: metrics.headers,
+                  resource,
+                }).pipe(
+                  Layer.provide(OtlpExportFailures.layer("metrics")),
+                  Layer.provide(SharedObservability.layerOtlpSerialization(metrics.protocol)),
+                ),
+              ),
+            ),
           );
 
     const layerOtelWarnings = Layer.effectDiscard(

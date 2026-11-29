@@ -1,4 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
+import { layerSpeechPostProcessing } from "./lazy.ts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
@@ -30,12 +31,12 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
-import * as SpeechPostProcessing from "./postProcessing.ts";
-import * as CloudSpeech from "./CloudSpeech.ts";
+import * as SpeechPostProcessing from "./SpeechPostProcessingContract.ts";
+import * as CloudSpeech from "./CloudSpeechContract.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
-import * as SpeechService from "./SpeechService.ts";
+import * as SpeechService from "./SpeechServiceContract.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
@@ -509,4 +510,4 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       );
   }),
-).pipe(Layer.provide(bodyLimit), Layer.provide(SpeechPostProcessing.layer));
+).pipe(Layer.provide(bodyLimit), Layer.provide(layerSpeechPostProcessing));

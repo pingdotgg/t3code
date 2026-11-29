@@ -1,3 +1,5 @@
+import { engineTag, text } from "./workflowShared.ts";
+export { engineTag, text } from "./workflowShared.ts";
 // The author-facing primitives. A workflow body is replayed after a restart, so anything that
 // touches the world goes through `step`; these are all a body may use.
 import * as Cause from "effect/Cause";
@@ -121,27 +123,6 @@ export const claim = (name: string, internal = false) =>
     run.names.add(name);
     return Effect.succeed(run);
   });
-
-/** An error as one line for a person, with what caused it when the error only wraps something. */
-export const text = (error: unknown): string => {
-  if (typeof error === "string") return WorkflowStore.detailCut(error);
-  if (typeof error !== "object" || error === null) return String(error);
-  // Also an error that came back from the journal, which is its fields and no longer an Error.
-  const fields = error as {
-    readonly message?: unknown;
-    readonly reason?: unknown;
-    cause?: unknown;
-  };
-  const message =
-    typeof fields.message === "string" && fields.message !== ""
-      ? fields.message
-      : typeof fields.reason === "string"
-        ? fields.reason
-        : "Unknown error";
-  return WorkflowStore.detailCut(
-    fields.cause === undefined ? message : `${message}: ${text(fields.cause)}`,
-  );
-};
 
 // What a workflow without `returns` returns: any JSON value, or nothing.
 const ANY_JSON = Schema.UndefinedOr(Schema.Json);
@@ -1066,9 +1047,6 @@ const definitionOf = <P, PI, A, AI, EndError>(
       : (payload, end) => options.onEnd!(payload, end).pipe(Effect.asVoid, Effect.mapError(text)),
   body,
 });
-
-export const engineTag = (definition: Pick<WorkflowDefinition, "name" | "version">) =>
-  `${definition.name}@${definition.version}`;
 
 const Outcome = Schema.Struct({
   outcome: Schema.Literals(["completed", "stopped", "skipped"]),

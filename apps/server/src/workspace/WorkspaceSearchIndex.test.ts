@@ -1,3 +1,7 @@
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
+import * as TestClock from "effect/testing/TestClock";
 import { FileFinder, type GrepResult } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
@@ -17,6 +21,39 @@ const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+it.effect("bounds idle finders by variant while retaining borrowed indexes and their results", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-index-lru-" });
+    yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "needle\n");
+    const destroy = vi.spyOn(FileFinder.prototype, "destroy");
+    const indexes = yield* WorkspaceSearchIndex.makeIndexMap;
+    const held = yield* Scope.make();
+    yield* Effect.addFinalizer(() => Scope.close(held, Exit.void));
+    const heldKey = WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, "paths");
+    const context = yield* indexes.contextEffect(heldKey).pipe(Scope.provide(held));
+    const heldIndex = Context.get(context, WorkspaceSearchIndex.WorkspaceSearchIndex);
+    const expected = yield* heldIndex.search("visible", 10);
+    for (const variant of WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_VARIANTS) {
+      for (let index = 0; index < 6; index++) {
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-index-lru-" });
+        const key = WorkspaceSearchIndex.workspaceSearchIndexKey(root, variant);
+        yield* Effect.scoped(indexes.contextEffect(key));
+      }
+    }
+    expect(destroy).toHaveBeenCalledTimes(6);
+    expect(yield* heldIndex.search("visible", 10)).toEqual(expected);
+    const stop = yield* Scope.close(held, Exit.void);
+    expect(stop).toBeUndefined();
+    expect(destroy).toHaveBeenCalledTimes(7);
+    yield* TestClock.adjust("3 minutes");
+    expect(destroy).toHaveBeenCalledTimes(9);
+    yield* TestClock.adjust("2 minutes");
+    expect(destroy).toHaveBeenCalledTimes(13);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
 
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {

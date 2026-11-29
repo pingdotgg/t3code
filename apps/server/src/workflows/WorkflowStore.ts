@@ -1,3 +1,5 @@
+import { detailCut } from "./workflowShared.ts";
+export { detailCut } from "./workflowShared.ts";
 import {
   type MilestoneEvent,
   MilestoneId,
@@ -206,11 +208,6 @@ const stepResultCut = (text: string) => {
 };
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
-const DETAIL_KEPT = 2_000;
-export const detailCut = (text: string) =>
-  text.length <= DETAIL_KEPT
-    ? text
-    : text.slice(0, splitsSurrogatePair(text, DETAIL_KEPT) ? DETAIL_KEPT - 1 : DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;

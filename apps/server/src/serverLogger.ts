@@ -6,8 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Redactable from "effect/Redactable";
 import * as References from "effect/References";
-import * as OtlpExporter from "effect/observability/OtlpExporter";
-import * as OtlpLogger from "effect/observability/OtlpLogger";
 
 import * as ServerConfig from "./config.ts";
 import * as OtlpExportFailures from "./observability/OtlpExportFailures.ts";
@@ -54,16 +52,30 @@ export const layer = Effect.gen(function* () {
   const hostName = yield* HostProcess.Hostname;
   const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
 
+  const otlpLogsUrl = config.otlpLogsUrl;
   const logs = config.otlpLogsExport;
   const otlpLogger =
-    config.otlpLogsUrl === undefined
+    otlpLogsUrl === undefined
       ? undefined
-      : OtlpLogger.make({
-          url: config.otlpLogsUrl,
-          exportInterval: `${logs.exportIntervalMs} millis`,
-          headers: logs.headers,
-          resource: ServerConfig.otlpResource(config, hostName),
-        }).pipe(Effect.map(redactingCredentials));
+      : Effect.gen(function* () {
+          const OtlpLogger = yield* Effect.promise(() => import("effect/observability/OtlpLogger"));
+          const OtlpExporter = yield* Effect.promise(
+            () => import("effect/observability/OtlpExporter"),
+          );
+          return yield* OtlpLogger.make({
+            url: otlpLogsUrl,
+            exportInterval: `${logs.exportIntervalMs} millis`,
+            headers: logs.headers,
+            resource: ServerConfig.otlpResource(config, hostName),
+          }).pipe(
+            Effect.map(redactingCredentials),
+            Effect.provide(
+              Layer.merge(OtlpExporter.layerFlusher, OtlpExportFailures.layer("logs")).pipe(
+                Layer.provide(SharedObservability.layerOtlpSerialization(logs.protocol)),
+              ),
+            ),
+          );
+        });
 
   // Logger.layer replaces the whole set; name every logger here.
   // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
@@ -72,10 +84,6 @@ export const layer = Effect.gen(function* () {
       ? [consolePretty(), Logger.tracerLogger]
       : [consolePretty(), otlpLogger],
     { mergeWithExisting: false },
-  ).pipe(
-    Layer.provide(OtlpExporter.layerFlusher),
-    Layer.provide(OtlpExportFailures.layer("logs")),
-    Layer.provide(SharedObservability.layerOtlpSerialization(logs.protocol)),
   );
 
   return Layer.mergeAll(layerLogger, layerMinimumLogLevel);

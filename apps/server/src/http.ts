@@ -23,7 +23,7 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
+import { decodeOtlpTraceRecords, layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
@@ -49,7 +49,7 @@ import {
 } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { OtlpTracer, OtlpSerialization } from "effect/observability";
+import type * as OtlpTracer from "effect/observability/OtlpTracer";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
@@ -621,7 +621,6 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
     const otlpHeaders = config.otlpTracesExport.headers;
     const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
     const httpClient = yield* HttpClient.HttpClient;
-    const serialization = yield* OtlpSerialization.OtlpSerialization;
     const bodyJson = cast<unknown, OtlpTracer.TraceData>(yield* request.json);
 
     yield* Effect.try({
@@ -636,6 +635,12 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       return HttpServerResponse.empty({ status: 204 });
     }
 
+    const OtlpSerialization = yield* Effect.promise(
+      () => import("effect/observability/OtlpSerialization"),
+    );
+    const serialization = yield* OtlpSerialization.OtlpSerialization.pipe(
+      Effect.provide(layerOtlpSerialization(config.otlpTracesExport.protocol)),
+    );
     return yield* httpClient
       .post(otlpTracesUrl, {
         body: serialization.traces(bodyJson),

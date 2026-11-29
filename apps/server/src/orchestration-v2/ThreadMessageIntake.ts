@@ -1,4 +1,3 @@
-import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
@@ -255,7 +254,9 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       attachments: claimed.attachments,
       ...(command.context
         ? {
-            context: remapComposerContextAttachments(
+            context: (yield* Effect.promise(
+              () => import("@t3tools/shared/composerContextReferences"),
+            )).remapComposerContextAttachments(
               command.context,
               command.attachments ?? [],
               claimed.attachments,
@@ -320,7 +321,9 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
         attachments: claimed.attachments,
         ...(input.initialMessage.context
           ? {
-              context: remapComposerContextAttachments(
+              context: (yield* Effect.promise(
+                () => import("@t3tools/shared/composerContextReferences"),
+              )).remapComposerContextAttachments(
                 input.initialMessage.context,
                 input.initialMessage.attachments,
                 claimed.attachments,

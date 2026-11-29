@@ -1,8 +1,6 @@
-import {
-  DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentSpeechPostProcessingRequest,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
+export { SpeechPostProcessing } from "./SpeechPostProcessingContract.ts";
+import { SpeechPostProcessing } from "./SpeechPostProcessingContract.ts";
+import { DEFAULT_SPEECH_POST_PROCESSING_PROMPT } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,16 +11,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
 import { applySpeechAliases } from "./customWords.ts";
-import { SpeechOperationError } from "./SpeechService.ts";
-
-export class SpeechPostProcessing extends Context.Service<
-  SpeechPostProcessing,
-  {
-    readonly process: (
-      input: EnvironmentSpeechPostProcessingRequest,
-    ) => Effect.Effect<{ readonly text: string }, SpeechOperationError>;
-  }
->()("t3/speech/postProcessing/SpeechPostProcessing") {}
+import { SpeechOperationError } from "./SpeechServiceContract.ts";
 
 const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
