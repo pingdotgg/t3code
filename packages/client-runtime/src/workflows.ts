@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -953,6 +954,56 @@ export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback)
   return formatDuration(ms, resolve);
 }
 
+function stripMarkdownLinks(text: string): string {
+  const scan = markdownLinkDestinationScanner(text);
+  const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
+  const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
+  const matchedOpeners = new Set<number>();
+  const destinationEnds = new Map<number, number>();
+  let linkGeneration = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
+      const image = match[0] === "![";
+      openers.push({ index: match.index, image, linkGeneration });
+      continue;
+    }
+    if (match[0] !== "]") continue;
+    const opener = openers.pop();
+    if (opener === undefined) continue;
+    if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
+    const dest = scan(match.index + 1);
+    if (dest === null) continue;
+    // A link deactivates all earlier link openers, even across image boundaries.
+    if (!opener.image) linkGeneration += 1;
+    matchedOpeners.add(opener.index);
+    destinationEnds.set(match.index, dest.end);
+    brackets.lastIndex = dest.end;
+  }
+  if (matchedOpeners.size === 0) return text;
+
+  let out = "";
+  let cursor = 0;
+  let labelDepth = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    const index = match.index;
+    const end = destinationEnds.get(index);
+    if (matchedOpeners.has(index)) {
+      out += text.slice(cursor, index);
+      cursor = brackets.lastIndex;
+      labelDepth += 1;
+    } else if (end !== undefined) {
+      out += text.slice(cursor, index);
+      cursor = end;
+      brackets.lastIndex = end;
+      labelDepth -= 1;
+    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
+      out += text.slice(cursor, index) + match[0][1];
+      cursor = brackets.lastIndex;
+    }
+  }
+  return out + text.slice(cursor);
+}
+
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
  * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
@@ -1000,11 +1051,11 @@ export function workflowOneLine(text: string): string {
     indented?.trim() ??
     "";
   const code: string[] = [];
-  const plain = line
+  const stripped = line
     .replace(/^(?:>\s*)+/, "")
     .replace(/^([-*]|\d+\.)\s+/, "")
-    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
+  const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
     .replace(/(\*\*|\*)(\S(?:.*?\S)?)\1/g, "$2")
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);

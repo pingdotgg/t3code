@@ -75,10 +75,12 @@ const setup = Effect.gen(function* () {
       providerInstances: {
         [ProviderInstanceId.make("claudeAgent")]: {
           driver: ProviderDriverKind.make("claudeAgent"),
+          usageAccess: "allowed" as const,
           config: { homePath: NodePath.join(home, "claude") },
         },
         [ProviderInstanceId.make("codex")]: {
           driver: ProviderDriverKind.make("codex"),
+          usageAccess: "allowed" as const,
           config: { homePath: NodePath.join(home, "codex") },
         },
       },
@@ -278,6 +280,8 @@ describe("UsageService with cloud box usage", () => {
         assert.deepStrictEqual(boxCells(hourly), [
           ["2026-08-31", "2026-09-01T03:00:00.000Z", `lease-a:${boxHome}`, 9],
         ]);
+        // Reading the allowed Claude home persists caches into the temp home before it is removed.
+        yield* service.awaitPersisted;
       }).pipe(
         Effect.provide(
           serviceLayers({

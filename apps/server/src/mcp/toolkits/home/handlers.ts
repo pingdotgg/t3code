@@ -76,10 +76,6 @@ export const layer = McpToolAccess.toLayer(HomeToolkit, {
           yield* assertFullAccess(context, "Home makes changes only in full-access/default mode.");
         if (request.op.startsWith("forks."))
           return yield* denied("Fork jobs are not offered over a link.");
-        if (request.op === "requests.respond" && request.input.decision !== undefined)
-          return yield* denied(
-            "Approvals cannot be answered over a link. Answer it in the thread on its own machine.",
-          );
         return { result: yield* (yield* FleetService.FleetService).execute(invoke) };
       }),
     { linkedCallers: "allowed" },

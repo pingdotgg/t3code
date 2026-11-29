@@ -421,15 +421,30 @@ function flattenOpenCodeModels(
 }
 
 /** Undefined when OpenCode lists no models, so callers can keep the catalog they have. */
+/** A model with an alias is listed only as that alias, named after the alias's last segment. */
+function withModelAliases(
+  models: ReadonlyArray<ServerProviderModel>,
+  aliases: Readonly<Record<string, string>>,
+): ReadonlyArray<ServerProviderModel> {
+  return models.map((model) => {
+    const slug = OpenCodeRuntime.openCodeAppSlug(aliases, model.slug);
+    return slug === model.slug
+      ? model
+      : { ...model, slug, name: slug.slice(slug.lastIndexOf("/") + 1) || slug };
+  });
+}
+
 export function openCodeProviderModels(
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "modelAliases">,
   catalog: Pick<OpenCodeRuntime.OpenCodeInventory, "providerList" | "agents">,
 ): ReadonlyArray<ServerProviderModel> | undefined {
   const models = flattenOpenCodeModels(catalog);
   return models.length === 0
     ? undefined
     : providerModelsFromSettings(
-        models,
+        withModelAliases(models, settings.modelAliases).toSorted((left, right) =>
+          left.name.localeCompare(right.name),
+        ),
         settings.customModels,
         DEFAULT_OPENCODE_MODEL_CAPABILITIES,
       );
@@ -792,7 +807,7 @@ const openCode2ReadyMessage = (version: string, count: number) =>
 /** A catalog read after the check reports the same health the check would have. */
 export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "modelAliases">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ServerProvider =>
   snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled"
@@ -915,24 +930,27 @@ function openCode2ModelCapabilities(model: OpenCode2Model): ModelCapabilities {
 }
 
 export function openCode2ProviderModels(
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "modelAliases">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
-    markOpenCodeLegacy(
-      catalog.map((model) => {
-        const subProvider = subProviderLabelFor(model);
-        return {
-          model: {
-            slug: `${model.providerID}/${model.id}`,
-            name: model.name,
-            ...(subProvider ? { subProvider } : {}),
-            isCustom: false,
-            capabilities: openCode2ModelCapabilities(model),
-          },
-          release: model,
-        };
-      }),
+    withModelAliases(
+      markOpenCodeLegacy(
+        catalog.map((model) => {
+          const subProvider = subProviderLabelFor(model);
+          return {
+            model: {
+              slug: `${model.providerID}/${model.id}`,
+              name: model.name,
+              ...(subProvider ? { subProvider } : {}),
+              isCustom: false,
+              capabilities: openCode2ModelCapabilities(model),
+            },
+            release: model,
+          };
+        }),
+      ),
+      settings.modelAliases,
     ).toSorted((left, right) => left.name.localeCompare(right.name)),
     settings.customModels,
     DEFAULT_OPENCODE_MODEL_CAPABILITIES,

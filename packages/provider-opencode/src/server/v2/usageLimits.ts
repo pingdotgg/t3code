@@ -184,12 +184,11 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
         });
       }
     }
-    // A Console sign-in names no email, so the workspace, which owns the Go plan and budgets,
-    // identifies the account; every environment signed into it then reads as one account.
     return {
       ...makeUsageLimits({ checkedAt, windows }),
+      // OpenCode reports no account email; the workspace is what environments share.
+      credentialFingerprint: `workspace:${workspace.id}`,
       ...externalUsage,
-      credentialFingerprint: `console-workspace:${workspace.id}`,
     };
   }).pipe(
     Effect.timeout("5 seconds"),

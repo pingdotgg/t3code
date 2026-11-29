@@ -58,10 +58,10 @@ Consequences:
 - Results cross both routes untyped and are decoded on the hub per operation
   (`FleetResults`), so the renderer and the peer's tool stay dumb pipes.
 - The receiving side of a link checks only the link: a full-access link, and
-  full-access/default limits for a change. It refuses fork jobs and approval
-  decisions. A link proves which machine asks, not that the user stands behind
-  the request, and approvals are the one operation that widens what an agent
-  may do.
+  full-access/default limits for a change, approvals included. The hub has
+  already checked that a live Home run asks, as it does before a window relays.
+  A full-access link can already launch a full-access thread, so refusing
+  approvals over it would protect nothing.
 
 ## Watches
 

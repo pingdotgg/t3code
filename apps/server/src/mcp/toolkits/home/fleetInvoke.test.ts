@@ -250,7 +250,7 @@ it.effect("lets a plan-limited link read but not change anything", () =>
   ),
 );
 
-it.effect("keeps forks and approvals on their own machine, but answers a question", () =>
+it.effect("keeps forks on their own machine, but answers approvals and questions", () =>
   withServer((rpc) =>
     Effect.gen(function* () {
       executed.length = 0;
@@ -259,20 +259,27 @@ it.effect("keeps forks and approvals on their own machine, but answers a questio
         input: { jobs: [{ command: "echo hi" }] },
       });
       expect(refusalCode(fork)).toBe("capability_denied");
-      const approval = yield* invokeAs(rpc, "linkedFull", {
-        op: "requests.respond",
-        input: { requestId: "request-1" as never, decision: "accept" },
-      });
-      expect(refusalCode(approval)).toBe("capability_denied");
-      expect(approval?.content?.[0]?.text).toContain("Approvals cannot be answered over a link");
       expect(executed).toEqual([]);
 
+      const approval = {
+        op: "requests.respond",
+        input: { requestId: "request-1" as never, decision: "accept" },
+      } as const;
+      const planned = yield* invokeAs(rpc, "linkedFull", approval, "full-access/plan");
+      expect(refusalCode(planned)).toBe("capability_denied");
+      expect(executed).toEqual([]);
+
+      const approved = yield* invokeAs(rpc, "linkedFull", approval);
+      expect(approved?.isError).not.toBe(true);
       const question = yield* invokeAs(rpc, "linkedFull", {
         op: "requests.respond",
         input: { requestId: "request-1" as never, answers: { q1: "yes" } },
       });
       expect(question?.isError).not.toBe(true);
-      expect(executed.map((input) => input.request.op)).toEqual(["requests.respond"]);
+      expect(executed.map((input) => input.request.op)).toEqual([
+        "requests.respond",
+        "requests.respond",
+      ]);
     }),
   ),
 );

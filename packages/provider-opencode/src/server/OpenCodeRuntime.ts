@@ -1,7 +1,12 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  ProviderApprovalDecision,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import {
   createOpencodeClient,
   type Agent,
@@ -16,6 +21,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -38,6 +44,7 @@ import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NetService from "@t3tools/shared/Net";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -380,6 +387,47 @@ export function parseServerUrlFromOutput(output: string): string | null {
   return null;
 }
 
+/** The OpenCode model an alias (`OpenCodeSettings.modelAliases`) runs, or the slug itself. */
+export const openCodeNativeSlug = (aliases: Readonly<Record<string, string>>, slug: string) =>
+  Object.hasOwn(aliases, slug) ? aliases[slug]! : slug;
+
+/** The slug T3 shows for an OpenCode model: its alias when it has one. */
+export const openCodeAppSlug = (aliases: Readonly<Record<string, string>>, slug: string) =>
+  Object.entries(aliases).find(([, target]) => target === slug)?.[0] ?? slug;
+
+/** Usage windows name OpenCode slugs and providers, while T3 selects an aliased model by its alias. */
+export const withAliasedUsageWindows = <
+  L extends { readonly windows: ReadonlyArray<ServerProviderUsageWindow> },
+>(
+  limits: L,
+  aliases: Readonly<Record<string, string>>,
+): L => {
+  const providerOf = (slug: string) => slug.split("/")[0]!;
+  const aliased = Object.entries(aliases);
+  if (aliased.length === 0) return limits;
+  return {
+    ...limits,
+    windows: limits.windows.map((window) => ({
+      ...window,
+      ...(window.modelIds === undefined
+        ? {}
+        : { modelIds: window.modelIds.map((slug) => openCodeAppSlug(aliases, slug)) }),
+      ...(window.providerIds === undefined
+        ? {}
+        : {
+            providerIds: [
+              ...new Set([
+                ...window.providerIds,
+                ...aliased
+                  .filter(([, target]) => window.providerIds?.includes(providerOf(target)))
+                  .map(([alias]) => providerOf(alias)),
+              ]),
+            ],
+          }),
+    })),
+  };
+};
+
 export function parseOpenCodeModelSlug(
   slug: string | null | undefined,
 ): ParsedOpenCodeModelSlug | null {
@@ -434,38 +482,51 @@ function isOpenCodeNativeFilePart(input: {
   );
 }
 
-export function toOpenCodeFileParts(input: {
-  readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
-  readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
-}): Array<FilePartInput> {
-  const parts: Array<FilePartInput> = [];
+export const toOpenCodeFileParts = Effect.fn("OpenCodeRuntime.toOpenCodeFileParts")(
+  function* (input: {
+    readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
+    readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    readonly fileSystem: FileSystem.FileSystem;
+  }) {
+    const parts: Array<FilePartInput> = [];
 
-  for (const attachment of input.attachments ?? []) {
-    if (
-      attachment.type === "file" &&
-      "source" in attachment &&
-      attachment.source?._tag === "pasted-text"
-    ) {
-      continue;
-    }
-    if (!isOpenCodeNativeFilePart(attachment)) {
-      continue;
-    }
-    const attachmentPath = input.resolveAttachmentPath(attachment);
-    if (!attachmentPath) {
-      continue;
+    for (const attachment of input.attachments ?? []) {
+      if (
+        attachment.type === "file" &&
+        "source" in attachment &&
+        attachment.source?._tag === "pasted-text"
+      ) {
+        continue;
+      }
+      if (!isOpenCodeNativeFilePart(attachment)) {
+        continue;
+      }
+      const attachmentPath = input.resolveAttachmentPath(attachment);
+      if (!attachmentPath) {
+        continue;
+      }
+
+      // OpenCode inlines the file under `mime`; Anthropic rejects a type that disagrees with the bytes.
+      const sniffedMimeType = OPENCODE_NATIVE_IMAGE_MIMES.has(
+        attachment.mimeType.trim().toLowerCase(),
+      )
+        ? yield* input.fileSystem.stream(attachmentPath, { bytesToRead: 12 }).pipe(
+            Stream.runCollect,
+            Effect.map((chunks) => imageMimeTypeFromBytes(Buffer.concat(chunks))),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+      parts.push({
+        type: "file",
+        mime: sniffedMimeType ?? attachment.mimeType,
+        filename: attachment.name,
+        url: NodeURL.pathToFileURL(attachmentPath).href,
+      });
     }
 
-    parts.push({
-      type: "file",
-      mime: attachment.mimeType,
-      filename: attachment.name,
-      url: NodeURL.pathToFileURL(attachmentPath).href,
-    });
-  }
-
-  return parts;
-}
+    return parts;
+  },
+);
 
 export function toOpenCodePermissionReply(
   decision: ProviderApprovalDecision,
