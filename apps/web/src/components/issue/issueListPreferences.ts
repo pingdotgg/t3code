@@ -1,6 +1,9 @@
 import * as Schema from "effect/Schema";
 
-import type { IssueListGroupBy } from "@t3tools/client-runtime/issue-list";
+import {
+  DEFAULT_ISSUE_INVOLVEMENT,
+  type IssueListGroupBy,
+} from "@t3tools/client-runtime/issue-list";
 import {
   EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
@@ -33,8 +36,8 @@ export interface IssueListPreferences {
   readonly groupBy?: Exclude<IssueListGroupBy, "tracker"> | undefined;
 }
 
-const DEFAULT_ISSUE_LIST_PREFERENCES = {
-  who: "all",
+export const DEFAULT_ISSUE_LIST_PREFERENCES = {
+  who: DEFAULT_ISSUE_INVOLVEMENT,
   status: "open",
 } as const satisfies IssueListPreferences;
 

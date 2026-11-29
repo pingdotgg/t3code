@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   IssueActor,
+  IssueInvolvement,
   IssueListCursors,
   IssueListEntry,
   IssueListProjectError,
@@ -17,6 +18,8 @@ import type {
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+
+export const DEFAULT_ISSUE_INVOLVEMENT = "assigned" as const satisfies IssueInvolvement;
 
 export type IssueListGroupBy = "tracker" | "project" | "status" | "assignee";
 

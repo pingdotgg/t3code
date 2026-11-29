@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
+  DEFAULT_ISSUE_INVOLVEMENT,
   continueIssuePage,
   groupIssues,
   holdIssuePages,
@@ -57,7 +58,7 @@ import { issueViewMatches } from "./issueSavedViews";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
-const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
+const DEFAULT_ISSUE_LIST_INPUT = { state: "open", limit: 50 } as const;
 const STATES = {
   open: msg("Open", { $context: "issue state" }),
   closed: msg("Closed", { $context: "issue state" }),
@@ -134,10 +135,12 @@ export function IssuesScreen(
   });
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
-  const [state, setState] = useState<IssueListState>("open");
-  const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
+  const [state, setState] = useState<IssueListState>(DEFAULT_ISSUE_LIST_INPUT.state);
+  const [selectedInvolvement, setInvolvement] = useState<IssueInvolvement>();
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
+  const involvement =
+    selectedInvolvement ?? (assignee === null ? DEFAULT_ISSUE_INVOLVEMENT : "all");
   const { themeAppearance } = useAppearancePreferences();
   const [sort, setSort] = useState<IssueListSort>("updated");
   const listInput: IssueListInput = {
@@ -243,7 +246,7 @@ export function IssuesScreen(
 
   const customized =
     state !== "open" ||
-    involvement !== "all" ||
+    involvement !== DEFAULT_ISSUE_INVOLVEMENT ||
     sort !== "updated" ||
     labels.length > 0 ||
     assignee !== null;
@@ -295,8 +298,8 @@ export function IssuesScreen(
             if (field === "labels" || field === "assignee")
               navigation.navigate("IssueFilterSearch", { kind: field, scopes: filterScopes });
             if (field === "reset") {
-              setState("open");
-              setInvolvement("all");
+              setState(DEFAULT_ISSUE_LIST_INPUT.state);
+              setInvolvement(undefined);
               setSort("updated");
               setFilters({ labels: [], assignee: null });
             }

@@ -938,12 +938,20 @@ export function IssuesPage() {
                   onState={(status) => updateSearch({ status })}
                   involvement={search.who}
                   involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
+                  onInvolvement={(who) =>
+                    updateSearch(who === "assigned" ? { who, assignee: undefined } : { who })
+                  }
                   scopes={filterScopes}
                   labels={search.label ?? []}
                   onLabels={(label) => updateSearch({ label })}
                   assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
+                  onAssignee={(assignee) =>
+                    updateSearch(
+                      assignee !== undefined && search.who === "assigned"
+                        ? { assignee, who: "all" }
+                        : { assignee },
+                    )
+                  }
                   projects={filterProjects}
                   hiddenProjects={hiddenProjects}
                   onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}

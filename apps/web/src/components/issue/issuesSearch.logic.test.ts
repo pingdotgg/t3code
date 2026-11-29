@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import { readIssueListPreferences } from "./issueListPreferences";
 import {
   issueAccountFromUrl,
   issueAccountToUrl,
@@ -12,6 +13,20 @@ import {
 } from "./issuesSearch.logic";
 
 describe("issuesSearchFromUrl", () => {
+  it("defaults to open issues assigned to me and keeps explicit involvement filters", () => {
+    const defaults = { who: "assigned", status: "open" };
+    expect(issuesSearchFromUrl({})).toMatchObject(defaults);
+    expect(readIssueListPreferences()).toEqual(defaults);
+    expect(issuesSearchFromUrl({ who: "invalid" }).who).toBe("assigned");
+    expect(issuesSearchFromUrl({ assignee: "alice" })).toMatchObject({
+      who: "all",
+      assignee: "alice",
+    });
+    for (const who of ["all", "assigned", "authored", "mentioned"] as const) {
+      expect(issuesSearchFromUrl({ who, assignee: "alice" }).who).toBe(who);
+    }
+  });
+
   it("keeps the selected issue's account, telling the first account from none", () => {
     expect(issuesSearchFromUrl({ selectedAccountId: "_" }).selectedAccountId).toBe("_");
     expect(issuesSearchFromUrl({ selectedAccountId: "second" }).selectedAccountId).toBe("second");
