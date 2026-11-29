@@ -139,7 +139,7 @@ describe("Antigravity process environment", () => {
       gcpProject: "",
       gcpLocation: "",
     });
-    expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
+    expect(vertexKey.GOOGLE_API_KEY).toBeUndefined();
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
 
     const business = spawnFor({
