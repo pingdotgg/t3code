@@ -209,7 +209,7 @@ const memorySync = Effect.fn("KinMemory.syncDue")(function* (
       ({ orgId }) =>
         memory.syncCheckout(orgId).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Kin memory sync failed; the next wake-up re-checks", {
+            Effect.logWarning("Kin memory sync failed", {
               orgId,
               cause: Cause.pretty(cause),
             }),
@@ -284,6 +284,8 @@ const runner = Layer.effectDiscard(
         retire: writer.value.retire,
         restore: writer.value.restore,
         recordDecision: writer.value.recordDecision,
+        readRulesBook: writer.value.readRulesBook,
+        saveRulesBook: writer.value.saveRulesBook,
         items: (orgId) => memory.items(orgId),
         snapshot: (orgId) => memory.snapshotItems(orgId),
       });

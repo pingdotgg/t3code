@@ -101,6 +101,7 @@ const scenarios = [
   "crash-beyond-search",
   "decision-then-journal",
   "code-owner-refusal",
+  "owner-rules-review",
   "guard-rails-upgrade",
   "review-leftovers",
 ] as const;
@@ -163,18 +164,27 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
       fs
         .readFileString(`${ops}/memory-check.yml`)
         .pipe(Effect.map((text) => text.replace('"<t3code commit SHA>"', `"${pin}"`)));
-    const guarded = ["decision-then-journal", "code-owner-refusal", "guard-rails-upgrade"].includes(
-      scenario,
-    );
+    const guarded = [
+      "decision-then-journal",
+      "owner-rules-review",
+      "code-owner-refusal",
+      "guard-rails-upgrade",
+    ].includes(scenario);
     if (guarded) {
       yield* fs.makeDirectory(`${source}/.github/workflows`, { recursive: true });
       yield* fs.writeFileString(
         `${source}/.github/CODEOWNERS`,
-        scenario === "decision-then-journal" ? installed : oldCodeowners,
+        scenario === "decision-then-journal" || scenario === "owner-rules-review"
+          ? installed
+          : oldCodeowners,
       );
       yield* fs.writeFileString(
         `${source}/.github/workflows/memory-check.yml`,
-        yield* workflow(scenario === "decision-then-journal" ? buildCommit : oldPin),
+        yield* workflow(
+          scenario === "decision-then-journal" || scenario === "owner-rules-review"
+            ? buildCommit
+            : oldPin,
+        ),
       );
     }
     if (scenario === "off-github-strip-quotes") {
@@ -710,6 +720,35 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
         expect(landed).toContain(journalPath);
         expect(opened()).toBe(2);
         expect(notices).toEqual([]);
+        return;
+      }
+
+      if (scenario === "owner-rules-review") {
+        const before = yield* writer.readRulesBook(orgId);
+        const saved = yield* writer.saveRulesBook(
+          { orgId, revision: before.revision, text: "Use the violet ledger.\n" },
+          Effect.succeed("Quill Vale"),
+        );
+        expect(saved.changedBy).toBe("Quill Vale");
+        expect(yield* landing).toEqual({ _tag: "waiting" });
+        expect(pulls.get(1)?.state).toBe("open");
+        expect(yield* bare("show", "main:rules.md")).not.toContain("violet");
+        expect(yield* memory.readRules(orgId)).toContain("violet");
+        yield* journal("wake1");
+        expect(yield* landing).toEqual({ _tag: "waiting" });
+        expect(opened()).toBe(1);
+        approved.add(1);
+        yield* lander.sweep(orgId);
+        expect(yield* landing).toMatchObject({ _tag: "merged" });
+        expect(yield* landing).toMatchObject({ _tag: "merged" });
+        yield* settled;
+        expect(yield* bare("show", "main:rules.md")).toContain("violet");
+        expect(yield* writer.readRulesBook(orgId)).toMatchObject({
+          revision: saved.revision,
+          changedBy: "Quill Vale",
+        });
+        expect(yield* bare("show", `main:${journalPath}`)).toContain("wake-up wake1");
+        expect(opened()).toBe(2);
         return;
       }
 

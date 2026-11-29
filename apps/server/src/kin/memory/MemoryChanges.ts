@@ -4,6 +4,12 @@ import {
   KinChatId,
   KinMemoryChangeCard,
   KinMessageId,
+  KinMemoryRulesChanged,
+  KinMemoryRulesPairAgain,
+  type KinMemoryRulesTooLarge,
+  type KinMemoryReadRulesInput,
+  type KinMemoryRules,
+  type KinMemorySaveRulesInput,
   type KinAgentId,
   type KinMemoryConfirmSuggestionsInput,
   type KinMemoryConfirmSuggestionsResult,
@@ -37,13 +43,14 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import * as Hub from "../chat/KinChatHub.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
 import { DREAM_LEFT_OUT_PREFIX } from "../dreaming/checkDream.ts";
-import { ownerLevel } from "../people/KinAccess.ts";
+import { isOwnerHimself, ownerLevel } from "../people/KinAccess.ts";
 import { endedBy } from "./frontMatter.ts";
 import { CHAT_SOURCE, readableSources } from "./quoteAccess.ts";
 import type { MemoryItem } from "./MemoryCache.ts";
@@ -64,6 +71,8 @@ export type KinMemoryUndo = MemoryWriter["Service"]["undoChange"];
 /** What the owner's own memory actions need of the lead runtime, which owns memory and its writer. */
 export interface KinMemoryPort {
   readonly undo: KinMemoryUndo;
+  readonly readRulesBook?: MemoryWriter["Service"]["readRulesBook"];
+  readonly saveRulesBook?: MemoryWriter["Service"]["saveRulesBook"];
   readonly relabel: MemoryWriter["Service"]["relabel"];
   readonly retire: MemoryWriter["Service"]["retire"];
   readonly restore: MemoryWriter["Service"]["restore"];
@@ -141,6 +150,20 @@ export class KinMemoryChanges extends Context.Service<
         readonly snapshot?: boolean;
       },
     ) => Effect.Effect<ReadonlyArray<KinMemoryHit>, KinChatError>;
+    readonly readRules: (
+      session: AuthenticatedSession,
+      input: KinMemoryReadRulesInput,
+    ) => Effect.Effect<
+      KinMemoryRules,
+      KinChatError | KinMemoryRulesPairAgain | KinMemoryRulesTooLarge
+    >;
+    readonly saveRules: (
+      session: AuthenticatedSession,
+      input: KinMemorySaveRulesInput,
+    ) => Effect.Effect<
+      KinMemoryRules,
+      KinChatError | KinMemoryRulesChanged | KinMemoryRulesPairAgain | KinMemoryRulesTooLarge
+    >;
     /** The owner's switch for team memory in chats with teammates; owner level only. */
     readonly setTeamMemory: (
       people: ReadonlyArray<PersonIdentity>,
@@ -193,7 +216,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const repo = yield* Repository.KinChatRepository;
   const hub = yield* Hub.KinChatHub;
-  const { owner } = yield* KinIdentity;
+  const identity = yield* KinIdentity;
+  const { owner } = identity;
   let port: KinMemoryPort | undefined;
   const refresh = yield* KinRefreshObserver;
   // The labels these write are what the memory page reads, so their commits tell its refresh.
@@ -261,6 +285,37 @@ const make = Effect.gen(function* () {
     );
   const forgottenOnes = (items: ReadonlyArray<MemoryItem>, now: number) =>
     items.filter(({ head }) => endedBy(head, now) && head.superseded_by === null);
+  const rulesOwner = Effect.fn("KinMemoryChanges.rulesOwner")(function* (
+    session: AuthenticatedSession,
+    orgId: KinOrgId,
+  ) {
+    if (
+      orgId !== owner.orgId ||
+      !(yield* identity.resolve(session)).some(
+        (person) => person.orgId === orgId && isOwnerHimself(owner, person.personId),
+      )
+    )
+      return yield* ownerOnly;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    // Only the pairing exchange records this provenance. Issued keys and agent MCP sessions do not.
+    const [person] = yield* sql<{ name: string; via: string; admitted: number }>`
+      SELECT p.display_name AS name, paired.via,
+        paired.via IN ('one-time-token', 'desktop-bootstrap') AS admitted
+      FROM auth_sessions s
+      JOIN kin_auth_paired_sessions paired ON paired.session_id = s.session_id
+      JOIN kin_people p ON p.org_id = ${orgId} AND p.person_id = ${owner.personId}
+      WHERE s.session_id = ${session.sessionId} AND s.subject = ${session.subject}
+        AND s.method = ${session.method} AND s.revoked_at IS NULL AND s.expires_at > ${now}
+        AND p.access = 'owner' AND p.removed_at IS NULL`.pipe(Effect.mapError(() => ownerOnly));
+    if (person?.admitted !== 1)
+      return yield* person?.via === "migration"
+        ? new KinMemoryRulesPairAgain({
+            message:
+              "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+          })
+        : ownerOnly;
+    return person.name;
+  });
   const ownerOf = Effect.fn("KinMemoryChanges.ownerOf")(function* (
     people: ReadonlyArray<PersonIdentity>,
     orgId: KinOrgId,
@@ -642,6 +697,32 @@ const make = Effect.gen(function* () {
         })
         .toSorted((a, b) => b.recordedAt - a.recordedAt || a.itemId.localeCompare(b.itemId))
         .slice(0, input.limit);
+    }),
+    readRules: Effect.fn("KinMemoryChanges.readRules")(function* (session, input) {
+      yield* rulesOwner(session, input.orgId);
+      if (port?.readRulesBook === undefined) return yield* unavailable;
+      const book = yield* port.readRulesBook(input.orgId).pipe(Effect.result);
+      yield* rulesOwner(session, input.orgId);
+      return yield* Effect.fromResult(book).pipe(
+        Effect.mapError((error) => (error._tag === "KinMemoryRulesTooLarge" ? error : unavailable)),
+      );
+    }),
+    saveRules: Effect.fn("KinMemoryChanges.saveRules")(function* (session, input) {
+      const check = rulesOwner(session, input.orgId);
+      yield* check;
+      if (port?.saveRulesBook === undefined) return yield* unavailable;
+      return yield* port
+        .saveRulesBook(input, check)
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "KinMemoryRulesChanged" ||
+            error._tag === "KinMemoryRulesPairAgain" ||
+            error._tag === "KinMemoryRulesTooLarge" ||
+            error._tag === "KinChatError"
+              ? error
+              : unavailable,
+          ),
+        );
     }),
     setTeamMemory: Effect.fn("KinMemoryChanges.setTeamMemory")(function* (people, input) {
       const { person } = yield* ownerOf(people, input.orgId);

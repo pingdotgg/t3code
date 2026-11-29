@@ -135,6 +135,8 @@ vi.mock("../memory/Memory.ts", async (importOriginal) => {
                 })
               : Effect.die("Prompt and runner must share pinned memory"),
           readIndex: () => Effect.die("unused"),
+          rememberPublished: () => Effect.die("Unused"),
+          readRulesBook: () => Effect.die("Unused"),
           readRules: () => Effect.die("unused"),
           query: () => Effect.succeed([]),
           readItem: () => Effect.die("unused"),

@@ -2,7 +2,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError, AuthKinChatScope } from "./auth.ts";
-import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   KinAgentId,
   KinChatError,
@@ -174,6 +174,50 @@ export type KinMemorySetTeamMemoryInput = typeof KinMemorySetTeamMemoryInput.Typ
 export const KinMemorySetTeamMemoryResult = Schema.Struct({ teamMemory: Schema.Boolean });
 export type KinMemorySetTeamMemoryResult = typeof KinMemorySetTeamMemoryResult.Type;
 
+const KinRulesRevision = Schema.NullOr(
+  Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)),
+);
+
+export const KinMemoryReadRulesInput = Schema.Struct({ orgId: KinOrgId });
+export type KinMemoryReadRulesInput = typeof KinMemoryReadRulesInput.Type;
+export const KinMemorySaveRulesInput = Schema.Struct({
+  orgId: KinOrgId,
+  text: Schema.String,
+  revision: KinRulesRevision,
+});
+export type KinMemorySaveRulesInput = typeof KinMemorySaveRulesInput.Type;
+export const KinMemoryRules = Schema.Struct({
+  text: Schema.String,
+  revision: KinRulesRevision,
+  changedAt: Schema.NullOr(IsoDateTime),
+  changedBy: Schema.NullOr(Schema.String),
+  lastSyncedAt: Schema.NullOr(IsoDateTime),
+});
+export type KinMemoryRules = typeof KinMemoryRules.Type;
+
+export class KinMemoryRulesChanged extends Schema.TaggedError<KinMemoryRulesChanged>()(
+  "KinMemoryRulesChanged",
+  {
+    message: Schema.String,
+    current: KinMemoryRules,
+  },
+) {}
+
+export class KinMemoryRulesPairAgain extends Schema.TaggedError<KinMemoryRulesPairAgain>()(
+  "KinMemoryRulesPairAgain",
+  { message: Schema.String },
+) {}
+
+export class KinMemoryRulesTooLarge extends Schema.TaggedError<KinMemoryRulesTooLarge>()(
+  "KinMemoryRulesTooLarge",
+  {
+    message: Schema.String,
+    revision: KinRulesRevision,
+    sizeBytes: NonNegativeInt,
+    maxBytes: NonNegativeInt,
+  },
+) {}
+
 const KIN_MEMORY_WS_METHODS = {
   undo: "kin.memory.undo",
   list: "kin.memory.list",
@@ -182,6 +226,8 @@ const KIN_MEMORY_WS_METHODS = {
   forget: "kin.memory.forget",
   restore: "kin.memory.restore",
   setTeamMemory: "kin.memory.setTeamMemory",
+  readRules: "kin.memory.readRules",
+  saveRules: "kin.memory.saveRules",
 } as const;
 
 // Owner of the lead only, on the server; the scope gates the client's button.
@@ -221,6 +267,27 @@ export const KinMemoryRpcs = [
     success: KinMemorySetTeamMemoryResult,
     error: Schema.Union([KinChatError, EnvironmentAuthorizationError]),
   }),
+  Rpc.make(KIN_MEMORY_WS_METHODS.readRules, {
+    payload: KinMemoryReadRulesInput,
+    success: KinMemoryRules,
+    error: Schema.Union([
+      KinChatError,
+      EnvironmentAuthorizationError,
+      KinMemoryRulesPairAgain,
+      KinMemoryRulesTooLarge,
+    ]),
+  }),
+  Rpc.make(KIN_MEMORY_WS_METHODS.saveRules, {
+    payload: KinMemorySaveRulesInput,
+    success: KinMemoryRules,
+    error: Schema.Union([
+      KinMemoryRulesChanged,
+      KinChatError,
+      EnvironmentAuthorizationError,
+      KinMemoryRulesPairAgain,
+      KinMemoryRulesTooLarge,
+    ]),
+  }),
 ] as const;
 
 export const KIN_MEMORY_RPC_SCOPES = {
@@ -232,4 +299,6 @@ export const KIN_MEMORY_RPC_SCOPES = {
   [KIN_MEMORY_WS_METHODS.forget]: AuthKinChatScope,
   [KIN_MEMORY_WS_METHODS.restore]: AuthKinChatScope,
   [KIN_MEMORY_WS_METHODS.setTeamMemory]: AuthKinChatScope,
+  [KIN_MEMORY_WS_METHODS.readRules]: AuthKinChatScope,
+  [KIN_MEMORY_WS_METHODS.saveRules]: AuthKinChatScope,
 } as const;
