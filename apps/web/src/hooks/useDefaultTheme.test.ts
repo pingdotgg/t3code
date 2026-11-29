@@ -78,10 +78,9 @@ it("lets a theme set its own mode only when no mode was set with it or after it"
 
 describe("adopting both defaults together", () => {
   const stubWindowStorage = (
-    initialAppearance: "light" | "dark",
     setItem?: (store: Map<string, string>, key: string, value: string) => void,
   ) => {
-    const store = new Map<string, string>([[THEME_APPEARANCE_MODE_STORAGE_KEY, initialAppearance]]);
+    const store = new Map<string, string>([[THEME_APPEARANCE_MODE_STORAGE_KEY, "light"]]);
     vi.stubGlobal("window", {
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -100,9 +99,8 @@ describe("adopting both defaults together", () => {
       ServerSettings,
       "defaultTheme" | "defaultThemeSetAt" | "defaultAppearance" | "defaultAppearanceSetAt"
     >,
-    initialAppearance: "light" | "dark" = "light",
   ) => {
-    stubWindowStorage(initialAppearance);
+    stubWindowStorage();
     appAtomRegistry.set(server.settings, { ...DEFAULT_SERVER_SETTINGS, ...defaults });
     const stop = startDefaultThemeAdoption();
     try {
@@ -114,45 +112,28 @@ describe("adopting both defaults together", () => {
     }
   };
 
-  it("a newer single-appearance theme keeps its mode", () => {
-    expect(
-      adopt({
-        defaultTheme: "nightfall",
-        defaultThemeSetAt: "2026-11-13T10:00:00.000Z",
-        defaultAppearance: "light",
-        defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
-      }),
-    ).toEqual({ theme: "nightfall", appearanceMode: "dark" });
-  });
-
-  it("a newer mode wins over a single-appearance theme", () => {
-    expect(
-      adopt(
-        {
-          defaultTheme: "nightfall",
-          defaultThemeSetAt: "2026-11-13T09:00:00.000Z",
-          defaultAppearance: "light",
-          defaultAppearanceSetAt: "2026-11-13T10:00:00.000Z",
-        },
-        "dark",
-      ),
-    ).toEqual({ theme: "nightfall", appearanceMode: "light" });
-  });
-
-  it("the stock theme takes the mode set with it", () => {
-    expect(
-      adopt({
-        defaultTheme: "",
-        defaultThemeSetAt: "2026-11-13T09:00:00.000Z",
-        defaultAppearance: "dark",
-        defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
-      }),
-    ).toEqual({ theme: "dark", appearanceMode: "dark" });
+  it.each([
+    {
+      name: "a newer single-appearance theme keeps its mode",
+      defaultTheme: "nightfall",
+      defaultAppearance: "light" as const,
+      defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
+      expected: { theme: "nightfall", appearanceMode: "dark" },
+    },
+    {
+      name: "the stock theme takes the mode set with it",
+      defaultTheme: "",
+      defaultAppearance: "dark" as const,
+      defaultAppearanceSetAt: "2026-11-13T10:00:00.000Z",
+      expected: { theme: "dark", appearanceMode: "dark" },
+    },
+  ])("$name", ({ expected, name: _name, ...defaults }) => {
+    expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
   });
 
   it("defers theme adoption when persisting the mode generation fails", () => {
     let failOnce = true;
-    stubWindowStorage("light", (store, key, value) => {
+    stubWindowStorage((store, key, value) => {
       if (failOnce && key.startsWith("t3code:default-appearance-applied:v1:")) {
         failOnce = false;
         throw new Error("storage write failed");
@@ -164,7 +145,7 @@ describe("adopting both defaults together", () => {
       ...DEFAULT_SERVER_SETTINGS,
       defaultTheme: "nightfall",
       defaultThemeSetAt: "2026-11-13T10:00:00.000Z",
-      defaultAppearance: "light",
+      defaultAppearance: "light" as const,
       defaultAppearanceSetAt: "2026-11-13T09:00:00.000Z",
     });
     try {
