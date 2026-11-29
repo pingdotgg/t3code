@@ -7,11 +7,11 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeIn,
   FadeOut,
   ReduceMotion,
   runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming,
   type EntryAnimationsValues,
@@ -32,8 +32,9 @@ export type ToastProps = {
   readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
-  /** Shown below the message, such as details the notice expands to reveal. */
+  /** Details the notice expands to reveal below the message while `expanded`. */
   readonly children?: ReactNode;
+  readonly expanded?: boolean;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -129,12 +130,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       </View>
       {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
       {props.children ? (
-        <Animated.View
-          entering={TOAST_CONTENT_ENTERING}
-          className={Platform.OS === "ios" ? "px-3 pt-1 pb-2" : "pt-3"}
-        >
-          {props.children}
-        </Animated.View>
+        <ToastExpansion expanded={props.expanded === true}>{props.children}</ToastExpansion>
       ) : null}
     </GlassSurface>
   );
@@ -166,10 +162,46 @@ const ENTER_TIMING = {
   reduceMotion: ReduceMotion.System,
 };
 const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
-// The glass surface resizes at once, so revealed content fades in rather than the toast growing.
-const TOAST_CONTENT_ENTERING = FadeIn.duration(MOBILE_MOTION.enter).reduceMotion(
-  ReduceMotion.System,
-);
+const COLLAPSE_TIMING = {
+  duration: MOBILE_MOTION.exit,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+};
+
+/**
+ * Animates the clip's height every frame so the glass grows with it; a layout transition on the
+ * content alone left the glass jumping to its final size. Content stays mounted until collapsed.
+ */
+function ToastExpansion(props: { readonly expanded: boolean; readonly children: ReactNode }) {
+  const { expanded } = props;
+  const [mounted, setMounted] = useState(expanded);
+  if (expanded && !mounted) setMounted(true);
+  const contentHeight = useSharedValue(0);
+  const progress = useDerivedValue(() =>
+    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, (finished) => {
+      if (finished && !expanded) runOnJS(setMounted)(false);
+    }),
+  );
+  const clipStyle = useAnimatedStyle(() => ({
+    height: contentHeight.value * progress.value,
+    opacity: progress.value,
+  }));
+  if (!mounted) return null;
+  return (
+    <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
+      {/* Absolute, so it lays out at its natural height inside the shorter clip. */}
+      <View
+        className={cn(
+          "absolute inset-x-0 top-0",
+          Platform.OS === "ios" ? "px-3 pt-1 pb-2" : "pt-3",
+        )}
+        onLayout={(event) => contentHeight.set(event.nativeEvent.layout.height)}
+      >
+        {props.children}
+      </View>
+    </Animated.View>
+  );
+}
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");

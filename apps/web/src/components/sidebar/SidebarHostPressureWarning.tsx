@@ -99,7 +99,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         )}
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
           <span className="text-muted-foreground">
-            <T>Hide</T>
+            <T>Dismiss notice</T>
           </span>
           {canHideHostPressureUntilClear(strained) ? (
             <InlineButton onClick={() => hide("untilClear")}>

@@ -117,19 +117,18 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
       }}
       dismissMode="swipe"
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+      expanded={expanded}
     >
-      {expanded ? (
-        <Details
-          strained={strained}
-          machineName={only !== null && configs.size > 1 ? only.label : null}
-          canHideUntilClear={canHideUntilClear}
-          onHide={hide}
-          onOpenThread={(target) => {
-            setExpanded(false);
-            props.onOpenThread(target);
-          }}
-        />
-      ) : null}
+      <Details
+        strained={strained}
+        machineName={only !== null && configs.size > 1 ? only.label : null}
+        canHideUntilClear={canHideUntilClear}
+        onHide={hide}
+        onOpenThread={(target) => {
+          setExpanded(false);
+          props.onOpenThread(target);
+        }}
+      />
     </Toast>
   );
 }
@@ -159,7 +158,7 @@ function Details(props: {
         )}
       </ScrollView>
       <AppText textRole="footnote" className="text-foreground-muted">
-        {gt("Hide")}
+        {gt("Dismiss notice")}
       </AppText>
       <View className="-mt-1 flex-row flex-wrap gap-2">
         {props.canHideUntilClear ? (
