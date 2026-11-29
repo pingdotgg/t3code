@@ -21,6 +21,31 @@ query ActorAvatars($ids: [ID!]!) {
   }
 }
 
+fragment DeploymentReviewers on DeploymentRequest {
+  reviewers {
+    totalCount
+  }
+}
+
+# A waiting workflow can have jobs missing from the PR rollup. Read them from its check suite.
+query WaitingWorkflowRuns($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on WorkflowRun {
+      id
+      checkSuite {
+        checkRuns(first: 100, filterBy: { status: WAITING }) {
+          totalCount
+          nodes {
+            pendingDeploymentRequest {
+              ...DeploymentReviewers
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 # A check context of the head commit. `isRequired` is asked for on github.com only (`$required`):
 # an older Enterprise server may not know it, and an unknown field fails the whole read.
 fragment CheckContext on StatusCheckRollupContext {
@@ -39,6 +64,9 @@ fragment CheckContext on StatusCheckRollupContext {
     startedAt
     completedAt
     detailsUrl
+    pendingDeploymentRequest @include(if: $required) {
+      ...DeploymentReviewers
+    }
     isRequired(pullRequestNumber: $number) @include(if: $required)
     checkSuite {
       workflowRun {

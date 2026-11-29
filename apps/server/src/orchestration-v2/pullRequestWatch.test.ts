@@ -357,6 +357,19 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(settled.changes, [{ kind: "checks-awaiting-approval", checks: [deploy] }]);
     assert.isFalse(settled.next.checksPending);
     assert.deepEqual(evaluatePullRequestWatch(settled.next, held, noRemarks).changes, []);
+
+    const omitted = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(omitted.changes, [
+      {
+        kind: "checks-awaiting-approval",
+        checks: [{ ...check("Workflow run", "action-required"), url: run(1) }],
+      },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(omitted.next, held, noRemarks).changes, []);
   });
 
   it("waits for workflow approval once, through reads that miss it, until the run finishes", () => {
