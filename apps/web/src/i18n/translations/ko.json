@@ -13159,5 +13159,8 @@
   "0d42104c6921fb4a": "한 줄",
   "c799f2ecb8c6429a": "두 줄로 줄바꿈",
   "6a9f6e062d32e334": "{count, plural, other {하위 에이전트 #개 실행 중}}",
-  "05bf3d0761a07bf3": "미리보기 너비"
+  "05bf3d0761a07bf3": "미리보기 너비",
+  "9a0d4e2bbb72187d": "블록을 집으려면 Space 또는 Enter를 누르세요. 화살표 키로 옮기고, Space 또는 Enter로 놓고, Escape로 취소합니다.",
+  "e4ed2fe1630d8098": "{item}이(가) {target} 위에 있습니다.",
+  "b0fd34adb523d69c": "{item}을(를) {target}에 놓았습니다."
 }

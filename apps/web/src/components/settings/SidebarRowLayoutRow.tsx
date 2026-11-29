@@ -283,9 +283,9 @@ function SidebarRowLayoutEditor() {
     const next = moveSidebarRowToken(layout, key, target.line, target.index);
     const item = label(found.token.id);
     if (findSidebarRowToken(next, key) === null) {
-      // A spacer moved to Hidden is removed, so focus goes to its neighbour.
-      const neighbour = layout[found.line][found.index + 1] ?? layout[found.line][found.index - 1];
-      focusKeyRef.current = neighbour?.key ?? null;
+      // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
+      const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
+      focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
       setAnnouncement(gt("Removed {item}.", { item }));
     } else {
       // Saving renumbers spacers by position, so focus the token now at the moved one's place.

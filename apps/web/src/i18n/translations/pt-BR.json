@@ -13226,5 +13226,8 @@
   "0d42104c6921fb4a": "Uma linha",
   "c799f2ecb8c6429a": "Quebrar em duas linhas",
   "6a9f6e062d32e334": "{count, plural, one {# subagente em execução} other {# subagentes em execução}}",
-  "05bf3d0761a07bf3": "Largura da prévia"
+  "05bf3d0761a07bf3": "Largura da prévia",
+  "9a0d4e2bbb72187d": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
+  "e4ed2fe1630d8098": "{item} está sobre {target}.",
+  "b0fd34adb523d69c": "{item} solto em {target}."
 }

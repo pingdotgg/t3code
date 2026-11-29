@@ -13234,5 +13234,8 @@
   "0d42104c6921fb4a": "Jedna linia",
   "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
   "6a9f6e062d32e334": "{count, plural, one {# podagent działa} few {# podagenty działają} many {# podagentów działa} other {# podagenta działa}}",
-  "05bf3d0761a07bf3": "Szerokość podglądu"
+  "05bf3d0761a07bf3": "Szerokość podglądu",
+  "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
+  "e4ed2fe1630d8098": "{item} jest nad {target}.",
+  "b0fd34adb523d69c": "Upuszczono {item} na {target}."
 }
