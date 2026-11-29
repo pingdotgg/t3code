@@ -66,4 +66,14 @@ describe("MiddleTruncate", () => {
       "x a b.txt",
     );
   });
+
+  it("renders a flag in one span when the cut falls between its indicators", async () => {
+    const flag = "\uD83C\uDDEF\uD83C\uDDF5";
+    const value = `${"a".repeat(11)}${flag}${"b".repeat(9)}`;
+    await using screen = await render(<MiddleTruncate value={value} data-testid="split" />);
+    const spans = [...screen.getByTestId("split").element().querySelectorAll(":scope > span")];
+
+    expect(spans[0]?.textContent).toBe("a".repeat(11));
+    expect(spans[1]?.textContent).toBe(`${flag}${"b".repeat(9)}`);
+  });
 });
