@@ -159,6 +159,9 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         }),
       );
       expect(error).toMatchObject({ _tag: "GitHubStackRebaseGitError", number: 2, completed: 1 });
+      expect(error.message).toBe(
+        "Stack rebase stopped at PR #2 while pushing. 1 layer was rebased.",
+      );
       expect(yield* repo.head("feat/answer-doc")).toBe(repo.layers[1]!.headSha);
     }),
   );
