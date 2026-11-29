@@ -129,11 +129,10 @@ const auth = HttpRouter.middleware<{ provides: KinBearerScope | KinServer | KinI
         method = "close";
       } else {
         const body = yield* Effect.orElseSucceed(request.json, () => undefined);
-        if (
-          !identity.isAgentThread(scope.thread.threadId) ||
-          !isCacheListRequest(request.method, body)
-        )
+        if (!isCacheListRequest(request.method, body))
           return HttpServerResponse.empty({ status: 403 });
+        const admitted = yield* identity.admitUpkeep(scope).pipe(Effect.option);
+        if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
         method = body.method;
         if (method === "initialize") {
           if (sessionId !== undefined || lease.sessionId !== undefined || lease.initializing)

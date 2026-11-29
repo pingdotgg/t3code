@@ -23,7 +23,12 @@ import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { FetchHttpClient } from "effect/http";
 import { ProcessRunner } from "../../processRunner.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { authorityLayerWithDatabase, startAgentWakeup } from "../chat/WakeupAuthority.testkit.ts";
+import {
+  authorityLayerWithDatabase,
+  endAgentWakeups,
+  startAgentWakeup,
+} from "../chat/WakeupAuthority.testkit.ts";
+import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -630,9 +635,8 @@ it.effect.each([true, false])(
           {},
           initialized.headers["mcp-session-id"],
         );
-        const toolNames = decodeToolList(
-          yield* Effect.promise(() => HttpServerResponse.toWeb(toolList).text()),
-        ).result.tools.map((tool) => tool.name);
+        const ownerRoster = yield* bodyOf(toolList);
+        const toolNames = decodeToolList(ownerRoster).result.tools.map((tool) => tool.name);
         // The owner's own thread: Kin's tools and T3's, GitHub connected or not.
         assert.includeMembers(toolNames, ["kin_chat_read", "delegate_task"]);
         // Asked to watch a number, an agent searching its tools finds the one that proposes it.
@@ -641,43 +645,126 @@ it.effect.each([true, false])(
           assert.notInclude(toolNames, name);
         const cache = cacheSessionsOf(kin)!;
         const kinSessions = Context.get(services, KinAgentSessions);
-        const scope = yield* kinSessions.resolveAgent(
-          issued.config.authorizationHeader.replace(/^Bearer /, ""),
-        );
-        assert.isDefined(scope);
-        const sha = kinSessions.lastToolList(threadId);
-        assert.isString(sha);
-        const cacheToken = yield* Effect.gen(function* () {
-          const lease = yield* cache.lease({ scope: scope!, sha: sha! });
-          const credential = `Bearer ${lease.token}`;
-          const init = yield* request("/kin/mcp", credential, "initialize", initialize);
-          assert.equal(init.status, 200);
-          const session = init.headers["mcp-session-id"];
-          const listed = yield* request("/kin/mcp", credential, "tools/list", {}, session);
-          assert.equal(listed.status, 200);
-          assert.isTrue(yield* Deferred.await(lease.ready));
-          const attempted = yield* request(
+        const upkeepRoster = Effect.fn(function* (
+          thread: ThreadId,
+          bearer: string,
+          ownSession: string | undefined,
+        ) {
+          // Model Claude's stateless probe unless the actual Kin launch options pin legacy.
+          const args: {
+            session: string | undefined;
+            headers: Record<string, string>;
+            params: unknown;
+          } =
+            offered[0]?.env?.MCP_PROTOCOL_NEGOTIATION === "legacy"
+              ? { session: ownSession, headers: {}, params: {} }
+              : {
+                  session: undefined,
+                  headers: {
+                    "mcp-method": "tools/list",
+                    "mcp-protocol-version": "2026-07-28",
+                  },
+                  params: {
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                      "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+                    },
+                  },
+                };
+          const own = yield* request(
             "/kin/mcp",
-            credential,
-            "tools/call",
-            { name: "kin_chat_read", arguments: {} },
-            session,
+            bearer,
+            "tools/list",
+            args.params,
+            args.session,
+            args.headers,
           );
-          assert.equal(attempted.status, 403);
-          assert.equal((yield* request("/mcp", credential, "initialize", initialize)).status, 401);
-          const terminate = (session: string | undefined) =>
-            request("/kin/mcp", credential, "", {}, session, {}, http, "DELETE");
-          assert.equal((yield* terminate(initialized.headers["mcp-session-id"])).status, 403);
-          assert.equal((yield* terminate(session)).status, 204);
+          assert.equal(own.status, 200);
+          const roster = yield* bodyOf(own);
+          if (thread !== threadId)
+            assert.notInclude(
+              decodeToolList(roster).result.tools.map((tool) => tool.name),
+              "delegate_task",
+            );
+          const scope = yield* kinSessions.resolveAgent(bearer.replace(/^Bearer /, ""));
+          assert.isDefined(scope);
+          const sha = kinSessions.lastToolList(thread);
+          assert.isString(sha);
+          yield* endAgentWakeups({
+            orgId: person.orgId,
+            threadId: thread,
+            status: "completed",
+          }).pipe(Effect.provide(KinEventQueue.layer), Effect.provide(services));
+          assert.equal((yield* request("/kin/mcp", bearer, "initialize", initialize)).status, 403);
+          const cacheToken = yield* Effect.gen(function* () {
+            const lease = yield* cache.lease({ scope: scope!, sha: sha! });
+            const credential = `Bearer ${lease.token}`;
+            assert.equal(
+              (yield* request("/kin/mcp", credential, "server/discover", {}, undefined, {
+                "mcp-method": "server/discover",
+                "mcp-protocol-version": "2026-07-28",
+              })).status,
+              403,
+            );
+            const init = yield* request("/kin/mcp", credential, "initialize", initialize);
+            assert.equal(init.status, 200);
+            const session = init.headers["mcp-session-id"];
+            const list = () => request("/kin/mcp", credential, "tools/list", {}, session);
+            const listed = yield* list();
+            expect
+              .soft(listed.status, thread === threadId ? "owner roster" : "confined roster")
+              .toBe(200);
+            if (listed.status === 200) assert.strictEqual(yield* bodyOf(listed), roster);
+            expect.soft(yield* Deferred.await(lease.ready)).toBe(true);
+            const attempted = yield* request(
+              "/kin/mcp",
+              credential,
+              "tools/call",
+              { name: "kin_chat_read", arguments: {} },
+              session,
+            );
+            assert.equal(attempted.status, 403);
+            assert.equal(
+              (yield* request("/mcp", credential, "initialize", initialize)).status,
+              401,
+            );
+            const terminate = (session: string | undefined) =>
+              request("/kin/mcp", credential, "", {}, session, {}, http, "DELETE");
+            assert.equal((yield* terminate(initialized.headers["mcp-session-id"])).status, 403);
+            if (thread === threadId) {
+              yield* sql`UPDATE kin_agents SET paused_at = '1970-01-01T00:00:00.000Z'
+                WHERE org_id = ${person.orgId} AND agent_id = ${agentId}`;
+              const paused = yield* list();
+              yield* sql`UPDATE kin_agents SET paused_at = NULL, retired_at = '1970-01-01T00:00:00.000Z'
+                WHERE org_id = ${person.orgId} AND agent_id = ${agentId}`;
+              const retired = yield* list();
+              assert.deepEqual(
+                [paused.status, retired.status],
+                [403, 403],
+                "paused and retired leases",
+              );
+              assert.equal((yield* terminate(session)).status, 204);
+              yield* sql`UPDATE kin_agents SET retired_at = NULL
+                WHERE org_id = ${person.orgId} AND agent_id = ${agentId}`;
+            } else {
+              assert.equal((yield* terminate(session)).status, 204);
+            }
+            assert.equal((yield* list()).status, 404);
+            return credential;
+          }).pipe(Effect.scoped);
           assert.equal(
-            (yield* request("/kin/mcp", credential, "tools/list", {}, session)).status,
-            404,
+            (yield* request("/kin/mcp", cacheToken, "initialize", initialize)).status,
+            401,
           );
-          return credential;
-        }).pipe(Effect.scoped);
-        assert.equal(
-          (yield* request("/kin/mcp", cacheToken, "initialize", initialize)).status,
-          401,
+        });
+        yield* upkeepRoster(
+          threadId,
+          issued.config.authorizationHeader,
+          initialized.headers["mcp-session-id"],
+        );
+        yield* startAgentWakeup({ orgId: person.orgId, agentId, threadId }).pipe(
+          Effect.provide(services),
         );
         // Nothing a lead asks for goes to another machine, where Kin's checks don't follow it.
         const leadCall = (name: string, args: unknown) =>
@@ -1368,6 +1455,24 @@ it.effect.each([true, false])(
         assert.sameMembers(served, Object.keys(OUTSIDE_TOOLS));
         // A shared thread lists only what a shared turn may run.
         const sharedThread = ThreadId.make("kin-shared:lead-group");
+        yield* identity.registerAgentThread({
+          orgId: person.orgId,
+          agentId,
+          threadId: sharedThread,
+        });
+        yield* startAgentWakeup({ orgId: person.orgId, agentId, threadId: sharedThread }).pipe(
+          Effect.provide(services),
+        );
+        const confinedBearer = (yield* registry.issue({
+          threadId: sharedThread,
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        })).config.authorizationHeader;
+        const confinedInit = yield* request("/kin/mcp", confinedBearer, "initialize", initialize);
+        assert.equal(confinedInit.status, 200);
+        yield* upkeepRoster(sharedThread, confinedBearer, confinedInit.headers["mcp-session-id"]);
+        yield* startAgentWakeup({ orgId: person.orgId, agentId, threadId }).pipe(
+          Effect.provide(services),
+        );
         for (const name of ["kin_chat_post", "records_query", "kin_relay", "kin_defer"])
           assert.isTrue(yield* visibleOnKinEndpoint(name, sharedThread), name);
         for (const name of [
