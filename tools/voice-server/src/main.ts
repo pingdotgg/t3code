@@ -36,7 +36,9 @@ async function serve(): Promise<void> {
   await closeLeftoverProcess(whisperPidFile, "whisper-server");
   const whisper = new WhisperServer(config, whisperPidFile, log);
   const engines = engineOrder(config).map((name): Engine =>
-    name === "cloud" ? new CloudEngine(config, run) : new LocalEngine(config, whisper, run, log),
+    name === "cloud"
+      ? new CloudEngine(config, run, Date.now, log)
+      : new LocalEngine(config, whisper, run, log),
   );
   log(`engines: ${engines.map((engine) => engine.name).join(", ")}`);
   const vocabulary = new VocabularyClient(config.cloud);
