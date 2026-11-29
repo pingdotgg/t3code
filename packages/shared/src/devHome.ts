@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 // Match worktrees/<name>; bare repos and GIT_COMMON_DIR need not use a directory named .git.
-const pointsAtLinkedWorktree = (gitFileContents: string, path: Path.Path): boolean => {
+const linkedWorktreeGitdir = (gitFileContents: string, path: Path.Path): string | undefined => {
   const gitdir = gitFileContents
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -14,13 +14,13 @@ const pointsAtLinkedWorktree = (gitFileContents: string, path: Path.Path): boole
     ?.slice("gitdir:".length)
     .trim();
   if (gitdir === undefined || gitdir.length === 0) {
-    return false;
+    return undefined;
   }
   const segments = path
     .normalize(gitdir.replaceAll("\\", "/"))
     .split(/[/\\]/)
     .filter((segment) => segment.length > 0);
-  return segments.length >= 3 && segments.at(-2) === "worktrees";
+  return segments.length >= 3 && segments.at(-2) === "worktrees" ? gitdir : undefined;
 };
 
 export const resolveGitWorktreePath = Effect.fn("devHome.resolveGitWorktreePath")(function* (
@@ -40,7 +40,18 @@ export const resolveGitWorktreePath = Effect.fn("devHome.resolveGitWorktreePath"
       const contents = yield* fileSystem
         .readFileString(gitPath)
         .pipe(Effect.orElseSucceed(() => ""));
-      return pointsAtLinkedWorktree(contents, path) ? directory : undefined;
+      const gitdir = linkedWorktreeGitdir(contents, path);
+      if (gitdir === undefined) {
+        return undefined;
+      }
+      // `git init --separate-git-dir` can also land under worktrees/; only linked worktrees have commondir.
+      const resolvedGitdir = path.resolve(directory, gitdir);
+      const isMainGitdir =
+        (yield* fileSystem.exists(resolvedGitdir).pipe(Effect.orElseSucceed(() => false))) &&
+        !(yield* fileSystem
+          .exists(path.join(resolvedGitdir, "commondir"))
+          .pipe(Effect.orElseSucceed(() => true)));
+      return isMainGitdir ? undefined : directory;
     }
     const parent = path.dirname(directory);
     if (parent === directory) {
