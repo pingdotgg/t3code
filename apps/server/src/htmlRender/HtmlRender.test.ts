@@ -281,6 +281,32 @@ describe("HtmlRender", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("accepts a page that fits once inlined, whatever order its images finish in", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-order-" });
+      const large = [];
+      for (const name of ["a", "b", "c", "d"]) {
+        const png = path.join(directory, `${name}.png`);
+        yield* fileSystem.writeFile(png, PNG_BYTES);
+        yield* fileSystem.truncate(png, 3 * 1024 * 1024);
+        large.push(png);
+      }
+      const longPath = path.join(directory, `${"x".repeat(200)}.png`);
+      yield* fileSystem.writeFile(longPath, PNG_BYTES);
+
+      const prepared = yield* htmlRender.prepare(
+        [...large, ...Array.from({ length: 40_000 }, () => longPath)]
+          .map((src) => `<img src="${src}">`)
+          .join(""),
+      );
+
+      expect(prepared).not.toContain(directory);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects local image paths in prepare when allowLocalImages is false", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -302,6 +328,11 @@ describe("HtmlRender", () => {
         { allowLocalImages: false },
       );
       expect(clean).toContain('<img src="https://example.com/a.png">');
+
+      const tooLarge = yield* htmlRender
+        .prepare(`<p>${"x".repeat(25 * 1024 * 1024)}</p>`, { allowLocalImages: false })
+        .pipe(Effect.flip);
+      expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderPageTooLargeError);
     }).pipe(Effect.provide(layerTest)),
   );
 

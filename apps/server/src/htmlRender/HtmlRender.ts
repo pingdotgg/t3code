@@ -370,17 +370,13 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
   const referenceCounts = new Map<string, number>();
-  const referenceSourceBytes = new Map<string, number>();
+  let referenceBytes = 0;
   for (const reference of references) {
     referenceCounts.set(reference.path, (referenceCounts.get(reference.path) ?? 0) + 1);
-    referenceSourceBytes.set(
-      reference.path,
-      (referenceSourceBytes.get(reference.path) ?? 0) +
-        Buffer.byteLength(html.slice(reference.start, reference.end)),
-    );
+    referenceBytes += Buffer.byteLength(html.slice(reference.start, reference.end));
   }
   const uniquePaths = [...referenceCounts.keys()];
-  let pageBytes = Buffer.byteLength(html);
+  let minimumPageBytes = Buffer.byteLength(html) - referenceBytes;
   const images = yield* Effect.forEach(
     uniquePaths,
     (referencePath) =>
@@ -449,11 +445,10 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
         );
         if (read === null) return [];
         const occurrences = referenceCounts.get(referencePath) ?? 1;
-        pageBytes +=
-          occurrences * (dataUriPrefix(referencePath).length + Math.ceil(read.byteLength / 3) * 4) -
-          (referenceSourceBytes.get(referencePath) ?? 0);
-        if (pageBytes > MAX_PAGE_BYTES) {
-          return yield* new HtmlRenderPageTooLargeError({ sizeBytes: pageBytes });
+        minimumPageBytes +=
+          occurrences * (dataUriPrefix(referencePath).length + Math.ceil(read.byteLength / 3) * 4);
+        if (minimumPageBytes > MAX_PAGE_BYTES) {
+          return yield* new HtmlRenderPageTooLargeError({ sizeBytes: minimumPageBytes });
         }
         return [{ path: referencePath, bytes: read }];
       }),
@@ -621,6 +616,10 @@ const make = Effect.gen(function* () {
   const inline = (html: string, allowLocalImages = true) => {
     const bootstrapped = injectHtmlRenderBootstrap(html);
     if (!allowLocalImages) {
+      const sizeBytes = Buffer.byteLength(bootstrapped);
+      if (sizeBytes > MAX_PAGE_BYTES) {
+        return Effect.fail(new HtmlRenderPageTooLargeError({ sizeBytes }));
+      }
       const references = findLocalImages(bootstrapped);
       const missing = [...new Set(references.map((reference) => reference.path))];
       return Effect.succeed({ html: bootstrapped, missing });
