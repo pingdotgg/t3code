@@ -411,7 +411,8 @@ const hostOf = (file: typeof WorktreeForksFile.Type): WorktreeForksHost => {
         : {
             skipWhenSet: file.bunShim?.skipWhenSet ?? [],
             // A copy takes about ten seconds to start, which a run of a few files does not earn back.
-            minTestFiles: file.bunShim?.minTestFiles ?? 20,
+            // With localFirst, pressure decides whether a run leaves, so any test run may go.
+            minTestFiles: file.bunShim?.minTestFiles ?? (file.localFirst === undefined ? 20 : 1),
           },
   };
 };

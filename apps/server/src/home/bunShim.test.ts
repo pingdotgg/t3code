@@ -41,6 +41,8 @@ describe("routing", () => {
 
   beforeAll(async () => {
     NodeFS.mkdirSync(t3Home, { recursive: true });
+    NodeChildProcess.execFileSync("git", ["init", "-q", NodePath.join(home, "repo")]);
+    executable(NodePath.join(home, "outside", "x.test.ts"), "");
     files("api", ["a.test.ts", "nested/b_spec.tsx", "c.spec.mjs"]);
     files("small", [
       "one.test.js",
@@ -101,18 +103,26 @@ describe("routing", () => {
     [["test", "--isolate", "--timeout", "60000", "packages/api"]],
     [["test", "--parallel=4", "--retry", "2", "--max-concurrency", "5", "--dots"]],
     [["test", "--only-failures", "--no-orphans", "--path-ignore-patterns=**/e2e/**"]],
-  ])("sends a whole suite, or directories with enough test files, to fork-exec: bun %j", (args) => {
-    expect(bun(args)).toEqual({
-      code: 0,
-      calls: [`t3(bun-shim) fork-exec -- bun ${args.join(" ")}`],
-    });
-  });
+    [["test", "--no-env-file", "packages/api"]],
+    [["test", "packages/api/a.test.ts", "packages/api/c.spec.mjs", "./packages/tiny/two_test.cjs"]],
+    [["test", "packages/tiny", "--timeout", "30000", "packages/api/a.test.ts"]],
+  ])(
+    "sends a whole suite, or files and directories with enough test files, to fork-exec: bun %j",
+    (args) => {
+      expect(bun(args)).toEqual({
+        code: 0,
+        calls: [`t3(bun-shim) fork-exec -- bun ${args.join(" ")}`],
+      });
+    },
+  );
 
   it.each([
     [["test", "packages/small"]],
     [["test", "packages/tiny", "--bail"]],
     [["test", "packages/small", "-t", "renders a row"]],
-  ])("runs directories with too few test files with the real bun: bun %j", (args) => {
+    [["test", "packages/api/a.test.ts"]],
+    [["test", "packages/small", "packages/api/a.test.ts"]],
+  ])("runs files and directories with too few test files with the real bun: bun %j", (args) => {
     expect(bun(args)).toEqual({ code: 0, calls: [`real ${args.join(" ")}`] });
   });
 
@@ -130,8 +140,10 @@ describe("routing", () => {
   });
 
   it.each([
-    [["test", "packages/api/a.test.ts"]],
     [["test", "renders"]],
+    [["test", "packages/api", NodePath.join(home, "outside", "x.test.ts")]],
+    [["test", NodePath.join(home, "outside")]],
+    [["test", "packages/api/a.test.ts", "packages/api/missing.test.ts", "packages/tiny"]],
     [["test", "--watch"]],
     [["test", "-u"]],
     [["test", "--coverage"]],

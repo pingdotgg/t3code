@@ -166,19 +166,29 @@ it.effect(
     }),
 );
 
-it.effect("bunShim false turns the shim off, and minTestFiles sets its size floor", () =>
-  Effect.gen(function* () {
-    const off = yield* readWorktreeForksConfig(
-      stateDirWith({ modal, repositories: [], bunShim: false }),
-    );
-    expect(off!.bunShim).toBeNull();
-    const raised = yield* readWorktreeForksConfig(
-      stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 50 } }),
-    );
-    expect(raised!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 50 });
-    const zero = stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 0 } });
-    expect((yield* readWorktreeForksConfig(zero).pipe(Effect.flip)).operation).toBe("decode");
-  }),
+it.effect(
+  "bunShim false turns the shim off, and minTestFiles sets its size floor, 1 under localFirst",
+  () =>
+    Effect.gen(function* () {
+      const off = yield* readWorktreeForksConfig(
+        stateDirWith({ modal, repositories: [], bunShim: false }),
+      );
+      expect(off!.bunShim).toBeNull();
+      const raised = yield* readWorktreeForksConfig(
+        stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 50 } }),
+      );
+      expect(raised!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 50 });
+      const pressured = yield* readWorktreeForksConfig(
+        stateDirWith({ modal, repositories: [], localFirst: {} }),
+      );
+      expect(pressured!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 1 });
+      const pinned = yield* readWorktreeForksConfig(
+        stateDirWith({ modal, repositories: [], localFirst: {}, bunShim: { minTestFiles: 5 } }),
+      );
+      expect(pinned!.bunShim).toEqual({ skipWhenSet: [], minTestFiles: 5 });
+      const zero = stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 0 } });
+      expect((yield* readWorktreeForksConfig(zero).pipe(Effect.flip)).operation).toBe("decode");
+    }),
 );
 
 it.effect("a copy reserves its size's requests and may burst to its limits", () =>

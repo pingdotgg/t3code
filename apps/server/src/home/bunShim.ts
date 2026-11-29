@@ -22,10 +22,10 @@ export interface BunShimSettings {
 }
 
 /**
- * Routes only when the first word is `test`, a T3 server advertises its socket (terminals strip
- * T3CODE_*, so this is an agent), no skip variable is set, and every other word is an existing
- * directory or a flag that writes nothing (a copy's writes never come back). Directories must hold
- * `minTestFiles` test files. 75 means nothing started, so the real bun runs it; other codes are the result.
+ * Routes `bun test` from an agent (terminals strip T3CODE_*) with no skip variable set, when every
+ * other word is an existing path or a flag that writes nothing (a copy's writes never come back), and
+ * the files named plus the test files in the directories reach `minTestFiles`. 75 means nothing
+ * started, so the real bun runs it; other codes are the result.
  */
 const script = (binDir: string, owner: string, settings: BunShimSettings) => `#!/bin/sh
 ${MARKER}
@@ -63,6 +63,13 @@ test_files() {
     -name '*[._]spec.[jt]s' -o -name '*[._]spec.[jt]sx' -o -name '*[._]spec.[cm]js' \\) \\
     -print 2>/dev/null | head -n "$2" | wc -l
 }
+# A copy holds only this checkout, so a path outside it stays here.
+inside() {
+  [ -n "$top" ] || top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  if [ -d "$1" ]; then dir=$1; else dir=$(dirname "$1"); fi
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || return 1
+  case $dir/ in "$top"/*) return 0 ;; *) return 1 ;; esac
+}
 routable() {
   [ "\${1-}" = test ] || return 1
   [ -n "\${T3CODE_HOME-}" ] && [ -S "$T3CODE_HOME/fork.sock" ] || return 1
@@ -71,12 +78,13 @@ routable() {
   done
   [ -x "$t3" ] || return 1
   shift
-  dirs=0
+  paths=0
   found=0
+  top=
   while [ $# -gt 0 ]; do
     case $1 in
       --bail | --bail=* | --only | --todo | --concurrent | --randomize | --pass-with-no-tests) ;;
-      --isolate | --no-isolate | --parallel | --dots | --reporter=dots | --only-failures | --no-orphans) ;;
+      --isolate | --no-isolate | --parallel | --dots | --reporter=dots | --only-failures | --no-orphans | --no-env-file) ;;
       --timeout=* | --rerun-each=* | --max-concurrency=* | --seed=* | --shard=* | --test-name-pattern=*) ;;
       --retry=* | --parallel=* | --parallel-delay=* | --path-ignore-patterns=*) ;;
       --timeout | --rerun-each | --max-concurrency | --seed | --shard | --test-name-pattern | -t | \
@@ -86,16 +94,22 @@ routable() {
         ;;
       -*) return 1 ;;
       *)
-        [ -d "$1" ] || return 1
-        dirs=1
-        if [ "$found" -lt "$min_test_files" ]; then
-          found=$((found + $(test_files "$1" $((min_test_files - found)))))
+        paths=1
+        inside "$1" || return 1
+        if [ -f "$1" ]; then
+          found=$((found + 1))
+        elif [ -d "$1" ]; then
+          if [ "$found" -lt "$min_test_files" ]; then
+            found=$((found + $(test_files "$1" $((min_test_files - found)))))
+          fi
+        else
+          return 1
         fi
         ;;
     esac
     shift
   done
-  [ "$dirs" -eq 0 ] || [ "$found" -ge "$min_test_files" ]
+  [ "$paths" -eq 0 ] || [ "$found" -ge "$min_test_files" ]
 }
 if routable "$@"; then
   T3CODE_FORK_CALLER=bun-shim "$t3" fork-exec -- bun "$@"
