@@ -1,5 +1,6 @@
 import {
   type PullRequestAction,
+  type PullRequestActor,
   type PullRequestReviewVerdict,
   type RepositoryIdentity,
   secretSetting,
@@ -343,7 +344,10 @@ export interface SourceControlDefinition {
    * host. Null when the program is not this host's CLI. Absent for a host with no such CLI.
    */
   readonly classifyCommand?: (words: ReadonlyArray<string>) => ForgeCommand | null;
-  readonly authorProfileUrl: (login: string, repositoryUrl: string) => string | null;
+  readonly authorProfileUrl: (
+    author: Pick<PullRequestActor, "login" | "isBot">,
+    repositoryUrl: string,
+  ) => string | null;
   /**
    * The references this host's own renderer links in plain text, such as `#12` or a commit SHA,
    * resolved against `repositoryUrl`, in the order they appear. Absent for a host whose grammar

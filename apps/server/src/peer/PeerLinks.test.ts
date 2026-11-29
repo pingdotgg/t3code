@@ -126,6 +126,7 @@ it.effect("reports SSH setup failures without misidentifying the peer", () =>
       const a = yield* makeA(laptop, undefined, {
         ensureEnvironment: () =>
           Effect.fail(new SshReadinessError({ message: "refused", cause: null })),
+        finishTunnelClaim: () => Effect.void,
         disconnectEnvironment: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
@@ -161,6 +162,7 @@ it.effect("allows SSH bootstrap to finish before starting the descriptor deadlin
               remotePort: 3773,
             }),
           ),
+        finishTunnelClaim: () => Effect.void,
         disconnectEnvironment: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
@@ -199,6 +201,7 @@ it.effect(
               pairingToken: null,
               remotePort: 3773,
             }),
+          finishTunnelClaim: () => Effect.void,
           disconnectEnvironment: (target) =>
             Effect.sync(() => {
               disconnected.push(target.hostname);
@@ -260,6 +263,7 @@ it.effect("rejects SSH passwords, paths, and arguments before opening a connecti
             opened = true;
             throw new Error("must not connect");
           }),
+        finishTunnelClaim: () => Effect.void,
         disconnectEnvironment: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
@@ -312,6 +316,7 @@ it.effect.each(["address", "machine"] as const)(
                 remotePort: 3773,
               };
             }),
+          finishTunnelClaim: () => Effect.void,
           disconnectEnvironment: () => Effect.void,
           closeAllTunnels: Effect.void,
         });
