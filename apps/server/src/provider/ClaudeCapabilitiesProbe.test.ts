@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as Fiber from "effect/Fiber";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
@@ -113,5 +114,42 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
     assert.equal(abortSignal?.aborted, false);
     yield* TestClock.adjust("3 seconds");
     assert.equal(abortSignal?.aborted, true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("runs at most four Claude probes at a time", () =>
+  Effect.gen(function* () {
+    const releases: Array<() => void> = [];
+    let released = false;
+    let fourStarted: (() => void) | undefined;
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(() => {
+      const initialized = new Promise((resolve) => {
+        const release = () => resolve({ account: {}, commands: [] });
+        if (released) release();
+        else releases.push(release);
+      });
+      if (releases.length === 4) fourStarted?.();
+      return {
+        initializationResult: () => initialized,
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+          rate_limits_available: false,
+        }),
+      } as unknown as ReturnType<typeof ClaudeSdk.query>;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const settings = yield* decodeClaudeSettings({ binaryPath: "claude" });
+    const environment = { PATH: (yield* HostProcess.Environment).PATH };
+    const four = Effect.promise(() => new Promise<void>((resolve) => (fourStarted = resolve)));
+    const probes = yield* Effect.forEach(Array.from({ length: 12 }), () =>
+      probeClaudeCapabilities(settings, environment, undefined, "usageOnly").pipe(Effect.forkChild),
+    );
+    yield* four;
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- proves no fifth probe starts; probes do real file and process I/O first
+    yield* Effect.sleep("300 millis");
+    assert.equal(query.mock.calls.length, 4);
+    released = true;
+    for (const release of releases) release();
+    yield* Fiber.joinAll(probes);
+    assert.equal(query.mock.calls.length, 12);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
