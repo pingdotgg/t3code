@@ -3240,10 +3240,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ]
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3255,10 +3252,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ]
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -13176,7 +13170,6 @@
   "ade891d044b9530c": "Bis morgen",
   "c49a17fe2c9e1346": "Hinweis ausblenden",
   "da7d4dbce803bc20": "{name} verschieben",
-  "84907d3f205da004": "Wähle, was die Thread-Details-Karte zeigt. Auf der Karte öffnet ein Rechtsklick diese Liste, und du kannst ein Element ziehen, um es zu verschieben.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
@@ -13238,5 +13231,5 @@
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
   "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
-  "a39700e6ac0b969b": "Wähle, was die Thread-Details anzeigen. Nutzungslimits zeigen auch eine Fünf-Stunden-Anzeige unter dem Modell im Eingabefeld. Du kannst auch mit der rechten Maustaste auf die Karte klicken."
+  "f24695ce99e5eecd": "Wähle, was die Thread-Details anzeigen. Nutzungslimits zeigen auch eine Fünf-Stunden-Anzeige unter dem Modell im Eingabefeld. Klicke auf der Karte mit der rechten Maustaste für diese Liste oder ziehe ein Element, um es zu verschieben."
 }

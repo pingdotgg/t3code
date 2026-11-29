@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "na komputerze, który otworzył tę stronę"
-      ]
+      "c": [" ", "na komputerze, który otworzył tę stronę"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· dostęp otrzymuje każdy, kto go uruchamia"
-      ]
+      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -13184,7 +13178,6 @@
   "ade891d044b9530c": "Do jutra",
   "c49a17fe2c9e1346": "Odrzuć powiadomienie",
   "da7d4dbce803bc20": "Przenieś: {name}",
-  "84907d3f205da004": "Wybierz, co pokazuje karta szczegółów wątku. Na karcie kliknij prawym przyciskiem, aby otworzyć tę listę, albo przeciągnij element, aby go przenieść.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
@@ -13246,5 +13239,5 @@
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
   "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
-  "a39700e6ac0b969b": "Wybierz zawartość karty szczegółów wątku. Limity użycia pokazują też pięciogodzinny wskaźnik pod modelem w polu wiadomości. Możesz również kliknąć kartę prawym przyciskiem myszy."
+  "f24695ce99e5eecd": "Wybierz zawartość karty szczegółów wątku. Limity użycia pokazują też pięciogodzinny wskaźnik pod modelem w polu wiadomości. Kliknij kartę prawym przyciskiem myszy, aby otworzyć tę listę, lub przeciągnij element, aby go przenieść."
 }

@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ]
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ]
+      "c": [" ", "· quiconque l’exécute obtient cet accès"]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13176,7 +13170,6 @@
   "ade891d044b9530c": "Jusqu’à demain",
   "c49a17fe2c9e1346": "Masquer l’avis",
   "da7d4dbce803bc20": "Déplacer {name}",
-  "84907d3f205da004": "Choisissez ce qu’affiche la carte des détails du fil. Sur la carte, faites un clic droit pour cette liste ou faites glisser un élément pour le déplacer.",
   "643c4b50feadc874": "Worktree : {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree : {path}",
   "42fc90db1c6bbfb2": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
@@ -13238,5 +13231,5 @@
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
   "f8dbc1bf18416476": "{item} est revenu à sa place.",
-  "a39700e6ac0b969b": "Choisissez les informations de la carte de détails du fil. Les limites d'utilisation affichent aussi une jauge de cinq heures sous le modèle dans la zone de saisie. Vous pouvez aussi faire un clic droit sur la carte."
+  "f24695ce99e5eecd": "Choisissez les informations de la carte de détails du fil. Les limites d'utilisation affichent aussi une jauge de cinq heures sous le modèle dans la zone de saisie. Sur la carte, faites un clic droit pour afficher cette liste ou faites glisser un élément pour le déplacer."
 }

@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ]
+      "c": [" ", "en el ordenador que abrió esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ]
+      "c": [" ", "· quien lo ejecute obtiene este acceso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -13171,7 +13165,6 @@
   "ade891d044b9530c": "Hasta mañana",
   "c49a17fe2c9e1346": "Descartar aviso",
   "da7d4dbce803bc20": "Mover {name}",
-  "84907d3f205da004": "Elige qué muestra la tarjeta de detalles del hilo. En la tarjeta, haz clic derecho para ver esta lista o arrastra un elemento para moverlo.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
@@ -13233,5 +13226,5 @@
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
   "f8dbc1bf18416476": "{item} vuelve a su lugar.",
-  "a39700e6ac0b969b": "Elige qué muestra la tarjeta de detalles del hilo. Los límites de uso también muestran una barra de cinco horas debajo del modelo del editor. También puedes hacer clic derecho en la tarjeta."
+  "f24695ce99e5eecd": "Elige qué muestra la tarjeta de detalles del hilo. Los límites de uso también muestran una barra de cinco horas debajo del modelo del editor. En la tarjeta, haz clic derecho para ver esta lista o arrastra un elemento para moverlo."
 }

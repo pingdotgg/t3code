@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13184,7 +13178,6 @@
   "ade891d044b9530c": "Until tomorrow",
   "c49a17fe2c9e1346": "Dismiss notice",
   "da7d4dbce803bc20": "Move {name}",
-  "84907d3f205da004": "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
@@ -13246,5 +13239,5 @@
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
   "f8dbc1bf18416476": "{item} is back in its place.",
-  "a39700e6ac0b969b": "Choose what the thread details card shows. Usage limits also shows a five-hour meter under the composer model. You can also right-click the card."
+  "f24695ce99e5eecd": "Choose what the thread details card shows. Usage limits also shows a five-hour meter under the composer model. On the card, right-click for this list or drag an item to move it."
 }

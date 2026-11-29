@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -13176,7 +13170,6 @@
   "ade891d044b9530c": "Até amanhã",
   "c49a17fe2c9e1346": "Dispensar aviso",
   "da7d4dbce803bc20": "Mover {name}",
-  "84907d3f205da004": "Escolha o que o cartão de detalhes da conversa mostra. No cartão, clique com o botão direito para ver esta lista ou arraste um item para movê-lo.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
@@ -13238,5 +13231,5 @@
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} solto em {target}.",
   "f8dbc1bf18416476": "{item} voltou ao seu lugar.",
-  "a39700e6ac0b969b": "Escolha o que o cartão de detalhes da conversa mostra. Os limites de uso também mostram uma barra de cinco horas abaixo do modelo no campo de mensagem. Você também pode clicar com o botão direito no cartão."
+  "f24695ce99e5eecd": "Escolha o que o cartão de detalhes da conversa mostra. Os limites de uso também mostram uma barra de cinco horas abaixo do modelo no campo de mensagem. No cartão, clique com o botão direito para abrir esta lista ou arraste um item para movê-lo."
 }

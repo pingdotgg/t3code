@@ -3239,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ]
+      "c": [" ", "på datorn som öppnade den här sidan"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3254,10 +3251,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ]
+      "c": [" ", "· den som kör den får den här åtkomsten"]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -13183,7 +13177,6 @@
   "ade891d044b9530c": "Till i morgon",
   "c49a17fe2c9e1346": "Avfärda meddelandet",
   "da7d4dbce803bc20": "Flytta {name}",
-  "84907d3f205da004": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
   "42fc90db1c6bbfb2": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
@@ -13245,5 +13238,5 @@
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
   "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
-  "a39700e6ac0b969b": "Välj vad kortet med tråddetaljer visar. Användningsgränser visar även en femtimmarsmätare under modellen i meddelandefältet. Du kan också högerklicka på kortet."
+  "f24695ce99e5eecd": "Välj vad kortet med tråddetaljer visar. Användningsgränser visar även en femtimmarsmätare under modellen i meddelandefältet. Högerklicka på kortet för den här listan eller dra ett objekt för att flytta det."
 }
