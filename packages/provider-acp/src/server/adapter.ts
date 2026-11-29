@@ -723,7 +723,7 @@ export interface AcpAdapterV2Flavor {
   readonly steersWithPrompt?: (
     initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
   ) => boolean;
-  /** Runs once before a new turn's `session/prompt`; steers and busy-prompt resends skip it. */
+  /** Runs right before each send of a new turn's `session/prompt`; steers skip it. */
   readonly onTurnPrompt?: (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) => void;
   /**
    * `_meta` that marks a `steersWithPrompt` prompt as a steer while the turn's prompt is open.
@@ -12518,7 +12518,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               return;
             }
-            flavor.onTurnPrompt?.(runtime);
             const checkPromptOutcome =
               flavor.watchPromptOutcome === undefined
                 ? undefined
@@ -12561,7 +12560,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () =>
+                        Effect.sync(() => flavor.onTurnPrompt?.(runtime)).pipe(
+                          Effect.andThen(
+                            runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                          ),
+                        ),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
