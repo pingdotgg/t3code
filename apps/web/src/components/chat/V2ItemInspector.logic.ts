@@ -26,7 +26,6 @@ export function fileSearchInspectorShowsPattern(
   return Boolean(pattern && item.title && !item.title.includes(pattern));
 }
 
-/** Whether the inspector has anything to show beyond the row's own label. */
 export function inspectorHasDetail(item: OrchestrationV2TurnItem): boolean {
   return item.type === "file_search"
     ? Boolean(item.results?.length) || fileSearchInspectorShowsPattern(item)

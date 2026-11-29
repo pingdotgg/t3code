@@ -767,7 +767,6 @@ describe("MessagesTimeline work rows", () => {
 
   it("offers no empty details for a file search whose label already shows its pattern", async () => {
     setup();
-    // Keep what session-logic derives for a file_search item that the row reads.
     const searchRow = (fields: Record<string, unknown>) => {
       const projectedItem = v2Item("file_search", {
         updatedAt: DateTime.makeUnsafe(CREATED_AT),
@@ -791,8 +790,7 @@ describe("MessagesTimeline work rows", () => {
         }),
       ];
     };
-    // An ACP search that finished without output, and one stopped before it reported any, as
-    // the ACP adapter projects them: the pattern is in the title and there are no results.
+    // ACP searches put the pattern in the title, so with no results there is nothing to expand.
     for (const [label, fields] of [
       ["Searched FIXME", { title: "Searched FIXME", pattern: "FIXME" }],
       ["Searched TODO", { status: "interrupted", title: "Searched TODO", pattern: "TODO" }],
@@ -802,11 +800,6 @@ describe("MessagesTimeline work rows", () => {
       const toggles = screen
         .buttons(new RegExp(label))
         .filter((button) => button.hasAttribute("aria-expanded"));
-      for (const toggle of toggles) {
-        await click(toggle);
-        const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-        expect(details?.textContent?.trim() ?? "", `${label} details`).not.toBe("");
-      }
       expect(toggles, label).toHaveLength(0);
     }
 
