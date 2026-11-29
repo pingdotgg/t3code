@@ -12,6 +12,12 @@ import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./s
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
+// Installed JDKs at these fixed paths would win over the fixtures, so the Java cases run without them.
+const hostFreeEnvironment = remoteDeviceEnvironment
+  .replace(":/opt/homebrew/bin:/usr/local/bin", "")
+  .replace(" /opt/android-studio/jbr", "")
+  .replace(" /Applications/Android\\ Studio.app/Contents/jbr/Contents/Home", "");
+
 const executable = async (file: string, body = "exit 0") => {
   await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
   await NodeFSP.writeFile(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
@@ -117,7 +123,7 @@ it.effect("finds Android Studio Java for a non-interactive SSH session", () =>
           "#!/bin/sh\necho test-java\n",
           { mode: 0o755 },
         );
-        const result = await exec("/bin/sh", ["-c", `${remoteDeviceEnvironment}\njava`], {
+        const result = await exec("/bin/sh", ["-c", `${hostFreeEnvironment}\njava`], {
           env: { HOME: home, PATH: "/nonexistent", JAVA_HOME: "" },
         });
         expect(result.stdout.trim()).toBe("test-java");
@@ -144,13 +150,9 @@ it.effect("finds Android Studio Java on macOS when the java launcher has no JDK"
           "Applications/Android Studio.app/Contents/jbr/Contents/Home",
         );
         await executable(NodePath.join(javaHome, "bin/java"));
-        const result = await exec(
-          "/bin/sh",
-          ["-c", `${remoteDeviceEnvironment}\necho "$JAVA_HOME"`],
-          {
-            env: { HOME: home, PATH: NodePath.join(home, "bin"), JAVA_HOME: "" },
-          },
-        );
+        const result = await exec("/bin/sh", ["-c", `${hostFreeEnvironment}\necho "$JAVA_HOME"`], {
+          env: { HOME: home, PATH: NodePath.join(home, "bin"), JAVA_HOME: "" },
+        });
         expect(result.stdout.trim()).toBe(javaHome);
       } finally {
         await NodeFSP.rm(home, { recursive: true, force: true });
