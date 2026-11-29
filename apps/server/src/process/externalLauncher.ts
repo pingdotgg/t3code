@@ -921,47 +921,36 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   );
 });
 
+const isSpawnNotFound = (error: ExternalLauncherError) =>
+  error._tag === "ExternalLauncherBrowserSpawnError" &&
+  PlatformError.isPlatformError(error.cause) &&
+  error.cause.reason._tag === "NotFound" &&
+  error.cause.reason.method === "spawn";
+
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
   const { launch, env } = yield* resolveBrowserLaunch(target);
-  const spawnBrowser = (browser: ProcessLaunch) =>
+  const spawnBrowser = (command: string) =>
     launchProcess(
-      browser,
+      { ...launch, command },
       (cause) =>
-        new ExternalLauncherBrowserSpawnError({
-          target,
-          command: browser.command,
-          args: browser.args,
-          cause,
-        }),
+        new ExternalLauncherBrowserSpawnError({ target, command, args: launch.args, cause }),
     );
-  const commandMissing = (error: ExternalLauncherBrowserSpawnError) =>
-    PlatformError.isPlatformError(error.cause) &&
-    error.cause.reason._tag === "NotFound" &&
-    error.cause.reason.method === "spawn";
-  return yield* spawnBrowser(launch).pipe(
-    Effect.catchTags({
-      ExternalLauncherBrowserSpawnError: (error) => {
-        if (launch.command !== resolveWslPowerShellPath() || !commandMissing(error)) {
-          return Effect.fail(error);
-        }
-        const launchFromPath = spawnBrowser({ ...launch, command: WSL_POWERSHELL_COMMAND });
-        return toHostDrivePath(resolvePowerShellPath(env)).pipe(
-          Effect.flatMap((command) =>
-            command.startsWith("/") && command !== launch.command
-              ? spawnBrowser({ ...launch, command }).pipe(
-                  Effect.catchTags({
-                    ExternalLauncherBrowserSpawnError: (error) =>
-                      commandMissing(error) ? launchFromPath : Effect.fail(error),
-                  }),
-                )
-              : launchFromPath,
-          ),
-        );
-      },
-    }),
-  );
+  const wslDefault = launch.command === resolveWslPowerShellPath();
+  const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
+  if (firstAttempt._tag === "Success") return;
+  if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
+    return yield* firstAttempt.failure;
+  }
+  // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
+  const mounted = yield* toHostDrivePath(resolvePowerShellPath(env));
+  if (mounted.startsWith("/") && mounted !== launch.command) {
+    const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
+    if (mountedAttempt._tag === "Success") return;
+    if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
+  }
+  return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
 });
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (
