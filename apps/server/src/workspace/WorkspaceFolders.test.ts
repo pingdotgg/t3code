@@ -484,6 +484,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
               repositoryPath: lib,
             },
           ],
+          recordedWorktreeSource: ctx,
           // Only the sibling lies outside the thread's folder, under both of its spellings.
           extraRoots: [
             path.join(taskRoot, "app"),
@@ -506,6 +507,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           ),
           taskFolder,
         );
+        const foreign = yield* workspaceFolders.forThread({
+          projectId: ProjectId.make("project:foreign"),
+          worktreePath: taskFolder.projectPath,
+        });
+        assert.isUndefined(foreign.recordedWorktreeSource);
         // A single worktree beside it is no task folder.
         assert.deepEqual(
           yield* workspaceFolders.forThread({
@@ -554,6 +560,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             },
           ],
           extraRoots: [],
+          recordedWorktreeSource: project,
         });
       }).pipe(Effect.provide(layerFor({ workspaceRoot: project, trackedFolders: [] })));
     }),
