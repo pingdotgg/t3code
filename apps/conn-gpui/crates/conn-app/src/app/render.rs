@@ -337,6 +337,7 @@ impl ConnApp {
                         app.update(cx, |this, cx| {
                             this.right_panel_add_menu_open = !this.right_panel_add_menu_open;
                             if this.right_panel_add_menu_open {
+                                this.reload_panel_addons(cx);
                                 // Conn focuses the trigger, so the menu's letter keys and
                                 // Escape reach it whatever had the keyboard before.
                                 window.focus(&this.focus_handle, cx);

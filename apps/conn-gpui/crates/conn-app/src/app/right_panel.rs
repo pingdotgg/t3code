@@ -605,6 +605,7 @@ impl ConnApp {
             return;
         }
         if !self.right_panel_add_menu_open {
+            self.reload_panel_addons(cx);
             self.right_panel_add_menu_open = true;
             window.focus(&self.focus_handle, cx);
             cx.notify();
