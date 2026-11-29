@@ -36,7 +36,13 @@ const publishTranscript = Effect.fn("retiredInference.publishTranscript")(functi
         await NodeFSP.link(source, destination);
         return true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          const [from, to] = await Promise.all([
+            NodeFSP.lstat(source, { bigint: true }),
+            NodeFSP.lstat(destination, { bigint: true }),
+          ]);
+          return from.isFile() && to.isFile() && from.dev === to.dev && from.ino === to.ino;
+        }
         if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
       }
       const staging = await NodeFSP.mkdtemp(path.join(path.dirname(destination), ".t3-adopt-"));
