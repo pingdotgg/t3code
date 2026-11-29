@@ -5990,16 +5990,27 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         },
       });
     });
-  const userToolRules = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
+  const userToolRules = (
+    servers: ReadonlyArray<string>,
+    disabledSkills: ReadonlyArray<string>,
+    stale: ReadonlyArray<string> = [],
+  ) =>
     out("session.update", {
       sessionID: SESSION,
       permissions: [
         ...t3Rules,
-        ...servers.map((name) => ({
-          action: `${userMcpName(name)}_*`,
-          resource: "*",
-          effect: "allow",
-        })),
+        ...[
+          ...servers.map((name) => ({
+            action: `${userMcpName(name)}_*`,
+            resource: "*",
+            effect: "allow",
+          })),
+          ...stale.map((name) => ({
+            action: `${userMcpName(name)}_*`,
+            resource: "*",
+            effect: "deny",
+          })),
+        ].toSorted((left, right) => left.action.length - right.action.length),
         ...disabledSkills.map((name) => ({ action: "skill", resource: name, effect: "deny" })),
       ],
     });
@@ -6018,7 +6029,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-      yield* setUserTools(["docs", "wiki"], ["grill-me"]);
+      yield* setUserTools(["docs", "docs_wiki"], ["grill-me"]);
       const prompt = [
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
         promptAccepted,
@@ -6030,10 +6041,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("session.get", { sessionID: SESSION }),
           replyData("session.get", sessionInfo()),
           ...noOpenRequests,
-          userToolRules(["docs", "wiki"], ["grill-me"]),
+          userToolRules(["docs", "docs_wiki"], ["grill-me"]),
           reply("session.update", null),
           ...addUserMcp("docs"),
-          ...addUserMcp("wiki"),
+          ...addUserMcp("docs_wiki"),
           out("session.instructions.entry.put", {
             sessionID: SESSION,
             key: "t3-code",
@@ -6042,16 +6053,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("session.instructions.entry.put", null),
           ...prompt,
           succeeded,
-          // Settings drop wiki. OpenCode keeps it, so only the rules stop allowing it.
-          userToolRules(["docs"], ["grill-me"]),
+          // Settings drop docs_wiki and OpenCode keeps it: a deny outranks the `docs_*` allow.
+          userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
           reply("session.update", null),
-          removeUserMcp("wiki"),
+          removeUserMcp("docs_wiki"),
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
-          removeUserMcp("wiki"),
+          removeUserMcp("docs_wiki"),
           reply("mcp.remove", null),
           // Idle Location eviction may have dropped an unchanged server.
           ...addUserMcp("docs"),
@@ -6071,7 +6082,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         modelSelection: bigPickle,
         runtimePolicy: policy(),
       });
-      for (const servers of [["docs", "wiki"], ["docs"], ["docs"]]) {
+      for (const servers of [["docs", "docs_wiki"], ["docs"], ["docs"]]) {
         yield* setUserTools(servers, ["grill-me"]);
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);

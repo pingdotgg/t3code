@@ -471,6 +471,7 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
 const mcpRules = (
   mcpServerName: string | null,
   userMcpServers: ReadonlyArray<string>,
+  staleUserMcpServers: ReadonlyArray<string>,
 ): ReadonlyArray<Rule> => [
   ...(mcpServerName === null
     ? []
@@ -480,14 +481,22 @@ const mcpRules = (
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
-  ...(mcpServerName === null && userMcpServers.length === 0 ? [] : [rule("t3u-*", "deny")]),
-  // Only the servers settings give the thread, so one T3 failed to remove stays denied.
-  ...userMcpServers.map((name) => rule(`${name}_*`, "allow")),
+  ...(mcpServerName === null && userMcpServers.length === 0 && staleUserMcpServers.length === 0
+    ? []
+    : [rule("t3u-*", "deny")]),
+  // Only the servers settings give the thread, so one T3 failed to remove stays denied. Names may
+  // hold "_", so `docs_*` also matches `docs_wiki`'s tools: the longer pattern goes last and wins.
+  ...[
+    ...userMcpServers.map((name) => rule(`${name}_*`, "allow")),
+    ...staleUserMcpServers.map((name) => rule(`${name}_*`, "deny")),
+  ].toSorted((left, right) => left.action.length - right.action.length),
 ];
 
 interface UserToolRules {
   /** Registered names of the thread's MCP servers. */
   readonly mcpServers: ReadonlyArray<string>;
+  /** Registered names OpenCode may still hold that settings no longer give the thread. */
+  readonly staleMcpServers: ReadonlyArray<string>;
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
@@ -518,7 +527,7 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(mcpServerName, userTools.mcpServers),
+  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -4206,6 +4215,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
+      registered: ReadonlyArray<{ readonly name: string }> = [],
     ) {
       const plan = policy.interactionMode === "plan";
       const paths =
@@ -4221,21 +4231,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null || servers.length === 0
           ? undefined
           : yield* userMcpPrefixFor(appThreadId);
+      const mcpServers =
+        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
-          mcpServers:
-            prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`),
+          mcpServers,
+          staleMcpServers: registered
+            .map((mcp) => mcp.name)
+            .filter((name) => !mcpServers.includes(name)),
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
-      const rules = yield* rulesFor(state, policy, rootOf(state).providerThread.appThreadId);
+      const root = rootOf(state);
+      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
