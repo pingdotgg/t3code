@@ -764,6 +764,62 @@ describe("MessagesTimeline work rows", () => {
     });
     expect(followedNatively).toBe(false);
   });
+
+  it("offers no empty details for a file search whose label already shows its pattern", async () => {
+    setup();
+    // Keep what session-logic derives for a file_search item that the row reads.
+    const searchRow = (fields: Record<string, unknown>) => {
+      const projectedItem = v2Item("file_search", {
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        ...fields,
+      });
+      const [derived] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [projectedItem],
+        optimisticMessages: [],
+      });
+      if (derived?.kind !== "work") throw new Error("Expected a work-log entry");
+      const { label, detail, tone, itemType, toolTitle, toolLifecycleStatus } = derived.entry;
+      return [
+        work("search", {
+          label,
+          detail,
+          tone,
+          itemType,
+          toolTitle,
+          toolLifecycleStatus,
+          projectedItem,
+        }),
+      ];
+    };
+    // An ACP search that finished without output, and one stopped before it reported any, as
+    // the ACP adapter projects them: the pattern is in the title and there are no results.
+    for (const [label, fields] of [
+      ["Searched FIXME", { title: "Searched FIXME", pattern: "FIXME" }],
+      ["Searched TODO", { status: "interrupted", title: "Searched TODO", pattern: "TODO" }],
+    ] as const) {
+      await using screen = await renderTimeline(searchRow(fields));
+      await vi.waitFor(() => expect(screen.text()).toContain(label));
+      const toggles = screen
+        .buttons(new RegExp(label))
+        .filter((button) => button.hasAttribute("aria-expanded"));
+      for (const toggle of toggles) {
+        await click(toggle);
+        const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+        expect(details?.textContent?.trim() ?? "", `${label} details`).not.toBe("");
+      }
+      expect(toggles, label).toHaveLength(0);
+    }
+
+    await using screen = await renderTimeline(
+      searchRow({
+        title: "Searched needle",
+        pattern: "needle",
+        results: [{ fileName: "src/a.ts", line: 3, preview: "const needle = 1;" }],
+      }),
+    );
+    await click(screen.button(/Searched needle/));
+    await vi.waitFor(() => expect(screen.text()).toContain("const needle = 1;"));
+  });
 });
 
 describe("MessagesTimeline messages", () => {
