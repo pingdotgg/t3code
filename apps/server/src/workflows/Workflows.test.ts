@@ -2455,6 +2455,8 @@ it.effect("a daily workflow summary lists weekdays only when restricted", () =>
       ["empty", daily("09:00", { weekdays: [] })],
       ["omitted", daily("09:00")],
       ["restricted", daily("09:00", { weekdays: [1, 3] })],
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
     ] as const;
     yield* boot(
       Effect.gen(function* () {
@@ -2469,6 +2471,8 @@ it.effect("a daily workflow summary lists weekdays only when restricted", () =>
           empty: ["daily at 09:00"],
           omitted: ["daily at 09:00"],
           restricted: ["daily at 09:00 on Mon, Wed"],
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
         });
       }),
       definitions.map(([name, trigger]) =>
@@ -2960,6 +2964,44 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
         assert.include(
           (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
           run.runId,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list by tag shows a run once when it turns skipped between the two reads", () =>
+  Effect.gen(function* () {
+    const skipAfterRead = yield* Ref.make<string | undefined>(undefined);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          runsWhere: (where) =>
+            Effect.tap(real.runsWhere(where), () =>
+              where.skippedTopLevel === false
+                ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
+                    runId === undefined
+                      ? Effect.void
+                      : real.runEnded(runId, "skipped", "not applicable", null),
+                  )
+                : Effect.void,
+            ),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["triage"] }, { idempotencyKey: "r" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Ref.set(skipAfterRead, run.runId);
+        assert.deepStrictEqual(
+          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          [[run.runId, "skipped"]],
         );
       }),
     );
