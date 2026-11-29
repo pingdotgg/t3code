@@ -16,11 +16,13 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
+import { providerProbeInProcess, runProviderProbe, ProbeTimeout } from "./ProviderProbe.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type {
   ModelInfo as ClaudeModelInfo,
@@ -465,7 +467,7 @@ function claudeGatewayDiscoveryGraceMs(environment: Readonly<Record<string, unkn
   return Number.isFinite(configured) && configured > 0 ? configured : 3_000;
 }
 
-class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilitiesProbeSdkError>()(
+export class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilitiesProbeSdkError>()(
   "ClaudeCapabilitiesProbeSdkError",
   { operation: Schema.Literals(["initialize", "usage", "settings"]), cause: Schema.Defect() },
 ) {
@@ -475,11 +477,12 @@ class ClaudeCapabilitiesProbeSdkError extends Schema.TaggedError<ClaudeCapabilit
 }
 
 /** A never-yielding prompt allows local initialization IPC without sending an Anthropic request. */
-const probeClaudeCapabilities = (
+export const probeClaudeCapabilitiesInProcess = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  cleanupScope?: Scope.Scope,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -597,7 +600,11 @@ const probeClaudeCapabilities = (
       }).pipe(
         Effect.tap(() =>
           graceMs > 0
-            ? Effect.sleep(graceMs).pipe(Effect.andThen(abortProbe), Effect.forkDetach)
+            ? cleanupScope
+              ? Effect.addFinalizer(() =>
+                  Effect.sleep(graceMs).pipe(Effect.andThen(abortProbe)),
+                ).pipe(Effect.provideService(Scope.Scope, cleanupScope))
+              : Effect.sleep(graceMs).pipe(Effect.andThen(abortProbe), Effect.forkDetach)
             : abortProbe,
         ),
       ),
@@ -608,6 +615,25 @@ const probeClaudeCapabilities = (
     ),
   );
 };
+
+const probeClaudeCapabilities = Effect.fn("ClaudeProvider.probeCapabilities")(function* (
+  claudeSettings: ClaudeSettings,
+  environment?: NodeJS.ProcessEnv,
+  cwd?: string,
+  includeStatus: boolean | "usageOnly" = true,
+) {
+  if (yield* providerProbeInProcess) {
+    return yield* probeClaudeCapabilitiesInProcess(claudeSettings, environment, cwd, includeStatus);
+  }
+  return yield* runProviderProbe<
+    ClaudeCapabilitiesProbe,
+    ClaudeCapabilitiesProbeSdkError | Cause.TimeoutError
+  >(
+    { kind: "claude-capabilities", settings: claudeSettings, environment, cwd, includeStatus },
+    Schema.Union([ClaudeCapabilitiesProbeSdkError, ProbeTimeout]),
+    (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
+  );
+});
 
 type ClaudeCapabilitiesProbeError = Effect.Error<ReturnType<typeof probeClaudeCapabilities>>;
 

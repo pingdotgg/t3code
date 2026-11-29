@@ -1,5 +1,9 @@
 import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@t3tools/contracts";
-import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  Settings as ClaudeSdkSettings,
+  ResolveSettingsOptions,
+  ResolvedSettings,
+} from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -10,6 +14,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { claudeLaunchArgParseOptions } from "./Drivers/ClaudeSkills.ts";
+import { providerProbeInProcess, runProviderProbe } from "./ProviderProbe.ts";
 import { ClaudeAgentSdkQueryRunnerError } from "../orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.ts";
 
 export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
@@ -168,15 +173,12 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
-    const resolved = yield* Effect.tryPromise({
-      try: async () =>
-        (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
-          ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          serverManagedSettings: claudeSdkBypassSettings(remote),
-        }),
-      catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
-    });
+    const options = {
+      ...(cwd === null ? {} : { cwd }),
+      settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+      serverManagedSettings: claudeSdkBypassSettings(remote),
+    } satisfies ResolveSettingsOptions;
+    const resolved = yield* resolveClaudeSettings(options);
     const launchArgSettings = yield* readClaudeLaunchArgSettings({
       settings: input.settings,
       cwd,
@@ -217,3 +219,23 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     } satisfies ClaudeBypassAvailability;
   },
 );
+
+export const resolveClaudeSettingsInProcess = Effect.fn("ClaudeSettings.resolveSettings")(
+  function* (options: ResolveSettingsOptions) {
+    return yield* Effect.tryPromise({
+      try: async () => (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings(options),
+      catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
+    });
+  },
+);
+
+export const resolveClaudeSettings = Effect.fn("ClaudeSettings.probeSettings")(function* (
+  options: ResolveSettingsOptions,
+) {
+  if (yield* providerProbeInProcess) return yield* resolveClaudeSettingsInProcess(options);
+  return yield* runProviderProbe<ResolvedSettings, ClaudeAgentSdkQueryRunnerError>(
+    { kind: "claude-settings", options },
+    ClaudeAgentSdkQueryRunnerError,
+    (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
+  );
+});

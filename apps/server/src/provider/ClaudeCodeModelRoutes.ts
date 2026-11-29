@@ -6,10 +6,10 @@ import type {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 
 import { claudeLocalSettingsDirectory } from "./Drivers/ClaudeHome.ts";
 import { type ClaudeModelCatalog, withClaudeCodeModelRoutes } from "./ClaudeModelCatalog.ts";
+import { resolveClaudeSettings } from "./ClaudeSettings.ts";
 
 // Env names that pick the backend, its region, or the model a family alias resolves to.
 const MODEL_SETTINGS_ENV_PREFIXES = [
@@ -35,11 +35,6 @@ function claudeModelSettingsKey(settings: ClaudeSdkSettings): string {
 
 const NO_MODEL_SETTINGS_KEY = claudeModelSettingsKey({});
 
-class ClaudeModelSettingsReadError extends Schema.TaggedError<ClaudeModelSettingsReadError>()(
-  "ClaudeModelSettingsReadError",
-  { cause: Schema.Defect() },
-) {}
-
 export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettingsKey")(function* (
   settingSources: ReadonlyArray<SettingSource>,
   cwd: string | null,
@@ -48,26 +43,18 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
   if (localDirectory !== null && localDirectory !== cwd) {
-    const rootLocal = yield* Effect.tryPromise({
-      try: async () =>
-        (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
-          cwd: localDirectory,
-          settingSources: ["local"],
-        }),
-      catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
+    const rootLocal = yield* resolveClaudeSettings({
+      cwd: localDirectory,
+      settingSources: ["local"],
     }).pipe(
       Effect.map(({ sources }) => sources.find(({ source }) => source === "local")?.settings),
       Effect.orElseSucceed(() => undefined),
     );
     if (claudeModelSettingsKey(rootLocal ?? {}) !== NO_MODEL_SETTINGS_KEY) return undefined;
   }
-  return yield* Effect.tryPromise({
-    try: async () =>
-      (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
-        ...(cwd === null ? {} : { cwd }),
-        settingSources: [...settingSources],
-      }),
-    catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
+  return yield* resolveClaudeSettings({
+    ...(cwd === null ? {} : { cwd }),
+    settingSources: [...settingSources],
   }).pipe(
     Effect.map(({ effective }) => claudeModelSettingsKey(effective)),
     Effect.orElseSucceed(() => undefined),

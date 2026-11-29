@@ -58,6 +58,7 @@ import {
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { providerProbeInProcess, runProviderProbe } from "./ProviderProbe.ts";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -728,104 +729,133 @@ const readCodexRateLimits = (
     ),
   );
 
-const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(function* (input: {
-  readonly probeTimeoutMs: number;
-  readonly binaryPath: string;
-  readonly homePath?: string;
-  readonly launchArgs?: string;
-  readonly cwd: string;
-  readonly environment?: NodeJS.ProcessEnv;
-  readonly skipNativeUsage?: boolean;
-}) {
-  const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const processScope = yield* Scope.make();
-  let pid: number | undefined;
-  // Returning the snapshot must not wait for Codex's own startup work.
-  yield* Effect.addFinalizer(() =>
-    pid === undefined
-      ? Scope.close(processScope, Exit.void)
-      : stopCodexAfterStartupWork(pid, processScope).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.forkDetach,
-          Effect.asVoid,
+export const probeCodexAppServerProviderInProcess = Effect.fn("probeCodexAppServerProvider")(
+  function* (
+    input: {
+      readonly probeTimeoutMs: number;
+      readonly binaryPath: string;
+      readonly homePath?: string;
+      readonly launchArgs?: string;
+      readonly cwd: string;
+      readonly environment?: NodeJS.ProcessEnv;
+      readonly skipNativeUsage?: boolean;
+    },
+    awaitCleanup = false,
+  ) {
+    const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const processScope = yield* Scope.make();
+    let pid: number | undefined;
+    // Returning the snapshot must not wait for Codex's own startup work.
+    yield* Effect.addFinalizer((exit) =>
+      pid === undefined || (awaitCleanup && Exit.hasInterrupts(exit))
+        ? Scope.close(processScope, Exit.void)
+        : awaitCleanup
+          ? stopCodexAfterStartupWork(pid, processScope).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            )
+          : stopCodexAfterStartupWork(pid, processScope).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.forkDetach,
+              Effect.asVoid,
+            ),
+    );
+    const opened = yield* withCodexAppServerClient(input).pipe(Scope.provide(processScope));
+    pid = opened.pid;
+    const { client, initialize } = opened;
+
+    const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
+    const version = versionMatch ? versionMatch[1] : undefined;
+
+    const accountResponse = yield* client.request("account/read", {});
+    if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
+      return {
+        account: accountResponse,
+        version,
+        models: [],
+        skills: [],
+      } satisfies CodexAppServerProviderSnapshot;
+    }
+
+    // Optional discovery must finish before the outer timeout can discard the account result.
+    const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
+    const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+      [
+        withCodexDiscoveryDeadline(
+          client.request("skills/list", { cwds: [input.cwd] }),
+          deadlineMs,
         ),
-  );
-  const opened = yield* withCodexAppServerClient(input).pipe(Scope.provide(processScope));
-  pid = opened.pid;
-  const { client, initialize } = opened;
+        accountResponse.account?.type === "chatgpt"
+          ? requestCodexChatGptModels({
+              client,
+              codexHome: initialize.codexHome,
+              spawnedAtMs,
+              deadlineMs,
+            })
+          : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+        // The shared catalog must exclude config from the server's launch project.
+        withCodexDiscoveryDeadline(
+          client.request("config/read", { includeLayers: false }),
+          deadlineMs,
+          CODEX_CONFIG_PROBE_TIMEOUT_MS,
+        ).pipe(
+          Effect.catch(() =>
+            Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+          ),
+          Effect.flatMap((config) => {
+            // Only a confirmed native route may probe or publish the login's quota.
+            const nativeUsage =
+              !input.skipNativeUsage &&
+              config !== undefined &&
+              codexRoutesSpendNativeQuota(accountResponse, config.config);
+            const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
+              ? readCodexRateLimits(client, deadlineMs)
+              : Effect.undefined;
+            return readUsage.pipe(
+              Effect.map((rateLimits) => ({
+                config: config?.config,
+                nativeUsage,
+                rateLimits,
+              })),
+            );
+          }),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
 
-  const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
-  const version = versionMatch ? versionMatch[1] : undefined;
-
-  const accountResponse = yield* client.request("account/read", {});
-  if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
+    const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
     return {
       account: accountResponse,
+      endpoint: config ? codexCustomEndpoint(config) : undefined,
+      nativeUsage,
+      ...(rateLimits ? { rateLimits } : {}),
       version,
-      models: [],
-      skills: [],
+      models,
+      serviceTier: config?.service_tier ?? undefined,
+      daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
+      // An unread config cannot rule out an API key with the programs turned off.
+      cyberAccessProgramsUnavailable:
+        accountResponse.account?.type === "apiKey" &&
+        (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
+      skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
     } satisfies CodexAppServerProviderSnapshot;
-  }
+  },
+);
 
-  // Optional discovery must finish before the outer timeout can discard the account result.
-  const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
-    [
-      withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
-      // The shared catalog must exclude config from the server's launch project.
-      withCodexDiscoveryDeadline(
-        client.request("config/read", { includeLayers: false }),
-        deadlineMs,
-        CODEX_CONFIG_PROBE_TIMEOUT_MS,
-      ).pipe(
-        Effect.catch(() => Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined))),
-        Effect.flatMap((config) => {
-          // Only a confirmed native route may probe or publish the login's quota.
-          const nativeUsage =
-            !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
-          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
-            ? readCodexRateLimits(client, deadlineMs)
-            : Effect.undefined;
-          return readUsage.pipe(
-            Effect.map((rateLimits) => ({
-              config: config?.config,
-              nativeUsage,
-              rateLimits,
-            })),
-          );
-        }),
-      ),
-    ],
-    { concurrency: "unbounded" },
+const probeCodexAppServerProvider = Effect.fn("CodexProvider.probeAppServer")(function* (
+  input: Parameters<typeof probeCodexAppServerProviderInProcess>[0],
+) {
+  if (yield* providerProbeInProcess) return yield* probeCodexAppServerProviderInProcess(input);
+  return yield* runProviderProbe<CodexAppServerProviderSnapshot, CodexErrors.CodexAppServerError>(
+    { kind: "codex-status", input },
+    CodexErrors.CodexAppServerError,
+    (cause) =>
+      new CodexErrors.CodexAppServerSpawnError({
+        command: `${input.binaryPath} app-server`,
+        cause,
+      }),
   );
-
-  const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
-  return {
-    account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : undefined,
-    nativeUsage,
-    ...(rateLimits ? { rateLimits } : {}),
-    version,
-    models,
-    serviceTier: config?.service_tier ?? undefined,
-    daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
-    // An unread config cannot rule out an API key with the programs turned off.
-    cyberAccessProgramsUnavailable:
-      accountResponse.account?.type === "apiKey" &&
-      (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
-    skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
-  } satisfies CodexAppServerProviderSnapshot;
 });
 
 // Old CLIs can exit before initialize reports the version needed for compatibility advice.
