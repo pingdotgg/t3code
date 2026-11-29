@@ -402,7 +402,7 @@ interface ThreadState {
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
-  userMcp: Array<{ readonly name: string; readonly directory: string }>;
+  userMcp: Array<{ readonly name: string; readonly directory: string; toolsReady: boolean }>;
   instructions: string | undefined;
 }
 
@@ -4597,16 +4597,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
         { concurrency: 8 },
       );
-      let fresh = false;
+      const loading = new Set<(typeof state.userMcp)[number]>();
       for (const server of servers) {
         const name = `${prefix}-${server.name}`;
         // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
-          state.userMcp.push({ name, directory });
-          fresh = true;
+        let mcp = state.userMcp.find((mcp) => mcp.name === name && mcp.directory === directory);
+        if (mcp === undefined) {
+          mcp = { name, directory, toolsReady: false };
+          state.userMcp.push(mcp);
         }
+        const wasReady = mcp.toolsReady;
+        mcp.toolsReady = false;
+        loading.delete(mcp);
         // Re-adding an unchanged config keeps its existing connection.
-        yield* client.mcp
+        const added = yield* client.mcp
           .add({
             server: name,
             location: { directory },
@@ -4625,19 +4629,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           })
           .pipe(
             Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.as(true),
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not add an MCP server to OpenCode.", {
                 server: server.name,
                 errorTag: causeErrorTag(cause),
                 reasonCount: cause.reasons.length,
-              }),
+              }).pipe(Effect.as(false)),
             ),
           );
+        if (added) {
+          mcp.toolsReady = wasReady;
+          if (!wasReady) loading.add(mcp);
+        }
       }
       // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
-      if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
+      if (loading.size > 0 && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
+      for (const mcp of loading) mcp.toolsReady = true;
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
