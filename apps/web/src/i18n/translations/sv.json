@@ -3238,7 +3238,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3250,7 +3253,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -8969,7 +8975,6 @@
   "45fa271ea0e1ac8e": "Beta",
   "3a678332fc7142f7": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "e4e91d155cb6a9b4": "Enkelt sidofält (gruppera per projekt)",
-  "f079556d67367fe7": "Visa trådar i mappar på två rader: titeln, sedan gren, pull request och agent.",
   "ac1e5c94d1ad3c6a": "Mapprader på två rader",
   "9ae293971d93c819": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "0aa5406ac4d7f7c7": "Gästlänkar",
@@ -11545,7 +11550,6 @@
   "ca8b75a7d7d7ce7e": "Duplicera tema",
   "f2043e87a10cb831": "Redigera tema",
   "595bdeefcdc9bf31": "Exportera temafil",
-  "b480281b3791b685": "Välj vad kortet med tråddetaljer visar. Du kan också högerklicka på kortet.",
   "662288b90e19635f": "Återställ tråddetaljer till standard",
   "871d059d88548434": "Tråddetaljer: {enabled} av {total} på",
   "cec1fbb8b4c9180d": [
@@ -13176,5 +13180,48 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
-  "c49a17fe2c9e1346": "Avfärda meddelandet"
+  "c49a17fe2c9e1346": "Avfärda meddelandet",
+  "da7d4dbce803bc20": "Flytta {name}",
+  "84907d3f205da004": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
+  "643c4b50feadc874": "Worktree: {path} ({branch})",
+  "fb7c44da0f0825ea": "Worktree: {path}",
+  "42fc90db1c6bbfb2": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
+  "b80a8d1fe3e144b3": "Välj vad sidofältets trådkort visar och var.",
+  "4582b12f781b2c61": "Återställ sidofältets trådrader till standard",
+  "f84e46204b8a094a": "Överst",
+  "61d404eedc6f6c1a": "Mitten",
+  "c4d8564b63900638": "Nederst",
+  "d2bbafbd1f0b3c3f": "Anpassa",
+  "d09966287c279086": "Sidofältets trådrader",
+  "6c4f0cfe0f4dc3cc": "Sidofältets trådrader",
+  "e7c2c7312540bae6": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
+  "cad7e919311efc25": "Gren och worktree",
+  "df74c436e01b97ff": "Terminaler som körs",
+  "df7ebb6a9956b51f": "Mellanrum",
+  "9db2c6b4f5d086b4": "Härkomst och sidochattar",
+  "ab83c3fa2af56c0a": "Tid",
+  "24a076fc68414476": "Dolt",
+  "0fd9bcfc25e71f0d": "{item} har plockats upp.",
+  "96ee10a741c1133d": "{item} har släppts.",
+  "a91d2a5848500045": "{item} har lagts tillbaka.",
+  "b0258191704d636d": "Flytta {item}",
+  "5ea11a0779e8bcd5": "Lägg till dynamiska arbetsflöden i mobilappen",
+  "1fe69c1f0181c2c3": "Snabb fråga om sidofältet",
+  "e698170396e48a93": "3 tim",
+  "f95d18041159ca7b": "2 d",
+  "a194d573b582a037": "Studio-Mac",
+  "d4be977289a7c565": "Samma höjd",
+  "b2ecc86db46d9e00": "Anpassa efter varje tråd",
+  "7d30d1a52baa9b9e": "Välj vad varje trådrad visar, och var.",
+  "6d49999f19231b80": "Återställ",
+  "fa7abddc6635a0c7": "Förhandsvisning",
+  "51d44c7ddb5322f4": "Exempeltråd",
+  "5a0b65cefe9ba43f": "Layout · dra objekt för att flytta dem",
+  "7a867ef413c4517b": "Mellanrum",
+  "53943fffe1a49f5a": "Släpp ett objekt här för att dölja det.",
+  "a6fdb122dbfc803d": "mellanrum",
+  "819b8358f449c6c2": "Radhöjd",
+  "c367bda93b4b1629": "Visa {item} som",
+  "6f135da403c837bd": "Endast ikon",
+  "864dd84b7fce0f84": "Ikon och namn"
 }
