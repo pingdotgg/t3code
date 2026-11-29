@@ -97,6 +97,14 @@ paths to pinned Codey and stock Pi binaries:
 pnpm --filter @t3tools/provider-pi run test:native-codey-auto /path/to/codey /path/to/pi
 ```
 
+## Codey ChatGPT speed
+
+Codey speed uses the existing service tier picker with known model IDs and stored ChatGPT OAuth.
+The local catalog reports model support and leaves account eligibility unverified. The picker
+stores the requested speed. Confirmation and mismatches come from the provider response and are
+shown in the turn. Standard omits the tier, and thinking remains separate. Native Auto sets speed
+through its host RPC, with the same Seatbelt policy. The Supervised fallback requires Standard.
+
 ## Model manifest
 
 The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifest.json) enables

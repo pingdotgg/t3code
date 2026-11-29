@@ -97,6 +97,7 @@ const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
+const CODEY_SERVICE_TIER_COMMAND = "codey-service-tier";
 const MAX_EXTENSION_STATUSES = 32;
 const MAX_EXTENSION_STATUS_KEY_LENGTH = 256;
 const MAX_EXTENSION_STATUS_TEXT_LENGTH = 4096;
@@ -894,6 +895,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      let codeySpeedMayBeSet = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -2523,6 +2525,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const state = threadState;
         const turn = state?.activeTurn ?? null;
         switch (event["type"]) {
+          case "codey_service_tier": {
+            const message = recordString(event, "message");
+            const level = recordString(event, "level");
+            if (
+              lane === "native" &&
+              turn !== null &&
+              message &&
+              message.length <= 256 &&
+              (level === "warning" || level === "info")
+            ) {
+              yield* emitSystemNotice(turn, `speed:${turn.nextItemOrdinal}`, message, level);
+            }
+            return;
+          }
           case "agent_start": {
             if (
               turn === null &&
@@ -3615,22 +3631,74 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           requestedTier === undefined || requestedTier === PI_STANDARD_SERVICE_TIER
             ? null
             : requestedTier;
-        if (lane === "native" && serviceTier !== null) {
-          return yield* protocolError("Codey Auto does not support custom service tiers.");
+        const codexModel =
+          family === "codey" &&
+          (modelSelection.model.startsWith("openai-codex/") ||
+            (modelSelection.model === PI_INHERIT_MODEL_SLUG &&
+              baselineModel?.provider === "openai-codex"));
+        if (lane === "native") {
+          if (serviceTier === null && !codeySpeedMayBeSet) return;
+          const state = yield* request({ type: "get_state" });
+          if (
+            (!codexModel && serviceTier !== null) ||
+            recordNumber(state, "codeyServiceTierVersion") !== 1
+          ) {
+            return yield* protocolError(
+              "This Codey Auto runtime cannot request the selected ChatGPT speed. Choose Standard or update Codey.",
+            );
+          }
+          yield* request({ type: "set_codey_service_tier", tier: serviceTier ?? "default" });
+          codeySpeedMayBeSet = serviceTier !== null;
+          return;
         }
-        if (serviceTier !== null || serviceTierMayBeSet) {
+        const genericTier = codexModel ? null : serviceTier;
+        if (genericTier !== null || serviceTierMayBeSet) {
           serviceTierMayBeSet = true;
           const result = yield* request({
             type: "prompt",
-            message: `/${PI_T3_SERVICE_TIER_COMMAND} ${serviceTier ?? ""}`.trimEnd(),
+            message: `/${PI_T3_SERVICE_TIER_COMMAND} ${genericTier ?? ""}`.trimEnd(),
           });
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
           if (disposition !== undefined && disposition !== "handled") {
             return yield* protocolError("T3 Code's Pi extension did not apply the service tier");
           }
-          serviceTierMayBeSet = serviceTier !== null;
+          serviceTierMayBeSet = genericTier !== null;
         }
+        const codeyTier = codexModel ? serviceTier : null;
+        if (codeyTier === null && !codeySpeedMayBeSet) return;
+        if (
+          lane === "fallback" ||
+          resolvedLaunchArgs.args.includes("--api-key") ||
+          (codeyTier !== null && codeyTier !== "priority" && codeyTier !== "ultrafast")
+        ) {
+          return yield* protocolError(
+            "This Codey session cannot request the selected ChatGPT speed. Choose Standard or use a supported ChatGPT sign-in.",
+          );
+        }
+        const commands = recordField(yield* request({ type: "get_commands" }), "commands");
+        if (
+          !Array.isArray(commands) ||
+          !commands.some(
+            (command) =>
+              recordString(command, "name") === CODEY_SERVICE_TIER_COMMAND &&
+              recordString(command, "source") === "extension" &&
+              recordString(recordField(command, "sourceInfo"), "path") ===
+                "builtin:codey-codex-speed",
+          )
+        ) {
+          return yield* protocolError(
+            "Codey's speed extension is unavailable. Choose Standard or update Codey.",
+          );
+        }
+        const result = yield* request({
+          type: "prompt",
+          message: `/${CODEY_SERVICE_TIER_COMMAND} ${codeyTier ?? "default"}`,
+        });
+        if (recordString(result, "disposition") !== "handled") {
+          return yield* protocolError("Codey did not accept the speed selection.");
+        }
+        codeySpeedMayBeSet = codeyTier !== null;
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (

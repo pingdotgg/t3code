@@ -35,10 +35,15 @@ export const PI_STANDARD_SERVICE_TIER = "default";
 export function piModelCapabilities(
   model: unknown,
   defaultThinkingLevel: unknown,
+  overrideServiceTiers?: { readonly tiers: unknown },
 ): ModelCapabilities {
   const optionDescriptors = [
     thinkingDescriptor(model, defaultThinkingLevel),
-    serviceTierDescriptor(model),
+    serviceTierDescriptor(
+      overrideServiceTiers === undefined
+        ? recordField(model, "serviceTiers")
+        : overrideServiceTiers.tiers,
+    ),
   ].filter(Predicate.isNotUndefined);
   return optionDescriptors.length === 0
     ? EMPTY_PI_MODEL_CAPABILITIES
@@ -66,8 +71,7 @@ function thinkingDescriptor(
 
 // Pi has no service tier concept; provider extensions advertise `serviceTiers` on a model,
 // and T3's injected extension sends the chosen id as the request's `service_tier`.
-function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undefined {
-  const tiers = recordField(model, "serviceTiers");
+function serviceTierDescriptor(tiers: unknown): ProviderOptionDescriptor | undefined {
   if (!Array.isArray(tiers)) return undefined;
   const seen = new Set<string>([PI_STANDARD_SERVICE_TIER]);
   const options: Array<ProviderOptionChoice> = [];
