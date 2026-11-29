@@ -447,7 +447,7 @@
   "e0916f1f06fa92df": "El supervisor pregunta · {time}",
   "16c7399e366bb4fa": "Responder",
   "050127610ad97d69": "Último reporte {ago}: {text}",
-  "3403b58feb6d6368": "La ventana de uso de Claude en {environment} está agotada; los mensajes en cola se envían cuando se restablezca.",
+  "e644a936d1763aab": "La ventana de uso de Claude en {environment} está agotada; no puede responder hasta que se restablezca.",
   "0e693aec86a044ba": "Último estado conocido; puede haber cambiado.",
   "072c88629ab147dc": "Reintentando.",
   "a8b9d12cf4056186": "En ejecución · {count, plural, one {# alerta} other {# alertas}}",

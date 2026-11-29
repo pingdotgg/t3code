@@ -447,7 +447,7 @@
   "e0916f1f06fa92df": "Le superviseur demande · {time}",
   "16c7399e366bb4fa": "Répondre",
   "050127610ad97d69": "Dernier point de suivi {ago} : {text}",
-  "3403b58feb6d6368": "La fenêtre d’utilisation de Claude sur {environment} est épuisée ; les messages en file d’attente partent à sa réinitialisation.",
+  "e644a936d1763aab": "La fenêtre d’utilisation de Claude sur {environment} est épuisée ; Claude ne peut pas répondre avant sa réinitialisation.",
   "0e693aec86a044ba": "Dernier état connu ; il a peut-être changé.",
   "072c88629ab147dc": "Nouvelle tentative.",
   "a8b9d12cf4056186": "En cours · {count, plural, one {# alerte} other {# alertes}}",

@@ -17,8 +17,9 @@ The status says what the run needs from you:
 - **Running** is normal. A count such as "2 flags" means dispatch raised something worth a look.
 - **Waiting on you** means a decision is yours. The status card shows the supervisor's question
   with a **Reply** button, which quotes the question in the composer addressed to the supervisor.
-- **Rate-limited** means Claude's usage window on that environment is spent. Messages you send
-  wait and go through when it resets, at the time shown.
+- **Rate-limited** means Claude's usage window on that environment is spent. The run can't answer
+  until it resets, at the time shown. A message you send is still delivered, but nothing acts on
+  it until then.
 - **Degraded** means the run reported a problem. **Done** and **Closed** mean it has ended.
 - **Offline** and **Reconnecting** mean RuCode cannot reach the environment. The run is shown dimmed
   as it was last seen, and it may have moved on. Choose **Retry now** in the banner above the

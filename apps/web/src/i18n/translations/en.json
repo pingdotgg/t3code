@@ -447,7 +447,7 @@
   "e0916f1f06fa92df": "Supervisor asks · {time}",
   "16c7399e366bb4fa": "Reply",
   "050127610ad97d69": "Last check-in {ago}: {text}",
-  "3403b58feb6d6368": "Claude's usage window on {environment} is spent; queued messages send when it resets.",
+  "e644a936d1763aab": "Claude's usage window on {environment} is spent; it can't answer until it resets.",
   "0e693aec86a044ba": "Last known state; it may have moved on.",
   "072c88629ab147dc": "Retrying.",
   "a8b9d12cf4056186": "Running · {count, plural, one {# flag} other {# flags}}",

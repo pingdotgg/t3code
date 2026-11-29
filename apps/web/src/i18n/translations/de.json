@@ -447,7 +447,7 @@
   "e0916f1f06fa92df": "Supervisor fragt · {time}",
   "16c7399e366bb4fa": "Antworten",
   "050127610ad97d69": "Letzter Check-in {ago}: {text}",
-  "3403b58feb6d6368": "Das Nutzungsfenster von Claude auf {environment} ist aufgebraucht; Nachrichten in der Warteschlange werden nach dem Zurücksetzen gesendet.",
+  "e644a936d1763aab": "Das Nutzungsfenster von Claude auf {environment} ist aufgebraucht; Claude kann erst nach dem Zurücksetzen antworten.",
   "0e693aec86a044ba": "Zuletzt bekannter Stand; er kann sich geändert haben.",
   "072c88629ab147dc": "Neuer Versuch.",
   "a8b9d12cf4056186": "Läuft · {count, plural, one {# Markierung} other {# Markierungen}}",

@@ -447,7 +447,7 @@
   "e0916f1f06fa92df": "O supervisor pergunta · {time}",
   "16c7399e366bb4fa": "Responder",
   "050127610ad97d69": "Último check-in {ago}: {text}",
-  "3403b58feb6d6368": "A janela de uso do Claude em {environment} acabou; as mensagens na fila são enviadas quando ela for redefinida.",
+  "e644a936d1763aab": "A janela de uso do Claude em {environment} acabou; ele não pode responder até ser redefinida.",
   "0e693aec86a044ba": "Último estado conhecido; pode ter mudado.",
   "072c88629ab147dc": "Tentando de novo.",
   "a8b9d12cf4056186": "Em execução · {count, plural, one {# alerta} other {# alertas}}",
