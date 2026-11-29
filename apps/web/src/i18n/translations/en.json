@@ -13239,5 +13239,6 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "26925a4a8426496a": "The new thread was created, but a browser tab could not be restored."
 }

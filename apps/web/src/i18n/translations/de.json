@@ -13231,5 +13231,6 @@
   "9a0d4e2bbb72187d": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
-  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz."
+  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
+  "26925a4a8426496a": "Der neue Thread wurde erstellt, aber ein Browser-Tab konnte nicht wiederhergestellt werden."
 }

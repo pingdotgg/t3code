@@ -13231,5 +13231,6 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "26925a4a8426496a": "Le nouveau fil a été créé, mais un onglet du navigateur n’a pas pu être restauré."
 }
