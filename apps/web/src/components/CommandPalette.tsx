@@ -264,7 +264,6 @@ import { describePipelineSteps } from "@t3tools/client-runtime/pipeline-editor";
 import { AsyncResult } from "effect/reactivity";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { presetDraftPipeline } from "./chat/chatViewSend";
-import { useComposerDraftStore } from "../composerDraftStore";
 import {
   CommandPaletteSubmitButton,
   NewProjectPublishHostPicker,
