@@ -2115,7 +2115,7 @@ it.effect.each([true, false])(
         expect
           .soft(yield* call("kin_schedule", laterRun))
           .toContain(
-            "This turn read text from a connected service, so it can't set up a schedule now. Say what you would set up and ask for a reply in the owner's own words to go ahead. The owner's next message can start it.",
+            "This turn read text from a connected service, so it can't set up a schedule now. Say what you would set up and ask the owner to type a go-ahead. Don't offer a kin_ask card: a tap can't set up a schedule. The owner's next message can.",
           );
         expect
           .soft(yield* call("kin_cancel", { itemId: "earlier-routine", sourceEventId }))
