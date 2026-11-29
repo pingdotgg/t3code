@@ -202,6 +202,7 @@ const apply = (
   const tools = nativeTools(plan, loading.search === "true");
   const confined = plan.seat === "confined";
   const owner = plan.seat === "owner";
+  const conversational = owner || (confined && plan.abilities === "lookup");
   const hooks =
     session.hook === undefined ? undefined : withConfinementHook(options.hooks, session.hook);
   return {
@@ -214,7 +215,6 @@ const apply = (
             type: "custom" as const,
             // Empty custom text suppresses T3's default append without adding a Kin system block.
             prompt: session.leadingInstructions === undefined ? plan.instructions.text : "",
-            snapshot: false,
           },
         }),
     ...(tools === undefined ? {} : { tools }),
@@ -283,7 +283,7 @@ const apply = (
           }),
       ENABLE_TOOL_SEARCH: loading.search,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      ...(owner && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
+      ...(conversational && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
         ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
         : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.
@@ -332,6 +332,10 @@ const decisionHook = (plan: KinSessionPlan): HookCallbackMatcher => ({
       if (kinTool && plan.seat !== "delegated") return {};
       const reason = await Effect.runPromise(plan.refusal);
       if (reason !== undefined) return refused(reason);
+      if (input.tool_name === "Read" && plan.fileRead !== undefined) {
+        const marked = await Effect.runPromise(plan.fileRead);
+        return marked === undefined ? {} : refused(marked);
+      }
       if (!WEB_READS.has(input.tool_name)) return {};
       // What it reads is outside text: the turn is marked before the result reaches the model.
       const marked = await Effect.runPromise(plan.webRead(hostOf(input.tool_input)));

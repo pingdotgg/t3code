@@ -1,5 +1,11 @@
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
-import { type KinCapability, kinCantDo, kinProviderFacts, type ThreadId } from "@t3tools/contracts";
+import {
+  type KinCapability,
+  kinCantDo,
+  kinProviderFacts,
+  type ServerSettings,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { ServerConfig } from "../../../config.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import { threadPrefix as dreamThreadPrefix } from "../../dreaming/DreamIsolation.ts";
 import { agentShellScripts, GH_APP_FOLDER } from "../../github/ghSign.ts";
 import { KinEnabled, layer as kinEnabledLayer } from "../../KinEnabled.ts";
@@ -62,6 +69,7 @@ export interface KinSessionPlan {
   readonly shell: KinShell | undefined;
   /** Why a built-in call is refused now, as the line the model reads; undefined admits it. */
   readonly refusal: Effect.Effect<string | undefined>;
+  readonly fileRead?: Effect.Effect<string | undefined>;
   /**
    * A confined session's provider web search: marks the turn outside-read first, or says why it
    * may not run. Other seats decide web search through `refusal`.
@@ -126,9 +134,10 @@ const systemInstructions = (text: string): KinInstructions => ({ text, placement
 export const kinInstructions = (
   seat: "owner" | "confined",
   driver: string,
-  search = CONFINED_WEB_SEARCH.has(driver),
+  hostPlacement?: ServerSettings["kinInstructionPlacement"],
 ): KinInstructions => {
-  const placement = instructionPlacement(driver);
+  const placement = instructionPlacement(driver, hostPlacement);
+  const search = CONFINED_WEB_SEARCH.has(driver);
   return {
     text: `${renderInstructions(placement)}\n\n${sessionNote(seat, kinProviderFacts(driver)?.lacks ?? [], search)}`,
     placement,
@@ -136,13 +145,18 @@ export const kinInstructions = (
 };
 
 /** Bytes hashed by carry. The legacy system text keeps its existing fingerprint. */
-export const leadThreadInstructions = (threadId: ThreadId, driver: string) => {
+export const leadThreadInstructions = (
+  threadId: ThreadId,
+  driver: string,
+  hostPlacement?: ServerSettings["kinInstructionPlacement"],
+) => {
   if (threadId.startsWith(TRIAGE_THREAD_PREFIX)) return TRIAGE_SEAT_INSTRUCTIONS;
   if (threadId.startsWith(REVIEW_THREAD_PREFIX)) return REVIEW_SEAT_INSTRUCTIONS;
   if (threadId.startsWith(BILLS_THREAD_PREFIX)) return BILLS_SEAT_INSTRUCTIONS;
   const { placement, text } = kinInstructions(
     threadId.startsWith(SHARED_THREAD_PREFIX) ? "confined" : "owner",
     driver,
+    hostPlacement,
   );
   return placement === "system" ? text : JSON.stringify([placement, instructionVersion, text]);
 };
@@ -179,6 +193,15 @@ export class KinSessions extends Context.Service<
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const config = yield* ServerConfig;
+      const settings = yield* Effect.serviceOption(ServerSettingsService);
+      const hostPlacement = Option.match(settings, {
+        onNone: () => Effect.undefined,
+        onSome: (service) =>
+          service.getSettings.pipe(
+            Effect.map(({ kinInstructionPlacement }) => kinInstructionPlacement),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      });
       const kinDirectory = path.join(config.stateDir, "kin");
       const signDirectory = path.join(kinDirectory, GH_SIGN_FOLDER);
       const real = (target: string) => fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
@@ -277,7 +300,10 @@ export class KinSessions extends Context.Service<
             ...base,
             seat: "owner",
             abilities: "shellAndFiles",
-            instructions: kinInstructions("owner", input.driver),
+            instructions: kinInstructions("owner", input.driver, yield* hostPlacement),
+            ...(policy.value.fileRead === undefined
+              ? {}
+              : { fileRead: policy.value.fileRead(thread) }),
             shell: yield* shellOf(policy.value, thread, input.path),
             refusal: policy.value.refusal(thread),
             webSearch: policy.value.refusal(thread),
@@ -321,7 +347,7 @@ export class KinSessions extends Context.Service<
           } satisfies KinSessionPlan;
         return {
           ...confined,
-          instructions: kinInstructions("confined", input.driver),
+          instructions: kinInstructions("confined", input.driver, yield* hostPlacement),
           refusal: Option.isSome(policy)
             ? policy.value.refusal(thread).pipe(Effect.map((why) => why ?? SESSION_REFUSAL.shared))
             : Effect.succeed(SESSION_REFUSAL.none),

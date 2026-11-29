@@ -91,6 +91,7 @@ export class KinTurnContent extends Context.Service<
   {
     readonly prepare: (input: TurnContentInput) => Effect.Effect<{
       readonly text: string;
+      readonly fileShown?: true;
       readonly attachments: ReadonlyArray<ChatAttachment>;
     }>;
   }
@@ -144,11 +145,13 @@ export class KinTurnContent extends Context.Service<
             ),
           };
           let chars = TURN_TEXT_CHARS;
+          let fileShown = false;
           const quoted = (name: string, body: string, heading: string) => {
             const shown = body.replace(FRAME_MARKER, "($1)");
             const cut = shown.length > chars;
             const kept = shown.slice(0, chars);
             chars -= kept.length;
+            fileShown ||= kept.trim() !== "";
             return `[${heading}${cut ? `, cut at ${kept.length} characters` : ""}]\n${kept}\n[End of "${name}"]`;
           };
           const lines: Array<string> =
@@ -234,6 +237,7 @@ export class KinTurnContent extends Context.Service<
           }
           return {
             text: [input.text, ...lines].join("\n\n"),
+            ...(fileShown ? { fileShown: true as const } : {}),
             attachments: [...own, ...pages],
           };
         },

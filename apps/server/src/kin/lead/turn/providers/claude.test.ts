@@ -229,6 +229,12 @@ it.effect("every seat's options match Kin byte for byte", () =>
           subscribeForViewer: Option.none(),
         }),
       );
+      const prompt = options.systemPrompt;
+      assert.notStrictEqual(
+        typeof prompt === "object" && "snapshot" in prompt ? prompt.snapshot : undefined,
+        false,
+        seat,
+      );
       const instructionSeat = seat.startsWith("owner")
         ? "owner"
         : seat.startsWith("shared")
@@ -239,14 +245,13 @@ it.effect("every seat's options match Kin byte for byte", () =>
         assert.deepStrictEqual(options.systemPrompt, {
           type: "custom",
           prompt: "",
-          snapshot: false,
         });
         assert.deepStrictEqual(leadingCacheBlock, {
           type: "text",
           text: kinInstructions(instructionSeat, "claudeAgent").text,
           cache_control: {
             type: "ephemeral",
-            ...(instructionSeat === "owner" ? { ttl: "1h" } : {}),
+            ttl: "1h",
           },
         });
         assert.deepStrictEqual(leadingCacheBlock?.text.match(/^# .+$/gm)?.slice(0, 5), [
@@ -269,7 +274,6 @@ it.effect("every seat's options match Kin byte for byte", () =>
           assert.deepStrictEqual(options.systemPrompt, {
             type: "custom",
             prompt: short,
-            snapshot: false,
           });
       }
       const bytes = JSON.stringify({ ...options, leadingCacheBlock }, (_key, value: unknown) => {
@@ -290,6 +294,71 @@ it.effect("every seat's options match Kin byte for byte", () =>
       ),
     ),
   ),
+);
+
+it.effect.each(["first_block", "system"] as const)(
+  "uses the %s host instruction placement only for conversational seats",
+  (placement) =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      for (const [thread, instructionSeat, short] of [
+        ["kin:tech", "owner", undefined],
+        ["kin-shared:tech", "confined", undefined],
+        ["kin-shared:bills:tech", undefined, BILLS_SEAT_INSTRUCTIONS],
+        ["kin-shared:review:tech", undefined, REVIEW_SEAT_INSTRUCTIONS],
+        ["kin-shared:triage:tech", undefined, TRIAGE_SEAT_INSTRUCTIONS],
+      ] as const) {
+        const { options, leadingCacheBlock } = yield* captureClaudeOptions({
+          thread,
+          cwd: `${stateDir}/kin/memory-read`,
+          model: "claude-haiku-5-5",
+          environment: { PATH: "/usr/bin", HOME: stateDir },
+        });
+        const custom = options.systemPrompt;
+        assert.isTrue(typeof custom === "object" && "type" in custom && custom.type === "custom");
+        assert.strictEqual(
+          typeof custom === "object" && "prompt" in custom ? custom.prompt : undefined,
+          short ??
+            (placement === "system" && instructionSeat !== undefined
+              ? kinInstructions(instructionSeat, "claudeAgent", "system").text
+              : ""),
+          thread,
+        );
+        if (placement === "first_block" && instructionSeat !== undefined)
+          assert.strictEqual(
+            leadingCacheBlock?.text,
+            kinInstructions(instructionSeat, "claudeAgent").text,
+          );
+        else assert.isUndefined(leadingCacheBlock, thread);
+      }
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "kin-claude-placement-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true })),
+          ),
+          Layer.provideMerge(
+            ServerSettingsService.layerTest({ kinInstructionPlacement: placement }),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(KinServer, {
+              taskCardUpdater: Layer.empty,
+              services: Option.some(
+                Context.make(KinAgentSessionPolicy, {
+                  refusal: () => Effect.undefined,
+                  webSearch: () => Effect.undefined,
+                  delegated: () => Effect.succeed(false),
+                  toolDirectories: [],
+                  agentName: () => Effect.undefined,
+                }) as Context.Context<KinServices>,
+              ),
+              subscribeForViewer: Option.none(),
+            }),
+          ),
+        ),
+      ),
+    ),
 );
 
 it.effect("an enabled owner seat without KinSessionContext logs one error and still opens", () => {
@@ -487,7 +556,6 @@ it.effect.each([
         systemPrompt: {
           type: "custom",
           prompt: "",
-          snapshot: false,
         },
         // No settings file: user settings carry hooks, plugins and env a lead must not inherit.
         settingSources: [],
@@ -519,9 +587,13 @@ it.effect.each([
           MCP_CONNECTION_NONBLOCKING: "0",
         },
       } satisfies typeof leadRest;
-      assert.deepStrictEqual(leadRest, confinedBaseline);
+      const conversationalBaseline = {
+        ...confinedBaseline,
+        env: { ...confinedBaseline.env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" },
+      };
+      assert.deepStrictEqual(leadRest, conversationalBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
-      assert.deepStrictEqual(sharedRest, confinedBaseline);
+      assert.deepStrictEqual(sharedRest, conversationalBaseline);
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -529,7 +601,7 @@ it.effect.each([
         const { hooks, ...rest } = seat ?? lead;
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
-          systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
+          systemPrompt: { type: "custom", prompt: expectedPrompt },
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
         });
@@ -605,7 +677,6 @@ it.effect.each([
       assert.deepStrictEqual(reviewOpened?.systemPrompt, {
         type: "custom",
         prompt: REVIEW_SEAT_INSTRUCTIONS,
-        snapshot: false,
       });
       assert.deepStrictEqual(reviewOpened?.tools, ["ToolSearch"]);
       for (const tool of builtinTools) assert.include(reviewOpened?.disallowedTools ?? [], tool);
@@ -617,7 +688,6 @@ it.effect.each([
       assert.deepStrictEqual(billsOpened?.systemPrompt, {
         type: "custom",
         prompt: BILLS_SEAT_INSTRUCTIONS,
-        snapshot: false,
       });
       assert.deepStrictEqual(billsOpened?.tools, ["ToolSearch"]);
       for (const tool of builtinTools) assert.include(billsOpened?.disallowedTools ?? [], tool);
@@ -750,14 +820,13 @@ it.effect(
               env: { ...lead.env, CLAUDE_CODE_PROMPT_CACHE_TTL: override },
             }).pipe(Effect.map((options) => options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL)),
         ),
-        ["1h", "5m", undefined, "5m", undefined, undefined, undefined],
+        ["1h", "5m", "1h", "5m", undefined, undefined, undefined],
       );
       assert.deepStrictEqual(fullRequest, {
         ...leadRequest,
         systemPrompt: {
           type: "custom",
           prompt: "",
-          snapshot: false,
         },
         settingSources: [],
         tools: [...OWNER_SEAT_NATIVE_TOOLS, "ToolSearch"],
@@ -856,7 +925,6 @@ it.effect(
       assert.deepStrictEqual(full?.systemPrompt, {
         type: "custom",
         prompt: "",
-        snapshot: false,
       });
       const allows = (tool: string, input: unknown) =>
         Effect.promise(() => hookAllows(full, tool, input));
