@@ -304,7 +304,9 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt("Worktrees"))
             : entry.kind === "logs"
               ? gt("Rotated logs")
-              : gt("Browser artifacts");
+              : entry.kind === "subagent-chats"
+                ? gt("Subagent chats")
+                : gt("Browser artifacts");
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -437,6 +439,7 @@ function CleanupSection() {
       settings.storageCleanup.orphanWorktreeAfterDays !== null ||
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.subagentChatsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -900,7 +903,7 @@ export function StorageCleanupSections() {
   const scopedSettings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const settings = scopedSettings.storageCleanup;
-  const ruleStatus = (key: "cloudMachinesAfterDays") =>
+  const ruleStatus = (key: "cloudMachinesAfterDays" | "subagentChatsAfterDays") =>
     targets.some((target) => target.settings.storageCleanup[key] !== settings[key])
       ? "Mixed across selected machines"
       : undefined;
@@ -991,6 +994,26 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
+      </SettingsSection>
+      <SettingsSection id="storage-subagent-chats" title={gt("Subagent chats")}>
+        <SettingsRow
+          title={gt("Delete old subagent chats")}
+          status={ruleStatus("subagentChatsAfterDays")}
+          managedPaths={["storageCleanup.subagentChatsAfterDays"]}
+          description={gt(
+            "Delete finished subagent chats after this many days, once the chat that started them is settled too. Pinned and snoozed chats are kept.",
+          )}
+          serverScoped
+          control={
+            <RetentionControl
+              label={gt("Delete old subagent chats")}
+              value={settings.subagentChatsAfterDays}
+              onChange={(subagentChatsAfterDays, onFailed) =>
+                update({ subagentChatsAfterDays }, { onFailed })
+              }
+            />
+          }
+        />
       </SettingsSection>
       <SettingsSection id="storage-cloud-machines" title={gt("Cloud machines")}>
         <SettingsRow

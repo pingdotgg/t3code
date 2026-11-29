@@ -344,6 +344,7 @@ const cleanupFixture = (
   // Moves the sweep's clock forward so freshly written files look idle. A
   // file's ctime cannot be backdated, only outwaited.
   clockOffsetMs = 0,
+  dispatch?: (command: OrchestrationV2ServerCommand) => Effect.Effect<unknown, unknown>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -501,6 +502,7 @@ const cleanupFixture = (
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
+        ...(dispatch === undefined ? {} : { dispatch }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
@@ -792,6 +794,213 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
       })
       .pipe(Effect.map(({ stdout }) => stdout.trim().split("\n").filter(Boolean).sort()));
   return { ...fixture, sql, addThread, listRefs };
+});
+
+const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
+  days: number | null = 3,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const dispatched: OrchestrationV2ServerCommand[] = [];
+  const deletedAt = DateTime.formatIso(yield* DateTime.now);
+  let refuse = new Set<string>();
+  // Stands in for the orchestrator: a delete tombstones the row, as the real projection does.
+  const dispatch = (command: OrchestrationV2ServerCommand) =>
+    Effect.gen(function* () {
+      dispatched.push(command);
+      if (command.type !== "thread.delete") return yield* Effect.die("unexpected command");
+      if (refuse.has(command.threadId)) return yield* Effect.fail("refused");
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET deleted_at = ${deletedAt}
+        WHERE thread_id = ${command.threadId}
+      `;
+      return { sequence: 1, storedEvents: [] };
+    });
+  const fixture = yield* cleanupFixture(
+    { ...DEFAULT_SERVER_SETTINGS.storageCleanup, subagentChatsAfterDays: days },
+    sql,
+    0,
+    dispatch,
+  );
+  const day = 24 * 60 * 60 * 1_000;
+  const startedAt = yield* Clock.currentTimeMillis;
+  const iso = (daysAgo: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(startedAt - daysAgo * day));
+  const addThread = Effect.fn("test.addSubagentChatThread")(function* (
+    id: string,
+    options: {
+      parent?: string;
+      relationship?: "subagent" | "fork";
+      settled?: boolean;
+      updatedDaysAgo?: number;
+      pinned?: boolean;
+      snoozedForDays?: number;
+      run?: "running" | "completed";
+    } = {},
+  ) {
+    const settledAt = options.settled === false ? null : iso(10);
+    yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+      thread_id: id,
+      project_id: "project-1",
+      title: id,
+      default_provider: "codex",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: iso(30),
+      updated_at: iso(options.updatedDaysAgo ?? 10),
+      archived_at: null,
+      deleted_at: null,
+      payload_json: JSON.stringify({
+        lineage: {
+          parentThreadId: options.parent ?? null,
+          relationshipToParent:
+            options.parent === undefined ? null : (options.relationship ?? "subagent"),
+          rootThreadId: options.parent ?? id,
+        },
+        settledAt,
+        pinnedAt: options.pinned ? iso(10) : null,
+        snoozedUntil: options.snoozedForDays === undefined ? null : iso(-options.snoozedForDays),
+      }),
+    })}`;
+    if (options.run !== undefined)
+      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+        run_id: `run:${id}`,
+        thread_id: id,
+        ordinal: 1,
+        provider: "codex",
+        status: options.run,
+        requested_at: iso(10),
+        payload_json: "{}",
+      })}`;
+  });
+  const deletedIds = () =>
+    sql<{ thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NOT NULL ORDER BY thread_id
+    `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
+  return {
+    ...fixture,
+    addThread,
+    dispatched,
+    deletedIds,
+    refuse: (...ids: string[]) => {
+      refuse = new Set(ids);
+    },
+  };
+});
+
+describe("subagent chat cleanup", () => {
+  it.live("deletes an old finished subagent chat and keeps every chat that should stay", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        yield* addThread("old-grandchild", { parent: "old-child" });
+        yield* addThread("recent-child", { parent: "root", updatedDaysAgo: 1 });
+        yield* addThread("pinned-child", { parent: "root", pinned: true });
+        yield* addThread("snoozed-child", { parent: "root", snoozedForDays: 2 });
+        yield* addThread("running-child", { parent: "root", run: "running" });
+        yield* addThread("unsettled-child", { parent: "root", settled: false });
+        yield* addThread("fork-child", { parent: "root", relationship: "fork" });
+        yield* addThread("old-completed-run", { parent: "root", run: "completed" });
+        yield* addThread("open-root", { settled: false });
+        yield* addThread("child-of-open-root", { parent: "open-root" });
+        yield* addThread("pinned-root", { pinned: true });
+        yield* addThread("child-of-pinned-root", { parent: "pinned-root" });
+        const report = yield* service.runNow;
+        expect(yield* deletedIds()).toEqual(["old-child", "old-completed-run", "old-grandchild"]);
+        expect(dispatched.map((command) => command.commandId).sort()).toEqual([
+          "storage-cleanup:subagent-chat:old-child",
+          "storage-cleanup:subagent-chat:old-completed-run",
+          "storage-cleanup:subagent-chat:old-grandchild",
+        ]);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 3 finished subagent chats",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("deletes nothing while the setting is off", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture(null);
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        const report = yield* service.runNow;
+        expect(dispatched).toEqual([]);
+        expect(yield* deletedIds()).toEqual([]);
+        expect(report.entries.some((entry) => entry.kind === "subagent-chats")).toBe(false);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("finds nothing to do the second time", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, dispatched } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        yield* service.runNow;
+        expect(dispatched).toHaveLength(1);
+        const second = yield* service.runNow;
+        expect(dispatched).toHaveLength(1);
+        expect(second.entries).toContainEqual(
+          expect.objectContaining({ kind: "subagent-chats", outcome: "kept" }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("skips a delete the orchestrator refuses and still deletes the rest", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, deletedIds, refuse } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-refused", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-deleted", { parent: "root" });
+        refuse("a-refused");
+        const report = yield* service.runNow;
+        expect(yield* deletedIds()).toEqual(["b-deleted"]);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 1 finished subagent chat; 1 could not be deleted",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("pages past candidates it keeps and deletes at most 2,000 per pass", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        yield* addThread("open-root", { settled: false });
+        yield* addThread("root");
+        // The oldest candidates sit under an open root, so the first page has nothing to delete.
+        for (let i = 0; i < 520; i++)
+          yield* addThread(`kept-${String(i).padStart(4, "0")}`, {
+            parent: "open-root",
+            updatedDaysAgo: 40,
+          });
+        for (let i = 0; i < 2_010; i++)
+          yield* addThread(`gone-${String(i).padStart(4, "0")}`, { parent: "root" });
+        yield* service.runNow;
+        expect(dispatched).toHaveLength(2_000);
+        expect(yield* deletedIds()).toHaveLength(2_000);
+        yield* service.runNow;
+        expect(dispatched).toHaveLength(2_010);
+        expect(dispatched.some((command) => command.commandId.includes(":kept-"))).toBe(false);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
 });
 
 describe("checkpoint ref cleanup", () => {

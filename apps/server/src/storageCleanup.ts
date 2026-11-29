@@ -2,10 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
+  CommandId,
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
@@ -18,7 +20,6 @@ import type {
   TerminalSummary,
   WorktreeCleanupRules,
   StorageCleanupReport,
-  ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -116,6 +117,11 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// A pass deletes at most this many subagent chats, so the first one on a large backlog stays short.
+const SUBAGENT_CHATS_PER_PASS = 2_000;
+const SUBAGENT_CHAT_PAGE = 500;
+// Sweeps that deletions themselves request must not each delete another batch.
+const SUBAGENT_PRUNE_INTERVAL_MS = 50 * 60 * 1_000;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -2183,6 +2189,117 @@ const make = Effect.gen(function* () {
     return removed;
   });
 
+  /**
+   * Finished subagent chats under a finished top-level chat. A page is one read-only query: the
+   * candidates after `cursor`, oldest first, each with whether its top-level ancestor is settled
+   * and neither pinned nor snoozed.
+   */
+  const readSubagentChatPage = Effect.fn("StorageCleanup.readSubagentChatPage")(function* (
+    cutoff: string,
+    now: string,
+    cursor: { readonly updatedAt: string; readonly threadId: string },
+  ) {
+    return yield* sql<{ threadId: string; updatedAt: string; rootFinished: number }>`
+      WITH RECURSIVE
+      candidates AS (
+        SELECT t.thread_id, t.updated_at,
+          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL
+          AND json_valid(t.payload_json)
+          AND t.updated_at < ${cutoff}
+          AND (t.updated_at, t.thread_id) > (${cursor.updatedAt}, ${cursor.threadId})
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+          AND (t.archived_at IS NOT NULL OR json_extract(t.payload_json, '$.settledAt') IS NOT NULL)
+          AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
+          AND COALESCE(json_extract(t.payload_json, '$.snoozedUntil'), '') <= ${now}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = t.thread_id
+              AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+          )
+        ORDER BY t.updated_at, t.thread_id
+        LIMIT ${SUBAGENT_CHAT_PAGE}
+      ),
+      ancestry(candidate_id, ancestor_id, depth) AS (
+        SELECT thread_id, parent_id, 1 FROM candidates
+        UNION ALL
+        SELECT a.candidate_id, json_extract(p.payload_json, '$.lineage.parentThreadId'), a.depth + 1
+        FROM ancestry a
+        JOIN orchestration_v2_projection_threads p ON p.thread_id = a.ancestor_id
+        WHERE a.depth < 32
+          AND json_extract(p.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+      )
+      SELECT c.thread_id AS "threadId", c.updated_at AS "updatedAt",
+        EXISTS (
+          SELECT 1 FROM ancestry a
+          JOIN orchestration_v2_projection_threads root ON root.thread_id = a.ancestor_id
+          WHERE a.candidate_id = c.thread_id
+            AND json_extract(root.payload_json, '$.lineage.parentThreadId') IS NULL
+            AND (
+              root.deleted_at IS NOT NULL
+              OR root.archived_at IS NOT NULL
+              OR json_extract(root.payload_json, '$.settledAt') IS NOT NULL
+            )
+            AND json_extract(root.payload_json, '$.pinnedAt') IS NULL
+            AND COALESCE(json_extract(root.payload_json, '$.snoozedUntil'), '') <= ${now}
+        ) AS "rootFinished"
+      FROM candidates c
+      ORDER BY c.updated_at, c.thread_id
+    `.pipe(NodeSqliteClient.readOnly);
+  });
+
+  const pruneSubagentChats = Effect.fn("StorageCleanup.pruneSubagentChats")(function* (
+    days: number,
+    now: number,
+  ) {
+    const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - days * DAY_MS));
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
+    let deleted = 0;
+    let failed = 0;
+    let cursor = { updatedAt: "", threadId: "" };
+    // Keeps the work near 10% duty, like database compaction, so a large backlog cannot stall the server.
+    let sliceStarted = yield* Clock.monotonicTimeNanos;
+    const pace = Effect.gen(function* () {
+      const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
+      if (elapsed < 25_000_000n) return;
+      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
+      sliceStarted = yield* Clock.monotonicTimeNanos;
+    });
+    while (deleted + failed < SUBAGENT_CHATS_PER_PASS) {
+      const page = yield* readSubagentChatPage(cutoff, nowIso, cursor);
+      yield* pace;
+      for (const row of page) {
+        if (row.rootFinished === 0) continue;
+        if (deleted + failed >= SUBAGENT_CHATS_PER_PASS) break;
+        // A deterministic id lets a retried or crashed pass converge on the first receipt.
+        const accepted = yield* engine
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`storage-cleanup:subagent-chat:${row.threadId}`),
+            threadId: ThreadId.make(row.threadId),
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("storage cleanup could not delete a subagent chat", {
+                threadId: row.threadId,
+                error,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (accepted) deleted++;
+        else failed++;
+        yield* pace;
+      }
+      const last = page.at(-1);
+      if (page.length < SUBAGENT_CHAT_PAGE || last === undefined) break;
+      cursor = { updatedAt: last.updatedAt, threadId: last.threadId };
+    }
+    return { deleted, failed };
+  });
+
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
@@ -2300,6 +2417,7 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  let lastSubagentPruneAt = 0;
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
@@ -2397,6 +2515,54 @@ const make = Effect.gen(function* () {
               files: removed.files > 0 ? removed.files : null,
             });
             yield* Effect.logWarning("storage file cleanup failed", { kind: category.kind, error });
+          }),
+        ),
+      );
+    }
+    // Deletions request sweeps of their own, so only the hourly cadence or a manual run prunes.
+    if (
+      settings.subagentChatsAfterDays !== null &&
+      (trigger === "manual" || now - lastSubagentPruneAt >= SUBAGENT_PRUNE_INTERVAL_MS)
+    ) {
+      lastSubagentPruneAt = now;
+      yield* pruneSubagentChats(settings.subagentChatsAfterDays, now).pipe(
+        Effect.map(({ deleted, failed }) =>
+          entries.push({
+            kind: "subagent-chats",
+            outcome: failed > 0 && deleted === 0 ? "failed" : deleted > 0 ? "removed" : "kept",
+            reason:
+              deleted === 0 && failed === 0
+                ? "No finished subagent chats are old enough"
+                : [
+                    deleted > 0
+                      ? `Deleted ${deleted.toLocaleString("en-US")} finished subagent ${deleted === 1 ? "chat" : "chats"}`
+                      : null,
+                    failed > 0 ? `${failed.toLocaleString("en-US")} could not be deleted` : null,
+                  ]
+                    .filter(Boolean)
+                    .join("; "),
+            path: null,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          }),
+        ),
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            entries.push({
+              kind: "subagent-chats",
+              outcome: "failed",
+              reason: cleanupFailureReason(error),
+              path: null,
+              projectPath: null,
+              threadId: null,
+              threadTitle: null,
+              bytes: null,
+              files: null,
+            });
+            yield* Effect.logWarning("subagent chat cleanup failed", { error });
           }),
         ),
       );

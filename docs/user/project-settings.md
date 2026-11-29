@@ -43,6 +43,7 @@ Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by defau
 - **Scratch folders**: Inactive and settled rules also apply to [no-project scratch folders](./thread-sidebar.md#start-without-a-project) (skipped if they contain a Git repo or enabled scheduled task). Because scratch files aren't in Git, deleted files cannot be recovered.
 - **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (folders no thread uses are listed with their sizes). Turn on **Delete unused worktrees** to remove a linked git worktree once nothing in it, ignored files included, has changed for the chosen number of days. A worktree with local changes (following **Keep worktrees with local changes**), a running process or open terminal, or commits on no branch is kept, and a folder that isn't a git worktree is never removed. Process checks run on Linux and macOS only, so Windows hosts keep these worktrees. Branches stay.
 - **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.
+- **Subagent chats**: **Delete old subagent chats** (off by default, machine-wide) deletes a finished subagent chat after the chosen number of days, once the chat that started it is settled too. Pinned and snoozed chats, chats with a run in progress, and chats you started yourself are kept. Deleted chats cannot be restored. At most 2,000 are deleted per hourly run, so a large backlog clears over several hours.
 
 ### Cloud machines
 
