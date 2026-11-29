@@ -96,6 +96,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       })
       .onFinalize(() => {
         if (previewActiveSV && previewWidthSV) {
+          if (previewActiveSV.value === 0) return;
           const finalWidth = previewWidthSV.value;
           const startedWidth = dragStartWidthSV.value;
           previewActiveSV.value = 0;
