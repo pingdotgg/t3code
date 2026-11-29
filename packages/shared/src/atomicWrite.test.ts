@@ -327,6 +327,37 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
+  // Linux clears setgid when a non-member chmods; the save must not publish under another group.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux" || process.getuid?.() === 0)(
+    "fails when restoring owner access clears an inherited setgid group",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+        const filePath = path.join(root, "settings.json");
+        yield* fs.writeFileString(filePath, "before");
+        yield* fs.chmod(root, 0o2700);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => process.umask(0o200)),
+          (previous) => Effect.sync(() => process.umask(previous)),
+        );
+        const nonMember = FileSystem.make({
+          ...fs,
+          chmod: (chmodPath, mode) => fs.chmod(chmodPath, mode & ~0o2000),
+        });
+
+        const result = yield* Effect.exit(
+          writeFileStringAtomically({ filePath, contents: "after" }).pipe(
+            Effect.provideService(FileSystem.FileSystem, nonMember),
+          ),
+        );
+
+        assert.isTrue(Exit.isFailure(result));
+        assert.strictEqual(yield* fs.readFileString(filePath), "before");
+      }),
+  );
+
   it.effect("syncs the contents before the rename and the directory after it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

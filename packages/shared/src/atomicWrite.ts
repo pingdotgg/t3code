@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
+import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -56,11 +56,22 @@ export const writeFileStringAtomically = (input: {
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );
       // The umask can strip the owner write or search access the temp file needs. Chmod only
-      // then: a chmod by a non-member of an inherited setgid group drops the group.
+      // then: a chmod by a non-member of an inherited setgid group drops the group, and the
+      // save then fails rather than publish the file under the wrong group.
       if (platform !== "win32") {
         const directoryMode = (yield* fs.stat(tempDirectory)).mode & 0o7777;
-        if ((directoryMode & 0o300) !== 0o300)
+        if ((directoryMode & 0o300) !== 0o300) {
           yield* fs.chmod(tempDirectory, directoryMode | 0o700);
+          if (directoryMode & 0o2000 && !((yield* fs.stat(tempDirectory)).mode & 0o2000)) {
+            return yield* PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "writeFileStringAtomically",
+              pathOrDescriptor: targetDirectory,
+              description: "Restoring owner access cleared the directory's setgid group.",
+            });
+          }
+        }
       }
       const tempPath = path.join(tempDirectory, "contents.tmp");
 
