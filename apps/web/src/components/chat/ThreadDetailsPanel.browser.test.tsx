@@ -170,7 +170,6 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import "~/index.css";
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
