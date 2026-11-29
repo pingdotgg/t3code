@@ -2698,7 +2698,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     function* () {
       yield* modifyManagerState((state) => {
         const inactiveSessions = [...state.sessions.values()].filter(
-          (session) => session.status !== "running",
+          (session) => session.status === "exited" || session.status === "error",
         );
         if (inactiveSessions.length <= maxRetainedInactiveSessions) {
           return [undefined, state] as const;
@@ -3497,7 +3497,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         closedSessionKeys.delete(sessionKey);
         return [undefined, { ...state, sessions }] as const;
       }).pipe(
-        Effect.andThen(() => evictInactiveSessionsIfNeeded()),
         Effect.andThen(() =>
           startSession(
             session,
