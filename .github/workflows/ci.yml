@@ -116,6 +116,9 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      - name: Check plugin authoring catalog
+        run: vp run plugins:catalog:check
+
       - name: Check
         run: vp check
 
