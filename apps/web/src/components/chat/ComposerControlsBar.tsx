@@ -593,7 +593,13 @@ export function ComposerControlsBar(props: {
   const pinTooltipLabel = isCurrentModelPinned ? gt("Unpin model") : gt("Pin model");
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
-    <div data-chat-provider-model-segmented="true" className="flex min-w-0 shrink items-center">
+    <div
+      data-chat-provider-model-segmented="true"
+      className={cn(
+        "flex min-w-0 shrink items-center overflow-hidden rounded-(--control-radius) border border-input bg-popover shadow-xs/5 dark:bg-input/32",
+        controlSize === "xs" ? "h-7 sm:h-6" : "h-8 sm:h-7",
+      )}
+    >
       <ComposerModelPicker
         environmentId={environmentId}
         workspaceCwd={props.workspaceCwd}
@@ -624,7 +630,7 @@ export function ComposerControlsBar(props: {
         modelOptionsByInstance={modelOptionsByInstance}
         size={controlSize}
         triggerClassName={cn(
-          "group/model-trigger rounded-e-none",
+          "group/model-trigger h-full rounded-none border-0",
           MODEL_TRIGGER_STATES,
           composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
         )}
@@ -674,7 +680,7 @@ export function ComposerControlsBar(props: {
                 );
               }}
               className={cn(
-                "shrink-0 rounded-s-none border-s border-border/50 px-1.5",
+                "h-full shrink-0 rounded-none border-0 border-s border-input px-1.5",
                 PINNED_MODEL_STATES,
               )}
             />
