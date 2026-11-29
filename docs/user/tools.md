@@ -36,8 +36,9 @@ and the server log says which variable.
 
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
 line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
-ask an agent to set its keys again. If a key does end up in the file as a plain value, T3 Code moves
-it to the secret store when the file loads, but don't rely on that.
+ask an agent to set its keys again. If a key does end up in the file, T3 Code moves any value with
+text besides variable references (other than a scheme like `Bearer `) to the secret store when
+the file loads, but don't rely on that.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.

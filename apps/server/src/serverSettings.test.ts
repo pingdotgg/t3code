@@ -2360,7 +2360,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             docs: {
               command: "npx",
               args: ["-y", "docs-mcp"],
-              env: { DOCS_TOKEN: "${DOCS_TOKEN}", DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}" },
+              env: {
+                DOCS_TOKEN: "${DOCS_TOKEN}",
+                DOCS_AUTH: "Bearer ${DOCS_TOKEN}",
+                DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}",
+                DOCS_LOGIN: "docs-literal-key:${DOCS_USER}",
+              },
             },
           },
           projectSettingsOverrides: {
@@ -2398,10 +2403,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             args: ["-y", "docs-mcp"],
             env: [
               { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
-              // A default is literal text, which may be a secret.
+              { name: "DOCS_AUTH", value: "Bearer ${DOCS_TOKEN}", sensitive: false },
+              // Other literal text, a default included, may be a secret.
               {
                 name: "DOCS_KEY",
                 value: "${DOCS_KEY:-docs-fallback-key}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+              {
+                name: "DOCS_LOGIN",
+                value: "docs-literal-key:${DOCS_USER}",
                 sensitive: true,
                 valueRedacted: true,
               },
@@ -2418,6 +2430,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.notInclude(persisted, "hand-edited");
       assert.include(persisted, "${DOCS_TOKEN}");
       assert.notInclude(persisted, "docs-fallback-key");
+      assert.notInclude(persisted, "docs-literal-key");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

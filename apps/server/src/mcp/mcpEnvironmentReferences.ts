@@ -4,12 +4,13 @@ import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 /**
- * Whether a value only names environment variables, so it holds no secret. A default after `:-` is
- * literal text, which may be one.
+ * Whether a value only names environment variables, so it holds no secret. Any other literal text
+ * (a `:-` default, a prefix, JSON) may be one; only an auth scheme such as `Bearer ` is let through.
  */
 export function namesEnvironmentVariables(value: string) {
   const matches = [...value.matchAll(REFERENCE)];
-  return matches.length > 0 && matches.every((match) => !match[2]);
+  if (matches.length === 0 || matches.some((match) => match[2])) return false;
+  return /^(?:[A-Za-z]+ )?$/.test(value.replace(REFERENCE, ""));
 }
 
 const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
