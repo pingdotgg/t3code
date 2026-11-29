@@ -99,7 +99,8 @@ it("answers the launch script's probes without loading the CLI", async () => {
       "pick-port",
       NodePath.join(dir, "port"),
       String(refusedPort),
-      "5",
+      // A window past 65535 is left to the CLI, which would load it.
+      String(Math.min(5, 65_536 - refusedPort)),
     ]);
     assert.strictEqual(picked.code, 0);
     assert.match(picked.stdout, /^\d+$/);
