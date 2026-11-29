@@ -817,7 +817,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
-          <ComposerVoiceOutbox ownerKey={composerDraftKey} />
+          <ComposerVoiceOutbox ownerKey={composerDraftKey} isNewChat={props.isDraft === true} />
           {showsCompactDictation ? <ComposerVoiceLiveText /> : null}
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (

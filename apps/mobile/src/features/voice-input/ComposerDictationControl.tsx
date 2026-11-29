@@ -354,10 +354,17 @@ export function ComposerDictationError(props: {
 }
 
 /** Recordings on their way back into this draft; sent ones live in the chat or the queue. */
-export function ComposerVoiceOutbox(props: { readonly ownerKey: string }) {
+export function ComposerVoiceOutbox(props: {
+  readonly ownerKey: string;
+  /** A new chat shows its sent recording as the chat's first message instead. */
+  readonly isNewChat?: boolean;
+}) {
   const items = useVoiceOutboxItems().filter(
     (item) =>
-      item.ownerKey === props.ownerKey && item.phase !== "recording" && !isSentVoiceItem(item),
+      item.ownerKey === props.ownerKey &&
+      item.phase !== "recording" &&
+      !isSentVoiceItem(item) &&
+      !(props.isNewChat && item.submitDraft),
   );
   return items.map((item) => (
     <View key={item.id} className="min-w-0 px-4 py-2">

@@ -40,6 +40,7 @@ import {
   VOICE_MESSAGE_LABEL,
   voiceDeliveryNotice,
   voicePreviewText,
+  voiceThreadStartOf,
 } from "./voiceThreadMessages";
 import {
   pickVoiceEnvironment,
@@ -129,7 +130,7 @@ export const voiceOutbox = new VoiceOutbox({
     for (const listener of draftSubmitListeners) listener(ownerKey);
   },
   startThread: (ownerKey, id, previewText) => {
-    const start = { id, placeholder: voicePreviewText(previewText) || VOICE_MESSAGE_LABEL };
+    const start = voiceThreadStartOf({ id, previewText });
     for (const listener of threadStartListeners) listener(ownerKey, start);
   },
   heldMessages: {

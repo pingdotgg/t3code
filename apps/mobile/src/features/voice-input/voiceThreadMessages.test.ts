@@ -4,9 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import type { VoiceOutboxItem } from "./voiceOutbox";
 import {
+  newChatVoiceItem,
   threadVoiceStatus,
   voiceDeliveryNotice,
   voiceQueueItems,
+  voiceThreadStartOf,
   withVoiceMessages,
 } from "./voiceThreadMessages";
 
@@ -95,5 +97,41 @@ describe("voice messages of a thread", () => {
       "Sending voice message",
     );
     expect(voiceDeliveryNotice([item({ mode: "draft", phase: "uploading" })])).toBeNull();
+  });
+});
+
+describe("a recording sent from a new chat", () => {
+  const sent = (overrides: Partial<VoiceOutboxItem> = {}) =>
+    item({
+      ownerKey: "new-chat",
+      threadId: null,
+      mode: "draft",
+      submitDraft: true,
+      phase: "uploading",
+      remoteStatus: null,
+      ...overrides,
+    });
+
+  it("stands in for the chat until the chat holds it, failures included", () => {
+    expect(newChatVoiceItem([sent()], "new-chat")?.id).toBe("voice-1");
+    expect(newChatVoiceItem([sent({ phase: "failed", error: "Offline" })], "new-chat")?.id).toBe(
+      "voice-1",
+    );
+    expect(newChatVoiceItem([sent({ heldMessage })], "new-chat")).toBeNull();
+  });
+
+  it("leaves dictations, recordings still running and other drafts alone", () => {
+    expect(newChatVoiceItem([sent({ submitDraft: false })], "new-chat")).toBeNull();
+    expect(newChatVoiceItem([sent({ phase: "recording" })], "new-chat")).toBeNull();
+    expect(newChatVoiceItem([sent()], "other-chat")).toBeNull();
+    expect(newChatVoiceItem([sent()], null)).toBeNull();
+  });
+
+  it("opens its chat with the live words, or the label when none came", () => {
+    expect(voiceThreadStartOf({ id: "voice-1", previewText: "gehoert" })).toEqual({
+      id: "voice-1",
+      placeholder: "gehoert […]",
+    });
+    expect(voiceThreadStartOf({ id: "voice-1" }).placeholder).toBe("Voice message");
   });
 });
