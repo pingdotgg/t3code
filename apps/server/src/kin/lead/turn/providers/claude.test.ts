@@ -361,6 +361,58 @@ it.effect.each(["first_block", "system"] as const)(
     ),
 );
 
+it.effect("only a PDF or picture the owner seat reads marks its turn for bills_add", () => {
+  const marked: Array<string> = [];
+  return Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const { options } = yield* captureClaudeOptions({
+      thread: "kin:tech",
+      cwd: `${stateDir}/kin/memory-read`,
+      model: "claude-haiku-5-5",
+      environment: { PATH: "/usr/bin", HOME: stateDir },
+    });
+    const reads = (files: ReadonlyArray<string>) =>
+      Effect.forEach(files, (file_path) =>
+        Effect.promise(() => hookAllows(options, "Read", { file_path })),
+      );
+    // Its own notes and a spreadsheet are no bill: a typed expense must still be recorded.
+    assert.deepStrictEqual(
+      yield* reads([`${stateDir}/kin/memory-read/vendors.md`, "/attachments/Orders.csv"]),
+      [true, true],
+    );
+    assert.deepStrictEqual(marked, []);
+    assert.deepStrictEqual(yield* reads(["/attachments/receipt.pdf", "/attachments/Receipt.JPG"]), [
+      true,
+      true,
+    ]);
+    assert.deepStrictEqual(marked, ["kin:tech", "kin:tech"]);
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "kin-claude-file-read-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
+        Layer.provideMerge(ServerSettingsService.layerTest({})),
+        Layer.provideMerge(
+          Layer.succeed(KinServer, {
+            taskCardUpdater: Layer.empty,
+            services: Option.some(
+              Context.make(KinAgentSessionPolicy, {
+                refusal: () => Effect.undefined,
+                webSearch: () => Effect.undefined,
+                fileRead: (thread) => Effect.sync(() => void marked.push(thread)),
+                delegated: () => Effect.succeed(false),
+                toolDirectories: [],
+                agentName: () => Effect.undefined,
+              }) as Context.Context<KinServices>,
+            ),
+            subscribeForViewer: Option.none(),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("an enabled owner seat without KinSessionContext logs one error and still opens", () => {
   const errors: string[] = [];
   return withPreparedContext(

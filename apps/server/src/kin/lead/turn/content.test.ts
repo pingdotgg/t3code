@@ -120,10 +120,15 @@ it.effect(
       ]);
       yield* fs.writeFileString(`${dir}/kin-chat-sheet-xlsx.xlsx.txt`, "Week 1: 120 orders");
       const content = yield* KinTurnContent;
-      const { text, attachments } = yield* content.prepare({
+      const { text, attachments, fileShown } = yield* content.prepare({
         text: "Read these",
         attachments: [photo, heic, contract, lease, compressed, sheet, memo],
       });
+      assert.isTrue(fileShown);
+      // A spreadsheet's text is no bill bills_add could read: it leaves typed expenses alone.
+      const sheetOnly = yield* content.prepare({ text: "Enter these", attachments: [sheet] });
+      assert.include(sheetOnly.text, "Week 1: 120 orders");
+      assert.isUndefined(sheetOnly.fileShown);
       // Only pictures go to the provider: the photo, then each PDF's pages, in order.
       assert.deepStrictEqual(
         attachments.map(({ type, name }) => `${type}:${name}`),
