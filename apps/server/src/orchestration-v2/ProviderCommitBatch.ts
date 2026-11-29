@@ -18,7 +18,25 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
-const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Roughly the JSON size of a snapshot, from its string lengths and field count. Encoding it to
+ * measure would read a streaming message's whole text on every update, and the text grows.
+ */
+function estimateBytes(value: unknown): number {
+  if (typeof value === "string") return value.length + 2;
+  if (typeof value !== "object" || value === null) return 8;
+  if (Array.isArray(value)) {
+    let bytes = 2;
+    for (const item of value) bytes += estimateBytes(item) + 1;
+    return bytes;
+  }
+  // A date or other class instance encodes to a short scalar.
+  if (Object.getPrototypeOf(value) !== Object.prototype) return 32;
+  let bytes = 2;
+  for (const [key, field] of Object.entries(value)) bytes += key.length + 4 + estimateBytes(field);
+  return bytes;
+}
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
@@ -465,12 +483,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
-            const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
               snapshotEntity(snapshot),
-              bytes,
+              estimateBytes(snapshot),
               false,
             );
           } else {

@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import { MessageId, ProviderDriverKind, ProviderTurnId, ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { makeProviderTextDeltaCoalescer } from "./Adapters/ProviderTextDeltaCoalescer.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -160,6 +161,40 @@ it.effect("bounds transactions by count and bytes, including the final partial g
       );
       assert.deepEqual(batches.flat(), events);
     }
+  }),
+);
+
+it.effect("queues a long streamed item without serializing its growing text per update", () =>
+  Effect.gen(function* () {
+    // What Codex and Claude emit: the item's whole text so far on every 50 ms flush.
+    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const coalescer = yield* makeProviderTextDeltaCoalescer({
+      flushIntervalMs: 50,
+      emit: (update) =>
+        Effect.sync(() => {
+          events.push(snapshot("long-item", update.snapshot));
+        }),
+    });
+    const delta = "a".repeat(64);
+    const chunks = 1_000;
+    for (let index = 0; index < chunks; index += 1) {
+      yield* coalescer.append({ turnId: "long-turn", itemId: "long-item", delta });
+      yield* TestClock.adjust("50 millis");
+    }
+    yield* coalescer.complete({ turnId: "long-turn", itemId: "long-item" });
+    assert.equal(events.length, chunks + 1);
+
+    const recorder = yield* recordBatches();
+    const stringify = vi.spyOn(JSON, "stringify");
+    let serialized = 0;
+    try {
+      yield* recorder.consume(Stream.fromArray(events), recorder.process, Effect.succeed(false));
+      for (const result of stringify.mock.results) serialized += String(result.value).length;
+    } finally {
+      stringify.mockRestore();
+    }
+    assert.deepEqual((yield* Queue.takeAll(recorder.output)).flat().at(-1), events.at(-1));
+    assert.isAtMost(serialized, 32 * delta.length * chunks);
   }),
 );
 
