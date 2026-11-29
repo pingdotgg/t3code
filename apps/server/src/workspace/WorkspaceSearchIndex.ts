@@ -293,13 +293,14 @@ const ASCII_WORD = /^\w+$/;
 const UNICODE_WORD = new RegExp(`^[${WORD_CHARS}]+$`, "u");
 
 // Whole-word search asks fff for the word itself, so substring hits do not fill pages. `i` folds
-// ASCII only, like plain search; `\x0a` keeps fff off its multiline matcher. A Unicode edge is `\b`
-// (true next to bytes that are not UTF-8) or a non-word character of the JS check (`\b` calls `‿` a
-// word character).
+// ASCII only, like plain search; `\x0a` keeps fff off its multiline matcher. Rust's `\b` holds
+// next to bytes that are not UTF-8 but disagrees with the JS check on `‿` and `²`, so a Unicode
+// edge also takes the line's ends and the JS check's non-word characters.
 function buildWholeWordPattern(query: string, caseSensitive: boolean): string {
   if (ASCII_WORD.test(query)) return `(?${caseSensitive ? "" : "i"}-u)\\b${query}\\b`;
-  const edge = `(?:\\b|[^${WORD_CHARS}\\x0a])`;
-  return `(?u)${edge}${caseSensitive ? query : `(?i-u:${query.toLowerCase()})`}${edge}`;
+  const edge = `\\b|[^${WORD_CHARS}\\x0a]`;
+  const word = caseSensitive ? query : `(?i-u:${query.toLowerCase()})`;
+  return `(?u)(?:^|${edge})${word}(?:$|${edge})`;
 }
 
 // fff's ranges for that pattern are not used: the JS word check decides, on every hit in the line.

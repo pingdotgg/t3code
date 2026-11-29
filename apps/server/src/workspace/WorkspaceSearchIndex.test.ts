@@ -1123,6 +1123,8 @@ it.live.each([
     ],
   },
   { query: "übers", caseSensitive: false, expected: ["unicode.txt:157:0-5"] },
+  // Rust's `\b` does not count `²` as a word character, so a line holding only it has no `\b`.
+  { query: "²", caseSensitive: true, expected: ["unicode.txt:159:0-1"] },
 ])("matches whole words in a real workspace for $query", ({ query, caseSensitive, expected }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1136,7 +1138,7 @@ it.live.each([
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
     yield* fileSystem.writeFileString(
       path.join(cwd, "unicode.txt"),
-      `${"wörlds\n".repeat(150)}wörld\nWöRLD\nWÖRLD\nWÖRLD wörld\nöwörld\nwörld\u203ffoo\nübers\nüber\u017f\n`,
+      `${"wörlds\n".repeat(150)}wörld\nWöRLD\nWÖRLD\nWÖRLD wörld\nöwörld\nwörld\u203ffoo\nübers\nüber\u017f\n²\n`,
     );
     // A byte that is not UTF-8 next to a word still bounds it.
     yield* fileSystem.writeFile(
