@@ -126,6 +126,33 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it.each([
+    ["linked parent", "running", "running"],
+    ["linked parent", "completed", null],
+    ["linked parent", "failed", null],
+    ["null delegatedFrom", "completed", "completed"],
+    ["null delegatedFrom", "failed", "failed"],
+  ] as const)("a thread with %s publishes %s as %s", (kind, status, phase) => {
+    const delegatedFrom =
+      kind === "linked parent"
+        ? {
+            environmentId: "env-parent" as EnvironmentId,
+            threadId: "parent" as ThreadId,
+            title: "Parent",
+          }
+        : (null as unknown as undefined);
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status }),
+          delegatedFrom,
+        },
+      })?.phase ?? null,
+    ).toBe(phase);
+  });
+
   it("keeps an older activity run visible over a newer cancelled run", () => {
     expect(
       projectThreadAwarenessV2({
