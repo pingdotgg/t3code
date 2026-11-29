@@ -3578,6 +3578,46 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
+  // Windows does not allow folder names that end in whitespace.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "loads mcp.json from a workspace whose name ends in whitespace",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const scratch = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-space-" }),
+        );
+        const writeConfig = (folder: string, script: string) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
+            yield* fileSystem.writeFileString(
+              path.join(folder, ".cursor", "mcp.json"),
+              JSON.stringify({
+                mcpServers: { demo: { command: "node", args: [`\${workspaceFolder}/${script}`] } },
+              }),
+            );
+          });
+        yield* writeConfig(path.join(scratch, "workspace"), "sibling.js");
+        for (const name of ["workspace ", "workspace\n", "workspace\r"]) {
+          const workspace = path.join(scratch, name);
+          const cwd = path.join(workspace, "app");
+          yield* writeConfig(workspace, "server.js");
+          yield* fileSystem.makeDirectory(cwd);
+          yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
+          const servers = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
+          assert.deepEqual(servers, {
+            demo: { command: "node", args: [`${workspace}/server.js`], cwd: workspace },
+          });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.HomeDirectory, "/nonexistent-cursor-home"),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(NodeServices.layer),
+      ),
+  );
+
   it("recognizes direct and SDK-wrapped abort failures as cancellation", () => {
     assert.isTrue(CursorAgentSdk.isCursorCancellationError({ name: "AbortError" }));
     assert.isTrue(
