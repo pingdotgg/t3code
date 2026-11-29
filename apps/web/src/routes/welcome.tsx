@@ -7,7 +7,6 @@ import * as Option from "effect/Option";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { resolveWelcomeEnvironmentId } from "../onboarding/welcomePage.logic";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
@@ -19,38 +18,30 @@ export const Route = createFileRoute("/welcome")({
       throw redirect({ to: "/pair", replace: true });
     }
   },
-  // Settings → Environments opens the page for a connected computer to import its history.
-  validateSearch: (raw: Record<string, unknown>): { environmentId?: EnvironmentId } => {
-    const environmentId =
-      typeof raw.environmentId === "string"
-        ? Option.getOrUndefined(decodeEnvironmentId(raw.environmentId))
-        : undefined;
-    return environmentId === undefined ? {} : { environmentId };
-  },
   component: WelcomeRouteView,
 });
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
-  // A ChatGPT sign-in returns here with the computer it set up.
-  const resumeEnvironmentId = hash.startsWith("agents:")
-    ? Option.getOrUndefined(decodeEnvironmentId(hash.slice("agents:".length)))
-    : undefined;
-  const requestedEnvironmentId = Route.useSearch({ select: (search) => search.environmentId });
+  const reviewProjects = hash.startsWith("projects:");
+  // Sign-in and project import shortcuts carry the computer they were opened for.
+  const resumeEnvironmentId =
+    hash.startsWith("agents:") || reviewProjects
+      ? Option.getOrUndefined(decodeEnvironmentId(hash.slice(hash.indexOf(":") + 1)))
+      : undefined;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments, isReady } = useEnvironments();
+  // Trust the id only once the catalog has it.
   const waitingForCatalog =
-    !isReady &&
-    (resumeEnvironmentId !== undefined ||
-      requestedEnvironmentId !== undefined ||
-      primaryEnvironmentId === null);
-  const environmentId = resolveWelcomeEnvironmentId({
-    resumeEnvironmentId,
-    requestedEnvironmentId,
-    primaryEnvironmentId,
-    knownEnvironmentIds: environments.map((environment) => environment.environmentId),
-  });
+    !isReady && (resumeEnvironmentId !== undefined || primaryEnvironmentId === null);
+  const resumeKnown =
+    resumeEnvironmentId !== undefined &&
+    environments.some((environment) => environment.environmentId === resumeEnvironmentId);
+  // An import shortcut must never silently switch to a different computer.
+  const environmentId =
+    (resumeKnown ? resumeEnvironmentId : undefined) ??
+    (reviewProjects ? null : primaryEnvironmentId);
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
@@ -61,6 +52,7 @@ function WelcomeRouteView() {
     <WelcomePage
       key={environmentId}
       environmentId={environmentId}
+      reviewProjects={reviewProjects}
       onDone={async (projectRef) => {
         setDismissed(true);
         if (projectRef !== undefined) {
