@@ -7,7 +7,12 @@ import {
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
 } from "@t3tools/contracts";
-import { chooseByLoad, fleetReservationFor, scoreLoad } from "@t3tools/shared/loadBalancing";
+import {
+  chooseByLoad,
+  fleetReservationFor,
+  NEUTRAL_LOAD_WEIGHT,
+  scoreLoad,
+} from "@t3tools/shared/loadBalancing";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -115,7 +120,7 @@ export function clusterHosts(hosts: ReadonlyArray<RegistryHost>): ReadonlyArray<
   });
 }
 
-/** A host's own score at weight 1, with every sample known to the cluster for fleet reservations. */
+/** A host's own score at the neutral weight, with every sample known to the cluster for fleet reservations. */
 export function scoreHost(
   resources: ClusterHostReport["resources"],
   samples: ReadonlyArray<ClusterHostReport["resources"]>,
@@ -126,7 +131,7 @@ export function scoreHost(
       environmentId: "",
       resources,
       receivedAt: now,
-      weight: 1,
+      weight: NEUTRAL_LOAD_WEIGHT,
       fleetReservedMemoryBytes: fleetReservationFor(resources?.fleetNode, samples),
     },
     now,
@@ -144,7 +149,7 @@ export function nextPlacement(hosts: ReadonlyArray<ClusterHost>, now: number) {
       resources: host.report.resources,
       // Liveness comes from the registry; a heartbeat sample is up to one interval old.
       receivedAt: now,
-      weight: 1,
+      weight: NEUTRAL_LOAD_WEIGHT,
       fleetReservedMemoryBytes: fleetReservationFor(host.report.resources?.fleetNode, samples),
     })),
     now,

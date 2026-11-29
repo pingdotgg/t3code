@@ -49,7 +49,12 @@ export function VoiceItemStatus(props: {
   const gt = useGT();
   const messages = useMessages();
   const { item, compact = false } = props;
-  const progress = voiceProgressDisplay(item, useVoiceProgress(item.id), messages);
+  const rawProgress = useVoiceProgress(item.id);
+  const progress = voiceProgressDisplay(item, rawProgress, messages);
+  // The chat would not take it yet; waiting for the next try is no one's only option.
+  const canTryNow = rawProgress?.stage === "delivery-retry" && item.phase === "processing";
+  // An undelivered transcript goes to the draft instead of away.
+  const keepsWords = item.phase === "failed" && Boolean(item.transcript);
   const settled = item.phase === "no-speech" || item.phase === "failed";
   const label = voiceItemLabel(item, messages);
   const spoken = [label, progress.percent, progress.remaining, progress.notice]
@@ -116,7 +121,7 @@ export function VoiceItemStatus(props: {
           {progress.remaining ?? ""}
         </Text>
       )}
-      {item.phase === "failed" ? (
+      {item.phase === "failed" || canTryNow ? (
         <Pressable
           accessibilityRole="button"
           className="min-h-7 justify-center px-1 active:opacity-70"
@@ -124,11 +129,23 @@ export function VoiceItemStatus(props: {
           onPress={() => void voiceOutbox.retry(item.id)}
         >
           <Text className={cn("font-medium text-foreground", textSize)}>
-            <T>Retry</T>
+            {canTryNow ? <T>Try now</T> : <T>Retry</T>}
           </Text>
         </Pressable>
       ) : null}
-      {settled || item.phase === "uploading" ? (
+      {keepsWords ? (
+        <Pressable
+          accessibilityHint={gt("Moves the words into the message field")}
+          accessibilityRole="button"
+          className="min-h-7 justify-center px-1 active:opacity-70"
+          hitSlop={8}
+          onPress={dismiss}
+        >
+          <Text className={cn("font-medium text-foreground", textSize)}>
+            <T>To draft</T>
+          </Text>
+        </Pressable>
+      ) : settled || item.phase === "uploading" ? (
         <Pressable
           accessibilityLabel={gt("Dismiss recording")}
           accessibilityRole="button"

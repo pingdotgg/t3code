@@ -54,8 +54,13 @@ mkdir -p "$home_dir" "$models"
 # An NVIDIA GPU gets a GPU build: CUDA with the toolkit, else Vulkan, whose build needs only
 # the headers and glslc (the driver brings the Vulkan runtime). Every other host builds for its
 # CPU; that build runs at a lower priority (whisperServer.ts), since it takes every core it gets.
+# Only a host with such a GPU runs whisper for transcripts and the live preview; every other host
+# is cloud only (Nils, t3code#175: pop-os and debian-nils are too weak), so it needs whisper.cpp
+# just for the Silero speech gate and never downloads the transcription model.
 gpu_flags=()
+has_gpu=false
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+  has_gpu=true
   nvcc_bin="$(command -v nvcc || true)"
   [[ -z "$nvcc_bin" && -x /usr/local/cuda/bin/nvcc ]] && nvcc_bin=/usr/local/cuda/bin/nvcc
   if [[ -n "$nvcc_bin" ]]; then
@@ -107,7 +112,7 @@ download() {
   curl -fsSL --retry 3 -o "$target.part" "$url"
   mv "$target.part" "$target"
 }
-download "$MODEL_URL" "$models/$MODEL_NAME"
+if $has_gpu; then download "$MODEL_URL" "$models/$MODEL_NAME"; fi
 download "$VAD_URL" "$models/$VAD_NAME"
 
 if [[ ! -f "$config" ]]; then
@@ -130,6 +135,19 @@ if [[ ! -f "$config" ]]; then
   ' "$config" "$PORT" "$bin" "$whisper_dir" "$models/$MODEL_NAME" "$models/$VAD_NAME" "$ffmpeg_bin" \
     "$HOME/.local/bin/t3" "$threads"
   say "wrote $config"
+fi
+
+# Also on an existing config, so every update keeps a weak host off whisper.
+if ! $has_gpu; then
+  "$node_bin" -e '
+    const fs = require("node:fs");
+    const [path] = process.argv.slice(1);
+    const config = JSON.parse(fs.readFileSync(path, "utf8"));
+    if (JSON.stringify(config.engines) === JSON.stringify(["cloud"])) process.exit(0);
+    config.engines = ["cloud"];
+    fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+    console.log("t3-voice: no NVIDIA GPU, so this host is cloud only (engines: cloud)");
+  ' "$config"
 fi
 
 # A recording in progress streams into live/; restarting would cut its preview.

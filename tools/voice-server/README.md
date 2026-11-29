@@ -4,10 +4,10 @@ Transcribes recordings from the Android app and sends them into T3 Code threads.
 
 ## Engines
 
-`engines` in `config.json` sets the order (default `["cloud", "local"]`); a failing engine hands the recording to the next.
+`engines` in `config.json` sets the order (default `["cloud", "local"]`); a failing engine hands the recording to the next. **Only a host with an NVIDIA GPU runs `local`**: `install.sh` sets every other Linux host to `["cloud"]`, also on an existing config at each update (t3code#175: pop-os and debian-nils are too weak for it). Such a host never starts whisper-server, makes no live preview and has no transcription model; its whisper.cpp build serves only the Silero speech gate. When the cloud fails there, the job retries and ends as failed with the audio kept, like any failing transcription.
 
 - `cloud`: Workers AI `whisper-large-v3-turbo` through the `gils-voice` Worker ([cloud/](cloud/README.md)), with the vocabulary prompt as initial prompt and VAD on. The Worker holds a daily cap below Workers AI's free neurons, shared by all hosts; once it is reached, that host skips the cloud until 00:00 UTC. The bearer token is the host's gils-hosts token (`~/.gils-hosts/token`, `cloud.tokenFile` overrides it), so no Cloudflare credential sits on a host. Workers AI fails now and then and answers the next call fine, so a transient failure (`ai-failed`, another 5xx, a timeout of 15 s plus a quarter of the audio length, a dropped connection) is tried once more before `local` takes over; the log line carries the Worker's `detail`. Cap, auth, `ai-unavailable` and bad-request answers go to `local` at once.
-- `local`: whisper.cpp on this host (GPU with an NVIDIA card, else CPU at lowered priority). Used when the cloud is unreachable, errors, or the cap is reached, and always for the live preview: a preview runs its window again and again, which on Workers AI would cost several times the recording.
+- `local`: whisper.cpp on this host's NVIDIA GPU (a CPU build at lowered priority only where a GPU host lacks the CUDA toolkit and Vulkan headers). Used when the cloud is unreachable, errors, or the cap is reached, and always for the live preview (none on a cloud-only host): a preview runs its window again and again, which on Workers AI would cost several times the recording.
 
 The quality gates are the same for every engine: the Silero gate runs first (a recording without speech reaches no engine, so no invented text and no cloud minutes), then the "mostly guessed" check on the segment scores.
 

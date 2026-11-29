@@ -21,6 +21,9 @@ export type WorkerOptions = {
 };
 
 const MAX_TRANSCRIPTION_ATTEMPTS = 6;
+/** About half an hour of backoff: past that, nobody should wait on a spinner any longer. */
+export const MAX_SEND_ATTEMPTS = 12;
+export const UNDELIVERED_PREFIX = "Could not deliver to the chat";
 const BASE_RETRY_MILLIS = 5_000;
 const MAX_RETRY_MILLIS = 5 * 60_000;
 const DEFAULT_RETENTION_MILLIS = 14 * 24 * 60 * 60_000;
@@ -173,7 +176,7 @@ export class Worker {
     if (transcribed.status === "sending") await this.send(transcribed);
   }
 
-  /** The T3 server may be down or restarting, so sending retries for as long as it takes. */
+  /** The T3 server may be down or restarting, so sending retries for a while before it gives up. */
   private async send(job: Job): Promise<void> {
     const { store, sender } = this.options;
     const message = composeMessage(job.prefixText, job.transcript ?? "");
@@ -187,12 +190,15 @@ export class Worker {
       await store.update(job.id, { status: "done", lastError: null }, this.now());
     } catch (error) {
       const attempts = job.attempts + 1;
+      const final = attempts >= MAX_SEND_ATTEMPTS;
       this.options.log?.(`send failed for ${job.id}: ${String(error)}`);
+      // Failed with its transcript kept: the phone offers a retry or the words for the draft.
       await store.update(
         job.id,
         {
           attempts,
-          lastError: String(error),
+          ...(final ? { status: "failed" as const } : {}),
+          lastError: final ? `${UNDELIVERED_PREFIX}: ${String(error)}` : String(error),
           nextAttemptAt: this.now() + retryDelayMillis(attempts),
         },
         this.now(),

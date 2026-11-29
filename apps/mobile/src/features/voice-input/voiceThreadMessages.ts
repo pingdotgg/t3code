@@ -81,6 +81,9 @@ function voiceFailureLabel(error: string | null, resolve: MessageResolver): stri
   if (error.startsWith("Too quiet or noisy")) {
     return resolve(msg("Too quiet or noisy to understand. Retry to transcribe it anyway."));
   }
+  if (error.startsWith("Could not deliver to the chat")) {
+    return resolve(msg("Could not reach the chat. Retry, or put the words in the draft."));
+  }
   if (error.startsWith("every engine failed")) {
     return resolve(msg("Your computer could not transcribe it. The audio is kept, retry later."));
   }
@@ -125,6 +128,22 @@ export function voiceProgressDisplay(
   // The recording is safe either way; this only says why nothing moves.
   if (progress.stage === "unreachable") {
     return { ...NO_PROGRESS, notice: resolve(msg("No connection, trying again")) };
+  }
+  if (progress.stage === "delivery-retry") {
+    const seconds = progress.retryInSeconds;
+    return {
+      ...NO_PROGRESS,
+      notice:
+        seconds <= 0
+          ? resolve(msg("Chat not reachable, trying again"))
+          : seconds < 60
+            ? resolve(msg("Chat not reachable, next try in {seconds} s", { seconds }))
+            : resolve(
+                msg("Chat not reachable, next try in {minutes} min", {
+                  minutes: Math.ceil(seconds / 60),
+                }),
+              ),
+    };
   }
   const percent = resolve(msg("{percent}%", { percent: Math.floor(progress.fraction * 100) }));
   if (progress.stage === "uploading") {
