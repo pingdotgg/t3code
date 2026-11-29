@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ProposedPlanCard } from "./ProposedPlanCard";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -117,6 +118,9 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => {
       actual.isPreviewAvailableFor(...args)) as typeof actual.isPreviewAvailableFor,
   };
 });
+const planWriteFile = vi.hoisted(() => ({
+  handler: null as ((value: unknown) => Promise<unknown>) | null,
+}));
 vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
   return {
@@ -124,6 +128,20 @@ vi.mock(import("~/state/session"), async (original) => {
     readEnvironmentScope: ((...args) =>
       previewAccess.granted ||
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
+    useEnvironmentScope: ((...args) =>
+      previewAccess.granted ||
+      actual.useEnvironmentScope(...args)) as typeof actual.useEnvironmentScope,
+  };
+});
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useAtomCommand: ((...args: Parameters<typeof actual.useAtomCommand>) => {
+      const run = actual.useAtomCommand(...args);
+      return (value: unknown, call?: unknown) =>
+        planWriteFile.handler ? planWriteFile.handler(value) : run(value as never, call as never);
+    }) as typeof actual.useAtomCommand,
   };
 });
 
@@ -3284,4 +3302,51 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("submits Save plan to workspace on Enter and ignores blank or in-flight submits", async () => {
+  const pending = Promise.withResolvers<{
+    readonly _tag: "Success";
+    readonly value: { readonly relativePath: string };
+  }>();
+  const writeFile = vi.fn().mockReturnValue(pending.promise);
+  previewAccess.granted = true;
+  planWriteFile.handler = writeFile;
+  onTestFinished(() => {
+    previewAccess.granted = false;
+    planWriteFile.handler = null;
+  });
+
+  await using screen = await render(
+    <ProposedPlanCard
+      planMarkdown={"# Migration Plan\n\n- Step 1\n"}
+      environmentId={ENVIRONMENT_ID}
+      cwd="/workspace"
+      workspaceRoot="/workspace"
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Plan actions" }).click();
+  await page.getByRole("menuitem", { name: "Save to workspace" }).click();
+  const input = page.getByRole("textbox", { name: "Workspace path" });
+  await input.fill("   ");
+  await userEvent.keyboard("{Enter}");
+  expect(writeFile).not.toHaveBeenCalled();
+
+  await input.fill("plans/migration.md");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Enter}");
+  expect(writeFile).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENVIRONMENT_ID,
+    input: {
+      cwd: "/workspace",
+      relativePath: "plans/migration.md",
+      contents: "# Migration Plan\n\n- Step 1\n",
+    },
+  });
+
+  pending.resolve({ _tag: "Success", value: { relativePath: "plans/migration.md" } });
+  await expect
+    .element(page.getByRole("dialog", { name: "Save plan to workspace" }))
+    .not.toBeInTheDocument();
 });
