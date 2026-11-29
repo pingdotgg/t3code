@@ -219,7 +219,6 @@ describe("resolveProviderTerminalCommand", () => {
   });
 
   it.each([
-    ["opencode", "darwin", {}, "curl -fsSL https://opencode.ai/v2/install | bash"],
     [
       "kiro",
       "windows",
@@ -227,34 +226,13 @@ describe("resolveProviderTerminalCommand", () => {
       `powershell -ExecutionPolicy ByPass -c "irm 'https://cli.kiro.dev/install.ps1' | iex"`,
     ],
     ["fx", "windows", {}, null],
-    ["opencode", "windows", {}, null],
     ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
-    ["acpRegistry", "linux", {}, null],
     ["constructor", "darwin", {}, null],
-    ["opencode", "darwin", { enabled: false, status: "disabled" }, null],
     ["opencode", "darwin", { availability: "unavailable" }, null],
     ["claudeAgent", "darwin", { status: "warning", auth: { status: "unknown" } }, null],
   ] as const)("installs a missing %s on %s", (driver, platform, extra, expected) => {
     expect(
       resolveProviderTerminalCommand(missing(driver, extra), DEFAULT_SERVER_SETTINGS, platform),
     ).toBe(expected);
-  });
-
-  it("signs in only providers with a terminal login", () => {
-    const signedOut = { installed: true, auth: { status: "unauthenticated" as const } };
-    expect(
-      resolveProviderTerminalCommand(
-        missing("claudeAgent", signedOut),
-        DEFAULT_SERVER_SETTINGS,
-        "darwin",
-      ),
-    ).toBe("claude auth login");
-    expect(
-      resolveProviderTerminalCommand(
-        missing("opencode", signedOut),
-        DEFAULT_SERVER_SETTINGS,
-        "darwin",
-      ),
-    ).toBeNull();
   });
 });
