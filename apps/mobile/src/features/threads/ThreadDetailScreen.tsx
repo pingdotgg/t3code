@@ -1493,11 +1493,14 @@ function ThreadDetailBody(
   };
 
   const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
+    const scope = threadScope.current.signal;
+    const targetThreadKey = selectedThreadKey;
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
     if (nextDraft !== draftMessage) props.onChangeDraftMessage(nextDraft);
     requestAnimationFrame(() => {
+      if (scope.aborted || activeThreadKeyRef.current !== targetThreadKey) return;
       composerEditorRef.current?.focus();
       composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
     });
