@@ -4,6 +4,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
   ScopedThreadRef,
+  SlackConversationRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -51,6 +52,7 @@ const isPersistentView = (entry: ClosedViewEntry) =>
 const isThreadRef = Schema.is(ScopedThreadRef);
 const isSnapshot = Schema.is(PreviewSessionSnapshot);
 const isAttachment = Schema.is(ChatFileAttachment);
+const isSlackConversationRef = Schema.is(SlackConversationRef);
 
 const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const view = entry as ClosedViewEntry | null;
@@ -64,6 +66,11 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "files":
     case "pull-requests":
       return surface.id === surface.kind;
+    case "slack":
+      return (
+        surface.id === "slack" &&
+        (surface.conversation === undefined || isSlackConversationRef(surface.conversation))
+      );
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
     case "file":
@@ -110,6 +117,9 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   }
 };
 
+const restorableEntries = (entries: unknown): ClosedViewEntry[] =>
+  Array.isArray(entries) ? entries.filter(isClosedViewEntry).filter(isPersistentView) : [];
+
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
     (set) => ({
@@ -140,15 +150,13 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
       version: 2,
-      migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
-        return {
-          entries: Array.isArray(entries)
-            ? entries.filter(isClosedViewEntry).filter(isPersistentView)
-            : [],
-        };
-      },
+      migrate: (persisted) => ({
+        entries: restorableEntries((persisted as { entries?: unknown } | null)?.entries),
+      }),
+      merge: (persisted, current) =>
+        persisted
+          ? { ...current, entries: restorableEntries((persisted as { entries?: unknown }).entries) }
+          : current,
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

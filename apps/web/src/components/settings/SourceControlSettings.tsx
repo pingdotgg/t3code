@@ -35,6 +35,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
+import { SlackSettingsSection } from "./SlackSettingsSection";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
@@ -583,6 +584,9 @@ export function SourceControlSettingsPanel() {
       )}
       {environmentId === null ? null : (
         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
+      )}
+      {environmentId === null ? null : (
+        <SlackSettingsSection key={environmentId} environmentId={environmentId} />
       )}
 
       <SourceControlWritingSettingsSection />

@@ -14,7 +14,6 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -25,7 +24,6 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -336,13 +334,31 @@ it.layer(NodeServices.layer)("Slack layer", (it) => {
     Effect.gen(function* () {
       const runtime = setup({ dev: true, fixture: "reconnecting" });
       const slack = yield* runtime.open;
-      const snapshot = yield* Effect.forkScoped(firstSnapshot(slack), { startImmediately: true });
-      yield* TestClock.adjust("10 seconds");
-      expect(yield* Fiber.join(snapshot)).toEqual({
-        _tag: "snapshot",
-        status: { _tag: "reconnecting", retryAt: expect.stringMatching(/^1970-01-01T/) },
-        activity: [],
+      const dropped = yield* slack.subscribe.pipe(
+        Stream.scan((): SlackActivityState | undefined => undefined, applySlackStreamEvent),
+        Stream.filter(
+          (state) =>
+            state?.status._tag === "reconnecting" &&
+            state.status.userId !== undefined &&
+            state.rows.length === 6,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(dropped?.status).toEqual({
+        _tag: "reconnecting",
+        userId: "U0000000001",
+        teamId: "T0000000001",
+        retryAt: expect.stringMatching(/^1970-01-01T/),
       });
+      expect(dropped?.rows.map((row) => [row.ref.channelId, row.reason])).toEqual([
+        ["C0000000001", "mention"],
+        ["C0000000003", "mention"],
+        ["D0000000001", "dm"],
+        ["G0000000001", "dm"],
+        ["C0000000002", "thread"],
+        ["D0000000009", "dm"],
+      ]);
       const { hits } = yield* slack.search({ query: "pebble" }, { fullText: true });
       expect(hits.map(({ row, text }) => [row.ref.channelId, text])).toEqual([
         ["D0000000001", "The pebble sketches are ready to look over."],

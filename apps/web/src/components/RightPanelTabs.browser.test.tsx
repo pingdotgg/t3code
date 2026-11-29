@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
@@ -286,5 +286,63 @@ describe("device tab rename", () => {
     await userEvent.fill(input, "日本語");
     await userEvent.keyboard("{Enter}");
     expect(onRenameDevice).toHaveBeenCalledExactlyOnceWith(DEVICE_SURFACE.id, "日本語");
+  });
+});
+
+describe("Slack surface entry", () => {
+  const SLACK_SURFACE: RightPanelSurface = { id: "slack", kind: "slack" };
+  const tabs = (overrides: Partial<RightPanelTabsProps>) => {
+    const props = panel(DIFF_SURFACE).props as RightPanelTabsProps;
+    return (
+      <RightPanelTabs {...props} {...overrides}>
+        {null}
+      </RightPanelTabs>
+    );
+  };
+
+  it("offers Slack in the add menu with its K key and runs it on click", async () => {
+    const onAddSlack = vi.fn();
+    await using screen = await render(tabs({ onAddSlack }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
+    const item = page.getByRole("menuitem", { name: /Slack/ });
+    await expect.element(item).toHaveTextContent("SlackK");
+    await userEvent.click(item);
+
+    expect(onAddSlack).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs Slack from the add menu on its K key", async () => {
+    const onAddSlack = vi.fn();
+    await using screen = await render(tabs({ onAddSlack }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
+    await expect.element(page.getByRole("menuitem", { name: /Slack/ })).toBeVisible();
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull());
+    await userEvent.keyboard("k");
+
+    expect(onAddSlack).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Slack in the empty panel, runs it on click and on its K key", async () => {
+    const onAddSlack = vi.fn();
+    await using screen = await render(tabs({ onAddSlack, surfaces: [], activeSurfaceId: null }));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Slack\s*K$/ }));
+    expect(onAddSlack).toHaveBeenCalledTimes(1);
+
+    await userEvent.keyboard("k");
+    expect(onAddSlack).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no Slack entry without onAddSlack, and titles an open Slack tab", async () => {
+    await using screen = await render(
+      tabs({ surfaces: [SLACK_SURFACE], activeSurfaceId: SLACK_SURFACE.id }),
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Slack", exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
+    await expect.element(page.getByRole("menuitem", { name: /Terminal/ })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: /Slack/ }).query()).toBeNull();
   });
 });
