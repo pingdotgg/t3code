@@ -13167,5 +13167,6 @@
   "9a0d4e2bbb72187d": "ブロックを持ち上げるには Space または Enter を押します。矢印キーで移動し、Space または Enter で置き、Escape でキャンセルします。",
   "e4ed2fe1630d8098": "{item} は {target} の上にあります。",
   "b0fd34adb523d69c": "{item} を {target} に置きました。",
-  "f8dbc1bf18416476": "{item} は元の位置に戻りました。"
+  "f8dbc1bf18416476": "{item} は元の位置に戻りました。",
+  "a1232ddc65d6b7cd": "CLI をインストール"
 }

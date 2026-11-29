@@ -13231,5 +13231,6 @@
   "9a0d4e2bbb72187d": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} solto em {target}.",
-  "f8dbc1bf18416476": "{item} voltou ao seu lugar."
+  "f8dbc1bf18416476": "{item} voltou ao seu lugar.",
+  "a1232ddc65d6b7cd": "Instalar CLI"
 }
