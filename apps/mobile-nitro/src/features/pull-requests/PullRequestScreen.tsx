@@ -77,6 +77,7 @@ import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
 import { pullRequestActivityEvents, type ActivityEvent } from "./pullRequestTimeline.ts";
 import { ActivityEventRow, ActivityFilters } from "./PullRequestTimeline.tsx";
+import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
 import {
   type GuideNotice,
@@ -102,6 +103,7 @@ type Rows = {
     readonly expanded: ReadonlySet<string>;
   };
   labels: { readonly pr: PullRequestDetail };
+  agent: { readonly pr: PullRequestDetail };
   description: { readonly pr: PullRequestDetail; readonly expanded: boolean };
   filesHeading: { readonly summary: string };
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
@@ -250,6 +252,12 @@ function FilesMore(props: Rows["filesMore"]) {
   return <TextButton label="Load more files" busy={props.busy} onPress={loadMoreFiles} />;
 }
 
+function AgentRow(props: Rows["agent"]) {
+  const overview = useContext(OverviewContext);
+  if (overview === null) return null;
+  return <PullRequestAgentCard params={overview.params} pr={props.pr} />;
+}
+
 function GuideNoticeRow(props: Rows["guideNotice"]) {
   const { guideNoticeAction } = useScreenActions();
   return (
@@ -281,6 +289,7 @@ const renderers: ListRenderers<Rows> = {
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
+  agent: ({ item }) => <AgentRow pr={item.data.pr} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
   filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
   file: ({ item }) => <FileRow {...item.data} />,
@@ -502,6 +511,7 @@ export function PullRequestScreen() {
       items.push(
         { type: "status", key: "status", data: { pr, activity, expanded } },
         { type: "labels", key: "labels", data: { pr } },
+        { type: "agent", key: "agent", data: { pr } },
         {
           type: "description",
           key: "description",

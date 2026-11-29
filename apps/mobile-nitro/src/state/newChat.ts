@@ -22,6 +22,7 @@ import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
+import { takeReviewComments } from "./reviewComments.ts";
 import { enqueueNewChat } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
@@ -42,6 +43,8 @@ export type NewChatDraft = {
   readonly startFromOrigin: boolean | null;
   /** Tracked repositories the new worktree takes, by path; null leaves the choice to the server. */
   readonly repositories: ReadonlyArray<string> | null;
+  /** A pull request the thread starts from, in its own worktree at the PR's head. */
+  readonly pullRequestReference?: string;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -71,6 +74,23 @@ export function beginNewChat(): void {
     newChatDraftAtom,
     freshDraft(appAtomRegistry.get(newChatDraftAtom) ?? undefined),
   );
+}
+
+/** Opens a draft on the pull request's project, to run in the PR's worktree. */
+export function beginNewChatFromPullRequest(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly pullRequestReference: string;
+}): NewChatDraft {
+  const draft: NewChatDraft = {
+    ...freshDraft(),
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    workspaceMode: "worktree",
+    pullRequestReference: input.pullRequestReference,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
 }
 
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
@@ -182,12 +202,16 @@ export async function startNewChat(input: {
   const startFromOrigin =
     input.isGitRepo !== false &&
     (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+  // Context chips added to the draft, such as the pull request it starts from.
+  const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
     messageId: MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
-    text,
+    text: chips.text,
+    ...(chips.context ? { context: chips.context } : {}),
+    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
     attachments: input.attachments,
     title: deriveThreadTitleSeed({
       text,
@@ -210,7 +234,10 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
-  if (outcome._tag === "Failed") return { failure: outcome.message };
+  if (outcome._tag === "Failed") {
+    chips.restore();
+    return { failure: outcome.message };
+  }
   appAtomRegistry.set(newChatDraftAtom, freshDraft(draft));
   return { failure: null, queued: outcome._tag === "Queued" };
 }

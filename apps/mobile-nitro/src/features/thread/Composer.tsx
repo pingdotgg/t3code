@@ -228,6 +228,21 @@ export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
   draftLoaders.get(`${ref.environmentId}:${ref.threadId}`)?.(text);
 }
 
+// Text a composer starts with when it next mounts, as a PR helper opens a thread with its prompt.
+const queuedDrafts = new Map<string, string>();
+
+/** Puts `text` in the thread's composer now if it is on screen, else when it next opens. */
+export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
+  const key = `${ref.environmentId}:${ref.threadId}`;
+  const loader = draftLoaders.get(key);
+  if (loader) loader(text);
+  else queuedDrafts.set(key, text);
+}
+
+function queuedDraft(ref: ScopedThreadRef): string {
+  return queuedDrafts.get(`${ref.environmentId}:${ref.threadId}`) ?? "";
+}
+
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export function Composer(props: {
   readonly threadRef: ScopedThreadRef;
@@ -255,8 +270,8 @@ export function Composer(props: {
   const theme = useTheme();
   const sides = useSafeAreaInsets();
   const input = useRef<TextInputRef>(null);
-  const [draft, setDraft] = useState("");
-  const draftRef = useRef("");
+  const [draft, setDraft] = useState(() => queuedDraft(props.threadRef));
+  const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -457,6 +472,7 @@ export function Composer(props: {
   return (
     <View
       ref={(view) => {
+        if (view !== null) queuedDrafts.delete(composerKey);
         if (view === null || props.run === undefined) return;
         draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
         return () => {

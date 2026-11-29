@@ -15,6 +15,7 @@ import {
   EnvironmentId,
   MessageId,
   ModelSelection,
+  OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -34,6 +35,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import { environmentThreadShells, threadEnvironment } from "./threads.ts";
+import { gitEnvironment } from "./vcs.ts";
 
 /**
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
@@ -75,6 +77,10 @@ const QueuedNewChat = Schema.Struct({
   startFromOrigin: Schema.Boolean,
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   repositories: Schema.optional(Schema.Array(Schema.String)),
+  /** A pull request whose worktree the thread runs in, checked out at its head first. */
+  pullRequestReference: Schema.optional(Schema.String),
+  /** Context chips the first message carries, such as the pull request it is about. */
+  context: Schema.optional(OrchestrationMessageContext),
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
@@ -269,7 +275,9 @@ async function deliver(chat: QueuedNewChat) {
       else scheduleRetry(chat);
       return;
     }
-    const isWorktree = chat.workspaceMode === "worktree";
+    const workspace = await pullRequestWorkspace(chat);
+    if (workspace === null) return;
+    const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.startTurn,
@@ -284,6 +292,7 @@ async function deliver(chat: QueuedNewChat) {
             role: "user",
             text: restoreAttachmentOnlyBootstrapPrompt(chat.text, uploaded.references.length > 0),
             attachments: uploaded.references,
+            ...(chat.context ? { context: chat.context } : {}),
           },
           modelSelection: chat.modelSelection,
           titleSeed: chat.title,
@@ -296,8 +305,8 @@ async function deliver(chat: QueuedNewChat) {
               modelSelection: chat.modelSelection,
               runtimeMode: chat.runtimeMode,
               interactionMode: chat.interactionMode,
-              branch: chat.branch,
-              worktreePath: null,
+              branch: workspace.branch,
+              worktreePath: workspace.worktreePath,
               createdAt: chat.createdAt,
             },
             ...(isWorktree
@@ -324,20 +333,56 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
-    const error = Cause.squash(result.cause);
-    if (Cause.hasInterrupts(result.cause) || shouldRetryThreadOutboxDelivery(error)) {
-      scheduleRetry(chat);
-      return;
-    }
-    await fail(
-      chat,
-      error instanceof Error
-        ? (errorDisplayMessage(error) ?? error.message)
-        : "The thread could not be started.",
-    );
+    await retryOrFail(chat, result.cause, "The thread could not be started.");
   } finally {
     inFlight.delete(chat.messageId);
   }
+}
+
+function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {
+  const error = Cause.squash(cause);
+  if (Cause.hasInterrupts(cause) || shouldRetryThreadOutboxDelivery(error)) {
+    scheduleRetry(chat);
+    return Promise.resolve();
+  }
+  return fail(
+    chat,
+    error instanceof Error ? (errorDisplayMessage(error) ?? error.message) : fallback,
+  );
+}
+
+/**
+ * Where the thread runs. A thread started from a pull request first gets the PR's worktree at its
+ * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
+ */
+async function pullRequestWorkspace(chat: QueuedNewChat) {
+  if (chat.pullRequestReference === undefined)
+    return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
+  const checkout = await runAtomCommand(
+    appAtomRegistry,
+    gitEnvironment.preparePullRequestThread,
+    {
+      environmentId: chat.environmentId,
+      input: { cwd: chat.projectCwd, reference: chat.pullRequestReference, mode: "worktree" },
+    },
+    { reportFailure: false },
+  );
+  if (checkout._tag !== "Success") {
+    await retryOrFail(chat, checkout.cause, "The pull request could not be checked out.");
+    return null;
+  }
+  if (!checkout.value.worktreePath || !checkout.value.isOnPullRequestHead) {
+    await fail(
+      chat,
+      "The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.",
+    );
+    return null;
+  }
+  return {
+    workspaceMode: "local" as const,
+    branch: checkout.value.branch,
+    worktreePath: checkout.value.worktreePath,
+  };
 }
 
 function drain(sending: ReadonlyArray<QueuedNewChat>) {

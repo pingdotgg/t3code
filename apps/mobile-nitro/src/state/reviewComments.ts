@@ -5,7 +5,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
-import { reidentifyComposerContext } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  reidentifyComposerContext,
+} from "@t3tools/shared/composerContextReferences";
 import {
   formatReviewCommentContext,
   type ReviewCommentTarget,
@@ -49,6 +52,27 @@ export function addReviewComment(
   appAtomRegistry.set(atom, [
     ...current,
     { reference: text.trim(), record: record as ReviewCommentContextRecord },
+  ]);
+  return true;
+}
+
+/** Adds a pull request's context chip once; false when the draft already holds as many as it can. */
+export function addPullRequestContext(
+  ref: ScopedThreadRef,
+  record: ReviewCommentContextRecord,
+): boolean {
+  const atom = pendingReviewCommentsAtom(ref);
+  const current = appAtomRegistry.get(atom);
+  const attached = current.some(
+    ({ record: existing }) =>
+      existing.pullRequest?.url === record.pullRequest?.url &&
+      existing.filePath === record.filePath,
+  );
+  if (attached) return true;
+  if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  appAtomRegistry.set(atom, [
+    ...current,
+    { reference: formatComposerContextReference(record), record },
   ]);
   return true;
 }
