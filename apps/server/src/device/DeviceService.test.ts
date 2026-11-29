@@ -29,6 +29,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -2493,15 +2494,31 @@ describe("locating a device id across hosts", () => {
 
   it.effect("releaseThread keeps a session whose thread resumed while it waited on the lock", () =>
     Effect.gen(function* () {
+      const underlying = yield* Semaphore.make(1);
+      const locked = yield* Deferred.make<void>();
+      const waiting = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      const lifecycleLock: Pick<Semaphore.Semaphore, "withPermit"> = {
+        withPermit: (effect) =>
+          Deferred.isDone(locked).pipe(
+            Effect.flatMap((isLocked) =>
+              isLocked ? Deferred.succeed(waiting, undefined) : Effect.void,
+            ),
+            Effect.andThen(underlying.withPermit(effect)),
+          ),
+      };
       const service = yield* DeviceService.makeWithHosts(
         new Map([[thisMachine.id, listingHost(thisMachine, ["Pixel_10"])]]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        lifecycleLock,
       ).pipe(Effect.provide(NodeCrypto.layer));
       yield* service.list;
       yield* open(service, LOCAL_DEVICE_HOST_ID, "Pixel_10", threadId);
       const sessions = yield* service.sessionsForThread(threadId);
       const settled = yield* Ref.make(true);
-      const locked = yield* Deferred.make<void>();
-      const unlock = yield* Deferred.make<void>();
       yield* service
         .withLifecycleLock(
           Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
@@ -2512,6 +2529,7 @@ describe("locating a device id across hosts", () => {
         .releaseThread(threadId, Ref.get(settled))
         .pipe(Effect.forkChild);
 
+      yield* Deferred.await(waiting);
       yield* Ref.set(settled, false);
       yield* Deferred.succeed(unlock, undefined);
       yield* Fiber.join(release);

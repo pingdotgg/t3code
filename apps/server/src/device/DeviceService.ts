@@ -315,10 +315,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ),
   installTool?: (tool: "hub" | "agent") => Effect.Effect<unknown, DeviceError>,
   launchers?: AgentDeviceLaunchers,
+  customLifecycleLock?: Pick<Semaphore.Semaphore, "withPermit">,
 ) {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
-  const lifecycleLock = yield* Semaphore.make(1);
+  const lifecycleLock = customLifecycleLock ?? (yield* Semaphore.make(1));
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
