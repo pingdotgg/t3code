@@ -84,6 +84,12 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
   didEnsureSpawnHelperExecutable = true;
 });
 
+const destroyStartingSocket = (socket: NodeNet.Socket) => {
+  // A discarded pipe can still report an error while its connection is being torn down.
+  socket.on("error", () => {});
+  socket.destroy();
+};
+
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
 const waitForWindowsPid = (
@@ -108,15 +114,15 @@ const waitForWindowsPid = (
 
     const socket = process._socket;
     const onReady = () => {
+      if (!hasPid()) {
+        onError(new Error("Windows PTY became ready without a valid PID."));
+        return;
+      }
       cleanup();
-      resume(
-        hasPid()
-          ? Effect.void
-          : failure(new Error("Windows PTY became ready without a valid PID.")),
-      );
+      resume(Effect.void);
     };
     const onError = (cause: Error) => {
-      cleanup();
+      cancelWait();
       resume(failure(cause));
     };
     const onClose = () => onError(new Error("Windows PTY closed before its PID was available."));
@@ -127,6 +133,10 @@ const waitForWindowsPid = (
       socket.off("close", onClose);
       stopExit();
     };
+    const cancelWait = () => {
+      destroyStartingSocket(socket);
+      cleanup();
+    };
     socket.once("ready_datapipe", onReady);
     socket.once("error", onError);
     socket.once("close", onClose);
@@ -135,7 +145,7 @@ const waitForWindowsPid = (
         new Error(`Windows PTY exited before its PID was available (exit code ${exitCode}).`),
       ),
     );
-    return Effect.sync(cleanup);
+    return Effect.sync(cancelWait);
   });
 
 // The private agent cancels pending connections before a child exists; public kill waits for first output.
@@ -149,7 +159,14 @@ const killStartingWindowsPty = (process: import("node-pty").IPty) =>
         "kill" in process._agent &&
         typeof process._agent.kill === "function"
       ) {
-        process._agent.kill();
+        const agent = process._agent;
+        try {
+          agent.kill();
+        } finally {
+          if ("inSocket" in agent && agent.inSocket instanceof NodeNet.Socket) {
+            destroyStartingSocket(agent.inSocket);
+          }
+        }
       } else {
         process.kill();
       }
