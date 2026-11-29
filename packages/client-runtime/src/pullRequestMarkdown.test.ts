@@ -265,6 +265,9 @@ describe("pull request body segmentation", () => {
     ["BOM before example", "\uFEFF\t~~~", ""],
     ["long description before example", `${"Release notes.\n\n".repeat(1100)}\t~~~`, ""],
     ["long CRLF description", `${"Release notes.\r\n\r\n".repeat(1000)} \t- \`\`\``, "   "],
+    ["a single long paragraph", `${"a".repeat(17_000)}\n\n\t~~~`, ""],
+    ["a large closed fence", `\`\`\`\n${"a".repeat(17_000)}\n\`\`\`\n\n\t~~~`, ""],
+    ["a long list with a dedented example", `${"100. Item\n".repeat(1700)}\n\t~~~`, ""],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
     const segments = splitPullRequestBody(
       `${code}\n\n${indent}https://example.com/demo.mp4`,
@@ -289,9 +292,11 @@ describe("pull request body segmentation", () => {
   it("only lets a list starting at 1 open a fence inside prose", () => {
     const splitSegments = (body: string) => splitPullRequestBody(body, () => []);
     const body = "Intro\n2. ~~~\n   https://example.com/demo.mp4";
-    const segments = splitSegments(body);
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
-    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+    for (const prefix of ["", "Release notes.\n\n".repeat(1100)]) {
+      const segments = splitSegments(prefix + body);
+      expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+      expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+    }
     for (const code of [
       body.replace("2.", "1."),
       body.replace("Intro\n", "Intro\n\n"),
