@@ -35,6 +35,7 @@ import {
   ChatImageAttachment,
   CheckpointId,
   ClaudeSettings,
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -83,6 +84,7 @@ import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeComp
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -7230,6 +7232,71 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : (content ?? []).map((block) => (block.type === "text" ? block.text : ""));
       assert.isFalse(blocks.some((text) => text.startsWith("/review")));
       assert.include(blocks.join("\n"), "$review the diff");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // regression: #37127 a $skill inside attached terminal output selected a native skill
+  it.effect("keeps a skill token in attached terminal output as data, not a native command", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-context-" });
+      const directory = path.join(homePath, "skills", "implement");
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(directory, "SKILL.md"),
+        "---\nname: implement\n---\nImplement it.\n",
+      );
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+      const text = projectComposerContextForProvider({
+        text: "Explain this output: [Terminal 1 line 1](t3-context://v1/terminal/ctx_term)",
+        records: [
+          {
+            version: 1,
+            contextId: ComposerContextId.make("ctx_term"),
+            kind: "terminal",
+            label: "Terminal 1 line 1",
+            terminalId: "term-1",
+            terminalLabel: "Terminal 1",
+            lineStart: 1,
+            lineEnd: 1,
+            text: "$implement",
+          },
+        ],
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("skill-context"),
+          text,
+          attachments: [],
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+        }),
+      );
+
+      const content = harness.offeredMessages[0]?.message.content;
+      const blocks =
+        typeof content === "string"
+          ? [content]
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : ""));
+      assert.isFalse(
+        blocks.some((block) => block.startsWith("/implement")),
+        JSON.stringify(blocks),
+      );
+      assert.include(blocks.join("\n"), "1 | $implement");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
