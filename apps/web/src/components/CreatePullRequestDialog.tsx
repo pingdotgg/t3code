@@ -11,7 +11,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { repositoryLabelCandidates } from "@t3tools/client-runtime/pull-request-editing";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -35,6 +35,41 @@ import { pullRequestLabelColor } from "./pullRequest/pullRequestList.logic";
 import { PullRequestPeopleGhost } from "./pullRequest/PullRequestGhosts";
 
 export type CreatePullRequestDialogAction = "create_pr" | "commit_push_pr";
+
+function handleLabelListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  const { key, target } = event;
+  if (
+    (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") ||
+    !(target instanceof HTMLButtonElement) ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  ) {
+    return;
+  }
+  const options = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="option"]:enabled'),
+  );
+  const currentIndex = options.indexOf(target);
+  if (currentIndex < 0) return;
+
+  event.preventDefault();
+  const lastIndex = options.length - 1;
+  switch (key) {
+    case "ArrowDown":
+      options[Math.min(currentIndex + 1, lastIndex)]?.focus();
+      break;
+    case "ArrowUp":
+      options[Math.max(currentIndex - 1, 0)]?.focus();
+      break;
+    case "Home":
+      options[0]?.focus();
+      break;
+    case "End":
+      options[lastIndex]?.focus();
+      break;
+  }
+}
 
 export function CreatePullRequestDialog({
   open,
@@ -67,12 +102,14 @@ export function CreatePullRequestDialog({
   const messages = useMessages();
   const [query, setQuery] = useState("");
   const [selectedLabels, setSelectedLabels] = useState<ReadonlyArray<PullRequestLabel>>([]);
+  const [focusedLabelKey, setFocusedLabelKey] = useState<string | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (!open) {
       setQuery("");
       setSelectedLabels([]);
+      setFocusedLabelKey(null);
     }
   }
 
@@ -119,6 +156,11 @@ export function CreatePullRequestDialog({
   const labelsTruncated = activeQuery.data?.repositoryScoped === true && activeQuery.data.truncated;
   const selectedKeys = new Set(selectedLabels.map((label) => labelKey(label.name)));
   const atLabelLimit = selectedLabels.length >= PULL_REQUEST_CHANGE_BATCH_LIMIT;
+  const focusableLabels = atLabelLimit
+    ? availableLabels.filter((label) => selectedKeys.has(labelKey(label.name)))
+    : availableLabels;
+  const tabStop =
+    focusableLabels.find((label) => labelKey(label.name) === focusedLabelKey) ?? focusableLabels[0];
 
   const isDefaultRef = gitStatus?.isDefaultRef ?? false;
   const changedFiles = gitStatus?.workingTree.files ?? [];
@@ -281,11 +323,7 @@ export function CreatePullRequestDialog({
 
               <div className="h-44 rounded-lg bg-card ring-1 ring-black/5 dark:bg-white/[0.025] dark:ring-white/5">
                 <ScrollArea>
-                  <div
-                    className="space-y-0.5 p-1"
-                    role="listbox"
-                    aria-label={gt("Repository labels")}
-                  >
+                  <div className="space-y-0.5 p-1">
                     {labelsPending ? (
                       <PullRequestPeopleGhost rows={4} />
                     ) : labelsFailed ? (
@@ -302,35 +340,45 @@ export function CreatePullRequestDialog({
                         </p>
                       )
                     ) : (
-                      availableLabels.map((label) => {
-                        const selected = selectedKeys.has(labelKey(label.name));
-                        const disabled = !selected && atLabelLimit;
-                        const dot = pullRequestLabelColor(label.color);
-                        return (
-                          <button
-                            key={label.name}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            disabled={disabled}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
-                            onClick={() => toggleLabel(label)}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="size-2 shrink-0 rounded-full bg-muted-foreground"
-                              {...(dot ? { style: { backgroundColor: dot } } : {})}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{label.name}</span>
-                            {selected ? (
-                              <CheckIcon
+                      <div
+                        className="space-y-0.5"
+                        role="listbox"
+                        aria-label={gt("Repository labels")}
+                        aria-multiselectable="true"
+                        onKeyDown={handleLabelListKeyDown}
+                      >
+                        {availableLabels.map((label) => {
+                          const selected = selectedKeys.has(labelKey(label.name));
+                          const disabled = !selected && atLabelLimit;
+                          const dot = pullRequestLabelColor(label.color);
+                          return (
+                            <button
+                              key={label.name}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              disabled={disabled}
+                              tabIndex={label === tabStop ? 0 : -1}
+                              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                              onFocus={() => setFocusedLabelKey(labelKey(label.name))}
+                              onClick={() => toggleLabel(label)}
+                            >
+                              <span
                                 aria-hidden="true"
-                                className="size-3.5 shrink-0 text-foreground"
+                                className="size-2 shrink-0 rounded-full bg-muted-foreground"
+                                {...(dot ? { style: { backgroundColor: dot } } : {})}
                               />
-                            ) : null}
-                          </button>
-                        );
-                      })
+                              <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                              {selected ? (
+                                <CheckIcon
+                                  aria-hidden="true"
+                                  className="size-3.5 shrink-0 text-foreground"
+                                />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
                     {labelsTruncated ? (
                       <p className="px-2 py-1.5 text-xs text-muted-foreground">

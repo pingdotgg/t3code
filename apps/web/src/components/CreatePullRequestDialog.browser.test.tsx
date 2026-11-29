@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { GitActionsControl } from "./GitActionsControl";
@@ -125,11 +125,24 @@ it("lets the user search, preview inline chips, remove, and submit labels when c
   await page.getByRole("button", { name: "Push & create PR" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
 
-  await page.getByRole("option", { name: "no-greptile" }).click();
-  await page.getByRole("textbox", { name: "Search labels" }).fill("enh");
+  const search = page.getByRole("textbox", { name: "Search labels" });
+  const firstLabel = page.getByRole("option", { name: "no-greptile" });
+  const secondLabel = page.getByRole("option", { name: "enhancement" });
+  await search.click();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(firstLabel).toHaveFocus();
+  await userEvent.keyboard(" {ArrowDown} ");
+  await expect.element(secondLabel).toHaveFocus();
+  await expect.element(secondLabel).toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(page.getByRole("listbox", { name: "Repository labels" }))
+    .toHaveAttribute("aria-multiselectable", "true");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+  await search.fill("enh");
   await expect.element(page.getByRole("option", { name: "enhancement" })).toBeVisible();
   await expect.element(page.getByRole("option", { name: "bug" })).not.toBeInTheDocument();
-  await page.getByRole("option", { name: "enhancement" }).click();
 
   await expect.element(page.getByRole("list", { name: "Selected labels" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Remove no-greptile" })).toBeVisible();
