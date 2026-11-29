@@ -152,14 +152,13 @@ const waitForWindowsPid = (
 const killStartingWindowsPty = (process: import("node-pty").IPty) =>
   Effect.try({
     try: () => {
+      const agent = "_agent" in process ? process._agent : undefined;
       if (
-        "_agent" in process &&
-        typeof process._agent === "object" &&
-        process._agent !== null &&
-        "kill" in process._agent &&
-        typeof process._agent.kill === "function"
+        typeof agent === "object" &&
+        agent !== null &&
+        "kill" in agent &&
+        typeof agent.kill === "function"
       ) {
-        const agent = process._agent;
         try {
           agent.kill();
         } finally {
