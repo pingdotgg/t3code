@@ -675,6 +675,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   materializePiT3McpExtension(host.paths.providerStatusCacheDir),
                 );
           const launch = buildPiRpcLaunch({
+            family,
             launchArgs:
               lane === "native"
                 ? [

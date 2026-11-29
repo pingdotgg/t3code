@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_PROVIDER_FAMILY_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -94,6 +95,27 @@ describe("pi T3 MCP injection", () => {
     assert.equal(
       permissionOnly.env[T3_PI_MCP_EXTENSION_PATH_ENV],
       "/tmp/cache/pi-t3-mcp-extension.ts",
+    );
+  });
+
+  it("sets the provider family from the adapter and ignores an inherited family label", () => {
+    const common = {
+      launchArgs: [],
+      environment: { [T3_PI_PROVIDER_FAMILY_ENV]: "codey" },
+      mcpSession: undefined,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    };
+    assert.isUndefined(
+      buildPiRpcLaunch({ ...common, family: "pi" }).env[T3_PI_PROVIDER_FAMILY_ENV],
+    );
+    assert.equal(
+      buildPiRpcLaunch({ ...common, family: "codey" }).env[T3_PI_PROVIDER_FAMILY_ENV],
+      "codey",
+    );
+    assert.isUndefined(
+      buildPiRpcLaunch({ ...common, family: "codey", disableExtensions: true }).env[
+        T3_PI_PROVIDER_FAMILY_ENV
+      ],
     );
   });
 
