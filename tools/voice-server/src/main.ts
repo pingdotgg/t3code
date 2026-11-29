@@ -42,6 +42,8 @@ async function serve(): Promise<void> {
       : new LocalEngine(config, whisper, run, log),
   );
   log(`engines: ${engines.map((engine) => engine.name).join(", ")}`);
+  // Without the local engine this host never starts whisper-server: weak hosts are cloud only.
+  const runsWhisper = engines.some((engine) => engine.name === "local");
   const vocabulary = new VocabularyClient(config.cloud);
   const pullVocabulary = () =>
     vocabulary.pull().then(
@@ -62,18 +64,20 @@ async function serve(): Promise<void> {
   worker.start();
 
   // The preview runs a growing window again and again: on Workers AI that would cost several
-  // times the recording, so it stays on this host's whisper.cpp.
+  // times the recording, so it stays on this host's whisper.cpp, and a cloud-only host has none.
   const live = new LiveTranscriber({
     directory: NodePath.join(dataDirectory(), "live"),
     decode: async (audio, wav, startSeconds) => {
       await decodeToWav(config, audio, wav, startSeconds);
     },
     isSilent: (wav) => isSilent(config, wav),
-    recognize: (wav, language) =>
-      whisper.recognize(wav, language, {
-        timeoutMillis: LIVE_RECOGNIZE_TIMEOUT_MILLIS,
-        preview: true,
-      }),
+    recognize: runsWhisper
+      ? (wav, language) =>
+          whisper.recognize(wav, language, {
+            timeoutMillis: LIVE_RECOGNIZE_TIMEOUT_MILLIS,
+            preview: true,
+          })
+      : null,
     isBusy: () =>
       store.all().some((job) => job.status === "queued" || job.status === "transcribing"),
     correct: correctTranscript,
@@ -88,6 +92,7 @@ async function serve(): Promise<void> {
     environmentId,
     onJobCreated: () => worker.notify(),
     warm: () => {
+      if (!runsWhisper) return;
       whisper.warm().catch((error: unknown) => log(`warm-up failed: ${String(error)}`));
     },
     live,
