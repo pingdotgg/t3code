@@ -32,6 +32,8 @@ export function threadPrBadge(thread: Pick<EnvironmentThreadShell, "pullRequests
     title: link.snapshot?.title ?? `#${link.number}`,
     state,
     isDraft,
+    /** A stack or several linked pull requests open the thread's list, like apps/mobile's. */
+    opensList: multiple,
     label:
       badge.kind === "stack"
         ? String(badge.layers)

@@ -48,6 +48,7 @@ import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { ForkButton } from "./ForkButton.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -354,6 +355,9 @@ function AssistantMessage(props: {
       {props.showMeta ? (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <CopyButton text={message.text} size={30} />
+          {message.projectedItem ? (
+            <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}
           </Text>

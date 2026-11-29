@@ -15,6 +15,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
+import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
@@ -569,6 +570,22 @@ export function markThreadUnread(thread: Thread) {
     { environmentId: thread.environmentId, input: { threadId: thread.id } },
     { reportFailure: false },
   );
+}
+
+/** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
+export async function turnThreadIntoProject(thread: Thread) {
+  const title = "Could not turn thread into a project";
+  if (!checkPermission(thread, title)) return;
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.createFromThread,
+    { environmentId: thread.environmentId, input: { threadId: thread.id } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure" && !Cause.hasInterruptsOnly(result.cause)) {
+    alert(title, failureText(result.cause, "Try again."));
+  }
 }
 
 /** Dismisses a row's Woke badge by visiting the thread at the time it woke. */

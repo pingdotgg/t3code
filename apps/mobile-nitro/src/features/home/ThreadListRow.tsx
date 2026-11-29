@@ -45,7 +45,7 @@ import { Text, View } from "react-nitro-renderer";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
-import { useNowAfter } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import { environmentProjects, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -55,6 +55,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { useCanShareWithGuest } from "../thread/ThreadGuestShareScreen.tsx";
 import * as Actions from "./threadListActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 
@@ -244,6 +245,15 @@ export function ThreadListRow(props: {
     }),
   );
   const { canOperate, denied } = useOperateScope(thread.environmentId);
+  const canShareWithGuest = useCanShareWithGuest(thread.environmentId);
+  const projectFromScratch = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(thread.environmentId)?.environment.capabilities.threadProjectFromScratch === true,
+  );
+  // A No project thread that already has its own folder, on a server that can promote it.
+  const canTurnIntoProject =
+    thread.worktreePath !== null && projectFromScratch && project?.isScratch === true;
   // Until the host answers, only settle, snooze and their undo are offered: they can queue.
   const triageOnly = !denied && !canOperate;
 
@@ -367,6 +377,15 @@ export function ThreadListRow(props: {
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
+      case "share-guest":
+        navigation.push("ThreadGuestShare", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
+      case "turn-into-project":
+        void Actions.turnThreadIntoProject(thread);
+        return;
       case "snooze:custom":
         return Actions.chooseCustomSnooze().then((snoozedUntil) =>
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
@@ -397,6 +416,8 @@ export function ThreadListRow(props: {
     snoozeEntries,
     canMoveUp: item.canMoveUp,
     canMoveDown: item.canMoveDown,
+    canShareWithGuest,
+    canTurnIntoProject,
   });
   const menuItems = triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
 
@@ -553,14 +574,19 @@ export function ThreadListRow(props: {
             {pr === null ? null : (
               <Pressable
                 onPress={() =>
-                  navigation.push("PullRequest", {
-                    environmentId: thread.environmentId,
-                    projectId: thread.projectId,
-                    host: pr.host,
-                    repository: pr.repository,
-                    number: pr.number,
-                    title: pr.title,
-                  })
+                  pr.opensList
+                    ? navigation.push("ThreadPullRequests", {
+                        environmentId: thread.environmentId,
+                        threadId: thread.id,
+                      })
+                    : navigation.push("PullRequest", {
+                        environmentId: thread.environmentId,
+                        projectId: thread.projectId,
+                        host: pr.host,
+                        repository: pr.repository,
+                        number: pr.number,
+                        title: pr.title,
+                      })
                 }
                 layout={{
                   flexDirection: "row",
@@ -746,6 +772,8 @@ function threadRowMenu(input: {
   readonly snoozeEntries: ReadonlyArray<MenuEntry>;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  readonly canShareWithGuest: boolean;
+  readonly canTurnIntoProject: boolean;
 }): MenuEntry[] {
   const { thread, context } = input;
   const direct: RowMenuAction[] = [
@@ -754,6 +782,9 @@ function threadRowMenu(input: {
       : []),
     { id: "copy-thread", title: "Copy thread", image: "text.bubble" },
     { id: "copy-thread-id", title: "Copy thread ID", image: "doc.on.doc" },
+    ...(input.canShareWithGuest
+      ? [{ id: "share-guest", title: "Share with guest", image: "person.badge.plus" }]
+      : []),
   ];
   const reorder: RowMenuAction[] = context.reorderSupported
     ? [
@@ -799,6 +830,16 @@ function threadRowMenu(input: {
       : []),
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: "Mark unread", image: "envelope.badge" }]
+      : []),
+    ...(input.canTurnIntoProject
+      ? [
+          {
+            id: "turn-into-project",
+            title: "Turn into project",
+            image: "folder.badge.plus",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
+          },
+        ]
       : []),
   ];
   const layout = (
