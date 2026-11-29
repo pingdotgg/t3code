@@ -110,34 +110,74 @@ impl WebPanelConfig {
         }
     }
 
-    /// Configuration for a discovered `conn-panel.json` add-on.
+    /// Configuration for a discovered `conn-panel.json` add-on or dynamic Orbit panel.
     #[must_use]
     pub(crate) fn for_addon(addon: &PanelAddon) -> Self {
+        let static_root = match (&addon.root_dir, &addon.entry_rel_path) {
+            (Some(root_dir), Some(entry_rel_path)) => Some(StaticAddonRoot {
+                root_dir: root_dir.clone(),
+                entry_rel_path: entry_rel_path.clone(),
+            }),
+            _ => None,
+        };
         Self {
             id: addon.manifest.id.clone(),
             label: addon.manifest.name.clone(),
             external_url: addon.external_url(),
-            static_root: Some(StaticAddonRoot {
-                root_dir: addon.root_dir.clone(),
-                entry_rel_path: addon.entry_rel_path.clone(),
-            }),
+            static_root,
             capabilities: addon.manifest.capabilities.clone(),
         }
     }
 
-    fn resolved_base_url(&self, bridge: Option<&WebBridge>) -> String {
+    /// True when this panel needs a local loopback [`WebBridge`] started (either to serve local
+    /// static `entry` files or to expose declared local capabilities to a loopback URL).
+    ///
+    /// Remote panels (`https://orbit.test`, etc.) without local static roots never start a
+    /// bridge or receive loopback credentials.
+    #[must_use]
+    pub(crate) fn needs_bridge(&self) -> bool {
+        match &self.external_url {
+            None => self.static_root.is_some() || !self.capabilities.is_empty(),
+            Some(external) => {
+                !self.capabilities.is_empty() && super::addons::is_loopback_url(external)
+            }
+        }
+    }
+
+    /// True when the local [`WebBridge`] URL + bearer token may be exposed to `base_url`.
+    ///
+    /// Only local/loopback panels that declare at least one bridge capability (such as `api.send`)
+    /// receive `?bridge=...&token=...` and `window.__connPanel.setBridge(...)`.
+    #[must_use]
+    pub(crate) fn should_attach_bridge_credentials(&self, base_url: &str) -> bool {
+        !self.capabilities.is_empty() && super::addons::is_loopback_url(base_url)
+    }
+
+    fn resolved_base_url(&self, bridge_url: Option<&str>) -> String {
         if let Some(external) = &self.external_url {
             return external.clone();
         }
-        let (Some(bridge), Some(static_root)) = (bridge, self.static_root.as_ref()) else {
+        let (Some(bridge_url), Some(static_root)) = (bridge_url, self.static_root.as_ref()) else {
             return String::new();
         };
         format!(
-            "{}/panels/{}/{}",
-            bridge.url(),
-            self.id,
-            static_root.entry_rel_path
+            "{bridge_url}/panels/{}/{}",
+            self.id, static_root.entry_rel_path
         )
+    }
+
+    /// Resolves the final navigation URL and whether bridge credentials are authorized for it.
+    #[must_use]
+    pub(crate) fn resolve_target_url(&self, bridge: Option<(&str, &str)>) -> (String, bool) {
+        let base_url = self.resolved_base_url(bridge.map(|(url, _)| url));
+        let attach_credentials =
+            bridge.is_some() && self.should_attach_bridge_credentials(&base_url);
+        let target_url = if attach_credentials {
+            build_panel_url_with_bridge(&base_url, bridge)
+        } else {
+            base_url
+        };
+        (target_url, attach_credentials)
     }
 }
 
@@ -233,13 +273,13 @@ pub(crate) fn theme_payload(tokens: &Tokens) -> Value {
     })
 }
 
-/// Appends `?bridge=<url>&token=<token>` onto `base_url` when a bridge is running.
+/// Appends `?bridge=<url>&token=<token>` onto `base_url` when bridge credentials are provided.
 #[must_use]
-fn build_panel_url(base_url: &str, bridge: Option<&WebBridge>) -> String {
+fn build_panel_url_with_bridge(base_url: &str, bridge: Option<(&str, &str)>) -> String {
     if base_url.is_empty() {
         return String::new();
     }
-    let Some(bridge) = bridge else {
+    let Some((bridge_url, token)) = bridge else {
         return base_url.to_owned();
     };
     let Ok(mut parsed) = url::Url::parse(base_url) else {
@@ -247,8 +287,8 @@ fn build_panel_url(base_url: &str, bridge: Option<&WebBridge>) -> String {
     };
     {
         let mut pairs = parsed.query_pairs_mut();
-        pairs.append_pair("bridge", &bridge.url());
-        pairs.append_pair("token", bridge.token());
+        pairs.append_pair("bridge", bridge_url);
+        pairs.append_pair("token", token);
     }
     parsed.into()
 }
@@ -374,6 +414,7 @@ pub(crate) struct WebPanelHost {
     surface: Entity<IsolatedSurface>,
     _surface_sub: Subscription,
     bridge: Option<WebBridge>,
+    attach_bridge_credentials: bool,
     tokens: Tokens,
     context: WebPanelContext,
     page_loaded: bool,
@@ -400,23 +441,31 @@ impl WebPanelHost {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let mut static_roots = HashMap::new();
-        if let Some(root) = config.static_root.clone() {
-            static_roots.insert(config.id.clone(), root);
-        }
-        let capabilities: HashSet<String> = config.capabilities.iter().cloned().collect();
-        let bridge = match WebBridge::start_with_config(WebBridgeConfig {
-            static_roots,
-            capabilities,
-        }) {
-            Ok(bridge) => Some(bridge),
-            Err(err) => {
-                log::warn!("could not start web panel loopback bridge: {err}");
-                None
+        let bridge = if config.needs_bridge() {
+            let mut static_roots = HashMap::new();
+            if let Some(root) = config.static_root.clone() {
+                static_roots.insert(config.id.clone(), root);
             }
+            let capabilities: HashSet<String> = config.capabilities.iter().cloned().collect();
+            match WebBridge::start_with_config(WebBridgeConfig {
+                static_roots,
+                capabilities,
+            }) {
+                Ok(bridge) => Some(bridge),
+                Err(err) => {
+                    log::warn!("could not start web panel loopback bridge: {err}");
+                    None
+                }
+            }
+        } else {
+            None
         };
-        let base_url = config.resolved_base_url(bridge.as_ref());
-        let target_url = build_panel_url(&base_url, bridge.as_ref());
+        let bridge_url_owned = bridge.as_ref().map(WebBridge::url);
+        let bridge_parts = bridge
+            .as_ref()
+            .zip(bridge_url_owned.as_deref())
+            .map(|(bridge, url)| (url, bridge.token()));
+        let (target_url, attach_bridge_credentials) = config.resolve_target_url(bridge_parts);
         let ax_id = format!("web-panel-{}", config.id);
         let annotator_id = format!("web-panel.{}", config.id);
         let label = config.label;
@@ -446,6 +495,7 @@ impl WebPanelHost {
             surface,
             _surface_sub: surface_sub,
             bridge,
+            attach_bridge_credentials,
             tokens,
             context,
             page_loaded: false,
@@ -561,6 +611,9 @@ impl WebPanelHost {
     }
 
     fn push_bridge(&self, cx: &Context<'_, Self>) {
+        if !self.attach_bridge_credentials {
+            return;
+        }
         let Some(bridge) = self.bridge.as_ref() else {
             return;
         };
@@ -720,5 +773,105 @@ mod tests {
             parse_cdp_eval_reply(&err_reply),
             Err("Error: Unknown tool: bogus".to_owned())
         );
+    }
+
+    #[test]
+    fn remote_orbit_panel_does_not_receive_web_bridge_token() {
+        let orbit_addon = PanelAddon {
+            manifest: super::super::addons::PanelAddonManifest {
+                id: "orbit".to_owned(),
+                name: "Orbit".to_owned(),
+                icon: Some("server".to_owned()),
+                needs_project: false,
+                entry: None,
+                url: Some("https://orbit.test".to_owned()),
+                dev_url: None,
+                capabilities: Vec::new(),
+                tools: Vec::new(),
+            },
+            root_dir: None,
+            entry_rel_path: None,
+        };
+        let config = WebPanelConfig::for_addon(&orbit_addon);
+        assert!(
+            !config.needs_bridge(),
+            "remote Orbit panel with no local entry/capabilities must not start a WebBridge"
+        );
+        assert!(
+            !config.should_attach_bridge_credentials("https://orbit.test"),
+            "remote Orbit panel must never attach bridge credentials"
+        );
+        let (target_url, attach) =
+            config.resolve_target_url(Some(("http://127.0.0.1:54321", "super-secret-token")));
+        assert_eq!(target_url, "https://orbit.test");
+        assert!(!attach);
+        assert!(!target_url.contains("token="));
+        assert!(!target_url.contains("bridge="));
+
+        // Even if a remote HTTPS panel tried to declare local capabilities, never leak the token
+        // to a non-loopback origin.
+        let mut remote_with_caps = config;
+        remote_with_caps.capabilities = vec!["api.send".to_owned()];
+        assert!(!remote_with_caps.needs_bridge());
+        let (remote_url, remote_attach) = remote_with_caps
+            .resolve_target_url(Some(("http://127.0.0.1:54321", "super-secret-token")));
+        assert_eq!(remote_url, "https://orbit.test");
+        assert!(!remote_attach);
+    }
+
+    #[test]
+    fn local_and_loopback_panels_with_capabilities_keep_web_bridge_credentials() {
+        // 1. Local static add-on declaring `api.send` receives bridge + token.
+        let local_static = PanelAddon {
+            manifest: super::super::addons::PanelAddonManifest {
+                id: "api-addon".to_owned(),
+                name: "API Client".to_owned(),
+                icon: Some("plug".to_owned()),
+                needs_project: false,
+                entry: Some("dist/index.html".to_owned()),
+                url: None,
+                dev_url: None,
+                capabilities: vec!["api.send".to_owned()],
+                tools: Vec::new(),
+            },
+            root_dir: Some(std::path::PathBuf::from("/tmp/api-addon")),
+            entry_rel_path: Some("dist/index.html".to_owned()),
+        };
+        let static_cfg = WebPanelConfig::for_addon(&local_static);
+        assert!(static_cfg.needs_bridge());
+        let (static_url, static_attach) =
+            static_cfg.resolve_target_url(Some(("http://127.0.0.1:54321", "tok123")));
+        assert!(static_attach);
+        assert!(static_url.starts_with("http://127.0.0.1:54321/panels/api-addon/dist/index.html?"));
+        assert!(static_url.contains("bridge=http%3A%2F%2F127.0.0.1%3A54321"));
+        assert!(static_url.contains("token=tok123"));
+
+        // 2. Local loopback devUrl with `api.send` receives bridge + token.
+        let loopback_dev = WebPanelConfig {
+            id: "api".to_owned(),
+            label: "API Panel".to_owned(),
+            external_url: Some("http://127.0.0.1:5181".to_owned()),
+            static_root: None,
+            capabilities: vec!["api.send".to_owned()],
+        };
+        assert!(loopback_dev.needs_bridge());
+        let (dev_url, dev_attach) =
+            loopback_dev.resolve_target_url(Some(("http://127.0.0.1:54321", "tok123")));
+        assert!(dev_attach);
+        assert!(dev_url.contains("token=tok123"));
+
+        // 3. Loopback devUrl WITHOUT capabilities does not need a bridge or token.
+        let loopback_no_caps = WebPanelConfig {
+            id: "notes".to_owned(),
+            label: "Notes".to_owned(),
+            external_url: Some("http://127.0.0.1:5182".to_owned()),
+            static_root: None,
+            capabilities: Vec::new(),
+        };
+        assert!(!loopback_no_caps.needs_bridge());
+        let (no_caps_url, no_caps_attach) =
+            loopback_no_caps.resolve_target_url(Some(("http://127.0.0.1:54321", "tok123")));
+        assert_eq!(no_caps_url, "http://127.0.0.1:5182");
+        assert!(!no_caps_attach);
     }
 }

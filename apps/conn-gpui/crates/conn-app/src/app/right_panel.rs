@@ -297,13 +297,15 @@ impl ConnApp {
         error
     }
 
-    /// Re-scans installed web-panel add-ons on disk and updates both the app and right panel.
+    /// Re-scans installed web-panel add-ons on disk, merges dynamic Orbit-discovered panels
+    /// (plus any `CONN_ORBIT_PANEL_URL` override), and updates both the app and right panel.
     pub(crate) fn reload_panel_addons(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) -> std::sync::Arc<[crate::panels::addons::PanelAddon]> {
-        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> =
-            std::sync::Arc::from(crate::panels::addons::load_addons());
+        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> = std::sync::Arc::from(
+            crate::panels::addons::load_addons_with_orbit(&self.orbit.panels),
+        );
         self.panel_addons = std::sync::Arc::clone(&shared);
         self.right_panel.update(cx, |panel, cx| {
             panel.set_addons(std::sync::Arc::clone(&shared), cx)

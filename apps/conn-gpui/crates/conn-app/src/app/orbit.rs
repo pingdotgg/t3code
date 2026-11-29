@@ -48,6 +48,7 @@ impl ConnApp {
 
     /// Background refresh of the Orbit Nodes & Instances fleet triggered by Reverb notices.
     pub(super) fn refresh_orbit_fleet(&mut self, cx: &mut Context<'_, Self>) {
+        self.refresh_orbit_panels(cx);
         let local_node = self.orbit.node.as_ref().map(|n| n.name.clone());
         cx.spawn(async move |this, cx| {
             let task = crate::live::RT.spawn(crate::orbit_sync::fetch_orbit_fleet(local_node));
@@ -63,6 +64,35 @@ impl ConnApp {
         .detach();
     }
 
+    /// Background discovery of dynamic Orbit-hosted web panels (`GET /api/v1/conn/panels`).
+    ///
+    /// Non-blocking and silent on `404`/`501` or unreachable Gateways so older Orbit deployments
+    /// continue working with zero errors.
+    pub(super) fn refresh_orbit_panels(&mut self, cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            let task = crate::live::RT.spawn(crate::orbit_sync::fetch_orbit_panels());
+            if let Ok(Ok(panels)) = task.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.apply_orbit_panels(panels, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Merges newly discovered Orbit panels into `ConnApp` and `RightPanel` immediately.
+    pub(crate) fn apply_orbit_panels(
+        &mut self,
+        panels: Vec<conn_desktop::orbit::OrbitPanelDescriptor>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.orbit.panels == panels {
+            return;
+        }
+        self.orbit.panels = panels;
+        self.reload_panel_addons(cx);
+    }
+
     /// Syncs workspaces, appearance, and desktop settings from Orbit Gateway on `live::RT`.
     pub(crate) fn sync_orbit_profile(
         &mut self,
@@ -71,6 +101,7 @@ impl ConnApp {
     ) {
         self.orbit.status = crate::orbit_sync::OrbitSyncStatus::Syncing;
         self.refresh_settings_orbit_info(cx);
+        self.refresh_orbit_panels(cx);
         cx.spawn(async move |this, cx| {
             let task = crate::live::RT.spawn(crate::orbit_sync::fetch_orbit_profile());
             let outcome = match task.await {

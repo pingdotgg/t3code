@@ -964,13 +964,14 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
             name: "Demo Addon".to_owned(),
             icon: Some("plug".to_owned()),
             needs_project: false,
-            entry: "dist/index.html".to_owned(),
+            entry: Some("dist/index.html".to_owned()),
+            url: None,
             dev_url: None,
             capabilities: vec!["api.send".to_owned()],
             tools: Vec::new(),
         },
-        root_dir: std::fs::canonicalize(addon_dir.path()).expect("canonical addon root"),
-        entry_rel_path: "dist/index.html".to_owned(),
+        root_dir: Some(std::fs::canonicalize(addon_dir.path()).expect("canonical addon root")),
+        entry_rel_path: Some("dist/index.html".to_owned()),
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| {
@@ -1492,6 +1493,162 @@ fn agent_panels_call_tool_validates_and_routes_to_target_panel(cx: &mut TestAppC
             );
         });
     }
+}
+
+#[gpui_kit::test]
+fn orbit_discovered_panels_appear_in_surface_menu_and_panel_list_tools(cx: &mut TestAppContext) {
+    let temp = tempfile::TempDir::new().expect("tempdir for panels");
+    let _panels_guard = crate::panels::addons::set_test_panels_dir(temp.path().to_path_buf());
+    let _orbit_url_guard = crate::panels::addons::set_test_orbit_panel_url(None);
+    #[cfg(feature = "panel-api")]
+    let _api_guard = crate::panels::web_panel::set_test_api_panel_url(None);
+
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 1. Dynamically push Orbit-discovered panels into ConnApp (simulating GET /api/v1/conn/panels).
+    let orbit_panel = conn_desktop::orbit::OrbitPanelDescriptor {
+        id: "orbit".to_owned(),
+        name: "Orbit".to_owned(),
+        icon: Some("orbit".to_owned()),
+        url: "https://orbit.test".to_owned(),
+        needs_project: false,
+        tools: vec![conn_desktop::orbit::OrbitPanelTool {
+            name: "orbit_navigate".to_owned(),
+            description: "Navigate Orbit to a route".to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "path": { "type": "string" } },
+                "required": ["path"]
+            }),
+        }],
+    };
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_panels_for_test(vec![orbit_panel], cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 2. Orbit panel immediately appears in offered tabs and "Open a surface" (`panel_menu_items`).
+    cx.read(|cx| {
+        let app_ref = app.read(cx);
+        let (offered, _) = app_ref.offered_and_visible_tabs_for_test();
+        assert!(
+            offered.contains(&conn_state::RightPanelTab::Addon("orbit".to_owned())),
+            "Orbit panel must be offered in available right-panel tabs: {offered:?}"
+        );
+        let addons = app_ref.right_panel_for_test().read(cx).addons_arc();
+        let menu = crate::panels::header::panel_menu_items(&offered, &addons, true);
+        let orbit_row = menu
+            .iter()
+            .find(|item| item.tab == conn_state::RightPanelTab::Addon("orbit".to_owned()))
+            .expect("Orbit panel must appear in panel_menu_items");
+        assert_eq!(orbit_row.label, "Orbit");
+        assert_eq!(orbit_row.icon, "brand/orbit.svg");
+        assert!(orbit_row.available);
+
+        // Also stays offered without a project because `needsProject` is false.
+        let menu_no_project = crate::panels::header::panel_menu_items(&offered, &addons, false);
+        assert!(
+            menu_no_project
+                .iter()
+                .any(|item| item.tab == conn_state::RightPanelTab::Addon("orbit".to_owned())),
+            "needsProject=false Orbit panel must remain offered without a project"
+        );
+    });
+
+    // 3. `panel_list_tools` immediately includes the Orbit panel and its `orbit_navigate` tool.
+    let mut list_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "orbit-list-tools",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonAction": "list_tools",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let list_resp = list_rx.try_recv().expect("list_tools answered").panel;
+    assert!(
+        list_resp.ok,
+        "list_tools should succeed: {:?}",
+        list_resp.error
+    );
+    let panels = list_resp
+        .addon_result
+        .as_ref()
+        .and_then(|v| v.get("panels"))
+        .and_then(serde_json::Value::as_array)
+        .expect("addonResult.panels array");
+    let orbit_entry = panels
+        .iter()
+        .find(|p| p["id"] == "orbit")
+        .expect("Orbit panel must appear in panel_list_tools");
+    assert_eq!(orbit_entry["name"], "Orbit");
+    assert_eq!(orbit_entry["needsProject"], false);
+    assert!(
+        orbit_entry["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["name"] == "orbit_navigate")),
+        "Orbit panel tool schema must be exposed in panel_list_tools: {orbit_entry:?}"
+    );
+
+    // 4. `panel_call_tool` routes to the Orbit panel and lazily mounts its WebPanelHost.
+    let mut call_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "orbit-call-tool",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "call_tool",
+                    "addonTool": "orbit_navigate",
+                    "addonArgs": { "path": "/tasks" },
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let call_resp = call_rx.try_recv().expect("call_tool answered").panel;
+    assert!(
+        !call_resp.ok
+            && call_resp
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("unavailable")),
+        "expected headless unavailable error after mounting Orbit panel, got: {call_resp:?}"
+    );
+    cx.read(|cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.layout().right_panel_tab,
+            conn_state::RightPanelTab::Addon("orbit".to_owned())
+        );
+        assert!(
+            app_ref
+                .right_panel_for_test()
+                .read(cx)
+                .addon_mounted_for_test("orbit"),
+            "call_tool must mount the Orbit WebPanelHost"
+        );
+    });
 }
 
 #[gpui_kit::test]

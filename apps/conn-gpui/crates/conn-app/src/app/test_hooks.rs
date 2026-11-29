@@ -37,6 +37,14 @@ impl ConnApp {
         cx.notify();
     }
 
+    pub(crate) fn apply_orbit_panels_for_test(
+        &mut self,
+        panels: Vec<conn_desktop::orbit::OrbitPanelDescriptor>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.apply_orbit_panels(panels, cx);
+    }
+
     /// One batch of server events, applied as the connection's batch loop applies it.
     pub(crate) fn apply_batch_for_test(
         &mut self,

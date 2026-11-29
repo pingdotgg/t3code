@@ -454,7 +454,7 @@ impl RightPanel {
             api: None,
             #[cfg(feature = "panel-api")]
             web_api: None,
-            addons: Arc::from(addons::scan_default_addons()),
+            addons: Arc::from(addons::load_addons()),
             addon_hosts: HashMap::new(),
             #[cfg(feature = "panel-database")]
             database: None,
@@ -1086,15 +1086,25 @@ impl RightPanel {
         Arc::clone(&self.addons)
     }
 
-    /// Replaces the discovered add-on list live (for example, on `panel_list_tools` re-scan).
+    /// Replaces the discovered add-on list live (for example, on Orbit panel sync or
+    /// `panel_list_tools` re-scan).
     pub(crate) fn set_addons(
         &mut self,
         addons: Arc<[addons::PanelAddon]>,
         cx: &mut Context<'_, Self>,
     ) {
-        self.addons = addons;
-        self.addon_hosts
-            .retain(|id, _| self.addons.iter().any(|addon| addon.manifest.id == *id));
+        let previous = std::mem::replace(&mut self.addons, addons);
+        self.addon_hosts.retain(|id, _| {
+            let Some(next) = self.addons.iter().find(|addon| addon.manifest.id == *id) else {
+                return false;
+            };
+            let prev = previous.iter().find(|addon| addon.manifest.id == *id);
+            prev.is_some_and(|p| {
+                p.external_url() == next.external_url()
+                    && p.root_dir == next.root_dir
+                    && p.entry_rel_path == next.entry_rel_path
+            })
+        });
         cx.notify();
     }
 

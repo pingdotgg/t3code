@@ -793,13 +793,14 @@ mod tests {
                 name: name.to_owned(),
                 icon: icon.map(str::to_owned),
                 needs_project,
-                entry: "dist/index.html".to_owned(),
+                entry: Some("dist/index.html".to_owned()),
+                url: None,
                 dev_url: None,
                 capabilities: Vec::new(),
                 tools: Vec::new(),
             },
-            root_dir: PathBuf::from("/tmp/panel-addon"),
-            entry_rel_path: "dist/index.html".to_owned(),
+            root_dir: Some(PathBuf::from("/tmp/panel-addon")),
+            entry_rel_path: Some("dist/index.html".to_owned()),
         }
     }
 

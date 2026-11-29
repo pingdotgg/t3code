@@ -32,6 +32,7 @@ pub mod format;
 pub mod gateway;
 pub mod insights;
 pub mod linked;
+pub mod panels;
 pub mod profile;
 pub mod projects;
 pub mod realtime;
@@ -52,6 +53,7 @@ pub use gateway::{
     DEFAULT_ORBIT_GATEWAY_URL, GatewayError, GatewayRequest, GatewayResponse, GatewayTransport,
     OrbitGateway,
 };
+pub use panels::{OrbitPanelDescriptor, OrbitPanelTool, OrbitPanelsClient, decode_panels};
 pub use profile::{
     APPEARANCE_SECTION, DESKTOP_DEVICE_SECTION, OrbitNode, OrbitProfile, OrbitProfileClient,
     OrbitProfileSettings, OrbitSyncPrefs, OrbitWorkspace, PROFILE_SCHEMA_VERSION,

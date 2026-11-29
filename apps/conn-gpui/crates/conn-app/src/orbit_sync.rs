@@ -9,11 +9,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use conn_desktop::orbit::{
     APPEARANCE_SECTION, DESKTOP_DEVICE_SECTION, OrbitFleet, OrbitFleetClient, OrbitNode,
-    OrbitPairingTicket, OrbitProfile, OrbitProfileClient, OrbitProfileSettings, OrbitSessionStore,
-    OrbitSyncPrefs, OrbitSyncSnapshot, OrbitWorkspace, PROFILE_SCHEMA_VERSION, ProfileAppearance,
-    ProfileAppearanceMode, ProfileError, ProfileThemeAppearance, ProfileThemeSlot, SectionMeta,
-    SectionPatch, ThemeSlotSource, extract_section, merge_appearance, merge_device_section,
-    parse_profile_appearance, parse_profile_device_section, to_gateway_form,
+    OrbitPairingTicket, OrbitPanelDescriptor, OrbitPanelsClient, OrbitProfile, OrbitProfileClient,
+    OrbitProfileSettings, OrbitSessionStore, OrbitSyncPrefs, OrbitSyncSnapshot, OrbitWorkspace,
+    PROFILE_SCHEMA_VERSION, ProfileAppearance, ProfileAppearanceMode, ProfileError,
+    ProfileThemeAppearance, ProfileThemeSlot, SectionMeta, SectionPatch, ThemeSlotSource,
+    extract_section, merge_appearance, merge_device_section, parse_profile_appearance,
+    parse_profile_device_section, to_gateway_form,
 };
 use conn_theme::{Appearance, Rgba, ThemeDefinition, theme_from_role_colors};
 use serde_json::{Map, Value, json};
@@ -112,6 +113,8 @@ pub(crate) struct OrbitSyncState {
     pub(crate) notice: Option<String>,
     pub(crate) workspaces: Vec<OrbitWorkspace>,
     pub(crate) custom_themes: Vec<ThemeDefinition>,
+    /// Dynamic Orbit-hosted web panel descriptors fetched from `GET /api/v1/conn/panels`.
+    pub(crate) panels: Vec<OrbitPanelDescriptor>,
     pub(crate) snapshot: OrbitSyncSnapshot,
     /// Active light and dark theme ids last synced with the profile.
     pub(crate) light_theme_id: String,
@@ -147,6 +150,7 @@ impl Default for OrbitSyncState {
             notice: None,
             workspaces,
             custom_themes,
+            panels: Vec::new(),
             snapshot,
             light_theme_id,
             dark_theme_id,
@@ -824,6 +828,15 @@ pub(crate) async fn wake_orbit_instance(instance_id: i64) -> Result<Option<i64>,
     let client =
         OrbitFleetClient::live().map_err(|err| ProfileError::Unreachable(err.to_string()))?;
     client.wake_instance(instance_id).await
+}
+
+/// Fetches dynamic Orbit-hosted web panel descriptors (`GET /api/v1/conn/panels`).
+///
+/// Older Orbit Gateways returning `404`/`501` yield `Ok(Vec::new())`.
+pub(crate) async fn fetch_orbit_panels() -> Result<Vec<OrbitPanelDescriptor>, ProfileError> {
+    let client =
+        OrbitPanelsClient::live().map_err(|err| ProfileError::Unreachable(err.to_string()))?;
+    client.list_panels().await
 }
 
 #[cfg(test)]
