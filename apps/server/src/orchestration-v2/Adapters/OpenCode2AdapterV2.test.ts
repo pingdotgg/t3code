@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import { TestClock } from "effect/testing";
+import { expect } from "vite-plus/test";
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -6035,6 +6036,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         promptAccepted,
       ];
       const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      let prompts = 0;
       const runtime = yield* openCode2ReplayRuntime(
         [
           ...opening,
@@ -6074,7 +6076,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           removeUserMcp("docs"),
           reply("mcp.remove", null),
         ],
-        { external: true },
+        { external: true, onPrompt: () => prompts++ },
       );
       const thread = yield* runtime.resumeThread({
         providerThread: providerThread(yield* DateTime.now),
@@ -6082,16 +6084,119 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         modelSelection: bigPickle,
         runtimePolicy: policy(),
       });
-      for (const servers of [["docs", "docs_wiki"], ["docs"], ["docs"]]) {
+      for (const [ordinal, servers] of [["docs", "docs_wiki"], ["docs"], ["docs"]].entries()) {
         yield* setUserTools(servers, ["grill-me"]);
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
         // Before 2.2.6 a turn that adds a server waits for OpenCode to load its tools.
-        yield* TestClock.adjust("250 millis");
+        yield* TestClock.adjust("249 millis");
+        assert.equal(prompts, ordinal, "prompted before OpenCode loaded the MCP tools");
+        yield* TestClock.adjust("1 millis");
         yield* Fiber.join(started);
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");
       }
       yield* runtime.unloadThread!({ providerThread: thread });
+    }),
+  );
+
+  it.effect("loads a recovered MCP server's tools before sending the next prompt", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      yield* setUserTools(["docs"], []);
+      const firstAdd = yield* Deferred.make<void>();
+      const retryAdd = yield* Deferred.make<void>();
+      let addResponses = 0;
+      let toolReady = false;
+      let answer = "";
+      const question = "What version is in the setup docs?";
+      const noTools = "The docs tool is unavailable.";
+      const withTools = "The setup docs say version 4.";
+      const prompt = [
+        out("session.prompt", { sessionID: SESSION, text: question }),
+        promptAccepted,
+      ];
+      const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      const [add] = addUserMcp("docs");
+      const { runtime, thread } = yield* resumed(
+        [
+          userToolRules(["docs"], []),
+          reply("session.update", null),
+          add!,
+          reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
+          ...prompt,
+          succeeded,
+          ...addUserMcp("docs"),
+          ...prompt,
+          event("session.text.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_docs",
+            ordinal: 0,
+            get text() {
+              return answer;
+            },
+          }),
+          succeeded,
+          removeUserMcp("docs"),
+          reply("mcp.remove", null),
+        ],
+        {
+          external: true,
+          beforeResponse: (path) =>
+            Effect.gen(function* () {
+              if (!path.endsWith(userMcpName("docs"))) return;
+              addResponses += 1;
+              if (addResponses === 1) yield* Deferred.succeed(firstAdd, undefined);
+              if (addResponses === 2) {
+                yield* Deferred.succeed(retryAdd, undefined);
+              }
+            }),
+          onPrompt: () => {
+            answer = toolReady ? withTools : noTools;
+          },
+        },
+      );
+
+      const base = turnInput(thread);
+      for (const [index, added] of [firstAdd, retryAdd].entries()) {
+        const ordinal = index + 1;
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const started = yield* runtime
+          .startTurn({
+            ...base,
+            runId: RunId.make(`run:docs-${ordinal}`),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            message: {
+              ...base.message,
+              messageId: MessageId.make(`message:docs-${ordinal}`),
+              text: question,
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(added);
+        yield* TestClock.adjust("249 millis");
+        // Publish tools after giving any premature prompt a chance to reach the server.
+        if (index === 1) toolReady = true;
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(started);
+        const completed = yield* Fiber.join(events);
+        if (index === 1) {
+          expect(
+            completed
+              .flatMap((event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+                  ? [event.turnItem.text]
+                  : [],
+              )
+              .at(-1),
+          ).toBe(withTools);
+        }
+      }
     }),
   );
 
