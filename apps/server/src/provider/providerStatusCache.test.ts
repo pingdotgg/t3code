@@ -122,7 +122,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
-  it("ignores stale cached status when the provider is disabled or unavailable", () => {
+  it("ignores stale cached enabled state when the provider is now disabled", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",
       message: "Cached ready status",
@@ -136,18 +136,13 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       message: "Codex is disabled in T3 Code settings.",
     });
 
-    for (const fallbackProvider of [
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider: cachedCodex,
+        fallbackProvider: disabledFallback,
+      }),
       disabledFallback,
-      makeProvider(CODEX_DRIVER, { status: "warning", availability: "unavailable" }),
-    ]) {
-      assert.strictEqual(
-        hydrateCachedProvider({
-          cachedProvider: cachedCodex,
-          fallbackProvider,
-        }),
-        fallbackProvider,
-      );
-    }
+    );
   });
 
   it("rejects cached snapshots that are not correlated to the fallback instance", () => {

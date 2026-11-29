@@ -3,7 +3,6 @@ import {
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
-  type ProviderDriverKind,
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -19,7 +18,6 @@ import {
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
 import { grokClient } from "@t3tools/provider-grok/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
@@ -34,31 +32,23 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
-const providerSettingsSchemas = [
-  ["codex", CodexSettings],
-  ["claudeAgent", ClaudeSettings],
-  ["antigravity", AntigravitySettings],
+const providerSecretFields = new Map([
+  ["codex", secretSettingsFields(CodexSettings)],
+  ["claudeAgent", secretSettingsFields(ClaudeSettings)],
+  ["antigravity", secretSettingsFields(AntigravitySettings)],
   ...[
     cursorClient,
-    fxClient,
     grokClient,
     kiroClient,
     museClient,
     openCodeClient,
     piClient,
     acpRegistryClient,
-  ].map((definition) => [definition.driverKind, definition.settingsSchema] as const),
-] as const;
-
-const providerSecretFields = new Map<string, ReadonlySet<string>>(
-  providerSettingsSchemas.map(([driver, schema]) => [
-    driver,
-    new Set(secretSettingsFields(schema)),
-  ]),
-);
-
-export const providerSettingsSecretFields = (driver: ProviderDriverKind) =>
-  providerSecretFields.get(driver);
+  ].map(
+    (definition) =>
+      [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
+  ),
+]);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -185,7 +175,7 @@ function mapSecretFieldGroups(
             ? {
                 config: mapFields(
                   config as Record<string, unknown>,
-                  [...(providerSettingsSecretFields(instance.driver) ?? [])],
+                  providerSecretFields.get(instance.driver) ?? [],
                   (field, serverHost) =>
                     `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),
