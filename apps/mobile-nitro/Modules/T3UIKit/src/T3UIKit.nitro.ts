@@ -144,6 +144,12 @@ export declare class T3UIKit extends HybridObject {
   /** The system share sheet for a link. */
   shareURL(url: string): void;
 
+  /**
+   * The system share sheet for base64 `data` as a file named `fileName`; resolves whether it was
+   * shared. Base64, since an ArrayBuffer parameter here clashes with the renderer's Swift header.
+   */
+  shareFile(base64: string, fileName: string): Promise<boolean>;
+
   /** An alert with a text field; resolves the text, or undefined when cancelled. */
   prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
 

@@ -16,3 +16,4 @@ export { MenuButton } from "./MenuButton.nitro";
 export { QrScannerView } from "./QrScannerView.nitro";
 export { ContextMenuView, type MenuItem } from "./ContextMenuView.nitro";
 export { SwipeActionsView, type SwipeAction } from "./SwipeActionsView.nitro";
+export { WebView, type WebViewSource } from "./WebView.nitro";

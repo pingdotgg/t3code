@@ -1,4 +1,5 @@
 import { T3UIKit } from "app-t3uikit";
+import * as Base64 from "effect/encoding/Base64";
 
 import { t3Platform } from "../platform/native.ts";
 
@@ -211,4 +212,10 @@ export function copyText(text: string): void {
 export function shareUrl(url: string): void {
   native ??= new T3UIKit();
   native.shareURL(url);
+}
+
+/** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
+export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
+  native ??= new T3UIKit();
+  return native.shareFile(Base64.encode(bytes), fileName);
 }

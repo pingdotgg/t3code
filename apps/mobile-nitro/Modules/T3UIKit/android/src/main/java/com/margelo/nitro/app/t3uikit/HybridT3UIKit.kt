@@ -47,6 +47,9 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
 
   override fun shareURL(url: String) = Unit
 
+  override fun shareFile(base64: String, fileName: String): Promise<Boolean> =
+    Promise.resolved(false)
+
   override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
     Promise.resolved(null)
 
