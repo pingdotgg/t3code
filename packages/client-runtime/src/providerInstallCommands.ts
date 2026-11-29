@@ -1,0 +1,62 @@
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts";
+
+interface InstallCommands {
+  readonly posix: string;
+  /** Unset when the vendor publishes no Windows install. */
+  readonly windows?: string;
+}
+
+// Each vendor's own recommended installer. Native scripts need no Node/npm, and provider
+// maintenance recognizes the binaries they install, so later updates work in place.
+const INSTALL_COMMANDS: Readonly<Record<string, InstallCommands>> = {
+  claudeAgent: {
+    posix: "curl -fsSL https://claude.ai/install.sh | bash",
+    windows: "irm https://claude.ai/install.ps1 | iex",
+  },
+  codex: {
+    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
+  },
+  cursor: {
+    posix: "curl https://cursor.com/install -fsS | bash",
+    windows: "irm 'https://cursor.com/install?win32=true' | iex",
+  },
+  grok: {
+    posix: "curl -fsSL https://x.ai/cli/install.sh | bash",
+    windows: "irm https://x.ai/cli/install.ps1 | iex",
+  },
+  // `opencode.ai/install` still serves 1.x. OpenCode ships no Windows script for 2.x.
+  opencode: {
+    posix: "curl -fsSL https://opencode.ai/v2/install | bash",
+    windows: "npm install -g @opencode/cli",
+  },
+  antigravity: {
+    posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    windows: "irm https://antigravity.google/cli/install.ps1 | iex",
+  },
+  kiro: {
+    posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+    windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+  },
+  pi: {
+    posix: "curl -fsSL https://pi.dev/install.sh | sh",
+    windows: "irm https://pi.dev/install.ps1 | iex",
+  },
+  muse: {
+    posix: "curl -fsSL https://dev.meta.ai/install.sh | bash",
+    windows: "irm https://dev.meta.ai/install.ps1 | iex",
+  },
+  fx: {
+    posix: "curl -fsSL https://fx.sh/setup.sh | bash",
+  },
+};
+
+/** The command that installs a provider's CLI on an environment, or null when none applies. */
+export function resolveProviderInstallCommand(
+  driver: string,
+  platform: ExecutionEnvironmentPlatformOs | null | undefined,
+): string | null {
+  const commands = INSTALL_COMMANDS[driver];
+  if (!commands || !platform || platform === "unknown") return null;
+  return platform === "windows" ? (commands.windows ?? null) : commands.posix;
+}

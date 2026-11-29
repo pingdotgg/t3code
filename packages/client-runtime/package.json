@@ -211,6 +211,10 @@
       "types": "./src/providerSubProviders.ts",
       "default": "./src/providerSubProviders.ts"
     },
+    "./provider-install-commands": {
+      "types": "./src/providerInstallCommands.ts",
+      "default": "./src/providerInstallCommands.ts"
+    },
     "./voice-input": {
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"

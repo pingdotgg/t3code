@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -8,6 +9,7 @@ import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
   type EnvironmentId,
+  type ExecutionEnvironmentPlatformOs,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -417,6 +419,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               {provider.unavailableReason ?? provider.message}
                             </Text>
                           ) : null}
+                          <ProviderInstallCommand
+                            provider={provider}
+                            platform={config.environment.platform.os}
+                          />
                           {provider.versionAdvisory?.status === "behind_latest" &&
                           !provider.versionAdvisory.canUpdate ? (
                             <Text className="text-sm text-foreground-muted">
@@ -445,4 +451,23 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       </ScreenScrollView>
     </SettingsScreen>
   );
+}
+
+// In-app installers (Antigravity, managed Codex) are set up from web or desktop instead.
+function ProviderInstallCommand({
+  provider,
+  platform,
+}: {
+  readonly provider: ServerProvider;
+  readonly platform: ExecutionEnvironmentPlatformOs;
+}) {
+  const command =
+    provider.installed || provider.setup?.canInstall
+      ? null
+      : resolveProviderInstallCommand(provider.driver, platform);
+  return command ? (
+    <Text selectable className="font-mono text-sm text-foreground">
+      {command}
+    </Text>
+  ) : null;
 }

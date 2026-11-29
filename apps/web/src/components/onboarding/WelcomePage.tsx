@@ -10,6 +10,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
@@ -64,10 +65,7 @@ import {
   type OnboardingProjectGroup,
   splitOnboardingProjectPath,
 } from "../../onboarding/projectImport.logic";
-import {
-  resolveOnboardingProviderInstallCommand,
-  resolveOnboardingProviderLoginCommand,
-} from "../../onboarding/providerReadiness.logic";
+import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import {
   cliTerminalStep,
   codexCardProvider,
@@ -532,21 +530,17 @@ function AgentsSection({
       !readEnvironmentScope(environmentId, AuthTerminalOperateScope)
     )
       return;
+    const platform = serverConfig.environment.platform.os;
+    const command = provider.installed
+      ? resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, platform)
+      : resolveProviderInstallCommand(provider.driver, platform);
+    if (command === null) return;
     setTerminalSession({
       environmentId,
       driver: provider.driver,
       providerInstanceId: provider.instanceId,
       cwd: serverConfig.cwd,
-      command: provider.installed
-        ? resolveOnboardingProviderLoginCommand(
-            provider,
-            serverConfig.settings,
-            serverConfig.environment.platform.os,
-          )
-        : resolveOnboardingProviderInstallCommand(
-            provider.driver,
-            serverConfig.environment.platform.os,
-          ),
+      command,
       keybindings: serverConfig.keybindings,
     });
   };
