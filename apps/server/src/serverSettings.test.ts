@@ -2357,7 +2357,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               url: "https://mcp.linear.app/mcp",
               headers: { Authorization: "Bearer hand-edited" },
             },
-            docs: { command: "npx", args: ["-y", "docs-mcp"] },
+            docs: {
+              command: "npx",
+              args: ["-y", "docs-mcp"],
+              env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
+            },
           },
           projectSettingsOverrides: {
             "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
@@ -2385,9 +2389,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ],
           },
         },
+        // A value naming an environment variable isn't a secret.
         docs: {
           enabled: true,
-          transport: { type: "stdio", command: "npx", args: ["-y", "docs-mcp"], env: [] },
+          transport: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "docs-mcp"],
+            env: [{ name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false }],
+          },
         },
       });
       // A project's server is added, not read as a switch for one it lacks.
@@ -2395,7 +2405,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
         { enabled: true, transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] } },
       );
-      assert.notInclude(yield* fileSystem.readFileString(serverConfig.settingsPath), "hand-edited");
+      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.notInclude(persisted, "hand-edited");
+      assert.include(persisted, "${DOCS_TOKEN}");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
