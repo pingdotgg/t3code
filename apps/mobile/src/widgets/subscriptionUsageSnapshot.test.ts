@@ -145,7 +145,7 @@ describe("subscription widget snapshots", () => {
   it("keeps astral Unicode email initials whole", () => {
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations(
-        ["𐐷@example.com", "plain@example.com"].map((email, index) =>
+        ["𐐷@example.com", "plain@𐐷.example"].map((email, index) =>
           provider({
             instanceId: ProviderInstanceId.make(`account${index}`),
             auth: { status: "authenticated", email },
@@ -155,7 +155,7 @@ describe("subscription widget snapshots", () => {
       deepLink,
     );
     const names = snapshot.providers[0]?.windows[0]?.accounts?.map((a) => a.name);
-    expect(new Set(names)).toStrictEqual(new Set(["PE", "𐐏E"]));
+    expect(new Set(names)).toStrictEqual(new Set(["P𐐏", "𐐏E"]));
   });
   it("uses upstream deduplication for a native account also present in a proxy hub", () => {
     const input = new Map([
