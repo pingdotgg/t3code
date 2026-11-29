@@ -1,6 +1,12 @@
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { PullRequestSavedViewScope } from "@t3tools/client-runtime/pull-request-list";
-import type { EnvironmentId, ProjectId, PullRequestActor, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestActor,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -122,6 +128,15 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   Providers: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  SourceControlProvider: {
+    readonly environmentId: EnvironmentId;
+    readonly kind: SourceControlProviderKind;
+  };
+  IssueTracker: {
+    readonly environmentId: EnvironmentId;
+    readonly tracker: string;
+    readonly accountId?: string;
+  };
   ScheduledTasks: undefined;
   ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
   Projects: undefined;

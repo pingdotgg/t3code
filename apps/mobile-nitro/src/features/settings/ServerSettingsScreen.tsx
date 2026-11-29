@@ -20,6 +20,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { EnvironmentPicker, type SettingsTarget, useSettingsTarget } from "./EnvironmentPicker.tsx";
+import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string> = {
   threads: "Threads",
@@ -244,15 +245,12 @@ export function ServerSettingsScreen() {
       ) : null}
       {page === "source-control" ? (
         <>
-          <Note>
-            Source control and issue tracker sign-in are not in the trial yet; use web or desktop
-            Settings for them.
-          </Note>
+          <SourceControlSections target={target} canWrite={canWrite} />
           <GroupedSection title="Pull requests">
             {toggle(
               "removeAgentCreditsOnMerge",
               "Remove agent credits when merging",
-              "Remove recognized agent credits from merge and squash messages, keeping human co-authors.",
+              "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
             )}
           </GroupedSection>
           <GroupedSection title="Default branch">

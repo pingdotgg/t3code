@@ -1,3 +1,4 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createStackNavigator } from "react-nitro-navigation";
 
 import type { SettingsRoutes } from "../../routes.ts";
@@ -15,6 +16,7 @@ import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
+import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
 const SettingsStack = createStackNavigator<SettingsRoutes>();
@@ -78,6 +80,18 @@ export function SettingsTab() {
         name="ServerSettings"
         component={ServerSettingsScreen}
         options={({ route }) => ({ title: SERVER_SETTINGS_TITLES[route.params.page] })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlProvider"
+        component={SourceControlProviderScreen}
+        options={({ route }) => ({
+          title: sourceControlClients.find(route.params.kind)?.label ?? "Provider",
+        })}
+      />
+      <SettingsStack.Screen
+        name="IssueTracker"
+        component={IssueTrackerScreen}
+        options={{ title: "Issue tracker" }}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"

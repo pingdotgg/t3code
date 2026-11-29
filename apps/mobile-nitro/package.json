@@ -11,7 +11,8 @@
     "bundle:check": "react-nitro bundle --platform ios --output .nitro/bundle-check.js --asset-catalog .nitro/bundle-check.xcassets",
     "test": "vp test run",
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "provider-icons": "node scripts/provider-icons.ts"
+    "provider-icons": "node scripts/provider-icons.ts",
+    "source-control-icons": "node scripts/source-control-icons.ts"
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
