@@ -42,6 +42,7 @@ import {
   visibleSpawnedChildren,
   withoutSpawnedThreads,
   partitionInitiativeThreads,
+  partitionRunThreads,
   resolveSidebarGroupStatus,
   isSidebarThreadNeedingYou,
   selectNeedsYouThreads,
@@ -60,7 +61,14 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type PluginRunPairState,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -2089,6 +2097,75 @@ describe("groupSidebarFolders", () => {
       unplaced: [],
     });
   });
+
+  describe("runs", () => {
+    const run = (
+      slug: string,
+      driver: ReturnType<typeof lineageThread> | null,
+      supervisor: ReturnType<typeof lineageThread> | null,
+    ) => ({ slug, driver, supervisor });
+    const place = (runs: ReadonlyArray<ReturnType<typeof run>>, keepEmpty = () => false) => {
+      const result = groupSidebarFolders({
+        groups,
+        threads: noThreads,
+        initiatives: [],
+        runs,
+        keepEmpty,
+      });
+      return {
+        folders: result.folders.map((folder) => [
+          folder.group.projectKey,
+          folder.runs.map((entry) => entry.slug),
+        ]),
+        unplaced: result.unplacedRuns.map((entry) => entry.slug),
+      };
+    };
+    const driver = lineageThread("driver", null, { projectId: apiProject });
+    const supervisor = lineageThread("supervisor", null, { projectId: docsProject });
+
+    it("places a run in its driver's project folder, else its supervisor's, keeping run-only folders", () => {
+      expect(
+        place([
+          run("both", driver, supervisor),
+          run("supervisor-only", null, supervisor),
+          run("driver-only", driver, null),
+        ]),
+      ).toEqual({
+        folders: [
+          ["api", ["both", "driver-only"]],
+          ["docs", ["supervisor-only"]],
+        ],
+        unplaced: [],
+      });
+    });
+
+    it("falls back to the supervisor's folder when the driver's project has no folder", () => {
+      const orphan = lineageThread("driver", null, { projectId: ProjectId.make("deleted") });
+      expect(place([run("fallback", orphan, supervisor)])).toEqual({
+        folders: [["docs", ["fallback"]]],
+        unplaced: [],
+      });
+    });
+
+    it("returns a run with no thread in any folder as unplaced", () => {
+      const orphan = lineageThread("driver", null, { projectId: ProjectId.make("deleted") });
+      expect(place([run("none", null, null), run("orphan", orphan, orphan)], () => false)).toEqual({
+        folders: [],
+        unplaced: ["none", "orphan"],
+      });
+    });
+
+    it("reports no runs when the caller passes none", () => {
+      const result = groupSidebarFolders({
+        groups,
+        threads: [lineageThread("app-thread", null)],
+        initiatives: [],
+        keepEmpty: () => false,
+      });
+      expect(result.unplacedRuns).toEqual([]);
+      expect(result.folders.map((folder) => folder.runs)).toEqual([[]]);
+    });
+  });
 });
 
 describe("partitionInitiativeThreads", () => {
@@ -2248,6 +2325,261 @@ describe("partitionInitiativeThreads", () => {
     expect(summarize(keyOf("c"), { "local:other": true })).toEqual([
       { threads: ["a", "b", "c"], members: ["a", "b", "c"], hiddenCount: 0 },
     ]);
+  });
+
+  describe("settled fold", () => {
+    it("folds a group whose every member is settled, taking them out of the Settled list", () => {
+      const { groups, settledGroups, remaining } = partitionInitiativeThreads(
+        sections({ active: ["inbox"], settled: ["part-b", "part-a", "old"] }),
+        [group("local:nov18", ["part-a", "part-b"])],
+        expanded,
+      );
+
+      expect(groups).toEqual([]);
+      expect(
+        settledGroups.map((entry) => ({
+          key: entry.group.key,
+          members: entry.members.map(({ thread }) => thread.id),
+          threads: entry.threads.map(({ thread }) => thread.id),
+          hiddenCount: entry.hiddenCount,
+        })),
+      ).toEqual([
+        {
+          key: "local:nov18",
+          members: ["part-a", "part-b"],
+          threads: ["part-a", "part-b"],
+          hiddenCount: 0,
+        },
+      ]);
+      expect(ids(remaining.settled)).toEqual(["old"]);
+      expect(ids(remaining.active)).toEqual(["inbox"]);
+    });
+
+    it("keeps a group in place while any member is active or working, settled members included", () => {
+      for (const unsettled of [{ active: ["b"] }, { working: ["b"] }]) {
+        const { groups, settledGroups, remaining } = partitionInitiativeThreads(
+          sections({ ...unsettled, settled: ["a"] }),
+          [group("local:nov18", ["a", "b"])],
+          expanded,
+        );
+        expect(settledGroups).toEqual([]);
+        expect(
+          groups.map((entry) =>
+            entry.members.map(({ thread, section }) => `${thread.id}:${section}`),
+          ),
+        ).toEqual([[`a:settled`, `b:${"active" in unsettled ? "active" : "working"}`]]);
+        expect(remaining.settled).toEqual([]);
+      }
+    });
+
+    it("folds on the movable members alone, and still drops a group with none", () => {
+      const { groups, settledGroups } = partitionInitiativeThreads(
+        sections({ pinned: ["pinned"], snoozed: ["snoozed"], settled: ["done"] }),
+        [
+          group("local:mixed", ["pinned", "snoozed", "done"]),
+          group("local:quiet", ["pinned", "snoozed"]),
+        ],
+        expanded,
+      );
+
+      expect(groups).toEqual([]);
+      expect(settledGroups.map((entry) => entry.group.key)).toEqual(["local:mixed"]);
+    });
+
+    it("ignores a collapsed group's state for a folded group", () => {
+      const { settledGroups } = partitionInitiativeThreads(
+        sections({ settled: ["a", "b"] }),
+        [group("local:nov18", ["a", "b"])],
+        { routeThreadKey: null, collapsedKeys: { "local:nov18": true } },
+      );
+      expect(settledGroups.map((entry) => entry.threads.length)).toEqual([2]);
+    });
+  });
+
+  describe("run groups", () => {
+    const runGroup = (
+      slug: string,
+      roles: {
+        readonly driver?: string[];
+        readonly supervisor?: string[];
+        readonly driverId?: string | null;
+        readonly supervisorId?: string | null;
+        readonly state?: PluginRunPairState;
+      },
+    ) => {
+      const driver = (roles.driver ?? []).map((id) => ThreadId.make(id));
+      const supervisor = (roles.supervisor ?? []).map((id) => ThreadId.make(id));
+      return {
+        key: `${localEnvironmentId}:run:${slug}`,
+        environmentId: localEnvironmentId,
+        threadIds: [...driver, ...supervisor],
+        driverThreadId: roles.driverId === null ? null : ThreadId.make(roles.driverId ?? "d"),
+        supervisorThreadId:
+          roles.supervisorId === null ? null : ThreadId.make(roles.supervisorId ?? "s"),
+        run: {
+          state: roles.state ?? ("running" as PluginRunPairState),
+          roles: { driver: { threadIds: driver }, supervisor: { threadIds: supervisor } },
+        },
+      };
+    };
+    const noRoute = { routeThreadKey: null };
+
+    it("takes every incarnation out of the browse lists and keeps pinned and snoozed ones put", () => {
+      const { groups, settledGroups, remaining } = partitionRunThreads(
+        sections({
+          pinned: ["s4"],
+          snoozed: ["s5"],
+          active: ["s3", "inbox"],
+          working: ["d1"],
+          settled: ["s1", "s2", "old"],
+        }),
+        [
+          runGroup("r", {
+            driver: ["d1"],
+            supervisor: ["s1", "s2", "s3", "s4", "s5"],
+            driverId: "d1",
+            supervisorId: "s3",
+          }),
+        ],
+        noRoute,
+      );
+
+      expect(settledGroups).toEqual([]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0]!.members.map(({ thread, section }) => `${thread.id}:${section}`)).toEqual([
+        "d1:working",
+        "s1:settled",
+        "s2:settled",
+        "s3:active",
+      ]);
+      expect(ids(remaining.pinned)).toEqual(["s4"]);
+      expect(ids(remaining.snoozed)).toEqual(["s5"]);
+      expect(ids(remaining.active)).toEqual(["inbox"]);
+      expect(remaining.working).toEqual([]);
+      expect(ids(remaining.settled)).toEqual(["old"]);
+    });
+
+    it.each([
+      { current: "s-first", other: "s-last" },
+      { current: "s-last", other: "s-first" },
+    ])("binds the supervisor row to the current incarnation $current", ({ current }) => {
+      const { groups } = partitionRunThreads(
+        sections({ active: ["s-first", "s-last", "d"] }),
+        [
+          runGroup("r", {
+            driver: ["d"],
+            supervisor: ["s-first", "s-last"],
+            supervisorId: current,
+          }),
+        ],
+        noRoute,
+      );
+      expect(groups[0]!.supervisor?.id).toBe(current);
+      expect(groups[0]!.driver?.id).toBe("d");
+    });
+
+    it("leaves a role row empty when its current thread is pinned", () => {
+      const { groups, remaining } = partitionRunThreads(
+        sections({ pinned: ["d"], active: ["s"] }),
+        [runGroup("r", { driver: ["d"], supervisor: ["s"] })],
+        noRoute,
+      );
+      expect(groups[0]!.driver).toBeNull();
+      expect(groups[0]!.supervisor?.id).toBe("s");
+      expect(ids(remaining.pinned)).toEqual(["d"]);
+    });
+
+    it("marks the role of an earlier incarnation as the route row, even when it is in no list", () => {
+      const group = runGroup("r", {
+        driver: ["d"],
+        supervisor: ["s-old", "s-new"],
+        supervisorId: "s-new",
+      });
+      const input = sections({ active: ["d", "s-new"] });
+      const routeRole = (key: string | null) =>
+        partitionRunThreads(input, [group], { routeThreadKey: key }).groups[0]!.routeRole;
+
+      expect(routeRole(keyOf("s-old"))).toBe("supervisor");
+      expect(routeRole(keyOf("s-new"))).toBe("supervisor");
+      expect(routeRole(keyOf("d"))).toBe("driver");
+      expect(routeRole(keyOf("elsewhere"))).toBeNull();
+      expect(routeRole(keyOf("s-old", EnvironmentId.make("environment-remote")))).toBeNull();
+      expect(routeRole(null)).toBeNull();
+    });
+
+    it("always renders a running run, even with no role thread in any list", () => {
+      const { groups, settledGroups } = partitionRunThreads(
+        sections({ active: ["inbox"] }),
+        [runGroup("r", { driver: ["d"], supervisor: ["s"] })],
+        noRoute,
+      );
+      expect(settledGroups).toEqual([]);
+      expect(groups.map((entry) => [entry.driver, entry.supervisor, entry.members])).toEqual([
+        [null, null, []],
+      ]);
+    });
+
+    it.each<{
+      name: string;
+      lists: Partial<Record<SidebarSection, string[]>>;
+      state: PluginRunPairState;
+      folds: boolean;
+    }>([
+      {
+        name: "both role threads settled",
+        lists: { settled: ["d", "s"] },
+        state: "closed",
+        folds: true,
+      },
+      {
+        name: "an unsettled driver",
+        lists: { active: ["d"], settled: ["s"] },
+        state: "closed",
+        folds: false,
+      },
+      {
+        name: "a working supervisor",
+        lists: { working: ["s"], settled: ["d"] },
+        state: "closed",
+        folds: false,
+      },
+      {
+        name: "every thread settled but the run still open",
+        lists: { settled: ["d", "s"] },
+        state: "closing",
+        folds: false,
+      },
+      {
+        name: "no role thread in any list",
+        lists: { active: ["inbox"] },
+        state: "closed",
+        folds: true,
+      },
+    ])("closed-run fold with $name", ({ lists, state, folds }) => {
+      const { groups, settledGroups, remaining } = partitionRunThreads(
+        sections(lists),
+        [runGroup("r", { driver: ["d"], supervisor: ["s"], state })],
+        noRoute,
+      );
+      expect(settledGroups).toHaveLength(folds ? 1 : 0);
+      expect(groups).toHaveLength(folds ? 0 : 1);
+      expect(remaining.settled).toEqual([]);
+    });
+
+    it("gives a thread two runs list to the first run only", () => {
+      const { groups } = partitionRunThreads(
+        sections({ active: ["shared", "own"] }),
+        [
+          runGroup("first", { driver: ["shared"], driverId: "shared", supervisorId: null }),
+          runGroup("second", { driver: ["shared", "own"], driverId: "own", supervisorId: null }),
+        ],
+        noRoute,
+      );
+      expect(groups.map((entry) => entry.members.map(({ thread }) => thread.id))).toEqual([
+        ["shared"],
+        ["own"],
+      ]);
+    });
   });
 });
 
@@ -2799,6 +3131,23 @@ describe("sidebarListItemsKey", () => {
     expect(sidebarListItemsKey([member("a"), standalone("b")])).toBe(
       sidebarListItemsKey([member("a"), standalone("b")]),
     );
+  });
+
+  it("tells run groups, folded groups and their expansion apart from thread rows and each other", () => {
+    const run = { kind: "run-group" as const, groupKey: "g" };
+    const folded = (expanded: boolean) => ({
+      kind: "folded-group" as const,
+      groupKey: "g",
+      expanded,
+    });
+    const keys = [
+      sidebarListItemsKey([run]),
+      sidebarListItemsKey([folded(true)]),
+      sidebarListItemsKey([folded(false)]),
+      sidebarListItemsKey([{ ...run, groupKey: "h" }]),
+      sidebarListItemsKey([standalone("g")]),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });
 

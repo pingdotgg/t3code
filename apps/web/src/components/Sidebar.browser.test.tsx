@@ -4,21 +4,28 @@ import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  type AuthSessionState,
   type ClientSettings,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type LocalApi,
+  type PluginDispatchReadiness,
   type PluginLiveInitiative,
+  type PluginLiveState,
+  type PluginRun,
+  type PluginRunRole,
+  type PluginRunRoleState,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -33,12 +40,14 @@ import {
   useQuietThreadShells,
   useThreadShell,
 } from "../state/entities";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useUiStateStore } from "../uiStateStore";
 import { readLocalApi } from "../localApi";
 import * as liveAtoms from "../pluginCards/live/liveAtoms";
+import type { RunSidebarGroup } from "../pluginCards/live/runsIndex";
+import { runsAtoms } from "../rpc/runs";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -1331,5 +1340,602 @@ describe("sidebar spawned sessions", () => {
     expect(
       follows(screen.getByText("Parent chat", { exact: true }).element(), secondRow.element()),
     ).toBe(true);
+  });
+});
+
+describe("sidebar run groups and folded initiatives", () => {
+  let environmentCount = 0;
+  const at = "2026-01-01T00:00:00.000Z";
+  const runSlug = "checkout";
+  const runLabel = "Checkout revamp";
+  const tree = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  const inDocumentOrder = (elements: ReadonlyArray<Element>) =>
+    elements.every(
+      (element, index) =>
+        index === 0 ||
+        (elements[index - 1]!.compareDocumentPosition(element) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    );
+
+  function storeOf<T>(initial: T) {
+    let value = initial;
+    const listeners = new Set<() => void>();
+    return {
+      use: () =>
+        useSyncExternalStore(
+          (listener) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+          () => value,
+        ),
+      set: (next: T) =>
+        act(() => {
+          value = next;
+          for (const listener of listeners) listener();
+        }),
+    };
+  }
+
+  const roleState = (role: PluginRunRole, ids: ReadonlyArray<string>): PluginRunRoleState => {
+    const threadIds = ids.map((id) => ThreadId.make(id));
+    return {
+      role,
+      threadId: threadIds.at(-1) ?? null,
+      threadIds,
+      sessionId: null,
+      incarnation: threadIds.length,
+      incarnations: threadIds.length,
+      model: null,
+      name: null,
+      paneId: null,
+      attachCommand: null,
+    };
+  };
+  const pairRun: PluginRun = {
+    slug: runSlug,
+    dir: "/projects/acme",
+    state: "running",
+    stateReason: null,
+    stateAt: null,
+    admission: "open",
+    done: false,
+    needsPersonCount: 0,
+    flags: [],
+    flagsAt: null,
+    lastCheckIn: null,
+    spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
+    roles: {
+      driver: roleState("driver", ["driver-1", "driver-2"]),
+      supervisor: roleState("supervisor", ["supervisor-1"]),
+    },
+    messages: [],
+    updatedAt: at,
+    closedAt: null,
+  };
+  const readiness = (dp: PluginDispatchReadiness["dp"]["status"]): PluginDispatchReadiness => ({
+    checkedAt: at,
+    dp: { status: dp, path: null, version: null, minimumVersion: "1.0.0", detail: null },
+    tmux: { available: true, version: null, reason: null },
+    claude: { found: true, version: null },
+    messaging: { usable: true, reason: null },
+    steering: { available: true, reason: null },
+  });
+  const liveState = (overrides: Partial<PluginLiveState> = {}): PluginLiveState => ({
+    asOf: at,
+    initiatives: [],
+    children: [],
+    decisions: [],
+    waitingThreadIds: [],
+    runs: [pairRun],
+    dispatch: readiness("ok"),
+    ...overrides,
+  });
+  const withoutRuns = ({ runs: _runs, ...state }: PluginLiveState): PluginLiveState => state;
+
+  function fixture() {
+    // The drop-permission atom is cached per environment, so each test gets its own.
+    const environmentId = EnvironmentId.make(`run-env-${environmentCount++}`);
+    const workspace = { ...project("acme"), environmentId };
+    const shell = (id: string, title: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+      makeThreadFixture({
+        environmentId,
+        projectId: workspace.id,
+        id: ThreadId.make(id),
+        title,
+        ...overrides,
+      });
+    const runGroup: RunSidebarGroup = {
+      key: `${environmentId}:run:${runSlug}`,
+      environmentId,
+      slug: runSlug,
+      label: runLabel,
+      run: pairRun,
+      live: liveState(),
+      driverThreadId: ThreadId.make("driver-2"),
+      supervisorThreadId: ThreadId.make("supervisor-1"),
+      threadIds: ["driver-1", "driver-2", "supervisor-1"].map((id) => ThreadId.make(id)),
+    };
+    const initiativeGroup = {
+      key: `${environmentId}:billing-revamp`,
+      environmentId,
+      slug: "billing-revamp",
+      label: "Billing revamp",
+      threadIds: [ThreadId.make("orchestrator"), ThreadId.make("part")],
+      endLabel: "",
+    };
+    return {
+      environmentId,
+      workspace,
+      shell,
+      runGroup,
+      initiativeGroup,
+      runThreads: [
+        shell("driver-1", "Driver first"),
+        shell("driver-2", "Driver second"),
+        shell("supervisor-1", "Supervisor chat"),
+      ],
+      settled: { settledOverride: "settled" as const, settledAt: at },
+    };
+  }
+
+  function setup(
+    stack: DisposableStack,
+    f: ReturnType<typeof fixture>,
+    options: {
+      readonly sidebarLayout: ClientSettings["sidebarLayout"];
+      readonly needsYouFirst?: boolean;
+      readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+      readonly runs?: ReadonlyArray<RunSidebarGroup>;
+      readonly initiatives?: ReadonlyArray<typeof f.initiativeGroup>;
+      readonly routeThreadId?: string;
+      /** Null while the environment's live state is loading. */
+      readonly live?: PluginLiveState | null;
+      readonly permission?: boolean;
+    },
+  ) {
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarLayout: options.sidebarLayout,
+      sidebarNeedsYouFirst: options.needsYouFirst ?? false,
+    });
+    stack.defer(() => {
+      for (const key of [
+        "t3code:sidebar:settled-expanded",
+        "t3code:sidebar:folded-expanded",
+        "t3code:sidebar:initiative-collapsed",
+        "t3code:sidebar:needs-you-expanded",
+      ]) {
+        window.localStorage.removeItem(key);
+      }
+    });
+    stack.defer(() => useUiStateStore.setState({ projectExpandedById: {} }));
+    const runs = storeOf(options.runs ?? []);
+    const threads = storeOf(options.threads);
+    stack.use(vi.spyOn(liveAtoms, "useRunSidebarGroups").mockImplementation(runs.use));
+    stack.use(
+      vi.spyOn(liveAtoms, "useInitiativeSidebarGroups").mockReturnValue(options.initiatives ?? []),
+    );
+    stack.use(vi.spyOn(liveAtoms, "useOpenDecisionThreadKeys").mockReturnValue([]));
+    stack.use(vi.spyOn(liveAtoms, "useLiveInitiative").mockReturnValue(null));
+    const live = options.live === undefined ? liveState() : options.live;
+    const environmentRuns = {
+      status: live === null ? ("loading" as const) : ("ready" as const),
+      live,
+      runs: live?.runs ?? [],
+    };
+    stack.use(vi.spyOn(liveAtoms, "useEnvironmentRuns").mockReturnValue(environmentRuns));
+    stack.use(vi.spyOn(liveAtoms, "readEnvironmentRuns").mockReturnValue(environmentRuns));
+    stack.use(
+      vi
+        .spyOn(environmentSession, "sessionStateAtom")
+        .mockReturnValue(Atom.make(AsyncResult.success({} as AuthSessionState))),
+    );
+    stack.use(
+      vi
+        .spyOn(runsAtoms.dropInitiative, "permissionAtom")
+        .mockReturnValue(Atom.make(options.permission ?? true)),
+    );
+    const show = vi.fn<LocalApi["contextMenu"]["show"]>().mockResolvedValue(null);
+    stack.use(
+      vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi),
+    );
+    vi.mocked(useProjects).mockReturnValue([f.workspace]);
+    // Settling is only honoured for an environment whose server config has loaded.
+    stack.use(
+      vi
+        .mocked(useServerConfigs)
+        .mockReturnValue(new Map([[f.environmentId, {} as unknown as EnvironmentServerConfig]])),
+    );
+    stack.use(vi.mocked(useQuietThreadShells).mockImplementation(threads.use));
+    const routeThreadRef =
+      options.routeThreadId === undefined
+        ? null
+        : { environmentId: f.environmentId, threadId: ThreadId.make(options.routeThreadId) };
+    vi.mocked(useThreadRouteTarget).mockReturnValue(
+      routeThreadRef === null ? null : { kind: "server", threadRef: routeThreadRef },
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: f.environmentId, projectId: f.workspace.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    return { show, setRuns: runs.set, setThreads: threads.set };
+  }
+
+  const projectFolder = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByTestId("sidebar-project-folder").getByRole("button").first();
+  const runRow = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByTestId("sidebar-run-row");
+  const driverRow = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByTestId("sidebar-run-driver-row");
+  const supervisorRow = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByTestId("sidebar-run-supervisor-row");
+  const threadRow = (screen: Awaited<ReturnType<typeof render>>, title: string) =>
+    screen.getByText(title, { exact: true }).first();
+
+  it("draws a run as one group in its project folder, one row per role linking to its current session, walked Run, Driver, Supervisor by the arrow keys", async () => {
+    using stack = new DisposableStack();
+    const f = fixture();
+    setup(stack, f, {
+      sidebarLayout: "projects",
+      threads: [f.shell("inbox", "Inbox chat"), ...f.runThreads],
+      runs: [f.runGroup],
+      routeThreadId: "inbox",
+    });
+    await using screen = await render(tree());
+    await expect.element(runRow(screen)).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-run-group").all()).toHaveLength(1);
+    for (const title of ["Driver first", "Driver second", "Supervisor chat"]) {
+      expect(screen.getByText(title, { exact: true }).query()).toBeNull();
+    }
+    await expect.element(driverRow(screen)).toHaveAttribute("href", `/${f.environmentId}/driver-2`);
+    await expect
+      .element(supervisorRow(screen))
+      .toHaveAttribute("href", `/${f.environmentId}/supervisor-1`);
+    expect(
+      inDocumentOrder(
+        [
+          projectFolder(screen),
+          runRow(screen),
+          driverRow(screen),
+          supervisorRow(screen),
+          threadRow(screen, "Inbox chat"),
+        ].map((locator) => locator.element()),
+      ),
+    ).toBe(true);
+
+    projectFolder(screen).element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(runRow(screen)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(driverRow(screen)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(supervisorRow(screen)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(screen.getByRole("button", { name: /^Inbox chat/ })).toHaveFocus();
+    supervisorRow(screen).element().focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(runRow(screen)).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(projectFolder(screen)).toHaveFocus();
+  });
+
+  it("puts a List run group after Needs you and before the inbox, and keeps a waiting role out of Needs you", async () => {
+    using stack = new DisposableStack();
+    const f = fixture();
+    const asking = { hasPendingUserInput: true };
+    setup(stack, f, {
+      sidebarLayout: "list",
+      needsYouFirst: true,
+      threads: [
+        f.shell("pinned", "Pinned chat", { pinnedAt: at, pinOrderKey: "a" }),
+        f.shell("waiting", "Waiting chat", asking),
+        f.shell("inbox", "Inbox chat"),
+        f.shell("driver-1", "Driver first"),
+        f.shell("driver-2", "Driver second"),
+        f.shell("supervisor-1", "Supervisor chat", asking),
+      ],
+      runs: [f.runGroup],
+      routeThreadId: "inbox",
+    });
+    await using screen = await render(tree());
+    const needsYou = screen.getByTestId("sidebar-needs-you-shelf-toggle");
+    await expect.element(runRow(screen)).toBeInTheDocument();
+    expect(needsYou.element().textContent).toBe("Needs you1");
+    expect(screen.getByText("Supervisor chat", { exact: true }).query()).toBeNull();
+    expect(
+      inDocumentOrder(
+        [
+          threadRow(screen, "Pinned chat"),
+          needsYou,
+          threadRow(screen, "Waiting chat"),
+          runRow(screen),
+          threadRow(screen, "Inbox chat"),
+        ].map((locator) => locator.element()),
+      ),
+    ).toBe(true);
+  });
+
+  it("shows role threads in their sections until live state reports the run, and returns them when the run goes away", async () => {
+    using stack = new DisposableStack();
+    const f = fixture();
+    const { setRuns } = setup(stack, f, {
+      sidebarLayout: "list",
+      threads: [f.shell("inbox", "Inbox chat"), ...f.runThreads],
+      routeThreadId: "inbox",
+    });
+    await using screen = await render(tree());
+    const roleTitles = ["Driver first", "Driver second", "Supervisor chat"];
+    for (const title of roleTitles) {
+      await expect.element(threadRow(screen, title)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId("sidebar-run-group").query()).toBeNull();
+
+    await setRuns([f.runGroup]);
+    await expect.element(runRow(screen)).toBeInTheDocument();
+    for (const title of roleTitles) {
+      await expect.element(screen.getByText(title, { exact: true })).not.toBeInTheDocument();
+    }
+
+    await setRuns([]);
+    for (const title of roleTitles) {
+      await expect.element(threadRow(screen, title)).toBeInTheDocument();
+    }
+    await expect.element(screen.getByTestId("sidebar-run-group")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    // The open role's running session is drawn, so the folder has nothing hidden to report but age.
+    { open: "a role", routeThreadId: "driver-2", groupShown: true, folderName: "acme, 2d" },
+    {
+      open: "another thread",
+      routeThreadId: "inbox",
+      groupShown: false,
+      folderName: "acme, 1 working",
+    },
+  ])(
+    "with $open open, a closed project folder shows the run group: $groupShown",
+    async ({ routeThreadId, groupShown, folderName }) => {
+      using stack = new DisposableStack();
+      const f = fixture();
+      const running = {
+        runtime: {
+          status: "running" as const,
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          providerName: "Claude",
+          lastError: null,
+          updatedAt: at,
+        },
+      };
+      setup(stack, f, {
+        sidebarLayout: "projects",
+        threads: [
+          f.shell("inbox", "Inbox chat"),
+          f.shell("driver-1", "Driver first"),
+          f.shell("driver-2", "Driver second", running),
+          f.shell("supervisor-1", "Supervisor chat"),
+        ],
+        runs: [f.runGroup],
+        routeThreadId,
+      });
+      stack.use(vi.mocked(useNowMinute).mockReturnValue("2026-01-03T00:00"));
+      await using screen = await render(tree());
+      const folder = projectFolder(screen);
+      await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+      folder.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+      await expect.element(folder).toHaveAccessibleName(folderName);
+      if (groupShown) {
+        await expect.element(driverRow(screen)).toHaveAttribute("aria-current", "page");
+        await expect.element(supervisorRow(screen)).toBeInTheDocument();
+      } else {
+        await expect.element(screen.getByTestId("sidebar-run-group")).not.toBeInTheDocument();
+        await expect.element(threadRow(screen, "Inbox chat")).toBeInTheDocument();
+      }
+    },
+  );
+
+  it.each(["list", "projects"] as const)(
+    "folds an all-settled initiative into one Settled row in %s, counted once, and returns it when a member is un-settled",
+    async (sidebarLayout) => {
+      using stack = new DisposableStack();
+      const f = fixture();
+      const threads = [
+        f.shell("inbox", "Inbox chat"),
+        f.shell("orchestrator", "Orchestrator chat", f.settled),
+        f.shell("part", "Part one chat", f.settled),
+        f.shell("old", "Old chat", f.settled),
+      ];
+      const { setThreads } = setup(stack, f, {
+        sidebarLayout,
+        threads,
+        initiatives: [f.initiativeGroup],
+        routeThreadId: "inbox",
+      });
+      await using screen = await render(tree());
+      const settledShelf = screen.getByTestId("sidebar-settled-shelf-toggle");
+      await expect.element(settledShelf).toBeInTheDocument();
+      if (settledShelf.element().getAttribute("aria-expanded") === "false") {
+        await act(() => (settledShelf.element() as HTMLButtonElement).click());
+      }
+      const folded = screen.getByTestId("sidebar-folded-group");
+      await expect.element(folded).toHaveAttribute("aria-expanded", "false");
+      expect(folded.element().textContent).toBe("Billing revamp2 threads");
+      expect(settledShelf.element().textContent).toBe("Settled2");
+      expect(screen.getByRole("button", { name: /^Show \d+ more$/ }).query()).toBeNull();
+      expect(screen.getByTestId("sidebar-initiative-folder").query()).toBeNull();
+      expect(screen.getByText("Orchestrator chat", { exact: true }).query()).toBeNull();
+      expect(
+        inDocumentOrder(
+          [settledShelf, folded, threadRow(screen, "Old chat")].map((locator) => locator.element()),
+        ),
+      ).toBe(true);
+
+      folded.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(folded).toHaveAttribute("aria-expanded", "true");
+      expect(JSON.parse(window.localStorage.getItem("t3code:sidebar:folded-expanded")!)).toEqual({
+        [f.initiativeGroup.key]: true,
+      });
+      await expect.element(threadRow(screen, "Part one chat")).toBeInTheDocument();
+      expect(
+        inDocumentOrder(
+          [
+            folded,
+            threadRow(screen, "Orchestrator chat"),
+            threadRow(screen, "Part one chat"),
+            threadRow(screen, "Old chat"),
+          ].map((locator) => locator.element()),
+        ),
+      ).toBe(true);
+      await userEvent.keyboard("{ArrowRight}");
+      await expect
+        .element(screen.getByRole("button", { name: /^Orchestrator chat/ }))
+        .toHaveFocus();
+
+      await setThreads([
+        f.shell("inbox", "Inbox chat"),
+        f.shell("orchestrator", "Orchestrator chat", f.settled),
+        f.shell("part", "Part one chat"),
+        f.shell("old", "Old chat", f.settled),
+      ]);
+      await expect.element(screen.getByTestId("sidebar-folded-group")).not.toBeInTheDocument();
+      await expect.element(screen.getByTestId("sidebar-initiative-folder")).toBeInTheDocument();
+      await expect.element(threadRow(screen, "Part one chat")).toBeInTheDocument();
+      expect(settledShelf.element().textContent).toBe("Settled1");
+      expect(
+        inDocumentOrder(
+          [
+            screen.getByTestId("sidebar-initiative-folder"),
+            threadRow(screen, "Part one chat"),
+            settledShelf,
+          ].map((locator) => locator.element()),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  const dropItem = {
+    id: "drop-initiative",
+    label: "Drop initiative…",
+    destructive: true,
+    separatorBefore: true,
+  };
+  const openBoard = { id: "open-board", label: "Open board" };
+
+  it.each([
+    { state: "loading", live: null, permission: true, items: [openBoard] },
+    {
+      state: "without runs support",
+      live: withoutRuns(liveState()),
+      permission: true,
+      items: [openBoard],
+    },
+    { state: "ready", live: liveState(), permission: true, items: [openBoard, dropItem] },
+    {
+      state: "missing dispatch",
+      live: liveState({ dispatch: readiness("missing") }),
+      permission: true,
+      items: [
+        openBoard,
+        { ...dropItem, disabled: true, detail: "Dispatch isn't installed on {environment}" },
+      ],
+    },
+    {
+      state: "denied permission",
+      live: liveState(),
+      permission: false,
+      items: [
+        openBoard,
+        {
+          ...dropItem,
+          disabled: true,
+          detail: "You don't have permission to drop initiatives here",
+        },
+      ],
+    },
+  ])(
+    "offers the initiative menu's items with live state $state",
+    async ({ live, permission, items }) => {
+      using stack = new DisposableStack();
+      const f = fixture();
+      const { show } = setup(stack, f, {
+        sidebarLayout: "projects",
+        threads: [f.shell("orchestrator", "Orchestrator chat"), f.shell("part", "Part one chat")],
+        initiatives: [f.initiativeGroup],
+        live,
+        permission,
+      });
+      await using screen = await render(tree());
+      const toggle = screen.getByRole("button", { name: /^Billing revamp/ });
+      await expect.element(toggle).toBeInTheDocument();
+      toggle.element().focus();
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+      expect(show.mock.lastCall?.[0]).toEqual(
+        items.map((item) =>
+          "detail" in item
+            ? { ...item, detail: item.detail.replace("{environment}", f.environmentId) }
+            : item,
+        ),
+      );
+    },
+  );
+
+  it.each([
+    { from: "the initiative folder's menu", via: "folder-menu", title: "Billing revamp" },
+    { from: "the initiative actions button", via: "actions", title: "Billing revamp" },
+    { from: "the Run row's menu", via: "run-menu", title: runLabel },
+  ] as const)("opens the drop confirm from $from", async ({ via, title }) => {
+    using stack = new DisposableStack();
+    const f = fixture();
+    const { show } = setup(stack, f, {
+      sidebarLayout: "projects",
+      threads: [
+        f.shell("orchestrator", "Orchestrator chat"),
+        f.shell("part", "Part one chat"),
+        ...f.runThreads,
+      ],
+      initiatives: [f.initiativeGroup],
+      runs: [f.runGroup],
+    });
+    show.mockResolvedValue("drop-initiative");
+    await using screen = await render(tree());
+    await expect.element(runRow(screen)).toBeInTheDocument();
+    if (via === "actions") {
+      await userEvent.click(screen.getByRole("button", { name: "Initiative actions" }));
+      await page.getByRole("menuitem", { name: /^Drop initiative…/ }).click();
+    } else {
+      const target =
+        via === "run-menu"
+          ? runRow(screen)
+          : screen.getByRole("button", { name: /^Billing revamp/ });
+      target.element().focus();
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    }
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Drop this initiative?")).toBeVisible();
+    await expect
+      .element(
+        dialog.getByText(`This marks ${title} as dropped in dispatch. RuCode can't reopen it.`, {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
   });
 });

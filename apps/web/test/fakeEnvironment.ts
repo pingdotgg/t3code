@@ -417,6 +417,8 @@ let pendingDispatches: Array<{
 }> = [];
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
+let sessionLost = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+let connectRefusal: ConnectionAttemptError | null = null;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -529,7 +531,7 @@ const session: EnvironmentConnectionLease["session"] = {
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
-  closed: Effect.never,
+  closed: Effect.suspend(() => Deferred.await(sessionLost)),
 };
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -537,18 +539,22 @@ export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    Effect.succeed({
-      prepared: {
-        environmentId: ENVIRONMENT_ID,
-        label: descriptor.label,
-        httpBaseUrl: window.location.origin,
-        socketUrl: window.location.origin.replace(/^http/, "ws"),
-        httpAuthorization: null,
-        target: entry.target,
-      },
-      session,
-      refusedRouteIds: [],
-    }),
+    Effect.suspend(() =>
+      connectRefusal !== null
+        ? Effect.fail(connectRefusal)
+        : Effect.succeed({
+            prepared: {
+              environmentId: ENVIRONMENT_ID,
+              label: descriptor.label,
+              httpBaseUrl: window.location.origin,
+              socketUrl: window.location.origin.replace(/^http/, "ws"),
+              httpAuthorization: null,
+              target: entry.target,
+            },
+            session,
+            refusedRouteIds: [],
+          }),
+    ),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
@@ -667,6 +673,27 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+/**
+ * Ends the live session and refuses reconnects as blocked, which the app shows as offline, until
+ * restored. A blocked connection waits for a retry, so after `restore` something must ask for one.
+ */
+export async function dropConnection(): Promise<{ readonly restore: () => void } & Disposable> {
+  // Imported late: the connection module loads the driver this file stands in for.
+  const { ConnectionBlockedError } = await import("@t3tools/client-runtime/connection");
+  const refusal = new ConnectionBlockedError({
+    reason: "configuration",
+    detail: "The fake environment dropped the connection.",
+  });
+  connectRefusal = refusal;
+  Deferred.doneUnsafe(sessionLost, Effect.fail(refusal));
+  const restore = () => {
+    if (connectRefusal !== refusal) return;
+    connectRefusal = null;
+    sessionLost = Deferred.makeUnsafe();
+  };
+  return { restore, [Symbol.dispose]: restore };
 }
 
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {

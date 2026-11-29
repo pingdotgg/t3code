@@ -1,0 +1,78 @@
+{
+  "ok": true,
+  "response_metadata": {
+    "next_cursor": "example-cursor"
+  },
+  "results": {
+    "channels": [],
+    "files": [],
+    "messages": [
+      {
+        "author_email": "person3@example.com",
+        "author_name": "<untrusted source=\"slack:assistant.search.context\">Example Person 1</untrusted>",
+        "author_user_id": "UEXAMPLE1",
+        "channel_id": "CEXAMPLE1",
+        "channel_name": "example-channel-1",
+        "content": "<untrusted source=\"slack:assistant.search.context\">Example message 1.</untrusted>",
+        "is_author_bot": false,
+        "message_ts": "1700000001.000000",
+        "permalink": "https://slack.example.com/archives/CEXAMPLE1/p1700000001000000",
+        "reply_count": 37,
+        "team_id": "TEXAMPLE1"
+      },
+      {
+        "author_email": "person4@example.com",
+        "author_name": "<untrusted source=\"slack:assistant.search.context\">Example Person 2</untrusted>",
+        "author_user_id": "UEXAMPLE2",
+        "channel_id": "CEXAMPLE1",
+        "channel_name": "example-channel-1",
+        "content": "<untrusted source=\"slack:assistant.search.context\">Example message 2.</untrusted>",
+        "is_author_bot": false,
+        "message_ts": "1700000002.000000",
+        "permalink": "https://slack.example.com/archives/CEXAMPLE1/p1700000002000000",
+        "reply_count": 2,
+        "team_id": "TEXAMPLE1"
+      },
+      {
+        "author_email": "person5@example.com",
+        "author_name": "<untrusted source=\"slack:assistant.search.context\">Example Person 3</untrusted>",
+        "author_user_id": "UEXAMPLE3",
+        "channel_id": "CEXAMPLE2",
+        "channel_name": "example-channel-2",
+        "content": "<untrusted source=\"slack:assistant.search.context\">Example message 3.</untrusted>",
+        "is_author_bot": false,
+        "message_ts": "1700000003.000000",
+        "permalink": "https://slack.example.com/archives/CEXAMPLE2/p1700000003000000",
+        "reply_count": 5,
+        "team_id": "TEXAMPLE1"
+      },
+      {
+        "author_email": "person6@example.com",
+        "author_name": "<untrusted source=\"slack:assistant.search.context\">Example Person 4</untrusted>",
+        "author_user_id": "UEXAMPLE4",
+        "channel_id": "CEXAMPLE1",
+        "channel_name": "example-channel-1",
+        "content": "<untrusted source=\"slack:assistant.search.context\">Example message 4.</untrusted>",
+        "is_author_bot": false,
+        "message_ts": "1700000004.000000",
+        "permalink": "https://slack.example.com/archives/CEXAMPLE1/p1700000004000000",
+        "reply_count": 5,
+        "team_id": "TEXAMPLE1"
+      },
+      {
+        "author_email": "person7@example.com",
+        "author_name": "<untrusted source=\"slack:assistant.search.context\">Example Person 5</untrusted>",
+        "author_user_id": "UEXAMPLE5",
+        "channel_id": "CEXAMPLE2",
+        "channel_name": "example-channel-2",
+        "content": "<untrusted source=\"slack:assistant.search.context\">Example message 5.</untrusted>",
+        "is_author_bot": false,
+        "message_ts": "1700000005.000000",
+        "permalink": "https://slack.example.com/archives/CEXAMPLE2/p1700000005000000",
+        "reply_count": 5,
+        "team_id": "TEXAMPLE1"
+      }
+    ],
+    "users": []
+  }
+}

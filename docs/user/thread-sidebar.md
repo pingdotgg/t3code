@@ -160,6 +160,14 @@ the thread title.
 below pinned threads. While a thread is in that section, it appears only there.
 
 Initiatives appear as folders in both layouts. Select a folder’s wave text to open the Board.
+Once every thread in an initiative is settled, the initiative folds into one row in **Settled**;
+un-settle any of its threads to bring the folder back. To stop an initiative, choose
+**Drop initiative…** from its menu and give a reason. RuCode can’t reopen a dropped initiative.
+
+A dispatch run shows as one group. Its top row reads **Pair**, with the initiative title and the
+run's status, and opens the driver's session; it opens nothing until the driver has a thread. Below
+it are one **Driver** row and one **Supervisor** row, each opening that role's current session. See
+[Dispatch runs](dispatch-runs.md) for what the status means and how to steer a run.
 
 ## Settle finished work
 

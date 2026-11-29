@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "./auth.ts";
+import { AuthOrchestrationOperateScope } from "./auth.ts";
 import { ThreadId, TurnItemId } from "./baseSchemas.ts";
 import { CLIENT_GUARDED_RPC_SCOPES, clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import {
@@ -12,7 +12,12 @@ import {
   PluginCardErrorReason,
   PluginCardKind,
   PluginInitiativeBoard,
+  PluginInitiativeDropInput,
   PluginInitiativeHeadline,
+  PluginLiveState,
+  flattenRunMessage,
+  runMessageDelivery,
+  runMessageRefusal,
   type PluginCard as PluginCardType,
   type PluginInitiativeBoard as PluginInitiativeBoardType,
 } from "./pluginCards.ts";
@@ -407,20 +412,203 @@ describe("PluginCardError", () => {
   });
 });
 
+describe("live run state", () => {
+  const decodeLiveState = Schema.decodeUnknownSync(PluginLiveState);
+  const decodeLiveStateExit = Schema.decodeUnknownExit(PluginLiveState);
+  const live = {
+    asOf: "2026-11-21T10:00:00Z",
+    initiatives: [],
+    children: [],
+    decisions: [],
+    waitingThreadIds: [],
+  };
+  const readiness = {
+    checkedAt: "2026-11-21T10:00:00Z",
+    dp: {
+      status: "missing",
+      path: null,
+      version: null,
+      minimumVersion: "0.81.0",
+      detail: null,
+    },
+    tmux: { available: false, version: null, reason: null },
+    claude: { found: false, version: null },
+    messaging: { usable: false, reason: null },
+    steering: { available: false, reason: "dp-missing" },
+  };
+
+  it("keeps both fields absent on a legacy snapshot", () => {
+    expect(decodeLiveState(live)).toStrictEqual(live);
+  });
+
+  it.each([
+    ["runs alone", { runs: [] }],
+    ["readiness alone", { dispatch: readiness }],
+    ["both fields", { runs: [], dispatch: readiness }],
+  ])("preserves %s when present", (_name, fields) => {
+    const input = { ...live, ...fields };
+    expect(decodeLiveState(input)).toStrictEqual(input);
+  });
+
+  it.each([
+    ["a null run list", { runs: null }],
+    ["an incomplete run", { runs: [{ slug: "feature" }] }],
+    ["null readiness", { dispatch: null }],
+    ["incomplete readiness", { dispatch: { checkedAt: "2026-11-21T10:00:00Z" } }],
+  ])("rejects %s", (_name, fields) => {
+    expect(Exit.isFailure(decodeLiveStateExit({ ...live, ...fields }))).toBe(true);
+  });
+});
+
+describe("run message text", () => {
+  it.each([
+    ["empty text without attachments", "", undefined, "empty"],
+    ["whitespace without attachments", " \t\r\n", [], "empty"],
+    ["an attachment without text", "  ", [1], null],
+    ["an empty attachment without text", "", [0], null],
+    ["a slash command after spaces", "  /model", [], "slash-command"],
+    ["a bare slash", "/", [], "slash-command"],
+    ["a bang command at the start", "!ls", [], "bang-command"],
+    ["a bare bang after Unicode whitespace", "\t\u00a0!", [1], "bang-command"],
+    ["a command after a line break", "\r\n  /model", [1], "slash-command"],
+    ["a slash command after a NUL", "\u0000/model", [], "slash-command"],
+    ["a bang command after a C0 character", "\u0001!rm -rf ~", [], "bang-command"],
+    ["a bang command after DEL and a C1 character", "\u007f\u0085!ls", [], "bang-command"],
+    ["a slash command after a newline and an escape", "\n\u001b/clear", [], "slash-command"],
+    [
+      "a slash command after whitespace and controls",
+      " \u0000 \t\u001b/clear",
+      [1],
+      "slash-command",
+    ],
+    ["a control character before plain text", "\u0000note /model", [], null],
+    ["a hash prefix", "#note", [], null],
+    ["embedded command characters", "Read /repo and !ls", [], null],
+    ["text at the character limit", "a".repeat(65_536), [], null],
+    ["multi-byte text at the character limit", "€".repeat(65_536), [], null],
+    ["text above the character limit", "a".repeat(65_537), [], "too-long"],
+    ["leading spaces counted toward the character limit", ` ${"a".repeat(65_536)}`, [], "too-long"],
+    ["four attachments", "", [1, 1, 1, 1], null],
+    ["five attachments", "text", [1, 1, 1, 1, 1], "too-many-attachments"],
+    ["an attachment at 5 MiB", "text", [5_242_880], null],
+    ["an attachment one byte over 5 MiB", "text", [5_242_881], "attachment-too-large"],
+    ["a 6 MiB attachment after a small one", "text", [1, 6_291_456], "attachment-too-large"],
+    ["two individually valid attachments", "text", [5_242_880, 5_242_880], null],
+    ["a command before size checks", `/${"a".repeat(65_536)}`, [6_291_456], "slash-command"],
+    ["text length before attachment count", "a".repeat(65_537), [1, 1, 1, 1, 1], "too-long"],
+    ["attachment count before size", "text", [1, 1, 1, 1, 6_291_456], "too-many-attachments"],
+  ] as const)("checks refusal for %s", (_name, input, attachmentSizes, expected) => {
+    expect(runMessageRefusal(input, attachmentSizes)).toBe(expected);
+  });
+
+  it.each([
+    ["empty text", "", "", false],
+    ["an unchanged line", "a  b", "a  b", false],
+    ["outer whitespace", "  a  ", "a", true],
+    ["a CRLF and LF in one run", "a\r\n\nb", "a ⏎ b", true],
+    ["separate CR and LF runs", "a\rb\nc", "a ⏎ b ⏎ c", true],
+    ["breaks at both ends", "\na\r", "⏎ a ⏎", true],
+    ["a tab", "a\tb", "a b", true],
+    ["other control characters", "a\x00\x1b\x7f\u0085b", "a    b", true],
+  ] as const)("flattens %s", (_name, input, expected, flattened) => {
+    expect(flattenRunMessage(input)).toStrictEqual({ text: expected, flattened });
+  });
+
+  it.each([
+    ["zero bytes and zero attachments", "", 0, { kind: "inline", text: "", flattened: false }],
+    [
+      "3999 bytes",
+      "a".repeat(3999),
+      0,
+      { kind: "inline", text: "a".repeat(3999), flattened: false },
+    ],
+    [
+      "4000 bytes",
+      "a".repeat(4000),
+      0,
+      { kind: "inline", text: "a".repeat(4000), flattened: false },
+    ],
+    ["4001 bytes", "a".repeat(4001), 0, { kind: "file" }],
+    ["one attachment with short text", "text", 1, { kind: "file" }],
+    ["one attachment without text", "", 1, { kind: "file" }],
+    ["4200 bytes of multi-byte text", "€".repeat(1400), 0, { kind: "file" }],
+    [
+      "a marker that fits the byte limit",
+      `${"a".repeat(3994)}\nb`,
+      0,
+      { kind: "inline", text: `${"a".repeat(3994)} ⏎ b`, flattened: true },
+    ],
+    [
+      "a marker that pushes text over the byte limit",
+      `${"a".repeat(3995)}\nb`,
+      0,
+      { kind: "file" },
+    ],
+    [
+      "a long input that fits after trimming",
+      ` ${"a".repeat(4000)} `,
+      0,
+      { kind: "inline", text: "a".repeat(4000), flattened: true },
+    ],
+  ] as const)("selects delivery for %s", (_name, input, attachments, expected) => {
+    expect(runMessageDelivery(input, attachments)).toStrictEqual(expected);
+  });
+});
+
+describe("initiative drop input", () => {
+  const decode = Schema.decodeUnknownExit(PluginInitiativeDropInput);
+  const decodeSync = Schema.decodeUnknownSync(PluginInitiativeDropInput);
+
+  it.each([
+    ["an empty reason", { reason: "" }],
+    ["spaces", { reason: "   " }],
+    ["other whitespace", { reason: "\r\t\u00a0" }],
+    ["a missing reason", {}],
+    ["a null reason", { reason: null }],
+    ["a numeric reason", { reason: 42 }],
+  ])("rejects %s", (_name, fields) => {
+    expect(Exit.isFailure(decode({ slug: "feature", ...fields }))).toBe(true);
+  });
+
+  it("decodes a padded non-blank reason", () => {
+    expect(
+      decodeSync({
+        slug: "feature",
+        reason: "  Superseded.  ",
+      }),
+    ).toStrictEqual({ slug: "feature", reason: "Superseded." });
+  });
+});
+
 describe("plugin card RPC methods", () => {
   const readMethods = [
     WS_METHODS.pluginCardsSubscribeThread,
     WS_METHODS.pluginCardsSubscribeLive,
     WS_METHODS.pluginCardsSubscribeInitiative,
     WS_METHODS.pluginCardsReadAsset,
+    WS_METHODS.pluginCardsRefreshDispatchReadiness,
+    WS_METHODS.pluginCardsListRunSessions,
   ];
-  const operateMethods = [WS_METHODS.pluginCardsAnswerDecision, WS_METHODS.pluginCardsRunAction];
+  const operateMethods = [
+    WS_METHODS.pluginCardsAnswerDecision,
+    WS_METHODS.pluginCardsRunAction,
+    WS_METHODS.pluginCardsSendRunMessage,
+    WS_METHODS.pluginCardsCancelRunMessage,
+    WS_METHODS.pluginCardsRetryRunMessage,
+    WS_METHODS.pluginCardsDropInitiative,
+  ];
 
-  it("names the six methods on the wire", () => {
+  it("names every method on the wire", () => {
     expect([...readMethods, ...operateMethods].toSorted()).toEqual([
       "pluginCards.answerDecision",
+      "pluginCards.cancelRunMessage",
+      "pluginCards.dropInitiative",
+      "pluginCards.listRunSessions",
       "pluginCards.readAsset",
+      "pluginCards.refreshDispatchReadiness",
+      "pluginCards.retryRunMessage",
       "pluginCards.runAction",
+      "pluginCards.sendRunMessage",
       "pluginCards.subscribeInitiative",
       "pluginCards.subscribeLive",
       "pluginCards.subscribeThread",
@@ -434,13 +622,13 @@ describe("plugin card RPC methods", () => {
   });
 
   it.each(readMethods)("requires exactly the read scope for %s", (method) => {
-    expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthOrchestrationReadScope);
-    expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+    expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe("orchestration:read");
+    expect(clientRpcRequiredScopes(method, {})).toEqual(["orchestration:read"]);
   });
 
   it.each(operateMethods)("requires exactly the operate scope for %s", (method) => {
-    expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthOrchestrationOperateScope);
-    expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
+    expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe("orchestration:operate");
+    expect(clientRpcRequiredScopes(method, {})).toEqual(["orchestration:operate"]);
   });
 });
 

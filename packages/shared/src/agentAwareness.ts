@@ -3,6 +3,8 @@ import {
   type EnvironmentId,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
+  type PluginRun,
+  type PluginRunAttention,
   type Project,
   type RuntimeRequestId,
   type ThreadId,
@@ -79,6 +81,53 @@ function buildAgentAwarenessDeepLink(input: {
   readonly threadId: ThreadId;
 }): string {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
+}
+
+export interface RunAttentionAwarenessInput {
+  readonly environmentId: EnvironmentId;
+  readonly attention: PluginRunAttention;
+  readonly run: PluginRun;
+  readonly initiativeTitle: string | null;
+  readonly projectTitle: string;
+}
+
+/** Phone alert state for a run that needs a person or degraded; null for done or when the run has no role thread to open. */
+export function projectRunAttentionAwareness(
+  input: RunAttentionAwarenessInput,
+): AgentAwarenessState | null {
+  const { environmentId, attention, run, initiativeTitle, projectTitle } = input;
+  if (attention.kind === "done") return null;
+  const threadId = attention.threadId ?? currentRunRoleThreadId(run);
+  if (threadId === null) return null;
+  const needsPerson = attention.kind === "needs-you";
+  return {
+    environmentId,
+    threadId,
+    projectTitle,
+    threadTitle: `${initiativeTitle ?? run.slug} ${needsPerson ? "needs you" : "degraded"}`,
+    phase: "waiting_for_input",
+    headline: needsPerson ? "Run needs you" : "Run degraded",
+    detail: needsPerson ? "A decision is waiting for you." : "The run reported a problem.",
+    modelTitle: run.roles.supervisor.model ?? "Claude",
+    updatedAt: attention.at,
+    deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId }),
+  };
+}
+
+function currentRunRoleThreadId(run: PluginRun): ThreadId | null {
+  return run.roles.supervisor.threadId ?? run.roles.driver.threadId;
+}
+
+export function runNeedsAttention(run: PluginRun): boolean {
+  return run.state !== "closed" && (run.needsPersonCount > 0 || run.state === "degraded");
+}
+
+export function runAttentionClearedSlugs(
+  alertedSlugs: Iterable<string>,
+  next: ReadonlyArray<PluginRun>,
+): ReadonlyArray<string> {
+  const stillNeedAttention = new Set(next.filter(runNeedsAttention).map((run) => run.slug));
+  return [...alertedSlugs].filter((slug) => !stillNeedAttention.has(slug));
 }
 
 export interface ProjectThreadAwarenessV2Input {

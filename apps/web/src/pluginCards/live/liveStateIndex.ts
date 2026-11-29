@@ -223,7 +223,9 @@ export function initiativeSidebarGroups(
   const groups: InitiativeSidebarGroup[] = [];
   for (const { environmentId, state } of states) {
     if (state === null) continue;
+    const runSlugs = new Set(state.runs?.map((run) => run.slug));
     for (const initiative of openInitiatives(state)) {
+      if (runSlugs.has(initiative.slug)) continue;
       const threadIds = initiativeThreadIds(state, initiative);
       if (threadIds.length === 0) continue;
       groups.push({

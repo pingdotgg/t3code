@@ -6,7 +6,17 @@ import {
   PluginCardError,
   type PluginDecisionAnswerInput,
   type PluginDecisionAnswerResult,
+  type PluginDispatchReadiness,
+  type PluginInitiativeDropInput,
+  type PluginInitiativeDropResult,
   type PluginLiveState,
+  type PluginRun,
+  type PluginRunAttention,
+  type PluginRunMessageRef,
+  type PluginRunSendInput,
+  type PluginRunSendResult,
+  type PluginRunSessionsInput,
+  type PluginRunSessionsPage,
   type PluginThreadCards,
   type ThreadId,
   type TurnItemId,
@@ -17,19 +27,27 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as ServerConfig from "../../config.ts";
 import {
   type DispatchDecisionLive,
   type DispatchDecisionSource,
   makeDispatchDecisionSource,
 } from "../dispatch/decisionSource.ts";
+import { dispatchInitiativesRoot } from "../dispatch/liveRegistry.ts";
 import { ExternalSessionHolds } from "../../orchestration-v2/ExternalSessionHolds.ts";
 import { pluginLiveSources } from "../live/index.ts";
+import { makeInitiativeDrop } from "../runs/initiativeDrop.ts";
+import { makeDispatchReadiness } from "../runs/readiness.ts";
+import { makeRunsSource, type RunsSource } from "../runs/runsSource.ts";
+import { runAttentionTransitions } from "../runs/runState.ts";
+import { makeSteeringQueue } from "../runs/steeringQueue.ts";
 import { pluginCardSources } from "../sources/index.ts";
 import type {
   PluginCardRef,
@@ -47,6 +65,7 @@ import * as ThreadCommands from "./threadCommands.ts";
 const MAX_ASSET_BYTES = 4 * 1024 * 1024;
 const REFRESH_DEBOUNCE = Duration.millis(150);
 const RESOLVE_CONCURRENCY = 8;
+const READINESS_TTL = Duration.minutes(10);
 
 const builtInLiveSources: ReadonlyArray<PluginLiveSourceFactory> = [];
 const noDecisions: DispatchDecisionLive = { decisions: [], waitingThreadIds: [] };
@@ -65,6 +84,25 @@ export class PluginCards extends Context.Service<
     readonly readAsset: (
       input: PluginCardAssetInput,
     ) => Effect.Effect<PluginCardAsset, PluginCardError>;
+    readonly sendRunMessage: (
+      input: PluginRunSendInput,
+    ) => Effect.Effect<PluginRunSendResult, PluginCardError>;
+    readonly cancelRunMessage: (input: PluginRunMessageRef) => Effect.Effect<void, PluginCardError>;
+    readonly retryRunMessage: (
+      input: PluginRunMessageRef,
+    ) => Effect.Effect<PluginRunSendResult, PluginCardError>;
+    readonly dropInitiative: (
+      input: PluginInitiativeDropInput,
+    ) => Effect.Effect<PluginInitiativeDropResult, PluginCardError>;
+    readonly refreshDispatchReadiness: Effect.Effect<PluginDispatchReadiness, PluginCardError>;
+    readonly listRunSessions: (
+      input: PluginRunSessionsInput,
+    ) => Effect.Effect<PluginRunSessionsPage, PluginCardError>;
+    /**
+     * One event per transition into needs-you, degraded or done, for notification delivery. A new
+     * subscriber starts from no attention, so it first hears about conditions already present.
+     */
+    readonly runAttention: Stream.Stream<PluginRunAttention>;
   }
 >()("t3/pluginCards/core/PluginCards") {}
 
@@ -77,6 +115,13 @@ export const unavailable: PluginCards["Service"] = {
   answerDecision: () => Effect.fail(unavailableError),
   runAction: () => Effect.fail(unavailableError),
   readAsset: () => Effect.fail(unavailableError),
+  sendRunMessage: () => Effect.fail(unavailableError),
+  cancelRunMessage: () => Effect.fail(unavailableError),
+  retryRunMessage: () => Effect.fail(unavailableError),
+  dropInitiative: () => Effect.fail(unavailableError),
+  refreshDispatchReadiness: Effect.fail(unavailableError),
+  listRunSessions: () => Effect.fail(unavailableError),
+  runAttention: Stream.empty,
 };
 
 interface Anchor {
@@ -126,9 +171,12 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     never,
     PluginCardSourceServices | Scope.Scope
   > | null;
+  /** Where the steering queue persists and which dispatch root it reads; omitted leaves runs out. */
+  readonly runs?: { readonly stateDir: string; readonly initiativesRoot: string } | null;
 }) {
   const threadCommands = yield* ThreadCommands.ThreadCommands;
   const services = yield* Effect.context<PluginCardSourceServices>();
+  const path = yield* Path.Path;
   const decisionSource =
     options?.decisionSource === null
       ? null
@@ -360,12 +408,31 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     return asset;
   });
 
+  const runsOptions = options?.runs ?? null;
+  const runs =
+    runsOptions === null
+      ? null
+      : yield* Effect.gen(function* () {
+          const readiness = yield* makeDispatchReadiness({ ttl: READINESS_TTL });
+          const queue = yield* makeSteeringQueue({
+            statePath: path.join(runsOptions.stateDir, "dispatch-runs", "steering.json"),
+            initiativesRoot: runsOptions.initiativesRoot,
+          });
+          const { drop } = yield* makeInitiativeDrop;
+          const source = yield* makeRunsSource({
+            initiativesRoot: runsOptions.initiativesRoot,
+            queue,
+            readiness,
+          });
+          return { readiness, queue, drop, source };
+        });
+
   const live = yield* SubscriptionRef.make<PluginLiveState | null>(null);
   const liveRefreshPermit = yield* Semaphore.make(1);
   const refreshLive = liveRefreshPermit
     .withPermits(1)(
       Effect.gen(function* () {
-        const [fragments, decisionFragment] = yield* Effect.all(
+        const [fragments, decisionFragment, runsFragment] = yield* Effect.all(
           [
             Effect.forEach(
               liveSources,
@@ -375,10 +442,25 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             decisionSource === null
               ? Effect.succeed(noDecisions)
               : guard(decisionSource.live, noDecisions, decisionSource.id),
+            runs === null
+              ? Effect.succeed(null)
+              : guard<Effect.Success<RunsSource["snapshot"]> | null>(
+                  runs.source.snapshot,
+                  null,
+                  "runs",
+                ),
           ],
           { concurrency: "unbounded" },
         );
         const cliSessions = fragments.flatMap((fragment) => fragment.cliSessions ?? []);
+        const sortedRuns = runsFragment?.runs.toSorted(byId((run) => run.slug)) ?? [];
+        const runWaiting = sortedRuns.flatMap((run) =>
+          run.needsPersonCount > 0 &&
+          run.state !== "closed" &&
+          run.roles.supervisor.threadId !== null
+            ? [run.roles.supervisor.threadId]
+            : [],
+        );
         const content: Omit<PluginLiveState, "asOf"> = {
           initiatives: fragments
             .flatMap((fragment) => fragment.initiatives)
@@ -387,10 +469,13 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             .flatMap((fragment) => fragment.children)
             .toSorted(byId((child) => child.id)),
           decisions: decisionFragment.decisions.toSorted(byId((decision) => decision.cardId)),
-          waitingThreadIds: [...new Set(decisionFragment.waitingThreadIds)].toSorted(),
+          waitingThreadIds: [
+            ...new Set([...decisionFragment.waitingThreadIds, ...runWaiting]),
+          ].toSorted(),
           ...(cliSessions.length === 0
             ? {}
             : { cliSessions: cliSessions.toSorted(byId((session) => session.threadId)) }),
+          ...(runsFragment === null ? {} : { runs: sortedRuns, dispatch: runsFragment.dispatch }),
         };
         const current = yield* SubscriptionRef.get(live);
         if (current !== null) {
@@ -407,6 +492,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     [
       ...liveSources.map((source) => source.changes),
       ...(decisionSource === null ? [] : [decisionSource.changes]),
+      ...(runs === null ? [] : [runs.source.changes]),
     ],
     { concurrency: "unbounded" },
   ).pipe(
@@ -419,6 +505,31 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   const subscribeLive: Stream.Stream<PluginLiveState, PluginCardError> = SubscriptionRef.changes(
     live,
   ).pipe(Stream.filter((state): state is PluginLiveState => state !== null));
+
+  const runAttention: Stream.Stream<PluginRunAttention> = SubscriptionRef.changes(live).pipe(
+    Stream.filter((state): state is PluginLiveState => state !== null),
+    Stream.mapAccum(
+      (): ReadonlyArray<PluginRun> => [],
+      (previous, state) => {
+        const next = state.runs ?? [];
+        return [next, runAttentionTransitions(previous, next, state.asOf)] as const;
+      },
+    ),
+  );
+
+  const sendRunMessage = Effect.fn("PluginCards.sendRunMessage")(function* (
+    input: PluginRunSendInput,
+  ) {
+    if (runs === null) return yield* unavailableError;
+    const { steering } = yield* runs.readiness.current;
+    if (!steering.available) {
+      return yield* new PluginCardError({
+        reason: "steering-unavailable",
+        ...(steering.reason === null ? {} : { detail: steering.reason }),
+      });
+    }
+    return yield* runs.queue.send(input);
+  });
 
   const ownsDecision = Effect.fn("PluginCards.ownsDecision")(function* (
     threadId: ThreadId,
@@ -437,9 +548,21 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     answerDecision: answerFlow === null ? unavailable.answerDecision : answerFlow.answer,
     runAction,
     readAsset,
+    sendRunMessage,
+    cancelRunMessage: runs === null ? unavailable.cancelRunMessage : runs.queue.cancel,
+    retryRunMessage: runs === null ? unavailable.retryRunMessage : runs.queue.retry,
+    dropInitiative: runs === null ? unavailable.dropInitiative : runs.drop,
+    refreshDispatchReadiness:
+      runs === null ? unavailable.refreshDispatchReadiness : runs.readiness.refresh,
+    listRunSessions: runs === null ? unavailable.listRunSessions : runs.source.sessions,
+    runAttention,
   });
 });
 
-export const layer = Layer.effect(PluginCards, make()).pipe(
-  Layer.provide(Layer.mergeAll(PluginThreadIndex.layer, ThreadCommands.layer)),
-);
+export const layer = Layer.effect(
+  PluginCards,
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    return yield* make({ runs: { stateDir, initiativesRoot: yield* dispatchInitiativesRoot } });
+  }),
+).pipe(Layer.provide(Layer.mergeAll(PluginThreadIndex.layer, ThreadCommands.layer)));

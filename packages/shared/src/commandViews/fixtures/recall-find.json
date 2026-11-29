@@ -1,0 +1,117 @@
+{
+  "verb": "find",
+  "query": "example topic",
+  "scope": {
+    "repo": "github.com/example/project",
+    "all": false,
+    "cwd": "/home/example/project"
+  },
+  "sort": "concentration",
+  "hits": 10,
+  "redundant": 0,
+  "sessions": [
+    {
+      "id": "session-record-1",
+      "repo": "github.com/example/project",
+      "branch": "example-branch",
+      "hits": 10,
+      "hit_turns": 3,
+      "turns": 50,
+      "turns_known": true,
+      "agent_hits": 0,
+      "score": 0.05267761816055275,
+      "first": "2026-11-28",
+      "last": "2026-11-28",
+      "shown": [
+        {
+          "uuid": "session-record-2",
+          "ts": "2026-11-28T17:29:11.797Z",
+          "tier": "conversation",
+          "author": "assistant",
+          "offset": 44,
+          "length": 4,
+          "occurrences": 4,
+          "match": "word",
+          "terms": 2,
+          "snippet": "An excerpt about the «example» topic."
+        },
+        {
+          "uuid": "session-record-3",
+          "ts": "2026-11-28T17:30:09.914Z",
+          "tier": "conversation",
+          "author": "assistant",
+          "offset": 778,
+          "length": 4,
+          "occurrences": 2,
+          "match": "word",
+          "terms": 2,
+          "snippet": "A follow-up on the «example» topic."
+        },
+        {
+          "uuid": "session-record-4",
+          "ts": "2026-11-28T17:31:36.156Z",
+          "tier": "conversation",
+          "author": "assistant",
+          "offset": 1595,
+          "length": 4,
+          "occurrences": 4,
+          "match": "word",
+          "terms": 2,
+          "snippet": "A summary of the «example» topic."
+        }
+      ]
+    }
+  ],
+  "repos": [
+    {
+      "value": "github.com/example/project",
+      "hits": 10,
+      "sessions": 1
+    }
+  ],
+  "authors": [
+    {
+      "value": "assistant",
+      "hits": 10,
+      "sessions": 1
+    }
+  ],
+  "tiers": [
+    {
+      "value": "conversation",
+      "hits": 10,
+      "sessions": 1
+    }
+  ],
+  "coverage": {
+    "sessions": 8,
+    "sessions_searched": 7,
+    "turns": 2170,
+    "turns_searched": 1244,
+    "searched": ["conversation"],
+    "unsearched": ["invocation", "result"],
+    "archive_reaches_before_live": true,
+    "refreshed": true,
+    "refreshed_ago": "just now",
+    "query": {
+      "terms": ["example", "topic"],
+      "required": 2,
+      "total": 2,
+      "carried": ["example", "topic"]
+    },
+    "notes": ["Example notes 1."],
+    "stats": {
+      "bytes": 1140922,
+      "lines": 0,
+      "lines_known": false,
+      "words": 0,
+      "words_known": false,
+      "turns": 1244,
+      "passes": 1,
+      "elapsed_ms": 3382.5
+    },
+    "live_from": "2026-06-10T17:38:36Z",
+    "content_from": "2026-06-10T14:31:00Z",
+    "content_to": "2026-11-28T18:53:39Z"
+  }
+}

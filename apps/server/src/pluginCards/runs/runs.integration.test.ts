@@ -1,0 +1,380 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { PluginLiveState, ThreadId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProcessRunner from "../../processRunner.ts";
+import * as PluginCards from "../core/PluginCards.ts";
+import { PluginThreadIndex } from "../core/PluginThreadIndex.ts";
+import * as ThreadCommands from "../core/threadCommands.ts";
+
+const SLUG = "alpha-refactor";
+const OTHER_SLUG = "beta-cleanup";
+const DRIVER_SESSION = "00000000-0000-4000-8000-000000000002";
+const SUPERVISOR_SESSION = "00000000-0000-4000-8000-000000000003";
+const PREVIOUS_SUPERVISOR_SESSION = "00000000-0000-4000-8000-000000000008";
+const OTHER_SUPERVISOR_SESSION = "00000000-0000-4000-8000-000000000011";
+const DRIVER_THREAD = ThreadId.make("driver-thread");
+const SUPERVISOR_THREAD = ThreadId.make("supervisor-thread");
+const PREVIOUS_SUPERVISOR_THREAD = ThreadId.make("previous-supervisor-thread");
+const OTHER_SUPERVISOR_THREAD = ThreadId.make("other-supervisor-thread");
+
+const threadsBySession = new Map([
+  [DRIVER_SESSION, DRIVER_THREAD],
+  [SUPERVISOR_SESSION, SUPERVISOR_THREAD],
+  [PREVIOUS_SUPERVISOR_SESSION, PREVIOUS_SUPERVISOR_THREAD],
+  [OTHER_SUPERVISOR_SESSION, OTHER_SUPERVISOR_THREAD],
+]);
+
+interface Reply {
+  readonly out: string;
+  readonly code?: number;
+}
+
+const SENT: Reply = {
+  out: JSON.stringify({ v: 1, type: "tab-send", ok: true, duplicate: false, outcome: "submitted" }),
+};
+
+const services = Layer.provideMerge(ProcessRunner.layer, NodeServices.layer);
+type Services = Layer.Success<typeof services>;
+
+const index = Layer.succeed(
+  PluginThreadIndex,
+  PluginThreadIndex.of({
+    threadForClaudeSession: (sessionId) => Effect.succeed(threadsBySession.get(sessionId) ?? null),
+    threadsForDir: () => Effect.succeed([]),
+    threadForPid: () => Effect.succeed(null),
+    claudeTranscript: () => Effect.succeed(null),
+    decisionLookup: Effect.succeed({
+      checkouts: [],
+      threadForClaudeSession: () => Effect.succeed(null),
+    }),
+    decisionMappingChanges: Stream.empty,
+    checkouts: Effect.succeed([]),
+  }),
+);
+
+const threadCommands = Layer.succeed(ThreadCommands.ThreadCommands, {
+  list: () => Effect.succeed([]),
+  follow: () => Effect.succeed({ existing: [], completed: Stream.empty }),
+});
+
+// Writes are routed to their own fake dp directory, so their scripted replies are not consumed by
+// the reads the runs view makes at the same time.
+const ROUTING_DP = `#!/bin/sh
+case "$1 $2" in
+  "tab send" | "initiative show" | "initiative close") FAKE_DP_DIR="$FAKE_DP_DIR/writes" ;;
+esac
+export FAKE_DP_DIR
+exec "$(dirname "$0")/fake-dp.sh" "$@"
+`;
+
+const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
+  options: {
+    readonly dp?: "local-bin" | "missing";
+    readonly writes?: ReadonlyArray<Reply>;
+    readonly digest?: unknown;
+  } = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-runs-integration-" }),
+  );
+  const home = path.join(root, "home");
+  const localBin = path.join(home, ".local", "bin");
+  const fakeDir = path.join(root, "fake");
+  const writesDir = path.join(fakeDir, "writes");
+  const initiativesRoot = path.join(root, "initiatives");
+  const stateDir = path.join(root, "state");
+  for (const dir of [localBin, writesDir, path.join(initiativesRoot, ".pairs", SLUG), stateDir]) {
+    yield* fs.makeDirectory(dir, { recursive: true });
+  }
+  if (options.dp !== "missing") {
+    for (const name of ["fake-dp.sh", "pair-status.json", "pair-digest.json"]) {
+      yield* fs.copyFile(
+        path.join(import.meta.dirname, "fixtures", name),
+        path.join(localBin, name),
+      );
+    }
+    yield* fs.chmod(path.join(localBin, "fake-dp.sh"), 0o755);
+    yield* fs.writeFileString(path.join(localBin, "dp"), ROUTING_DP, { mode: 0o755 });
+  }
+  if (options.digest !== undefined) {
+    yield* fs.writeFileString(
+      path.join(localBin, "pair-digest.json"),
+      JSON.stringify(options.digest),
+    );
+  }
+  yield* fs.writeFileString(path.join(writesDir, "next"), "1\n");
+  for (const [position, reply] of (options.writes ?? []).entries()) {
+    yield* fs.writeFileString(path.join(writesDir, `${position + 1}.out`), reply.out);
+    yield* fs.writeFileString(path.join(writesDir, `${position + 1}.code`), `${reply.code ?? 0}\n`);
+  }
+
+  const cards = yield* PluginCards.make({
+    cardSources: [],
+    liveSources: [],
+    decisionSource: null,
+    runs: { stateDir, initiativesRoot },
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home),
+    // No dp on PATH: the only one is the installer's ~/.local/bin/dp.
+    Effect.provideService(HostProcess.Environment, {
+      PATH: "/usr/bin:/bin",
+      FAKE_DP_DIR: fakeDir,
+      DISPATCH_INITIATIVES_ROOT: initiativesRoot,
+    }),
+    Effect.provide(
+      Layer.mergeAll(
+        threadCommands,
+        index,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      ),
+    ),
+  );
+
+  const callsIn = (dir: string) =>
+    fs.readFileString(path.join(dir, "calls.log")).pipe(
+      Effect.orElseSucceed(() => ""),
+      Effect.map((log) =>
+        log
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => line.split("\t")),
+      ),
+    );
+
+  const editPairStatus = Effect.fn("RunsIntegrationTest.editPairStatus")(function* (
+    edit: (record: Record<string, unknown>) => Record<string, unknown>,
+  ) {
+    const file = path.join(localBin, "pair-status.json");
+    const status = JSON.parse(yield* fs.readFileString(file)) as {
+      readonly pairs: ReadonlyArray<Record<string, unknown>>;
+    };
+    yield* fs.writeFileString(
+      file,
+      JSON.stringify({
+        ...status,
+        pairs: status.pairs.map((record) => (record.initiative === SLUG ? edit(record) : record)),
+      }),
+    );
+    // dp rewrites the record on every state change; the runs view watches for exactly that.
+    yield* fs.writeFileString(
+      path.join(initiativesRoot, ".pairs", SLUG, "record.json"),
+      JSON.stringify({ initiative: SLUG }),
+    );
+  });
+
+  return {
+    cards,
+    home,
+    stateDir,
+    editPairStatus,
+    reads: callsIn(fakeDir),
+    writes: callsIn(writesDir),
+    liveState: (accept: (state: PluginLiveState) => boolean) =>
+      cards.subscribeLive.pipe(
+        Stream.filter(accept),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      ),
+  };
+});
+
+const runIn = (state: PluginLiveState, slug = SLUG) => state.runs?.find((run) => run.slug === slug);
+
+// Live rather than on the test clock: delivery runs a real dp subprocess, and its result is
+// republished through a debounce the test could only reach by advancing the clock blindly.
+const live = <E>(name: string, body: () => Effect.Effect<void, E, Scope.Scope | Services>) =>
+  it.live(name, () => body().pipe(Effect.provide(services)));
+
+const encodeLiveState = Schema.encodeEffect(PluginLiveState);
+const decodeLiveState = Schema.decodeEffect(PluginLiveState);
+
+describe("dispatch runs through PluginCards", () => {
+  live("publishes each run with its roles, and finds dp in ~/.local/bin", () =>
+    Effect.gen(function* () {
+      const h = yield* setup();
+      const state = yield* h.liveState(() => true);
+      const decoded = yield* decodeLiveState(yield* encodeLiveState(state));
+
+      // The fixture's closed pairs closed more than a day ago, so only the running ones show.
+      expect(decoded.runs?.map((run) => [run.slug, run.state])).toEqual([
+        [SLUG, "running"],
+        [OTHER_SLUG, "running"],
+      ]);
+      const run = runIn(decoded);
+      expect(run?.roles.driver).toMatchObject({
+        role: "driver",
+        sessionId: DRIVER_SESSION,
+        threadId: DRIVER_THREAD,
+        incarnation: 1,
+        incarnations: 1,
+        threadIds: [DRIVER_THREAD],
+      });
+      expect(run?.roles.supervisor).toMatchObject({
+        role: "supervisor",
+        sessionId: SUPERVISOR_SESSION,
+        threadId: SUPERVISOR_THREAD,
+        incarnation: 196,
+        incarnations: 6,
+        threadIds: [SUPERVISOR_THREAD, PREVIOUS_SUPERVISOR_THREAD],
+      });
+      expect(decoded.dispatch?.dp).toEqual({
+        status: "ok",
+        path: `${h.home}/.local/bin/dp`,
+        version: "0.81.0",
+        minimumVersion: "0.81.0",
+        detail: null,
+      });
+      expect(decoded.dispatch?.steering).toEqual({ available: true, reason: null });
+    }),
+  );
+
+  live("delivers a supervisor message to the current supervisor session through tab send", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ writes: [SENT] });
+      const text = "Pause after this wave";
+      const { message } = yield* h.cards.sendRunMessage({
+        slug: SLUG,
+        to: "supervisor",
+        text,
+        clientRequestId: "request-1",
+      });
+      expect(message).toMatchObject({ slug: SLUG, to: "supervisor", text, status: "queued" });
+
+      const state = yield* h.liveState(
+        (candidate) =>
+          runIn(candidate)?.messages.some(
+            (entry) => entry.id === message.id && entry.status === "delivered",
+          ) === true,
+      );
+      const delivered = runIn(state)?.messages.find((entry) => entry.id === message.id);
+      expect(delivered).toMatchObject({
+        status: "delivered",
+        reason: null,
+        targetSessionId: SUPERVISOR_SESSION,
+        attempts: 1,
+      });
+      expect(delivered?.deliveredAt).not.toBeNull();
+      expect(yield* h.writes).toEqual([
+        [
+          "tab",
+          "send",
+          SUPERVISOR_SESSION,
+          "--text",
+          text,
+          "--key",
+          `rucode:${message.id}:${SUPERVISOR_SESSION}:1`,
+          "--json",
+        ],
+      ]);
+    }),
+  );
+
+  live("refuses a message with steering-unavailable while dp is missing", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ dp: "missing" });
+      const state = yield* h.liveState(() => true);
+      expect(state.runs).toEqual([]);
+      expect(state.dispatch?.dp.status).toBe("missing");
+
+      const error = yield* h.cards
+        .sendRunMessage({ slug: SLUG, to: "supervisor", text: "Hello", clientRequestId: "r" })
+        .pipe(Effect.flip);
+      expect([error.reason, error.detail]).toEqual(["steering-unavailable", "dp-missing"]);
+      const fs = yield* FileSystem.FileSystem;
+      expect(yield* fs.exists(`${h.stateDir}/dispatch-runs/steering.json`)).toBe(false);
+    }),
+  );
+
+  live("drops an initiative through dp initiative close", () =>
+    Effect.gen(function* () {
+      const reason = "Superseded by the r2 plan";
+      const h = yield* setup({
+        writes: [{ out: JSON.stringify({ initiative: SLUG, closed: null }) }, { out: "" }],
+      });
+      const result = yield* h.cards.dropInitiative({ slug: SLUG, reason });
+      expect([result.slug, result.pairOpen]).toEqual([SLUG, true]);
+      expect(yield* h.writes).toEqual([
+        ["initiative", "show", SLUG, "--json"],
+        ["initiative", "close", SLUG, "--dropped", reason],
+      ]);
+    }),
+  );
+
+  live("puts the supervisor of a run needing a person among waiting threads, once", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({ writes: [SENT] });
+      const attention = yield* Queue.unbounded<{ slug: string; kind: string; threadId: unknown }>();
+      yield* h.cards.runAttention.pipe(
+        Stream.runForEach(({ slug, kind, threadId }) =>
+          Queue.offer(attention, { slug, kind, threadId }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      const first = yield* h.liveState(() => true);
+      expect(first.runs?.map((run) => run.needsPersonCount)).toEqual([1, 1]);
+      expect(first.waitingThreadIds).toEqual([OTHER_SUPERVISOR_THREAD, SUPERVISOR_THREAD]);
+
+      // Live states that change nothing about attention must not announce it again.
+      const { message } = yield* h.cards.sendRunMessage({
+        slug: SLUG,
+        to: "supervisor",
+        text: "Status?",
+        clientRequestId: "request-1",
+      });
+      yield* h.liveState(
+        (state) =>
+          runIn(state)?.messages.some(
+            (entry) => entry.id === message.id && entry.status === "delivered",
+          ) === true,
+      );
+      yield* h.editPairStatus((record) => ({ ...record, state: "degraded" }));
+
+      expect(yield* Effect.forEach([1, 2, 3], () => Queue.take(attention))).toEqual([
+        { slug: SLUG, kind: "needs-you", threadId: SUPERVISOR_THREAD },
+        { slug: OTHER_SLUG, kind: "needs-you", threadId: OTHER_SUPERVISOR_THREAD },
+        { slug: SLUG, kind: "degraded", threadId: SUPERVISOR_THREAD },
+      ]);
+    }),
+  );
+
+  live("leaves waiting threads empty while no run needs a person", () =>
+    Effect.gen(function* () {
+      const h = yield* setup({
+        digest: { v: 1, type: "pair-digest", state: "running", flags: ["status-stale-12m"] },
+      });
+      const state = yield* h.liveState(() => true);
+      expect(state.runs?.map((run) => run.needsPersonCount)).toEqual([0, 0]);
+      expect(state.waitingThreadIds).toEqual([]);
+    }),
+  );
+
+  live("stops waiting on a supervisor once its run closes", () =>
+    Effect.gen(function* () {
+      const h = yield* setup();
+      const first = yield* h.liveState(() => true);
+      expect(first.waitingThreadIds).toContain(SUPERVISOR_THREAD);
+
+      const closedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* h.editPairStatus((record) => ({ ...record, state: "closed", closed_at: closedAt }));
+      const closed = yield* h.liveState((state) => runIn(state)?.state === "closed");
+      expect(runIn(closed)?.needsPersonCount).toBe(1);
+      expect(closed.waitingThreadIds).toEqual([OTHER_SUPERVISOR_THREAD]);
+    }),
+  );
+});

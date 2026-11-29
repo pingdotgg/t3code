@@ -1,0 +1,191 @@
+{
+  "issue": {
+    "affectsVersions": [],
+    "assignee": {
+      "accountId": "1",
+      "displayName": "Example Person 1",
+      "emailAddress": "person1@example.com"
+    },
+    "attachments": [],
+    "comments": {
+      "comments": [
+        {
+          "author": {
+            "accountId": "2",
+            "displayName": "Example Person 2",
+            "emailAddress": "person2@example.com"
+          },
+          "body": "Example body 1.",
+          "created": "2026-08-11T11:34:18.811-0500",
+          "id": "6",
+          "updated": "2026-08-11T11:34:18.811-0500"
+        },
+        {
+          "author": {
+            "accountId": "2",
+            "displayName": "Example Person 2",
+            "emailAddress": "person2@example.com"
+          },
+          "body": "Example body 2.",
+          "created": "2026-08-13T08:55:02.024-0500",
+          "id": "7",
+          "updated": "2026-08-13T08:55:02.024-0500"
+        },
+        {
+          "author": {
+            "accountId": "2",
+            "displayName": "Example Person 2",
+            "emailAddress": "person2@example.com"
+          },
+          "body": "Example body 3.",
+          "created": "2026-08-13T08:55:45.134-0500",
+          "id": "8",
+          "updated": "2026-08-13T08:55:45.134-0500"
+        },
+        {
+          "author": {
+            "accountId": "2",
+            "displayName": "Example Person 2",
+            "emailAddress": "person2@example.com"
+          },
+          "body": "Example body 4.",
+          "created": "2026-08-13T11:09:46.497-0500",
+          "id": "9",
+          "updated": "2026-08-13T11:09:46.497-0500"
+        },
+        {
+          "author": {
+            "accountId": "2",
+            "displayName": "Example Person 2",
+            "emailAddress": "person2@example.com"
+          },
+          "body": "Example body 5.",
+          "created": "2026-08-13T11:40:01.661-0500",
+          "id": "10",
+          "updated": "2026-08-13T11:40:01.661-0500"
+        }
+      ],
+      "omitted": 7,
+      "total": 27
+    },
+    "components": [],
+    "created": "2026-07-16T14:44:31.716-0500",
+    "creator": {
+      "accountId": "1",
+      "displayName": "Example Person 1",
+      "emailAddress": "person1@example.com"
+    },
+    "customFields": {
+      "customfield_10002": [],
+      "customfield_10006": {
+        "id": "11",
+        "self": "https://jira.example.com/rest/api/3/customFieldOption/11",
+        "value": "Low"
+      },
+      "customfield_10014": "EXAMPLE-101",
+      "customfield_10100": "2026-08-10T21:01:17.431-0500",
+      "customfield_10143": [],
+      "customfield_10349": "0.0",
+      "customfield_10362": [],
+      "customfield_10422": {
+        "id": "12",
+        "self": "https://jira.example.com/rest/api/3/customFieldOption/12",
+        "value": "-None-"
+      },
+      "customfield_11556": {
+        "id": "13",
+        "self": "https://jira.example.com/rest/api/3/customFieldOption/13",
+        "value": "Low"
+      },
+      "customfield_18139": []
+    },
+    "description": "Example description 1.",
+    "duedate": null,
+    "fixVersions": [],
+    "id": "14",
+    "issueLinks": [],
+    "issueType": {
+      "iconUrl": "https://jira.example.com/images/icons/issuetypes/story.svg",
+      "id": "15",
+      "name": "Story"
+    },
+    "key": "EXAMPLE-102",
+    "labels": ["Example labels 1.", "Example labels 2.", "Example labels 3."],
+    "namedCustomFields": [
+      {
+        "id": "customfield_10143",
+        "name": "Request participants",
+        "type": "array<user>",
+        "value": []
+      },
+      {
+        "id": "customfield_10014",
+        "name": "Epic Link",
+        "type": "any",
+        "value": "EXAMPLE-101"
+      },
+      {
+        "id": "customfield_10006",
+        "name": "Change risk",
+        "type": "option",
+        "value": "Low"
+      },
+      {
+        "id": "customfield_10362",
+        "name": "Responders",
+        "type": "array<string>",
+        "value": []
+      },
+      {
+        "id": "customfield_10002",
+        "name": "Organizations",
+        "type": "array<sd-customerorganization>",
+        "value": []
+      }
+    ],
+    "parent": {
+      "issueType": "Epic",
+      "key": "EXAMPLE-101",
+      "status": "Done",
+      "summary": "Example summary 1."
+    },
+    "priority": {
+      "iconUrl": "https://jira.example.com/images/icons/priorities/low_new.svg",
+      "id": "16",
+      "name": "Low"
+    },
+    "project": {
+      "id": "17",
+      "key": "EXAMPLE",
+      "name": "Example name 6"
+    },
+    "reporter": {
+      "accountId": "1",
+      "displayName": "Example Person 1",
+      "emailAddress": "person1@example.com"
+    },
+    "resolution": null,
+    "resolutionDate": null,
+    "self": "https://jira.example.com/browse/EXAMPLE-102",
+    "sprints": [],
+    "status": {
+      "id": "18",
+      "name": "Done",
+      "statusCategory": "Done"
+    },
+    "statusCategoryChangedDate": "2026-08-18T15:11:24.350-0500",
+    "subtasks": [],
+    "summary": "Example summary 2.",
+    "timeTracking": null,
+    "updated": "2026-08-18T15:11:24.350-0500",
+    "votes": {
+      "hasVoted": false,
+      "votes": 0
+    },
+    "watches": {
+      "isWatching": true,
+      "watchCount": 2
+    }
+  },
+  "success": true
+}

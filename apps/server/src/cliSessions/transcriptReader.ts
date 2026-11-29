@@ -1,7 +1,10 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { claudeTranscriptUserText } from "../provider/Drivers/ClaudeCommandTranscript.ts";
+import {
+  claudeCommandRecord,
+  claudeTranscriptUserText,
+} from "../provider/Drivers/ClaudeCommandTranscript.ts";
 
 export interface TranscriptEntry {
   /** The record's uuid; a record that yields both reasoning and text suffixes the second `:1`. */
@@ -140,7 +143,11 @@ export function readTranscript(bytes: Uint8Array, offset: number): TranscriptRea
       if (reported && reported !== "<synthetic>") model = reported;
     }
     for (const entry of entriesOf(record)) {
-      if (firstPrompt === null && entry.role === "user") {
+      if (
+        firstPrompt === null &&
+        entry.role === "user" &&
+        claudeCommandRecord(entry.text)?.kind !== "output"
+      ) {
         firstPrompt = entry.text.split("\n")[0]!.slice(0, 100).trim() || null;
       }
       entries.push(entry);

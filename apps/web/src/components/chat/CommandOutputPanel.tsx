@@ -7,6 +7,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { CommandViewPanel } from "./commandViews/CommandViewPanel";
 import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
@@ -28,6 +29,9 @@ export function CommandOutputPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** Without it, the output always renders raw. */
+  readonly command?: string | undefined;
+  readonly exitCode?: number | undefined;
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
   const input = { threadId: props.threadId, itemId: props.itemId };
@@ -55,7 +59,7 @@ export function CommandOutputPanel(props: {
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
-  return (
+  const raw = (
     <div
       ref={scrollRef}
       onScroll={(event) => {
@@ -78,5 +82,15 @@ export function CommandOutputPanel(props: {
         ),
       )}
     </div>
+  );
+  return (
+    <CommandViewPanel
+      command={props.command ?? ""}
+      output={text}
+      truncated={data?.output.truncated ?? false}
+      running={data?.running ?? true}
+      exitCode={props.exitCode}
+      raw={raw}
+    />
   );
 }

@@ -131,6 +131,9 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { RunRouteContext, RunScreen } from "../runs/RunScreen";
+import { runRouteBody, type RunRouteBody } from "../runs/runPage.logic";
+import { useRunForThread } from "../runs/useEnvironmentRuns";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -172,6 +175,7 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
   readonly prompt?: string | string[];
+  readonly view?: string | string[];
 }>;
 
 interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
@@ -241,9 +245,54 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
           route={{ ...props.route, params: props.route.params.draft }}
         />
       ) : (
-        <LiveThreadRouteController {...props} />
+        <LiveThreadOrRun {...props} />
       )}
     </ThreadScreenHost>
+  );
+}
+
+function LiveThreadOrRun(props: ThreadRouteScreenProps) {
+  const params = props.route.params ?? {};
+  const environmentIdRaw = firstRouteParam(params.environmentId);
+  const threadIdRaw = firstRouteParam(params.threadId);
+  const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
+  const threadId = threadIdRaw ? ThreadId.make(threadIdRaw) : null;
+  const threadKey =
+    environmentId !== null && threadId !== null ? scopedThreadKey(environmentId, threadId) : null;
+  // A preview in the inspector pane stays a transcript; the Run page is a whole screen.
+  const match = useRunForThread(props.inspectorPresentation ? null : environmentId, threadId);
+  // Local, not a route param: an open Thread route is reused with its old params.
+  const [chosen, setChosen] = useState<{
+    readonly threadKey: string | null;
+    readonly body: RunRouteBody;
+  } | null>(null);
+  const body = runRouteBody({
+    match: match.kind,
+    viewParam: params.view,
+    chosen: chosen !== null && chosen.threadKey === threadKey ? chosen.body : null,
+  });
+  if (match.kind === "run" && body === "run" && environmentId !== null && threadId !== null) {
+    return (
+      <RunScreen
+        environmentId={environmentId}
+        routeThreadId={threadId}
+        run={match.run}
+        live={match.live}
+        onShowThread={() => setChosen({ threadKey, body: "thread" })}
+      />
+    );
+  }
+  // Always wrapped, so the live state arriving does not remount the transcript.
+  return (
+    <RunRouteContext
+      value={
+        match.kind === "run"
+          ? { run: match.run, openRun: () => setChosen({ threadKey, body: "run" }) }
+          : null
+      }
+    >
+      <LiveThreadRouteController {...props} />
+    </RunRouteContext>
   );
 }
 
@@ -383,6 +432,7 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const runRoute = use(RunRouteContext);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -1024,6 +1074,7 @@ function ThreadRouteContent(
                 inspectorMode={inspectorMode}
                 onOpenFilesInspector={handleOpenFilesInspector}
                 onReturnToThread={props.onReturnToThread}
+                onOpenRun={runRoute?.openRun}
               />
             )
           }

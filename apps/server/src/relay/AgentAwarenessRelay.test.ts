@@ -8,6 +8,11 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  type PluginDispatchReadiness,
+  type PluginLiveInitiative,
+  type PluginLiveState,
+  type PluginRun,
+  type PluginRunRole,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -41,6 +46,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as PluginCards from "../pluginCards/core/PluginCards.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
@@ -172,13 +178,19 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly subscribeLive?: PluginCards.PluginCards["Service"]["subscribeLive"];
+    readonly publishingEnabled?: boolean;
+    readonly projectMissing?: boolean;
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
     options.linked === false
       ? []
       : [
-          [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
+          [
+            PUBLISH_AGENT_ACTIVITY_SECRET,
+            new TextEncoder().encode(String(options.publishingEnabled ?? true)),
+          ],
           [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
@@ -311,6 +323,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+    Effect.provideService(PluginCards.PluginCards, {
+      ...PluginCards.unavailable,
+      subscribeLive: options.subscribeLive ?? Stream.empty,
+    }),
     Effect.provideService(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
       getDescriptor: unused(),
@@ -326,12 +342,502 @@ const makeTestRelay = Effect.fnUntraced(function* (
       listPage: unused,
       getShell: unused,
       listShells: unused,
-      getById: () => Effect.succeedSome(project),
+      getById: (id) =>
+        id === PROJECT_ID && !options.projectMissing
+          ? Effect.succeedSome(project)
+          : Effect.succeedNone,
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
   return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+});
+
+const ALERT_AT = "2026-09-04T12:01:00.000Z";
+const initiative: PluginLiveInitiative = {
+  slug: "run-one",
+  title: "Phone delivery",
+  closed: false,
+  wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 1 },
+  settled: { count: 0, total: 1 },
+  running: 1,
+  openDecisions: 1,
+  spend: { usd: null, state: "unknown" },
+  orchestratorThreadId: null,
+  asOf: NOW,
+  parts: [],
+};
+
+const runRole = (role: PluginRunRole, threadId: ThreadId | null) => ({
+  role,
+  sessionId: null,
+  threadId,
+  incarnation: 1,
+  incarnations: 1,
+  threadIds: threadId === null ? [] : [threadId],
+  model: role === "supervisor" ? "Opus" : "Sonnet",
+  name: null,
+  paneId: null,
+  attachCommand: null,
+});
+
+const activeRun: PluginRun = {
+  slug: "run-one",
+  dir: "/workspace/run-checkout/",
+  state: "running",
+  stateReason: null,
+  stateAt: null,
+  admission: "open",
+  done: false,
+  needsPersonCount: 0,
+  flags: [],
+  flagsAt: null,
+  lastCheckIn: null,
+  spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
+  roles: {
+    driver: runRole("driver", SECOND_THREAD_ID),
+    supervisor: runRole("supervisor", THREAD_ID),
+  },
+  messages: [],
+  updatedAt: NOW,
+  closedAt: null,
+};
+
+const dispatchReadiness = (status: PluginDispatchReadiness["dp"]["status"]) =>
+  ({
+    checkedAt: ALERT_AT,
+    dp: {
+      status,
+      path: "/usr/bin/dp",
+      version: "0.81.0",
+      minimumVersion: "0.81.0",
+      detail: null,
+    },
+    tmux: { available: true, version: null, reason: null },
+    claude: { found: true, version: null },
+    messaging: { usable: true, reason: null },
+    steering: { available: true, reason: null },
+  }) satisfies PluginDispatchReadiness;
+
+const liveState = (runs?: ReadonlyArray<PluginRun>): PluginLiveState => ({
+  asOf: ALERT_AT,
+  dispatch: dispatchReadiness("ok"),
+  initiatives: [{ ...initiative, slug: "other-run", title: "Other work" }, initiative],
+  children: [],
+  waitingThreadIds: [],
+  decisions: [
+    {
+      cardId: "decision:private",
+      decisionId: "private",
+      dir: activeRun.dir,
+      kind: "choice",
+      question: "Private decision question",
+      initiative: activeRun.slug,
+      part: "delivery",
+      threadId: THREAD_ID,
+      needsPerson: true,
+      raisedAt: NOW,
+      applyAfter: null,
+    },
+  ],
+  ...(runs === undefined ? {} : { runs }),
+});
+
+const makeRunRelay = Effect.fnUntraced(function* (options?: Parameters<typeof makeTestRelay>[0]) {
+  const snapshots = yield* Queue.unbounded<PluginLiveState>();
+  const pulls = yield* Queue.unbounded<void>();
+  const stopped = yield* Deferred.make<void>();
+  const awaitPull = Effect.raceFirst(
+    Queue.take(pulls),
+    Deferred.await(stopped).pipe(Effect.andThen(Effect.die("Run snapshot subscription ended"))),
+  );
+  const harness = yield* makeTestRelay({
+    ...options,
+    subscribeLive: Stream.fromEffectRepeat(
+      Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(snapshots))),
+    ).pipe(Stream.ensuring(Deferred.succeed(stopped, undefined))),
+  });
+  yield* harness.relay.start();
+  yield* awaitPull;
+  const pushSnapshot = Effect.fnUntraced(function* (snapshot: PluginLiveState) {
+    yield* Queue.offer(snapshots, snapshot);
+    yield* awaitPull;
+    yield* harness.relay.drain;
+  });
+  return { ...harness, pushSnapshot };
+});
+
+describe("run agent activity", () => {
+  it.effect.each([
+    {
+      change: { needsPersonCount: 1 },
+      title: "Phone delivery needs you",
+      headline: "Run needs you",
+      detail: "A decision is waiting for you.",
+    },
+    {
+      change: { state: "degraded", stateReason: "Private pair state reason" },
+      title: "Phone delivery degraded",
+      headline: "Run degraded",
+      detail: "The run reported a problem.",
+    },
+  ] as const)(
+    "publishes $headline once with only fixed detail",
+    ({ change, title, headline, detail }) =>
+      Effect.gen(function* () {
+        const { pushSnapshot, publications } = yield* makeRunRelay({
+          readShell: (id) => Effect.succeed(id === THREAD_ID ? shell() : null),
+        });
+        const attentionRun = { ...activeRun, ...change };
+        yield* pushSnapshot(liveState([activeRun]));
+        assert.deepStrictEqual(publications, []);
+        yield* pushSnapshot(liveState([attentionRun]));
+        assert.deepStrictEqual(
+          publications.map(({ state }) => state),
+          [
+            {
+              environmentId: EnvironmentId.make("relay-environment"),
+              threadId: THREAD_ID,
+              projectTitle: "Project",
+              threadTitle: title,
+              phase: "waiting_for_input",
+              headline,
+              detail,
+              modelTitle: "Opus",
+              updatedAt: ALERT_AT,
+              deepLink: "/threads/relay-environment/relay-thread",
+            },
+          ],
+        );
+        yield* pushSnapshot({
+          ...liveState([attentionRun]),
+          asOf: "2026-09-04T12:02:00.000Z",
+        });
+        assert.equal(publications.length, 1);
+      }),
+  );
+
+  it.effect("does not turn an increased positive count or completion into another alert", () =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 2 }]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 2, done: true }]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => state?.threadTitle),
+        ["Phone delivery needs you"],
+      );
+    }),
+  );
+
+  it.effect.each([
+    ["already needs a person at startup", [], { needsPersonCount: 1 }],
+    ["already degraded at startup", [], { state: "degraded" }],
+    [
+      "first needs a person after other runs are known",
+      [liveState([activeRun])],
+      { needsPersonCount: 1 },
+    ],
+    ["first appears degraded after an absent runs key", [liveState()], { state: "degraded" }],
+    ["first appears degraded beside another run", [liveState([activeRun])], { state: "degraded" }],
+  ] as const)("baselines a run that %s", ([_name, previous, change]) =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      for (const snapshot of previous) yield* pushSnapshot(snapshot);
+      const first = {
+        ...activeRun,
+        ...change,
+        ...(previous.length === 0 ? {} : { slug: "new-run" }),
+      };
+      yield* pushSnapshot(liveState([first]));
+      assert.deepStrictEqual(publications, []);
+    }),
+  );
+
+  it.effect.each([
+    ["the runs list is absent", liveState()],
+    ["dispatch is not ready", { ...liveState([]), dispatch: dispatchReadiness("incompatible") }],
+  ] as const)("keeps a live run alert through a snapshot where $0", ([_name, untrusted]) =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      const needy = { ...activeRun, needsPersonCount: 1 };
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([needy]));
+      yield* pushSnapshot(untrusted);
+      yield* pushSnapshot(liveState([needy]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase, state?.headline]),
+        [[THREAD_ID, "waiting_for_input", "Run needs you"]],
+      );
+    }),
+  );
+
+  it.effect("publishes nothing when an otherwise quiet run becomes done", () =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, done: true }]));
+      assert.deepStrictEqual(publications, []);
+    }),
+  );
+
+  it.effect("publishes nothing for a run with no current role thread", () =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      const unbound = {
+        ...activeRun,
+        roles: {
+          driver: { ...activeRun.roles.driver, threadId: null },
+          supervisor: { ...activeRun.roles.supervisor, threadId: null },
+        },
+      };
+      yield* pushSnapshot(liveState([unbound]));
+      yield* pushSnapshot(liveState([{ ...unbound, state: "degraded", needsPersonCount: 1 }]));
+      assert.deepStrictEqual(publications, []);
+    }),
+  );
+
+  it.effect.each([
+    { name: "the shell is missing", shellMissing: true, projectMissing: false },
+    { name: "the project is missing", shellMissing: false, projectMissing: true },
+  ])("uses the driver and the checkout name when $name", ({ shellMissing, projectMissing }) =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications, shellReads } = yield* makeRunRelay({
+        readShell: () => Effect.succeed(shellMissing ? null : shell({ id: SECOND_THREAD_ID })),
+        projectMissing,
+      });
+      const driverOnly = {
+        ...activeRun,
+        slug: "slug-without-initiative",
+        roles: { ...activeRun.roles, supervisor: runRole("supervisor", null) },
+      };
+      yield* pushSnapshot(liveState([driverOnly]));
+      yield* pushSnapshot(liveState([{ ...driverOnly, needsPersonCount: 1 }]));
+      assert.deepStrictEqual(shellReads, [SECOND_THREAD_ID]);
+      assert.equal(publications.length, 1);
+      assert.include(publications[0]?.state, {
+        threadId: SECOND_THREAD_ID,
+        projectTitle: "run-checkout",
+        threadTitle: "slug-without-initiative needs you",
+        deepLink: "/threads/relay-environment/relay-thread-2",
+      });
+    }),
+  );
+
+  it.effect.each([
+    [
+      "person is no longer needed",
+      { needsPersonCount: 1 },
+      "Phone delivery needs you",
+      [activeRun],
+    ],
+    ["degradation recovers", { state: "degraded" }, "Phone delivery degraded", [activeRun]],
+    [
+      "the run closes while a person is still counted",
+      { needsPersonCount: 1 },
+      "Phone delivery needs you",
+      [{ ...activeRun, needsPersonCount: 1, state: "closed" }],
+    ],
+    ["the run leaves the snapshot", { needsPersonCount: 1 }, "Phone delivery needs you", []],
+  ] as const)("republishes the supervisor's own state when %s", ([_name, change, title, end]) =>
+    Effect.gen(function* () {
+      const { relay, pushSnapshot, publications } = yield* makeRunRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, ...change }]));
+      yield* pushSnapshot(liveState(end));
+      yield* pushSnapshot(liveState(end));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase, state?.threadTitle]),
+        [
+          ["relay-thread", "running", "Thread"],
+          ["relay-thread", "waiting_for_input", title],
+          ["relay-thread", "running", "Thread"],
+        ],
+      );
+    }),
+  );
+
+  it.effect(
+    "publishes only the run alert when the thread publishes while the alert is pending",
+    () =>
+      Effect.gen(function* () {
+        const { relay, pushSnapshot, publications } = yield* makeRunRelay();
+        yield* pushSnapshot(liveState([activeRun]));
+        yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.drain;
+        assert.deepStrictEqual(
+          publications.map(({ state }) => [state?.threadId, state?.phase, state?.headline]),
+          [[THREAD_ID, "waiting_for_input", "Run needs you"]],
+        );
+      }),
+  );
+
+  it.effect("republishes a pending run alert once publishing is enabled again", () =>
+    Effect.gen(function* () {
+      const { relay, secrets, pushSnapshot, publications } = yield* makeRunRelay();
+      const encode = (value: string) => new TextEncoder().encode(value);
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
+      yield* relay.publishThread(THREAD_ID);
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("true"));
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.headline]),
+        [
+          [THREAD_ID, "Run needs you"],
+          [THREAD_ID, "Run needs you"],
+        ],
+      );
+    }),
+  );
+
+  it.effect("clears the thread the run alerted on after the supervisor relaunches", () =>
+    Effect.gen(function* () {
+      const relaunched = ThreadId.make("relaunched-supervisor");
+      const { pushSnapshot, publications, shellReads } = yield* makeRunRelay({
+        readShell: (id) => Effect.succeed(shell({ id })),
+      });
+      const needy = { ...activeRun, needsPersonCount: 1 };
+      const relaunchedRun = {
+        ...needy,
+        roles: { ...needy.roles, supervisor: runRole("supervisor", relaunched) },
+      };
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([needy]));
+      yield* pushSnapshot(liveState([relaunchedRun]));
+      yield* pushSnapshot(liveState([{ ...relaunchedRun, needsPersonCount: 0 }]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase]),
+        [
+          [THREAD_ID, "waiting_for_input"],
+          [THREAD_ID, "running"],
+        ],
+      );
+      assert.notInclude(shellReads.slice(1), relaunched);
+    }),
+  );
+
+  it.effect(
+    "returns the old thread to its own state when the alert moves to a relaunched thread",
+    () =>
+      Effect.gen(function* () {
+        const relaunched = ThreadId.make("relaunched-supervisor");
+        const { pushSnapshot, publications } = yield* makeRunRelay({
+          readShell: (id) => Effect.succeed(shell({ id })),
+        });
+        const needy = { ...activeRun, needsPersonCount: 1 };
+        yield* pushSnapshot(liveState([activeRun]));
+        yield* pushSnapshot(liveState([needy]));
+        yield* pushSnapshot(
+          liveState([
+            {
+              ...needy,
+              state: "degraded",
+              roles: { ...needy.roles, supervisor: runRole("supervisor", relaunched) },
+            },
+          ]),
+        );
+        assert.deepStrictEqual(
+          publications.map(({ state }) => [state?.threadId, state?.phase, state?.headline]),
+          [
+            [THREAD_ID, "waiting_for_input", "Run needs you"],
+            [THREAD_ID, "running", "Agent is working"],
+            [relaunched, "waiting_for_input", "Run degraded"],
+          ],
+        );
+      }),
+  );
+
+  it.effect("publishes distinct runs transitioning in the same snapshot", () =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay();
+      const otherRun = {
+        ...activeRun,
+        slug: "other-run",
+        roles: {
+          driver: runRole("driver", THREAD_ID),
+          supervisor: runRole("supervisor", SECOND_THREAD_ID),
+        },
+      };
+      yield* pushSnapshot(liveState([activeRun, otherRun]));
+      yield* pushSnapshot(
+        liveState([
+          { ...otherRun, state: "degraded" },
+          { ...activeRun, needsPersonCount: 1 },
+        ]),
+      );
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.threadTitle]),
+        [
+          ["relay-thread-2", "Other work degraded"],
+          ["relay-thread", "Phone delivery needs you"],
+        ],
+      );
+    }),
+  );
+
+  it.effect.each([
+    ["publishing is disabled", { publishingEnabled: false }],
+    ["relay credentials are missing", { linked: false }],
+  ] as const)("skips a run alert when %s", ([_name, options]) =>
+    Effect.gen(function* () {
+      const { pushSnapshot, publications } = yield* makeRunRelay(options);
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+      assert.deepStrictEqual(publications, []);
+    }),
+  );
+
+  it.effect("retries the same run alert after a relay request fails", () =>
+    Effect.gen(function* () {
+      const { relay, pushSnapshot, publications } = yield* makeRunRelay({
+        respond: (attempt) =>
+          attempt === 1
+            ? new Response(null, { status: 503 })
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => state?.threadTitle),
+        ["Phone delivery needs you"],
+      );
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.phase, state?.threadTitle, state?.updatedAt]),
+        [
+          ["waiting_for_input", "Phone delivery needs you", ALERT_AT],
+          ["waiting_for_input", "Phone delivery needs you", ALERT_AT],
+        ],
+      );
+    }),
+  );
+
+  it.effect("keeps publishing thread activity when plugin cards are unavailable", () =>
+    Effect.gen(function* () {
+      const unavailable = yield* Deferred.make<void>();
+      const { relay, publications } = yield* makeTestRelay({
+        subscribeLive: PluginCards.unavailable.subscribeLive.pipe(
+          Stream.tapError(() => Deferred.succeed(unavailable, undefined)),
+        ),
+      });
+      yield* relay.start();
+      yield* Deferred.await(unavailable);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.include(publications[0]?.state, {
+        phase: "running",
+        threadId: THREAD_ID,
+        threadTitle: "Thread",
+        deepLink: "/threads/relay-environment/relay-thread",
+      });
+    }),
+  );
 });
 
 describe("AgentAwarenessRelay", () => {

@@ -69,7 +69,8 @@ describe("readTranscript", () => {
     ]);
   });
 
-  it("rewrites a Claude command record and drops its local command output", () => {
+  it("rewrites a Claude command record and keeps its raw local command output", () => {
+    const stdout = "<local-command-stdout>Set model to opus</local-command-stdout>";
     const read = readTranscript(
       bytes(
         lines(
@@ -81,14 +82,68 @@ describe("readTranscript", () => {
             "u2",
             "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>",
           ),
-          human("u3", "<local-command-stdout>Set model to opus</local-command-stdout>"),
+          human("u3", stdout),
         ),
       ),
       0,
     );
 
     expect.soft(read.title).toBe("$review-pr PR 12");
-    expect(read.entries.map(({ text }) => text)).toEqual(["$review-pr PR 12", "/model opus"]);
+    expect(read.entries.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: "user", text: "$review-pr PR 12" },
+      { role: "user", text: "/model opus" },
+      { role: "user", text: stdout },
+    ]);
+  });
+
+  it.each([
+    ["stdout", "<local-command-stdout>Set model to opus</local-command-stdout>"],
+    ["empty stdout", "<local-command-stdout></local-command-stdout>"],
+    ["the stdout placeholder", "<local-command-stdout>(no content)</local-command-stdout>"],
+    [
+      "multiline stderr",
+      "<local-command-stderr>Could not set model\nto opus</local-command-stderr>",
+    ],
+  ])("keeps %s as a raw user entry without deriving a title", (_, text) => {
+    const read = readTranscript(bytes(lines(human("u1", text))), 0);
+
+    expect
+      .soft(read.entries)
+      .toEqual([{ uuid: "u1", role: "user", text, createdAt: "2026-11-20T10:00:00.000Z" }]);
+    expect(read.title).toBeNull();
+  });
+
+  it("uses the first prompt after repeated stdout records as the title", () => {
+    const stdout = "<local-command-stdout>Set model to opus</local-command-stdout>";
+    const read = readTranscript(
+      bytes(
+        lines(
+          human("u1", "", {
+            origin: undefined,
+            message: { role: "user", content: [{ type: "text", text: stdout }] },
+          }),
+          human("u2", stdout),
+          human("u3", "Fix the sidebar\nDetails"),
+        ),
+      ),
+      0,
+    );
+
+    expect.soft(read.title).toBe("Fix the sidebar");
+    expect(read.entries.map(({ uuid, role, text }) => ({ uuid, role, text }))).toEqual([
+      { uuid: "u1", role: "user", text: stdout },
+      { uuid: "u2", role: "user", text: stdout },
+      { uuid: "u3", role: "user", text: "Fix the sidebar\nDetails" },
+    ]);
+  });
+
+  it.each([
+    "<local-command-stdout>example</local-command-stdout> is a tag",
+    "<local-command-stdout>unfinished tag",
+  ])("uses the first prompt that merely resembles output as the title (%s)", (text) => {
+    const read = readTranscript(bytes(lines(human("u1", text), human("u2", "Later"))), 0);
+
+    expect(read.title).toBe(text);
   });
 
   it("reports the model of the last assistant record the terminal wrote", () => {
@@ -169,16 +224,19 @@ describe("readTranscript", () => {
     ).toEqual([]);
   });
 
-  it("waits for a trailing partial line and emits it once completed", () => {
+  it("waits for a trailing partial stdout line and emits it once completed", () => {
+    const stdout = "<local-command-stdout>Set model to opus</local-command-stdout>";
     const complete = lines(human("u1", "first"));
-    const partial = JSON.stringify(human("u2", "second"));
+    const partial = JSON.stringify(human("u2", stdout));
     const firstRead = readTranscript(bytes(complete + partial.slice(0, 20)), 0);
     expect(firstRead.entries.map((entry) => entry.uuid)).toEqual(["u1"]);
     expect(firstRead.offset).toBe(bytes(complete).byteLength);
 
     const rest = bytes(`${complete}${partial}\n`).slice(firstRead.offset);
     const secondRead = readTranscript(rest, firstRead.offset);
-    expect(secondRead.entries.map((entry) => entry.uuid)).toEqual(["u2"]);
+    expect(secondRead.entries).toEqual([
+      { uuid: "u2", role: "user", text: stdout, createdAt: "2026-11-20T10:00:00.000Z" },
+    ]);
     expect(secondRead.offset).toBe(bytes(`${complete}${partial}\n`).byteLength);
   });
 

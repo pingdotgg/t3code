@@ -41,6 +41,7 @@ import {
   isTimelineMinimapTurnVisible,
   resolveAssistantMessageCopyState,
   sameRowsInput,
+  timelineEntryStartsResponse,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
 } from "./MessagesTimeline.logic";
@@ -336,6 +337,7 @@ describe("deriveMessagesTimelineRows", () => {
           type: "command_execution",
           input: "pwd",
           output: "",
+          summary: undefined,
         },
         {
           ...common,
@@ -2900,6 +2902,104 @@ describe("deriveMessagesTimelineRows", () => {
       }
     },
   );
+
+  describe("Claude command records", () => {
+    const at = "2026-11-28T00:00:00Z";
+    const commandEntry = (
+      id: string,
+      text: string,
+      commandRecord?: "command" | "output",
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt: at,
+      message: {
+        id: MessageId.make(id),
+        role: "user",
+        text,
+        runId: null,
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+        inputIntent: "turn_start",
+      },
+      projectedItem: {
+        item: { type: "user_message", messageId: id, text, commandRecord },
+      } as unknown as OrchestrationV2ProjectedTurnItem,
+    });
+    const reply: TimelineEntry = {
+      kind: "message",
+      id: "reply",
+      createdAt: at,
+      message: {
+        id: MessageId.make("reply"),
+        role: "assistant",
+        text: "Switched.",
+        runId: null,
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+    };
+    const derive = (timelineEntries: TimelineEntry[]) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: null,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    it("turns an output record into one system note between the command and the reply", () => {
+      const rows = derive([
+        commandEntry("cmd", "/model opus", "command"),
+        commandEntry("note", "Set model to `Opus 5.5`", "output"),
+        reply,
+      ]);
+      expect(rows.map((row) => row.kind)).toEqual(["message", "system-note", "message"]);
+      expect(rows[1]).toMatchObject({
+        kind: "system-note",
+        id: "note",
+        text: "Set model to Opus 5.5",
+      });
+    });
+
+    it.each(["", "   \n"])("renders no row for an output record with text %j", (text) => {
+      const rows = derive([commandEntry("note", text, "output"), reply]);
+      expect(rows.map((row) => row.id)).toEqual(["reply"]);
+    });
+
+    it.each([
+      ["/model opus", { name: "/model", args: "opus" }],
+      ["/clear", { name: "/clear", args: "" }],
+      ["/review  the diff\nplease", { name: "/review", args: "the diff\nplease" }],
+    ])("keeps %j as a message row carrying its command parts", (text, localCommand) => {
+      const rows = derive([commandEntry("cmd", text, "command")]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ kind: "message", id: "cmd", localCommand });
+    });
+
+    it("gives no command parts to a command record whose text is not a slash command", () => {
+      const rows = derive([commandEntry("cmd", "opus", "command")]);
+      expect(rows[0]).toMatchObject({ kind: "message" });
+      expect(rows[0]).not.toHaveProperty("localCommand");
+    });
+
+    it.each([
+      ["a slash-led prompt typed in a client", "/model opus", undefined],
+      ["an absolute path", "/usr/bin/env node", undefined],
+    ] as const)("leaves %s without command parts", (_label, text, record) => {
+      const rows = derive([commandEntry("cmd", text, record)]);
+      expect(rows[0]).toMatchObject({ kind: "message", id: "cmd" });
+      expect(rows[0]).not.toHaveProperty("localCommand");
+    });
+
+    it("does not let a note start a response or count as a user prompt", () => {
+      const note = commandEntry("note", "Set model to `Opus 5.5`", "output");
+      expect(timelineEntryStartsResponse(note)).toBe(false);
+      expect(timelineEntryStartsResponse(commandEntry("cmd", "/model opus", "command"))).toBe(true);
+    });
+  });
 });
 
 describe("v2 run and attempt history", () => {

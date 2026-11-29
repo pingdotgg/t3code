@@ -43,7 +43,17 @@ export const PluginCardErrorReason = Schema.Literals([
   "terminal-only",
   "answer-in-progress",
   "dp-missing",
+  "dp-incompatible",
   "dp-failed",
+  "run-not-found",
+  "run-closed",
+  "message-refused",
+  "message-not-found",
+  "message-not-cancellable",
+  "message-not-retryable",
+  "steering-unavailable",
+  "initiative-closed",
+  "drop-in-progress",
   "message-not-in-transcript",
   "chat-quote-invalid",
   "protected-decision",
@@ -62,7 +72,17 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "terminal-only": "This decision can only be answered from a terminal.",
   "answer-in-progress": "This decision is already being answered.",
   "dp-missing": "The tool for recording answers is missing on this machine.",
+  "dp-incompatible": "The installed version of dispatch is incompatible.",
   "dp-failed": "Couldn't record your answer.",
+  "run-not-found": "This run could not be found.",
+  "run-closed": "This run has already closed.",
+  "message-refused": "This message could not be queued.",
+  "message-not-found": "This message could not be found.",
+  "message-not-cancellable": "This message can no longer be cancelled.",
+  "message-not-retryable": "This message is in a state that prevents retrying it.",
+  "steering-unavailable": "Steering is unavailable on this server.",
+  "initiative-closed": "This initiative has already closed.",
+  "drop-in-progress": "This initiative is already being dropped.",
   "message-not-in-transcript": "The answer message has not reached the chat transcript yet.",
   "chat-quote-invalid": "The answer message could not be quoted from the chat transcript.",
   "protected-decision": "This decision is protected and cannot be answered from here.",
@@ -442,6 +462,177 @@ export const PluginLiveDecision = Schema.Struct({
 });
 export type PluginLiveDecision = typeof PluginLiveDecision.Type;
 
+export const PluginSpendState = Schema.Literals(["exact", "estimated", "incomplete", "unknown"]);
+export type PluginSpendState = typeof PluginSpendState.Type;
+
+export const PluginRunRole = Schema.Literals(["driver", "supervisor"]);
+export type PluginRunRole = typeof PluginRunRole.Type;
+
+export const PluginRunPairState = Schema.Literals([
+  "running",
+  "degraded",
+  "maintenance",
+  "closing",
+  "closed",
+]);
+export type PluginRunPairState = typeof PluginRunPairState.Type;
+
+export const PluginRunFlagKind = Schema.Literals([
+  "needs-person",
+  "driver-waiting",
+  "status-stale",
+  "heartbeat-late",
+  "spend-near-ceiling",
+  "run-done",
+  "arm-missing",
+  "watch-missing",
+  "other",
+]);
+export type PluginRunFlagKind = typeof PluginRunFlagKind.Type;
+
+export const PluginRunFlag = Schema.Struct({ kind: PluginRunFlagKind, raw: Schema.String });
+export type PluginRunFlag = typeof PluginRunFlag.Type;
+
+export const PluginRunRoleState = Schema.Struct({
+  role: PluginRunRole,
+  sessionId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(ThreadId),
+  incarnation: Schema.Number,
+  incarnations: Schema.Number,
+  threadIds: Schema.Array(ThreadId),
+  model: Schema.NullOr(Schema.String),
+  name: Schema.NullOr(Schema.String),
+  paneId: Schema.NullOr(Schema.String),
+  attachCommand: Schema.NullOr(Schema.String),
+});
+export type PluginRunRoleState = typeof PluginRunRoleState.Type;
+
+export const PluginRunCheckIn = Schema.Struct({ at: IsoDateTime, text: Schema.String });
+export type PluginRunCheckIn = typeof PluginRunCheckIn.Type;
+
+export const PluginRunSpend = Schema.Struct({
+  usd: Schema.NullOr(Schema.Number),
+  ceilingUsd: Schema.NullOr(Schema.Number),
+  state: PluginSpendState,
+  asOf: Schema.NullOr(IsoDateTime),
+});
+export type PluginRunSpend = typeof PluginRunSpend.Type;
+
+export const PluginRunMessageId = TrimmedNonEmptyString;
+export type PluginRunMessageId = typeof PluginRunMessageId.Type;
+
+export const PluginRunMessageStatus = Schema.Literals([
+  "queued",
+  "sending",
+  "delivered",
+  "unconfirmed",
+  "failed",
+  "stuck",
+  "cancelled",
+]);
+export type PluginRunMessageStatus = typeof PluginRunMessageStatus.Type;
+
+export const PluginRunMessageReason = Schema.Literals([
+  "busy",
+  "waiting-on-terminal",
+  "composer-not-empty",
+  "operation-in-progress",
+  "role-unbound",
+  "unsettled-send",
+  "ambiguous",
+  "target-missing",
+  "terminal-unavailable",
+  "tool-missing",
+  "not-confirmed",
+  "refused",
+  "dp-missing",
+  "dp-incompatible",
+  "dp-failed",
+  "run-closed",
+]);
+export type PluginRunMessageReason = typeof PluginRunMessageReason.Type;
+
+export const PluginRunMessage = Schema.Struct({
+  id: PluginRunMessageId,
+  slug: Schema.String,
+  to: PluginRunRole,
+  text: Schema.String,
+  sentText: Schema.NullOr(Schema.String),
+  filePath: Schema.NullOr(Schema.String),
+  attachmentCount: Schema.Number,
+  status: PluginRunMessageStatus,
+  reason: Schema.NullOr(PluginRunMessageReason),
+  detail: Schema.NullOr(Schema.String),
+  targetSessionId: Schema.NullOr(Schema.String),
+  attempts: Schema.Number,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  deliveredAt: Schema.NullOr(IsoDateTime),
+});
+export type PluginRunMessage = typeof PluginRunMessage.Type;
+
+export const PluginRun = Schema.Struct({
+  slug: Schema.String,
+  dir: Schema.String,
+  state: PluginRunPairState,
+  stateReason: Schema.NullOr(Schema.String),
+  stateAt: Schema.NullOr(IsoDateTime),
+  admission: Schema.Literals(["open", "closed"]),
+  done: Schema.Boolean,
+  needsPersonCount: Schema.Number,
+  flags: Schema.Array(PluginRunFlag),
+  flagsAt: Schema.NullOr(IsoDateTime),
+  lastCheckIn: Schema.NullOr(PluginRunCheckIn),
+  spend: PluginRunSpend,
+  roles: Schema.Struct({ driver: PluginRunRoleState, supervisor: PluginRunRoleState }),
+  messages: Schema.Array(PluginRunMessage),
+  updatedAt: IsoDateTime,
+  closedAt: Schema.NullOr(IsoDateTime),
+});
+export type PluginRun = typeof PluginRun.Type;
+
+export const PluginDispatchToolStatus = Schema.Literals([
+  "ok",
+  "missing",
+  "incompatible",
+  "failed",
+]);
+export type PluginDispatchToolStatus = typeof PluginDispatchToolStatus.Type;
+
+export const PluginDispatchReadiness = Schema.Struct({
+  checkedAt: IsoDateTime,
+  dp: Schema.Struct({
+    status: PluginDispatchToolStatus,
+    path: Schema.NullOr(Schema.String),
+    version: Schema.NullOr(Schema.String),
+    minimumVersion: Schema.String,
+    detail: Schema.NullOr(Schema.String),
+  }),
+  tmux: Schema.Struct({
+    available: Schema.Boolean,
+    version: Schema.NullOr(Schema.String),
+    reason: Schema.NullOr(Schema.String),
+  }),
+  claude: Schema.Struct({ found: Schema.Boolean, version: Schema.NullOr(Schema.String) }),
+  messaging: Schema.Struct({ usable: Schema.Boolean, reason: Schema.NullOr(Schema.String) }),
+  steering: Schema.Struct({
+    available: Schema.Boolean,
+    reason: Schema.NullOr(PluginRunMessageReason),
+  }),
+});
+export type PluginDispatchReadiness = typeof PluginDispatchReadiness.Type;
+
+export const PluginRunAttentionKind = Schema.Literals(["needs-you", "degraded", "done"]);
+export type PluginRunAttentionKind = typeof PluginRunAttentionKind.Type;
+
+export const PluginRunAttention = Schema.Struct({
+  slug: Schema.String,
+  kind: PluginRunAttentionKind,
+  threadId: Schema.NullOr(ThreadId),
+  at: IsoDateTime,
+});
+export type PluginRunAttention = typeof PluginRunAttention.Type;
+
 export const PluginLiveState = Schema.Struct({
   asOf: IsoDateTime,
   initiatives: Schema.Array(PluginLiveInitiative),
@@ -449,6 +640,8 @@ export const PluginLiveState = Schema.Struct({
   decisions: Schema.Array(PluginLiveDecision),
   waitingThreadIds: Schema.Array(ThreadId),
   cliSessions: Schema.optionalKey(Schema.Array(PluginLiveCliSession)),
+  runs: Schema.optionalKey(Schema.Array(PluginRun)),
+  dispatch: Schema.optionalKey(PluginDispatchReadiness),
 });
 export type PluginLiveState = typeof PluginLiveState.Type;
 
@@ -468,9 +661,6 @@ export const PluginInitiativePartStatus = Schema.Literals([
   "merged",
 ]);
 export type PluginInitiativePartStatus = typeof PluginInitiativePartStatus.Type;
-
-export const PluginSpendState = Schema.Literals(["exact", "estimated", "incomplete", "unknown"]);
-export type PluginSpendState = typeof PluginSpendState.Type;
 
 export const PluginInitiativeCost = Schema.Struct({
   usd: Schema.NullOr(Schema.Number),
@@ -629,3 +819,129 @@ export const PluginCardAsset = Schema.Struct({
   bytes: Schema.Uint8ArrayFromBase64,
 });
 export type PluginCardAsset = typeof PluginCardAsset.Type;
+
+export const PluginRunAttachment = Schema.Struct({
+  fileName: TrimmedNonEmptyString,
+  mediaType: Schema.String,
+  bytes: Schema.Uint8ArrayFromBase64,
+});
+export type PluginRunAttachment = typeof PluginRunAttachment.Type;
+
+export const PluginRunSendInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  to: PluginRunRole,
+  text: Schema.String,
+  attachments: Schema.optionalKey(Schema.Array(PluginRunAttachment)),
+  clientRequestId: TrimmedNonEmptyString,
+});
+export type PluginRunSendInput = typeof PluginRunSendInput.Type;
+
+export const PluginRunSendResult = Schema.Struct({ message: PluginRunMessage });
+export type PluginRunSendResult = typeof PluginRunSendResult.Type;
+
+export const PluginRunMessageRef = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  messageId: PluginRunMessageId,
+});
+export type PluginRunMessageRef = typeof PluginRunMessageRef.Type;
+
+export const PluginInitiativeDropInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  reason: TrimmedNonEmptyString,
+});
+export type PluginInitiativeDropInput = typeof PluginInitiativeDropInput.Type;
+
+export const PluginInitiativeDropResult = Schema.Struct({
+  slug: Schema.String,
+  droppedAt: IsoDateTime,
+  pairOpen: Schema.Boolean,
+});
+export type PluginInitiativeDropResult = typeof PluginInitiativeDropResult.Type;
+
+export const PluginRunSessionsInput = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  role: PluginRunRole,
+  beforeIncarnation: Schema.optionalKey(Schema.Number),
+  limit: Schema.optionalKey(Schema.Number),
+});
+export type PluginRunSessionsInput = typeof PluginRunSessionsInput.Type;
+
+export const PluginRunSession = Schema.Struct({
+  incarnation: Schema.Number,
+  sessionId: Schema.String,
+  threadId: Schema.NullOr(ThreadId),
+  endedAt: Schema.NullOr(IsoDateTime),
+});
+export type PluginRunSession = typeof PluginRunSession.Type;
+
+export const PluginRunSessionsPage = Schema.Struct({
+  sessions: Schema.Array(PluginRunSession),
+  nextBeforeIncarnation: Schema.NullOr(Schema.Number),
+});
+export type PluginRunSessionsPage = typeof PluginRunSessionsPage.Type;
+
+// Leave headroom under dp tab send's 4096-byte limit.
+/** @public */
+export const RUN_MESSAGE_INLINE_MAX_BYTES = 4000;
+/** @public */
+export const RUN_MESSAGE_MAX_CHARS = 65_536;
+/** @public */
+export const RUN_MESSAGE_MAX_ATTACHMENTS = 4;
+/** @public */
+export const RUN_MESSAGE_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+/** @public */
+export const RUN_MESSAGE_NEWLINE_MARKER = " ⏎ ";
+
+export const PluginRunMessageRefusal = Schema.Literals([
+  "empty",
+  "slash-command",
+  "bang-command",
+  "too-long",
+  "too-many-attachments",
+  "attachment-too-large",
+]);
+export type PluginRunMessageRefusal = typeof PluginRunMessageRefusal.Type;
+
+export function runMessageRefusal(
+  text: string,
+  attachmentSizes: ReadonlyArray<number> = [],
+): PluginRunMessageRefusal | null {
+  const trimmed = text.trimStart();
+  if (trimmed === "" && attachmentSizes.length === 0) return "empty";
+  const typed = flattenRunMessage(trimmed).text;
+  if (typed.startsWith("/")) return "slash-command";
+  if (typed.startsWith("!")) return "bang-command";
+  if (text.length > RUN_MESSAGE_MAX_CHARS) return "too-long";
+  if (attachmentSizes.length > RUN_MESSAGE_MAX_ATTACHMENTS) return "too-many-attachments";
+  if (attachmentSizes.some((size) => size > RUN_MESSAGE_MAX_ATTACHMENT_BYTES)) {
+    return "attachment-too-large";
+  }
+  return null;
+}
+
+export function flattenRunMessage(text: string): {
+  readonly text: string;
+  readonly flattened: boolean;
+} {
+  const line = text
+    .replace(/[\r\n]+/g, RUN_MESSAGE_NEWLINE_MARKER)
+    .replace(/\p{Cc}/gu, " ")
+    .trim();
+  return { text: line, flattened: line !== text };
+}
+
+const runMessageEncoder = new TextEncoder();
+
+export function runMessageDelivery(
+  text: string,
+  attachmentCount: number,
+):
+  | { readonly kind: "inline"; readonly text: string; readonly flattened: boolean }
+  | { readonly kind: "file" } {
+  if (attachmentCount > 0) return { kind: "file" };
+  const line = flattenRunMessage(text);
+  if (runMessageEncoder.encode(line.text).byteLength > RUN_MESSAGE_INLINE_MAX_BYTES) {
+    return { kind: "file" };
+  }
+  return { kind: "inline", ...line };
+}

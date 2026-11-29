@@ -3327,7 +3327,7 @@ describe("parseAgentSessionTranscript", () => {
     "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>";
 
   it.each<{
-    readonly content: string;
+    readonly content: string | ReadonlyArray<{ readonly type: "text"; readonly text: string }>;
     readonly expected: string;
     readonly localOutput?: string;
     readonly title?: string;
@@ -3397,8 +3397,18 @@ describe("parseAgentSessionTranscript", () => {
     },
     {
       content: modelCommand,
-      localOutput: "\n<local-command-stderr>Could not set model\nto opus</local-command-stderr>\n",
+      localOutput: "<local-command-stderr>Could not set model\nto opus</local-command-stderr>",
       expected: "/model opus",
+    },
+    {
+      content: [
+        { type: "text", text: "<local-command-stdout>(no content)</local-command-stdout>" },
+      ],
+      expected: "<local-command-stdout>(no content)</local-command-stdout>",
+    },
+    {
+      content: "<local-command-stdout></local-command-stdout>",
+      expected: "<local-command-stdout></local-command-stdout>",
     },
     ...[
       "Why does <command-name> show up?",
@@ -3410,6 +3420,7 @@ describe("parseAgentSessionTranscript", () => {
       `${reviewCommand}\n<command-name>/review-pr</command-name>`,
       `${reviewCommand}\n<command-args>first line</command-args>\n<command-args>second line</command-args>`,
       `${reviewCommand}\n<local-command-stdout>Set model to opus</local-command-stdout>`,
+      "<local-command-stdout>Set model to opus",
       "<local-command-stdout>Set model to opus</local-command-stdout> is an example.",
       "Explain <local-command-stderr>Could not set model</local-command-stderr>",
     ].map((example) => ({ content: example, expected: example })),
@@ -3441,6 +3452,7 @@ describe("parseAgentSessionTranscript", () => {
       if (title !== undefined) expect.soft(thread?.title).toBe(title);
       expect(thread?.messages.map(({ role, text }) => ({ role, text }))).toEqual([
         { role: "user", text: expected },
+        ...(localOutput === undefined ? [] : [{ role: "user", text: localOutput }]),
         { role: "assistant", text: "Done." },
       ]);
     },

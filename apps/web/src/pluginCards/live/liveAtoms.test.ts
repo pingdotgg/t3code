@@ -5,6 +5,9 @@ import {
   type PluginInitiativeDecision,
   type PluginLiveInitiative,
   type PluginLiveState,
+  type PluginRun,
+  type PluginRunRole,
+  type PluginRunRoleState,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -13,10 +16,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import {
+  readEnvironmentRuns,
+  useEnvironmentRuns,
   useInitiativeBoard,
   useLiveInitiative,
+  useRunSidebarGroups,
   useThreadHasOpenDecision,
   useThreadInitiative,
+  useThreadRun,
 } from "./liveAtoms";
 
 type LiveResult = AsyncResult.AsyncResult<PluginLiveState, string>;
@@ -96,6 +103,52 @@ function live(
     children: [],
     decisions: [],
     waitingThreadIds: [],
+    ...overrides,
+  };
+}
+
+function runRole(role: PluginRunRole, ...ids: string[]): PluginRunRoleState {
+  const threadIds = ids.map((id) => ThreadId.make(id));
+  return {
+    role,
+    threadIds,
+    threadId: threadIds.at(-1) ?? null,
+    sessionId: null,
+    incarnation: threadIds.length,
+    incarnations: threadIds.length,
+    model: null,
+    name: null,
+    paneId: null,
+    attachCommand: null,
+  };
+}
+
+function run(overrides: Partial<PluginRun> = {}): PluginRun {
+  return {
+    slug: "alpha",
+    dir: "/repo",
+    state: "running",
+    stateReason: null,
+    stateAt: null,
+    admission: "open",
+    done: false,
+    needsPersonCount: 0,
+    flags: [],
+    flagsAt: null,
+    lastCheckIn: null,
+    spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
+    roles: {
+      driver: runRole("driver", thread, "driver-current"),
+      supervisor: runRole(
+        "supervisor",
+        "supervisor-first",
+        "supervisor-middle",
+        "supervisor-current",
+      ),
+    },
+    messages: [],
+    updatedAt: "2026-11-21T09:00:00Z",
+    closedAt: null,
     ...overrides,
   };
 }
@@ -340,6 +393,161 @@ describe("thread initiative subscription lifecycle", () => {
     env.deliver(live([initiative({ closed: true })]));
     expect(useThreadInitiative(env.environmentId, thread)).toBeNull();
   });
+});
+
+describe("thread run subscription lifecycle", () => {
+  it.each([
+    [thread, "driver"],
+    ["driver-current", "driver"],
+    ["supervisor-first", "supervisor"],
+    ["supervisor-middle", "supervisor"],
+    ["supervisor-current", "supervisor"],
+  ])("resolves %s to its %s role after loading", (id, role) => {
+    const env = newEnvironment();
+    const threadId = ThreadId.make(id);
+    expect(useThreadRun(env.environmentId, threadId)).toBeNull();
+
+    const pair = run();
+    const state = live([], {
+      runs: [
+        run({
+          slug: "unrelated",
+          roles: { driver: runRole("driver"), supervisor: runRole("supervisor") },
+        }),
+        pair,
+      ],
+    });
+    env.deliver(state);
+    expect(useThreadRun(env.environmentId, threadId)).toStrictEqual({
+      run: pair,
+      role,
+      live: state,
+    });
+  });
+
+  it.each([
+    { name: "an absent runs list", state: live([]) },
+    { name: "an empty runs list", state: live([], { runs: [] }) },
+    { name: "an unrelated run", state: live([], { runs: [run()] }) },
+  ])("resolves no unknown thread with $name", ({ state }) => {
+    const env = newEnvironment();
+    env.deliver(state);
+    expect(useThreadRun(env.environmentId, ThreadId.make("unknown"))).toBeNull();
+  });
+
+  it("scopes matches to the specified environment and requires both IDs", () => {
+    const local = newEnvironment();
+    const remote = newEnvironment();
+    const localRun = run();
+    const remoteRun = run({
+      roles: { driver: runRole("driver"), supervisor: runRole("supervisor", thread) },
+    });
+    const localState = live([], { runs: [localRun] });
+    const remoteState = live([], { runs: [remoteRun] });
+    local.deliver(localState);
+    remote.deliver(remoteState);
+
+    expect(useThreadRun(local.environmentId, thread)).toStrictEqual({
+      run: localRun,
+      role: "driver",
+      live: localState,
+    });
+    expect(useThreadRun(remote.environmentId, thread)).toStrictEqual({
+      run: remoteRun,
+      role: "supervisor",
+      live: remoteState,
+    });
+    expect(useThreadRun(null, thread)).toBeNull();
+    expect(useThreadRun(local.environmentId, null)).toBeNull();
+  });
+
+  it("keeps the same answer across unrelated updates and a stream drop, then refreshes on a run change", () => {
+    const env = newEnvironment();
+    const pair = run();
+    const state = live([], { runs: [pair] });
+    env.deliver(state);
+    const first = useThreadRun(env.environmentId, thread);
+    expect(first).toStrictEqual({ run: pair, role: "driver", live: state });
+
+    env.deliver(
+      live([initiative({ slug: "unrelated" })], {
+        asOf: "2026-11-21T09:01:00Z",
+        runs: [structuredClone(pair)],
+      }),
+    );
+    expect(useThreadRun(env.environmentId, thread)).toBe(first);
+
+    env.fail();
+    expect(useThreadRun(env.environmentId, thread)).toBe(first);
+
+    const changed = { ...pair, needsPersonCount: 1 };
+    const updated = live([], { runs: [changed] });
+    env.deliver(updated);
+    expect(useThreadRun(env.environmentId, thread)).toStrictEqual({
+      run: changed,
+      role: "driver",
+      live: updated,
+    });
+
+    env.deliver(live([]));
+    expect(useThreadRun(env.environmentId, thread)).toBeNull();
+  });
+});
+
+it("reads environment runs through loading, failure, legacy and populated snapshots", () => {
+  const env = newEnvironment();
+  const disconnected = useEnvironmentRuns(null);
+  expect(disconnected).toStrictEqual({ status: "loading", live: null, runs: [] });
+  expect(useEnvironmentRuns(null)).toBe(disconnected);
+  expect(readEnvironmentRuns(env.environmentId)).toStrictEqual(disconnected);
+  expect(useEnvironmentRuns(env.environmentId)).toStrictEqual(disconnected);
+
+  env.fail();
+  const failed = { status: "failed", live: null, runs: [] };
+  expect(readEnvironmentRuns(env.environmentId)).toStrictEqual(failed);
+  expect(useEnvironmentRuns(env.environmentId)).toStrictEqual(failed);
+  expect(useThreadRun(env.environmentId, thread)).toBeNull();
+
+  const legacy = live([]);
+  env.deliver(legacy);
+  const legacyRuns = useEnvironmentRuns(env.environmentId);
+  expect(legacyRuns).toStrictEqual({ status: "ready", live: legacy, runs: [] });
+  expect(legacyRuns.runs).toBe(disconnected.runs);
+  expect(readEnvironmentRuns(env.environmentId)).toBe(legacyRuns);
+
+  const pair = run();
+  const state = live([], { runs: [pair] });
+  env.deliver(state);
+  const ready = useEnvironmentRuns(env.environmentId);
+  expect(ready).toStrictEqual({ status: "ready", live: state, runs: [pair] });
+  expect(readEnvironmentRuns(env.environmentId)).toBe(ready);
+
+  env.fail();
+  expect(useEnvironmentRuns(env.environmentId)).toBe(ready);
+  expect(readEnvironmentRuns(env.environmentId)).toBe(ready);
+});
+
+it("keeps run sidebar groups across as-of-only updates and updates them when an initiative title changes", () => {
+  const env = newEnvironment();
+  const ids = [env.environmentId];
+  expect(useRunSidebarGroups([])).toEqual([]);
+  expect(useRunSidebarGroups(ids)).toEqual([]);
+
+  const pair = run();
+  const state = live([], { runs: [pair] });
+  env.deliver(state);
+  const groups = useRunSidebarGroups(ids);
+  expect(groups.map(({ label }) => label)).toEqual(["alpha"]);
+
+  const updated = { ...structuredClone(state), asOf: "2026-11-21T09:01:00Z" };
+  env.deliver(updated);
+  expect(useRunSidebarGroups([...ids])).toBe(groups);
+
+  const renamed = { ...updated, initiatives: [initiative()] };
+  env.deliver(renamed);
+  expect(useRunSidebarGroups(ids).map(({ label, live }) => [label, live])).toEqual([
+    ["Alpha", renamed],
+  ]);
 });
 
 describe("thread open decision subscription lifecycle", () => {

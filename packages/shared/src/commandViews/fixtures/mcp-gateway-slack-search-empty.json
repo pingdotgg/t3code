@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "response_metadata": {
+    "next_cursor": ""
+  },
+  "results": {
+    "channels": [],
+    "files": [],
+    "messages": [],
+    "users": []
+  }
+}

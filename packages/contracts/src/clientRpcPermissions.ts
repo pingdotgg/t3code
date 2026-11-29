@@ -91,9 +91,17 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginCardsSubscribeLive]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginCardsSubscribeInitiative]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginCardsReadAsset]: AuthOrchestrationReadScope,
+  [WS_METHODS.pluginCardsRefreshDispatchReadiness]: AuthOrchestrationReadScope,
+  [WS_METHODS.pluginCardsListRunSessions]: AuthOrchestrationReadScope,
   // Answering a decision posts a message as the user and records the answer with dp.
   [WS_METHODS.pluginCardsAnswerDecision]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsRunAction]: AuthOrchestrationOperateScope,
+  // Types a message into a running agent's terminal, which makes it work and spend.
+  [WS_METHODS.pluginCardsSendRunMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginCardsCancelRunMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginCardsRetryRunMessage]: AuthOrchestrationOperateScope,
+  // Closing the initiative in dispatch's ledger is irreversible.
+  [WS_METHODS.pluginCardsDropInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8SubscribeReview]: AuthOrchestrationReadScope,
   [WS_METHODS.iter8CreateNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8UpdateNote]: AuthOrchestrationOperateScope,

@@ -122,6 +122,23 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+export function desktopSystemResumeWakeups(
+  bridge: Pick<DesktopBridge, "onSystemResume"> | undefined,
+): Stream.Stream<"application-active-long"> {
+  return Stream.callback((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const unsubscribe = bridge?.onSystemResume?.(() => {
+          Queue.offerUnsafe(queue, "application-active-long");
+        });
+        if (unsubscribe === undefined) Queue.endUnsafe(queue);
+        return unsubscribe;
+      }),
+      (unsubscribe) => Effect.sync(() => unsubscribe?.()),
+    ),
+  );
+}
+
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
@@ -160,6 +177,7 @@ const layerWakeups = Wakeups.layer({
             }),
         ).pipe(Effect.asVoid),
       ),
+      Stream.suspend(() => desktopSystemResumeWakeups(window.desktopBridge)),
       managedRelayAccountChanges(appAtomRegistry).pipe(
         Stream.map(() => "credentials-changed" as const),
       ),

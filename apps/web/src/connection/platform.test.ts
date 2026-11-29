@@ -8,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
@@ -19,6 +21,7 @@ import {
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
+  desktopSystemResumeWakeups,
   layer,
   isRejectedBootstrapCredentialError,
   isRejectedSecondaryBootstrap,
@@ -57,6 +60,104 @@ function pendingSetup() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("desktop system resume wakeups", () => {
+  it.effect.each([
+    { name: "emits one long wakeup on resume", events: 1 },
+    { name: "emits one long wakeup for each back-to-back resume", events: 2 },
+  ])("$name", ({ events }) =>
+    Effect.gen(function* () {
+      const unsubscribe = vi.fn();
+      const onSystemResume = vi.fn((_listener: () => void) => unsubscribe);
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pull = yield* desktopSystemResumeWakeups({ onSystemResume }).pipe(
+            Stream.rechunk(1),
+            Stream.toPull,
+          );
+          expect(onSystemResume).toHaveBeenCalledTimes(1);
+          expect(unsubscribe).not.toHaveBeenCalled();
+          const resume = onSystemResume.mock.calls[0]![0];
+          for (let event = 0; event < events; event += 1) resume();
+
+          for (let event = 0; event < events; event += 1) {
+            const wakeup = yield* Effect.forkScoped(pull, { startImmediately: true });
+            expect(wakeup.pollUnsafe()).toEqual(Exit.succeed(["application-active-long"]));
+          }
+          const next = yield* Effect.forkScoped(pull, { startImmediately: true });
+          expect(next.pollUnsafe()).toBeUndefined();
+        }),
+      );
+
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("stays quiet until a resume and unsubscribes on interruption", () =>
+    Effect.gen(function* () {
+      const unsubscribe = vi.fn();
+      const onSystemResume = vi.fn((_listener: () => void) => unsubscribe);
+      const received = vi.fn();
+      const consumer = yield* desktopSystemResumeWakeups({ onSystemResume }).pipe(
+        Stream.runForEach((reason) => Effect.sync(() => received(reason))),
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      expect(onSystemResume).toHaveBeenCalledTimes(1);
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(received).not.toHaveBeenCalled();
+      expect(consumer.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(consumer);
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("keeps the second subscription active when the first is interrupted", () =>
+    Effect.gen(function* () {
+      const unsubscribeFirst = vi.fn();
+      const unsubscribeSecond = vi.fn();
+      const onSystemResume = vi
+        .fn<NonNullable<DesktopBridge["onSystemResume"]>>()
+        .mockReturnValueOnce(unsubscribeFirst)
+        .mockReturnValueOnce(unsubscribeSecond);
+      const wakeups = desktopSystemResumeWakeups({ onSystemResume });
+      const first = yield* wakeups.pipe(
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const second = yield* wakeups.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      expect(onSystemResume).toHaveBeenCalledTimes(2);
+      yield* Fiber.interrupt(first);
+      expect(unsubscribeFirst).toHaveBeenCalledTimes(1);
+      expect(unsubscribeSecond).not.toHaveBeenCalled();
+
+      const resumeSecond = onSystemResume.mock.calls[1]![0];
+      resumeSecond();
+      expect(yield* Fiber.join(second)).toEqual(["application-active-long"]);
+      expect(unsubscribeSecond).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("completes without wakeups when there is no desktop bridge", () =>
+    desktopSystemResumeWakeups(undefined).pipe(
+      Stream.runCollect,
+      Effect.map((wakeups) => expect(wakeups).toEqual([])),
+    ),
+  );
+
+  it.effect("completes without wakeups when the bridge has no resume event", () =>
+    desktopSystemResumeWakeups({}).pipe(
+      Stream.runCollect,
+      Effect.map((wakeups) => expect(wakeups).toEqual([])),
+    ),
+  );
 });
 
 function makeBridge(

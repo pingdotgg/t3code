@@ -1,13 +1,15 @@
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { useRunsByEnvironment } from "../runs/useEnvironmentRuns";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  foldRunThreads,
   getThreadListV2OrderedSection,
   threadListInboxReturns,
   threadListV2LayoutTime,
@@ -66,7 +68,24 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
-  const { threads, workingShelfEnabled } = input;
+  const { threads: listedThreads, workingShelfEnabled } = input;
+  // Keyed by content: the runs atom is rebuilt whenever this array changes identity, and the
+  // thread list changes identity on every streamed update.
+  const environmentKey = [...new Set(listedThreads.map((thread) => thread.environmentId))]
+    .sort()
+    .join("\n");
+  const environmentIds = useMemo(
+    () =>
+      environmentKey.length === 0
+        ? []
+        : environmentKey.split("\n").map((id) => EnvironmentId.make(id)),
+    [environmentKey],
+  );
+  const runsByEnvironment = useRunsByEnvironment(environmentIds);
+  const threads = useMemo(
+    () => foldRunThreads(listedThreads, runsByEnvironment),
+    [listedThreads, runsByEnvironment],
+  );
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],

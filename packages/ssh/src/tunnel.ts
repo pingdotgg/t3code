@@ -61,6 +61,8 @@ const SSH_READY_TIMEOUT_MS = 20_000;
 const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
+// Matches the client supervisor's long-resume probe budget.
+const SSH_TUNNEL_RESUME_PROBE_TIMEOUT_MS = 1_500;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
@@ -133,6 +135,7 @@ interface SshTunnelEntry {
   readonly localPort: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
+  readonly httpClient: HttpClient.HttpClient;
   readonly process: ChildProcessSpawner.ChildProcessHandle;
   readonly scope: Scope.Closeable;
 }
@@ -194,6 +197,8 @@ export interface SshEnvironmentManagerShape {
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
+  /** Probes every forward within the resume budget and closes the ones that stop answering, without stopping their remote servers. Never fails. */
+  readonly revalidateTunnels: Effect.Effect<void>;
   /** Closes every tunnel, as the manager's scope finalizer does. */
   readonly closeAllTunnels: Effect.Effect<void>;
 }
@@ -1629,6 +1634,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   | HttpClient.HttpClient
   | NetService.NetService
 > {
+  const httpClient = yield* HttpClient.HttpClient;
   const hostSpec = yield* buildSshHostSpecEffect(input.resolvedTarget);
   const childEnvironment = yield* SshAuth.buildSshChildEnvironment({
     ...(input.authOptions.authSecret === undefined
@@ -1726,6 +1732,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     localPort: input.localPort,
     httpBaseUrl: input.httpBaseUrl,
     wsBaseUrl: input.wsBaseUrl,
+    httpClient,
     process: child,
     scope,
   };
@@ -1893,6 +1900,46 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort: entry.localPort,
       remotePort: entry.remotePort,
     });
+  });
+
+  const revalidateTunnels = Effect.fn("ssh/tunnel.revalidateTunnels")(function* () {
+    yield* Effect.forEach(
+      [...tunnels],
+      ([key, entry]) =>
+        withTargetLock(
+          key,
+          Effect.gen(function* () {
+            if (tunnels.get(key) !== entry) return;
+            const readinessExit = yield* waitForHttpReady({
+              baseUrl: entry.httpBaseUrl,
+              timeoutMs: SSH_TUNNEL_RESUME_PROBE_TIMEOUT_MS,
+              probeTimeoutMs: SSH_TUNNEL_RESUME_PROBE_TIMEOUT_MS,
+            }).pipe(Effect.provideService(HttpClient.HttpClient, entry.httpClient), Effect.exit);
+            if (Exit.isSuccess(readinessExit)) return;
+
+            yield* Effect.logWarning("ssh.environment.tunnel.resume.stale", {
+              ...sshTargetLogFields(entry.target),
+              key,
+              localPort: entry.localPort,
+              remotePort: entry.remotePort,
+              cause: readinessExit.cause,
+            });
+            yield* Effect.sync(() => tunnels.delete(key)).pipe(
+              Effect.andThen(closeTunnelEntry(entry)),
+              Effect.uninterruptible,
+            );
+          }),
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("ssh.environment.tunnel.resume.failed", {
+              ...sshTargetLogFields(entry.target),
+              key,
+              cause,
+            }),
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
   });
 
   const closeAllTunnels = Effect.sync(() => [...tunnels.values()]).pipe(
@@ -2299,7 +2346,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     );
   });
 
-  return SshEnvironmentManager.of({ ensureEnvironment, disconnectEnvironment, closeAllTunnels });
+  return SshEnvironmentManager.of({
+    ensureEnvironment,
+    disconnectEnvironment,
+    revalidateTunnels: revalidateTunnels(),
+    closeAllTunnels,
+  });
 });
 
 /**

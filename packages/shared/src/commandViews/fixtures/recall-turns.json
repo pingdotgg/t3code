@@ -1,0 +1,89 @@
+{
+  "verb": "turns",
+  "query": "example topic",
+  "scope": {
+    "repo": "github.com/example/project",
+    "all": false,
+    "cwd": "/home/example/project"
+  },
+  "hits": 10,
+  "matched_turns": 3,
+  "passages": [
+    {
+      "session": "session-record-1",
+      "uuid": "session-record-3",
+      "cite": "session-record-1:session-record-3",
+      "ts": "2026-11-28T17:30:09.914Z",
+      "repo": "github.com/example/project",
+      "branch": "example-branch",
+      "tier": "conversation",
+      "author": "assistant",
+      "occurrences": 2,
+      "terms": 2,
+      "text": "Example text 1.",
+      "truncated": true,
+      "length": 863
+    },
+    {
+      "session": "session-record-1",
+      "uuid": "session-record-2",
+      "cite": "session-record-1:session-record-2",
+      "ts": "2026-11-28T17:29:11.797Z",
+      "repo": "github.com/example/project",
+      "branch": "example-branch",
+      "tier": "conversation",
+      "author": "assistant",
+      "occurrences": 4,
+      "terms": 2,
+      "text": "Example text 2.",
+      "truncated": true,
+      "length": 1483
+    },
+    {
+      "session": "session-record-1",
+      "uuid": "session-record-4",
+      "cite": "session-record-1:session-record-4",
+      "ts": "2026-11-28T17:31:36.156Z",
+      "repo": "github.com/example/project",
+      "branch": "example-branch",
+      "tier": "conversation",
+      "author": "assistant",
+      "occurrences": 4,
+      "terms": 2,
+      "text": "Example text 3.",
+      "truncated": true,
+      "length": 9715
+    }
+  ],
+  "coverage": {
+    "sessions": 8,
+    "sessions_searched": 7,
+    "turns": 2170,
+    "turns_searched": 1244,
+    "searched": ["conversation"],
+    "unsearched": ["invocation", "result"],
+    "archive_reaches_before_live": true,
+    "refreshed": true,
+    "refreshed_ago": "just now",
+    "query": {
+      "terms": ["example", "topic"],
+      "required": 2,
+      "total": 2,
+      "carried": ["example", "topic"]
+    },
+    "notes": ["Example notes 1."],
+    "stats": {
+      "bytes": 1140922,
+      "lines": 0,
+      "lines_known": false,
+      "words": 0,
+      "words_known": false,
+      "turns": 1244,
+      "passes": 1,
+      "elapsed_ms": 4595.9
+    },
+    "live_from": "2026-06-10T17:38:36Z",
+    "content_from": "2026-06-10T14:31:00Z",
+    "content_to": "2026-11-28T18:53:39Z"
+  }
+}

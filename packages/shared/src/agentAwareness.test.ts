@@ -3,19 +3,215 @@ import { describe, expect, it } from "@effect/vitest";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
+  PluginRun,
+  PluginRunAttention,
+  PluginRunRoleState,
   Project,
   ThreadId,
 } from "@t3tools/contracts";
 import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { projectThreadAwarenessV2 } from "./agentAwareness.ts";
+import {
+  projectRunAttentionAwareness,
+  projectThreadAwarenessV2,
+  runAttentionClearedSlugs,
+  runNeedsAttention,
+} from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
 const project = {
   title: "t3code",
 } satisfies Pick<Project, "title">;
+
+const SUPERVISOR = "supervisor" as ThreadId;
+const DRIVER = "driver" as ThreadId;
+const role = (role: PluginRunRoleState["role"], threadId: ThreadId | null) =>
+  ({
+    role,
+    sessionId: null,
+    threadId,
+    incarnation: 1,
+    incarnations: 1,
+    threadIds: [],
+    model: role === "supervisor" ? "Opus" : "Sonnet",
+    name: null,
+    paneId: null,
+    attachCommand: null,
+  }) satisfies PluginRunRoleState;
+const run: PluginRun = {
+  slug: "phone-run",
+  dir: "/workspace/phone-run",
+  state: "running",
+  stateReason: "Private pair state reason",
+  stateAt: null,
+  admission: "open",
+  done: false,
+  needsPersonCount: 0,
+  flags: [],
+  flagsAt: null,
+  lastCheckIn: null,
+  spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
+  roles: { driver: role("driver", DRIVER), supervisor: role("supervisor", SUPERVISOR) },
+  messages: [],
+  updatedAt: "2026-05-21T12:00:00.000Z",
+  closedAt: null,
+};
+
+describe("projectRunAttentionAwareness", () => {
+  it.each([
+    ["needs-you", "Phone Run needs you", "Run needs you", "A decision is waiting for you."],
+    ["degraded", "Phone Run degraded", "Run degraded", "The run reported a problem."],
+  ] as const)(
+    "projects %s with fixed copy and the current supervisor",
+    (kind, title, headline, detail) => {
+      expect(
+        projectRunAttentionAwareness({
+          environmentId: "env-1" as EnvironmentId,
+          attention: { slug: run.slug, kind, threadId: null, at: NOW },
+          run,
+          initiativeTitle: "Phone Run",
+          projectTitle: "t3code",
+        }),
+      ).toEqual({
+        environmentId: "env-1",
+        threadId: "supervisor",
+        projectTitle: "t3code",
+        threadTitle: title,
+        phase: "waiting_for_input",
+        headline,
+        detail,
+        modelTitle: "Opus",
+        updatedAt: NOW,
+        deepLink: "/threads/env-1/supervisor",
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "uses the attention thread even when the role threads differ",
+      kind: "needs-you",
+      attentionThread: "attention/1" as ThreadId,
+      roles: run.roles,
+      initiativeTitle: "Phone Run",
+      expected: {
+        threadId: "attention/1",
+        threadTitle: "Phone Run needs you",
+        modelTitle: "Opus",
+        deepLink: "/threads/env%2F1/attention%2F1",
+      },
+    },
+    {
+      name: "uses the driver and the default supervisor model when the supervisor is missing",
+      kind: "needs-you",
+      attentionThread: null,
+      roles: { ...run.roles, supervisor: { ...role("supervisor", null), model: null } },
+      initiativeTitle: null,
+      expected: {
+        threadId: "driver",
+        threadTitle: "phone-run needs you",
+        modelTitle: "Claude",
+        deepLink: "/threads/env%2F1/driver",
+      },
+    },
+    {
+      name: "keeps an empty initiative title rather than replacing it with the slug",
+      kind: "degraded",
+      attentionThread: null,
+      roles: run.roles,
+      initiativeTitle: "",
+      expected: { threadTitle: " degraded" },
+    },
+  ] satisfies ReadonlyArray<{
+    readonly name: string;
+    readonly kind: PluginRunAttention["kind"];
+    readonly attentionThread: ThreadId | null;
+    readonly roles: PluginRun["roles"];
+    readonly initiativeTitle: string | null;
+    readonly expected: object;
+  }>)("$name", ({ kind, attentionThread, roles, initiativeTitle, expected }) => {
+    expect(
+      projectRunAttentionAwareness({
+        environmentId: "env/1" as EnvironmentId,
+        attention: { slug: run.slug, kind, threadId: attentionThread, at: NOW },
+        run: { ...run, roles },
+        initiativeTitle,
+        projectTitle: "t3code",
+      }),
+    ).toMatchObject(expected);
+  });
+
+  it.each([
+    ["done", run.roles],
+    ["needs-you", { driver: role("driver", null), supervisor: role("supervisor", null) }],
+    ["degraded", { driver: role("driver", null), supervisor: role("supervisor", null) }],
+  ] as const)("suppresses %s when done or when both role threads are missing", (kind, roles) => {
+    expect(
+      projectRunAttentionAwareness({
+        environmentId: "env-1" as EnvironmentId,
+        attention: { slug: run.slug, kind, threadId: null, at: NOW },
+        run: { ...run, roles },
+        initiativeTitle: "Phone Run",
+        projectTitle: "t3code",
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("runAttentionClearedSlugs", () => {
+  const needy = { ...run, needsPersonCount: 1 };
+  const degraded = { ...run, state: "degraded" } as const;
+  const closed = { ...needy, state: "closed" } as const;
+  const SLUG = run.slug;
+
+  it.each([
+    ["person count reaches zero", [run], [SLUG]],
+    ["person count falls below zero", [{ ...run, needsPersonCount: -1 }], [SLUG]],
+    ["person count decreases but stays positive", [needy], []],
+    ["person count reaches zero while degraded", [degraded], []],
+    ["degradation clears while a person is still needed", [needy], []],
+    ["degradation clears", [run], [SLUG]],
+    ["run closes while a person is still counted", [closed], [SLUG]],
+    ["run closes while degraded", [{ ...degraded, state: "closed" }], [SLUG]],
+    ["run disappears", [], [SLUG]],
+    [
+      "run is replaced by a different slug",
+      [{ ...run, slug: "other-run", needsPersonCount: 1 }],
+      [SLUG],
+    ],
+    [
+      "current role threads go missing while a person is needed",
+      [{ ...needy, roles: { supervisor: role("supervisor", null), driver: role("driver", null) } }],
+      [],
+    ],
+    ["snapshot reordered", [{ ...run, slug: "other-run", needsPersonCount: 1 }, needy], []],
+  ] satisfies ReadonlyArray<readonly [string, ReadonlyArray<PluginRun>, ReadonlyArray<string>]>)(
+    "clears an alerted run when %s",
+    (_name, next, expected) => {
+      expect(runAttentionClearedSlugs([SLUG], next)).toEqual(expected);
+    },
+  );
+
+  it("clears only the alerted slugs", () => {
+    expect(runAttentionClearedSlugs([], [run])).toEqual([]);
+  });
+});
+
+describe("runNeedsAttention", () => {
+  it.each([
+    ["running with no one needed", run, false],
+    ["a person is needed", { ...run, needsPersonCount: 1 }, true],
+    ["degraded", { ...run, state: "degraded" }, true],
+    ["closed with a person still counted", { ...run, state: "closed", needsPersonCount: 1 }, false],
+  ] satisfies ReadonlyArray<readonly [string, PluginRun, boolean]>)(
+    "is decided when %s",
+    (_name, candidate, expected) => {
+      expect(runNeedsAttention(candidate)).toBe(expected);
+    },
+  );
+});
 
 describe("projectThreadAwarenessV2", () => {
   const updatedAt = DateTime.makeUnsafe(NOW);

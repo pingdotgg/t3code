@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
 import {
   CheckpointId,
   CheckpointRef,
@@ -13,6 +15,8 @@ import {
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2CreationSource,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -27,12 +31,14 @@ import * as Schema from "effect/Schema";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   makeLiveBodyDeduper,
+  presentClaudeCommandRecordText,
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
   projectStoredEventForWire,
+  projectThreadProjectionForWire,
 } from "./WireProjection.ts";
-import { threadShellFromProjection } from "./ProjectionStore.ts";
+import { emptyProjection, threadShellFromProjection } from "./ProjectionStore.ts";
 import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOutput";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
@@ -59,7 +65,344 @@ const base = {
   updatedAt: DateTime.makeUnsafe("2026-08-13T00:00:01.000Z"),
 };
 
+const modelPrompt =
+  "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>";
+const modelOutput =
+  "\n <local-command-stdout>  Set model to `Opus 5.5` and saved as your default for new sessions\n</local-command-stdout>\t";
+const modelNote = "Set model to `Opus 5.5` and saved as your default for new sessions";
+
+function userItem(text: string, creationSource: OrchestrationV2CreationSource = "server") {
+  return {
+    ...base,
+    type: "user_message",
+    createdBy: "user",
+    creationSource,
+    inputIntent: "turn_start",
+    messageId: MessageId.make("imported-message"),
+    text,
+    attachments: [],
+  } satisfies OrchestrationV2TurnItem;
+}
+
+function userMessage(item: ReturnType<typeof userItem>): OrchestrationV2ConversationMessage {
+  return {
+    id: item.messageId,
+    threadId: item.threadId,
+    runId: null,
+    nodeId: null,
+    role: "user",
+    text: item.text,
+    attachments: [],
+    streaming: false,
+    createdBy: item.createdBy,
+    creationSource: item.creationSource,
+    createdAt: item.updatedAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+const mrOutput = NodeFS.readFileSync(
+  new URL(
+    "../../../../packages/shared/src/commandViews/fixtures/glab-mr-view.json",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const mrFixture = JSON.parse(mrOutput);
+const mrCommand = `glab mr view ${mrFixture.iid} -R example/project -F json`;
+const mrSummary = {
+  view: "glab.mr.view",
+  subject: mrFixture.references.short,
+  chips: [
+    { fact: "status", value: mrFixture.state, tone: "info" },
+    { fact: "flag", value: "draft" },
+    { fact: "status", value: mrFixture.head_pipeline.status, tone: "success" },
+  ],
+};
+const mrItem = {
+  ...base,
+  type: "command_execution",
+  input: mrCommand,
+  output: mrOutput,
+  exitCode: 0,
+} satisfies OrchestrationV2TurnItem;
+
 describe("orchestration V2 wire projection", () => {
+  it("presents stored Claude command records in an imported thread's items and messages", () => {
+    const prompt = userItem(modelPrompt);
+    const output = {
+      ...userItem(modelOutput),
+      id: TurnItemId.make("imported-output"),
+      messageId: MessageId.make("imported-output"),
+    };
+    const items = [prompt, output];
+    const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+    const projection = {
+      ...emptyProjection({
+        id: EventId.make("imported-thread-created"),
+        type: "thread.created",
+        threadId: prompt.threadId,
+        occurredAt: prompt.updatedAt,
+        payload: {
+          id: prompt.threadId,
+          projectId: ProjectId.make("imported-project"),
+          title: "Imported Claude thread",
+          providerInstanceId,
+          modelSelection: { instanceId: providerInstanceId, model: "opus" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: prompt.threadId,
+          },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "server",
+          createdAt: prompt.updatedAt,
+          updatedAt: prompt.updatedAt,
+          archivedAt: null,
+          deletedAt: null,
+          lastVisitedAt: null,
+          settledOverride: null,
+          settledAt: null,
+        },
+      }),
+      messages: items.map(userMessage),
+      turnItems: items,
+      visibleTurnItems: items.map((item, position) => ({
+        item,
+        position,
+        visibility: "local",
+        sourceThreadId: item.threadId,
+        sourceItemId: item.id,
+      })),
+    } satisfies OrchestrationV2ThreadProjection;
+
+    const projected = projectThreadProjectionForWire(projection);
+    const expected = [
+      { ...prompt, text: "/model opus", commandRecord: "command" },
+      { ...output, text: modelNote, commandRecord: "output" },
+    ];
+    expect(projected.turnItems).toEqual(expected);
+    expect(projected.visibleTurnItems.map((row) => row.item)).toEqual(expected);
+    expect(projected.messages).toEqual([
+      { ...userMessage(prompt), text: "/model opus" },
+      { ...userMessage(output), text: modelNote },
+    ]);
+    expect(projection.messages.map((message) => message.text)).toEqual([modelPrompt, modelOutput]);
+  });
+
+  it.each(["/model opus", "/x", "/7", "/:x", "/_x", "/-x", "/Model9:_- arg here"])(
+    "marks the already presented command %j",
+    (text) => {
+      const item = userItem(text);
+      expect(projectTurnItemForWire(item)).toEqual({ ...item, commandRecord: "command" });
+    },
+  );
+
+  it.each([
+    ["skill", "$review-pr PR 12"],
+    ["multiline command", "/model opus\nnext line"],
+    ["trailing line break", "/model opus\r\n"],
+    ["Unicode line separator", "/model opus\u2028next line"],
+    ["bare slash", "/"],
+    ["dotted name", "/model.opus"],
+    ["tab separator", "/model\topus"],
+    ["leading whitespace", " /model opus"],
+    ["leading prose", "Try /model opus"],
+    ["empty text", ""],
+    ["partial prompt record", "<command-name>/model</command-name><command-args>opus"],
+    ["missing command name", "<command-args>opus</command-args>"],
+    [
+      "duplicate command name",
+      "<command-name>/model</command-name><command-name>/x</command-name>",
+    ],
+    ["output mixed with prose", `${modelOutput} more text`],
+    ["mismatched output tags", "<local-command-stdout>note</local-command-stderr>"],
+  ])("passes through %s by identity", (_name, text) => {
+    const item = userItem(text);
+    expect(presentClaudeCommandRecordText(item)).toBe(item);
+    expect(projectTurnItemForWire(item)).toBe(item);
+  });
+
+  it.each([
+    [
+      "<command-message>review-pr</command-message><command-name>/review-pr</command-name><command-args>PR 12</command-args>",
+      "$review-pr PR 12",
+    ],
+    [
+      "<command-name>/model</command-name><command-args>opus\nnext line</command-args>",
+      "/model opus\nnext line",
+    ],
+  ])("rewrites a prompt record to %j without marking it as a command", (raw, text) => {
+    const item = userItem(raw);
+    expect(projectTurnItemForWire(item)).toEqual({ ...item, text });
+  });
+
+  it.each([
+    ["<local-command-stdout></local-command-stdout>", ""],
+    ["<local-command-stdout> (no content) </local-command-stdout>", ""],
+    ["<local-command-stderr>failed\ntry again</local-command-stderr>", "failed\ntry again"],
+    ["<local-command-stdout>/model opus</local-command-stdout>", "/model opus"],
+  ])("keeps %j as output after projection and reprojection", (raw, text) => {
+    const item = userItem(raw);
+    const projected = projectTurnItemForWire(item);
+    expect(projected).toEqual({ ...item, text, commandRecord: "output" });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+  });
+
+  it.each(["web", "mobile", "mcp", "provider"] as const)(
+    "passes %s-created command text through items and message events by identity",
+    (creationSource) => {
+      for (const text of [modelPrompt, modelOutput, "/model opus"]) {
+        const item = userItem(text, creationSource);
+        const event = {
+          id: EventId.make("literal-message"),
+          type: "message.updated",
+          threadId: base.threadId,
+          occurredAt: base.updatedAt,
+          payload: userMessage(item),
+        } satisfies OrchestrationV2DomainEvent;
+        expect(presentClaudeCommandRecordText(item)).toBe(item);
+        expect(presentClaudeCommandRecordText(event.payload)).toBe(event.payload);
+        expect(projectTurnItemForWire(item)).toBe(item);
+        expect(projectDomainEventForWire(event)).toBe(event);
+      }
+    },
+  );
+
+  it.each(["assistant", "system"] as const)("preserves server-created %s message text", (role) => {
+    const event = {
+      id: EventId.make("non-user-message"),
+      type: "message.updated",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: { ...userMessage(userItem(modelOutput)), role },
+    } satisfies OrchestrationV2DomainEvent;
+    expect(presentClaudeCommandRecordText(event.payload)).toBe(event.payload);
+    expect(projectDomainEventForWire(event)).toBe(event);
+  });
+
+  it.each([mrCommand, `glab mr view ${mrFixture.iid} -F json`])(
+    "encodes a completed summary and omits output for %j on both projections",
+    (input) => {
+      const item = { ...mrItem, input };
+      const projected = projectTurnItemForWire(item);
+      const encoded = encodeTurnItemJson(projected);
+
+      expect(encoded).toMatchObject({ summary: mrSummary, outputOmitted: true });
+      expect(encoded).not.toHaveProperty("output");
+      if (!("summary" in encoded)) throw new Error("Expected a wire summary");
+      expect(Buffer.byteLength(JSON.stringify(encoded.summary), "utf8")).toBeLessThanOrEqual(300);
+      expect(projectTurnItemForWire(projected)).toEqual(projected);
+      expect(item).toHaveProperty("output", mrOutput);
+      expect(item).not.toHaveProperty("summary");
+    },
+  );
+
+  it.each([
+    ["300 bytes", "漢".repeat(40), mrSummary.chips],
+    ["301 bytes", `${"漢".repeat(40)}x`, mrSummary.chips.slice(0, 2)],
+  ])("fits a multibyte merge request summary of %s to the wire budget", (_size, subject, chips) => {
+    const projected = projectTurnItemForWire({
+      ...mrItem,
+      input: `glab mr view ${subject} -F json`,
+    });
+    if (projected.type !== "command_execution") throw new Error("Expected a command item");
+    expect(projected.summary).toEqual({ ...mrSummary, subject, chips });
+    const bytes = Buffer.byteLength(JSON.stringify(projected.summary), "utf8");
+    expect(bytes).toBeLessThanOrEqual(300);
+    if (subject.length === 40) expect(bytes).toBe(300);
+  });
+
+  it("computes the summary from the stdout in a legacy Claude Bash envelope", () => {
+    const projected = projectTurnItemForWire({
+      ...mrItem,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: "1",
+        strength: "strong",
+      },
+      startedAt: DateTime.makeUnsafe("2026-10-03T12:00:00Z"),
+      output: JSON.stringify({ stdout: mrOutput, stderr: "", interrupted: false }),
+    });
+    expect(projected).toMatchObject({ summary: mrSummary, outputOmitted: true });
+    expect(projected).not.toHaveProperty("output");
+  });
+
+  it("caches by item object across running and completed revisions of the same command", () => {
+    const running = { ...mrItem, status: "running" as const, completedAt: null };
+    const first = projectTurnItemForWire(running);
+    const completed = projectTurnItemForWire(mrItem);
+    const repeat = projectTurnItemForWire(running);
+    if (first.type !== "command_execution" || repeat.type !== "command_execution") {
+      throw new Error("Expected command items");
+    }
+    expect(first.summary).toEqual({ ...mrSummary, chips: [] });
+    expect(completed).toMatchObject({ summary: mrSummary });
+    expect(repeat.summary).toBe(first.summary);
+  });
+
+  it("replaces an existing summary when projecting fresh output", () => {
+    const projected = projectTurnItemForWire({
+      ...mrItem,
+      summary: { view: "glab.mr.view", subject: mrFixture.references.short, chips: [] },
+    });
+    expect(projected).toMatchObject({ summary: mrSummary, outputOmitted: true });
+    expect(projected).not.toHaveProperty("output");
+  });
+
+  it.each([
+    ["missing", undefined, false],
+    ["empty", "", false],
+    ["truncated", mrOutput.slice(0, -10), true],
+    ["wrong-shaped", "[]", true],
+  ])("keeps the title and no chips for %s output", (_name, output, omitted) => {
+    const projected = projectTurnItemForWire({ ...mrItem, output });
+    expect(projected).toMatchObject({ summary: { ...mrSummary, chips: [] } });
+    expect(projected).not.toHaveProperty("output");
+    if (omitted) expect(projected).toHaveProperty("outputOmitted", true);
+    else expect(projected).not.toHaveProperty("outputOmitted");
+  });
+
+  it.each([-1, 1])("uses exit code %i to summarize the error", (exitCode) => {
+    const projected = projectTurnItemForWire({
+      ...mrItem,
+      status: "failed",
+      exitCode,
+      output: JSON.stringify({ ...mrFixture, message: "Could not view merge request" }),
+    });
+    expect(projected).toMatchObject({
+      outputIndicatesFailure: true,
+      summary: {
+        ...mrSummary,
+        chips: [{ fact: "error", tone: "error", value: "Could not view merge request" }],
+      },
+    });
+    expect(projected).not.toHaveProperty("output");
+  });
+
+  it("summarizes completed output when the provider did not report an exit code", () => {
+    expect(projectTurnItemForWire({ ...mrItem, exitCode: undefined })).toMatchObject({
+      summary: mrSummary,
+      outputOmitted: true,
+    });
+  });
+
+  it.each(["cmd-1", "", "glab mr list -F json", `${mrCommand} | jq .`, `${mrCommand} 'unclosed`])(
+    "omits summary and output for %j",
+    (input) => {
+      const projected = projectTurnItemForWire({ ...mrItem, input });
+      expect(projected).not.toHaveProperty("summary");
+      expect(projected).not.toHaveProperty("output");
+      expect(projected).toHaveProperty("input", input);
+    },
+  );
+
   it("keeps copied handoff transcripts out of activity items and live events", () => {
     const item = {
       ...base,
@@ -471,6 +814,40 @@ describe("live body deduper", () => {
     });
   const payloadOf = (item: OrchestrationV2ThreadStreamItem) =>
     item.kind === "event" ? item.event.payload : undefined;
+
+  it.each([
+    [modelPrompt, "/model opus", "command"],
+    [modelOutput, modelNote, "output"],
+  ])(
+    "blanks a user item after the projected message is delivered as %j",
+    (raw, text, commandRecord) => {
+      const item = userItem(raw);
+      const message = userMessage(item);
+      const dedupe = makeLiveBodyDeduper();
+      const [record, card] = [
+        event(1, { type: "message.updated", payload: message }),
+        event(2, { type: "turn-item.updated", payload: item }),
+      ].map((streamed) =>
+        dedupe({ ...streamed, event: projectDomainEventForWire(streamed.event) }),
+      );
+
+      expect(payloadOf(record!)).toEqual({ ...message, text });
+      expect(payloadOf(card!)).toEqual({ ...item, text: "", commandRecord, textOmitted: true });
+    },
+  );
+
+  it("keeps the rewritten command text when its message arrives after its item", () => {
+    const item = userItem(modelPrompt);
+    const message = userMessage(item);
+    const dedupe = makeLiveBodyDeduper();
+    const [card, record] = [
+      event(1, { type: "turn-item.updated", payload: item }),
+      event(2, { type: "message.updated", payload: message }),
+    ].map((streamed) => dedupe({ ...streamed, event: projectDomainEventForWire(streamed.event) }));
+
+    expect(payloadOf(card!)).toEqual({ ...item, text: "/model opus", commandRecord: "command" });
+    expect(payloadOf(record!)).toEqual({ ...message, text: "/model opus" });
+  });
 
   it("blanks a reply that repeats the message delivered before it, after coalescing", () => {
     const delivered = coalesceLiveUpdatedEvents([
