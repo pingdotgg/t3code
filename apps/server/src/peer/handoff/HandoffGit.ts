@@ -348,7 +348,15 @@ const make = Effect.gen(function* () {
       );
       // The working tree as it was, untracked files included, then the
       // index back on the tip so the changes show as uncommitted.
-      yield* git(input.worktreePath, ["checkout", "--no-overlay", input.snapshot, "--", "."]);
+      // A sparse checkout would otherwise leave out handed-off files outside its patterns.
+      yield* git(input.worktreePath, [
+        "checkout",
+        "--no-overlay",
+        "--ignore-skip-worktree-bits",
+        input.snapshot,
+        "--",
+        ".",
+      ]);
       // By path, so the index is reset without writing the branch someone may have moved since.
       yield* git(input.worktreePath, ["reset", "--quiet", input.tip, "--", "."]);
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
