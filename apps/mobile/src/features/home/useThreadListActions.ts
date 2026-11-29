@@ -28,6 +28,9 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
+import { threadOutboxManager } from "../../state/thread-outbox";
+import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
+import { discardLocalThread } from "./discard-local-thread";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   beginPendingThreadOrder,
@@ -120,6 +123,19 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+/** See discardLocalThread; the voice outbox loads lazily, it pulls in native file modules. */
+function discardLocalThreadFromList(thread: EnvironmentThreadShell): Promise<boolean | null> {
+  return discardLocalThread(thread, {
+    serverThreads: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    queuedMessages: () => appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    removeMessage: (message) => removeThreadOutboxMessage(message),
+    discardVoice: async (voiceId) => {
+      const { voiceOutbox } = await import("../voice-input/voiceOutboxRuntime");
+      await voiceOutbox.discard(voiceId);
+    },
+  });
+}
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -171,6 +187,18 @@ function useThreadActionExecutor(
         return false;
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
+      if (action === "delete") {
+        const discarded = await discardLocalThreadFromList(thread);
+        if (discarded !== null) {
+          if (!discarded) {
+            Dialog.alert(actionFailureTitle(action), m(ACTION_FAILURES.delete));
+            return false;
+          }
+          clearComposerDraft(key);
+          onCompleted?.(action, thread);
+          return true;
+        }
+      }
       onStarted?.();
       const result = await withThreadDismissal(
         key,
