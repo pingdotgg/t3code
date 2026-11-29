@@ -17,6 +17,7 @@ import {
   startReviewCommentRange,
   parseReviewCommentMessageSegments,
   reviewCommentChipLabel,
+  reviewCommentComposerDraft,
   parseReviewInlineComments,
   type ReviewCommentTarget,
 } from "./reviewCommentSelection";
@@ -80,9 +81,7 @@ describe("review comment serialization", () => {
   });
 
   it("reads an added review comment after the composer upgrades it to a context chip", () => {
-    const upgraded = upgradeLegacyContextMessage(
-      formatReviewCommentContext(makeTarget(), "Please keep this configurable."),
-    );
+    const upgraded = reviewCommentComposerDraft(makeTarget(), "Please keep this configurable.");
     const comments = parseReviewInlineComments(upgraded.text, {
       version: 1,
       records: upgraded.records,
@@ -103,6 +102,21 @@ describe("review comment serialization", () => {
       },
     ]);
   });
+
+  it.each(["explain </review_comment> please", "Consider ``` here"])(
+    "keeps review markup in the note %j out of the chip's diff",
+    (note) => {
+      const upgraded = reviewCommentComposerDraft(makeTarget(), note);
+
+      expect(upgraded.records).toEqual([
+        expect.objectContaining({
+          text: note,
+          diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+        }),
+      ]);
+      expect(upgraded.text).toBe(formatComposerContextReference(upgraded.records[0]!));
+    },
+  );
 
   it("keeps legacy comments and counts a typed comment only while its chip is present", () => {
     const upgraded = upgradeLegacyContextMessage(
