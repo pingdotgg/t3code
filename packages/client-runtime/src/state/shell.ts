@@ -223,6 +223,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
+  // Threads the active fill may still write. A row the socket sends after the snapshot is
+  // newer than its links, even when it equals the row the fill was made for.
+  let unfilledIds = new Set<ThreadId>();
   const persistLatest = Effect.fn("EnvironmentShellState.persistLatest")(function* (
     flush: boolean,
   ) {
@@ -337,11 +340,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           if (delta.sequence <= sequence) continue;
           switch (delta.kind) {
             case "thread.removed":
+              unfilledIds.delete(delta.threadId);
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
             case "thread.patched":
+              unfilledIds.delete(delta.thread.id);
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting && delta.thread.updatedAt !== undefined) {
                 observeServerTime(
@@ -473,6 +478,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (source.loadPullRequests === undefined) return;
     const arrivedRows = new Set(applied.threads);
     const arrivedIds = new Set(source.threads.map((thread) => thread.id));
+    unfilledIds = arrivedIds;
     pendingLinkRows = new Set(applied.threads.filter((thread) => arrivedIds.has(thread.id)));
     activeFill = yield* source.loadPullRequests.pipe(
       Effect.flatMap((linksByThreadId) =>
@@ -536,13 +542,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const pendingLinkIds = new Set(
       deferred.loadPullRequests === undefined ? [] : deferred.threads.map((thread) => thread.id),
     );
+    // The fill starts under the lock too, so no socket row lands between the two unseen.
     yield* snapshotWriteLock.withPermit(
-      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds),
+      Effect.gen(function* () {
+        yield* applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds);
+        const current = yield* SubscriptionRef.get(state);
+        if (Option.isSome(current.snapshot)) {
+          yield* fillDeferredPullRequests(deferred, current.snapshot.value);
+        }
+      }),
     );
-    const current = yield* SubscriptionRef.get(state);
-    if (Option.isSome(current.snapshot)) {
-      yield* fillDeferredPullRequests(deferred, current.snapshot.value);
-    }
   }, Effect.uninterruptible);
 
   /**
