@@ -12,7 +12,11 @@ import type * as Path from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process";
 
 import { type ClaudeAuthStatusProbe, orClaudeAuthStatus } from "../claudeColdProbe.ts";
-import { type ClaudeCapabilitiesProbe, runClaudeCommand } from "../ClaudeProvider.ts";
+import {
+  type ClaudeCapabilitiesProbe,
+  runClaudeCommand,
+  withClaudeProbeSlot,
+} from "../ClaudeProvider.ts";
 import { makeClaudeUsageTurnReader, resolveClaudeProbeUsage } from "../claudeSetupTokenUsage.ts";
 import { resolveClaudeSdkExecutablePath } from "./ClaudeExecutable.ts";
 import { makeClaudeEnvironment } from "./ClaudeHome.ts";
@@ -24,7 +28,10 @@ export const makeClaudeHostProbe = Effect.fn("makeClaudeHostProbe")(function* (
   environment: NodeJS.ProcessEnv,
   cwd: string | undefined,
 ) {
-  const readUsageTurn = yield* makeClaudeUsageTurnReader;
+  const usageTurnReader = yield* makeClaudeUsageTurnReader;
+  // A full Claude turn is as heavy as a probe. The reader's TTL check runs once the slot is held.
+  const readUsageTurn: typeof usageTurnReader = (turn) =>
+    withClaudeProbeSlot(usageTurnReader(turn));
   const services = yield* Effect.context<
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
   >();
@@ -56,8 +63,11 @@ export const makeClaudeHostProbe = Effect.fn("makeClaudeHostProbe")(function* (
     ): Effect.Effect<ClaudeCapabilities | ClaudeAuthStatusProbe, E> =>
       capabilities.pipe(
         Effect.catch((error) =>
-          orClaudeAuthStatus(runClaudeCommand(settings, ["auth", "status"], environment))(
-            undefined,
+          // The slot wraps the command's own timeout, so a wait for it never counts against that.
+          withClaudeProbeSlot(
+            orClaudeAuthStatus(runClaudeCommand(settings, ["auth", "status"], environment))(
+              undefined,
+            ),
           ).pipe(
             Effect.filterOrFail(
               (status) => !(status === undefined),
