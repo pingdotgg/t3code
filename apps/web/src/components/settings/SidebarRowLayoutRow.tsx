@@ -136,7 +136,12 @@ export function SidebarRowLayoutRow() {
         <Dialog>
           <DialogTrigger
             render={
-              <Button type="button" variant="secondary" size="sm" className="w-full sm:w-40" />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full @min-[26rem]/settings-row:w-40"
+              />
             }
           >
             <T>Customize</T>
