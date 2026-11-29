@@ -10,6 +10,7 @@ import { useGT } from "gt-react";
 import { EraserIcon, MoveUpRightIcon, PencilIcon, TypeIcon, Undo2Icon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
+import { isContextMenuOpen } from "../../contextMenuFallback";
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
 import { encodeCanvas } from "../../lib/imageCompression";
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -40,14 +41,15 @@ export interface ImageAnnotationStatus {
   readonly saving: boolean;
 }
 
-interface DrawnStroke {
-  readonly kind: "path";
+type DrawnStroke = {
   readonly id: number;
   readonly color: string;
   readonly width: number;
   readonly path: string;
-  readonly bounds: PreviewAnnotationRect;
-}
+} & (
+  | { readonly kind: "draw"; readonly bounds: PreviewAnnotationRect }
+  | { readonly kind: "arrow" }
+);
 
 interface TextLabel extends PreviewAnnotationPoint {
   readonly kind: "text";
@@ -70,16 +72,16 @@ interface LabelDraft {
   readonly mark: TextLabel | null;
 }
 
-type ActiveStroke = {
+interface ActiveStroke {
+  readonly kind: "draw" | "arrow";
   readonly pointerId: number;
   readonly color: string;
   readonly width: number;
+  readonly geometry: StrokeGeometry;
+  readonly closedPaths: string[];
   readonly group: SVGGElement;
   path: SVGPathElement;
-} & (
-  | { readonly kind: "draw"; readonly geometry: StrokeGeometry; readonly closedPaths: string[] }
-  | { readonly kind: "arrow"; readonly from: PreviewAnnotationPoint }
-);
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // The browser panel's Draw tool paints 4 CSS pixels wide in its theme's primary color.
@@ -103,31 +105,31 @@ function annotatedFileName(name: string, mimeType: string): string {
   return `${dot > 0 ? name.slice(0, dot) : name}.png`;
 }
 
-function arrowGeometry(from: PreviewAnnotationPoint, to: PreviewAnnotationPoint, width: number) {
+function arrowPath(
+  from: PreviewAnnotationPoint,
+  to: PreviewAnnotationPoint,
+  width: number,
+  image: { width: number; height: number },
+) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const length = Math.hypot(dx, dy);
+  const fraction = Math.min(
+    1,
+    dx === 0 ? 1 : ((dx > 0 ? image.width : 0) - from.x) / dx,
+    dy === 0 ? 1 : ((dy > 0 ? image.height : 0) - from.y) / dy,
+  );
+  const length = Math.hypot(dx, dy) * fraction;
   if (length < width) return null;
+  const tip = { x: from.x + dx * fraction, y: from.y + dy * fraction };
   const angle = Math.atan2(dy, dx);
   const head = Math.min(width * 4.5, length * 0.65);
   const headPoint = (angle: number) => ({
-    x: to.x - head * Math.cos(angle),
-    y: to.y - head * Math.sin(angle),
+    x: tip.x - head * Math.cos(angle),
+    y: tip.y - head * Math.sin(angle),
   });
   const left = headPoint(angle - Math.PI / 7);
   const right = headPoint(angle + Math.PI / 7);
-  const padding = width + 3;
-  const x = Math.min(from.x, to.x, left.x, right.x) - padding;
-  const y = Math.min(from.y, to.y, left.y, right.y) - padding;
-  return {
-    path: `M ${from.x} ${from.y} L ${to.x} ${to.y} M ${left.x} ${left.y} L ${to.x} ${to.y} L ${right.x} ${right.y}`,
-    bounds: {
-      x,
-      y,
-      width: Math.max(from.x, to.x, left.x, right.x) + padding - x,
-      height: Math.max(from.y, to.y, left.y, right.y) + padding - y,
-    },
-  };
+  return `M ${from.x} ${from.y} L ${tip.x} ${tip.y} M ${left.x} ${left.y} L ${tip.x} ${tip.y} L ${right.x} ${right.y}`;
 }
 
 function labelFont(size: number) {
@@ -348,8 +350,15 @@ export function ImageAnnotationOverlay({
   };
 
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.target instanceof HTMLInputElement)
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && labelDraft && !isContextMenuOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelLabel();
+      doneButtonRef.current?.focus({ preventScroll: true });
       return;
+    }
+    if (event.target instanceof HTMLInputElement) return;
     const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
     if (mod && !event.shiftKey && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -370,8 +379,15 @@ export function ImageAnnotationOverlay({
   useEffect(() => {
     doneButtonRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => handleKey(event);
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") handleKey(event);
+    };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onEscape, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onEscape, true);
+    };
   }, []);
 
   const toViewPoint = (event: PointerEvent<SVGSVGElement>) => {
@@ -390,13 +406,18 @@ export function ImageAnnotationOverlay({
     event.preventDefault();
     const { x, y, scale } = toViewPoint(event);
     if (tool === "erase") {
-      const index = marks.findLastIndex(
-        (stroke) =>
-          x >= stroke.bounds.x &&
-          x <= stroke.bounds.x + stroke.bounds.width &&
-          y >= stroke.bounds.y &&
-          y <= stroke.bounds.y + stroke.bounds.height,
-      );
+      const arrowId =
+        event.target instanceof SVGPathElement ? event.target.dataset.arrow : undefined;
+      const index = marks.findLastIndex((mark) => {
+        if (mark.kind === "arrow") return arrowId === String(mark.id);
+        const { bounds } = mark;
+        return (
+          x >= bounds.x &&
+          x <= bounds.x + bounds.width &&
+          y >= bounds.y &&
+          y <= bounds.y + bounds.height
+        );
+      });
       if (index >= 0) commit(marks.filter((_, candidate) => candidate !== index));
       return;
     }
@@ -426,17 +447,16 @@ export function ImageAnnotationOverlay({
     group.setAttribute("stroke-width", String(width));
     const path = group.appendChild(document.createElementNS(SVG_NS, "path"));
     layer.appendChild(group);
-    const liveStroke = {
+    activeStrokeRef.current = {
+      kind: tool,
       pointerId: event.pointerId,
       color: strokeColor,
       width,
+      geometry: startStroke({ x, y }),
+      closedPaths: [],
       group,
       path,
     };
-    activeStrokeRef.current =
-      tool === "arrow"
-        ? { ...liveStroke, kind: "arrow", from: { x, y } }
-        : { ...liveStroke, kind: "draw", geometry: startStroke({ x, y }), closedPaths: [] };
   };
 
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
@@ -445,7 +465,8 @@ export function ImageAnnotationOverlay({
     if (!active || active.pointerId !== event.pointerId) return;
     const { x, y } = toViewPoint(event);
     if (active.kind === "arrow") {
-      active.path.setAttribute("d", arrowGeometry(active.from, { x, y }, active.width)?.path ?? "");
+      const path = arrowPath(active.geometry.points[0]!, { x, y }, active.width, naturalSize);
+      active.path.setAttribute("d", path ?? "");
       return;
     }
     const closedPath = addStrokePoint(active.geometry, { x, y });
@@ -462,27 +483,24 @@ export function ImageAnnotationOverlay({
     if (!active || active.pointerId !== event.pointerId) return;
     activeStrokeRef.current = null;
     active.group.remove();
-    const geometry =
+    if (active.kind === "arrow" ? event.type !== "pointerup" : active.geometry.points.length < 2)
+      return;
+    const path =
       active.kind === "arrow"
-        ? event.type === "pointerup"
-          ? arrowGeometry(active.from, toViewPoint(event), active.width)
-          : null
-        : active.geometry.points.length < 2
-          ? null
-          : {
-              path: [...active.closedPaths, openStrokePath(active.geometry)].join(" "),
-              bounds: strokeBounds(active.geometry, active.width),
-            };
-    if (!geometry) return;
+        ? arrowPath(active.geometry.points[0]!, toViewPoint(event), active.width, naturalSize)
+        : [...active.closedPaths, openStrokePath(active.geometry)].join(" ");
+    if (!path) return;
     nextMarkIdRef.current += 1;
     commit([
       ...marks,
       {
-        kind: "path",
+        ...(active.kind === "arrow"
+          ? { kind: "arrow" }
+          : { kind: "draw", bounds: strokeBounds(active.geometry, active.width) }),
         id: nextMarkIdRef.current,
         color: active.color,
         width: active.width,
-        ...geometry,
+        path,
       },
     ]);
   };
@@ -523,7 +541,13 @@ export function ImageAnnotationOverlay({
           mark.kind === "text" ? (
             <ImageTextLabel key={mark.id} label={mark} />
           ) : (
-            <path key={mark.id} d={mark.path} stroke={mark.color} strokeWidth={mark.width} />
+            <path
+              key={mark.id}
+              data-arrow={mark.kind === "arrow" ? mark.id : undefined}
+              d={mark.path}
+              stroke={mark.color}
+              strokeWidth={mark.width}
+            />
           ),
         )}
         {labelDraft?.mark && <ImageTextLabel label={labelDraft.mark} />}
@@ -555,13 +579,11 @@ export function ImageAnnotationOverlay({
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape" || event.key === "Enter") {
-                event.preventDefault();
-                if (event.key === "Escape") cancelLabel();
-                else finishLabel();
-                doneButtonRef.current?.focus({ preventScroll: true });
-              }
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== "Enter")
+                return;
+              event.preventDefault();
+              finishLabel();
+              doneButtonRef.current?.focus({ preventScroll: true });
             }}
           />
         </div>
@@ -587,11 +609,11 @@ export function ImageAnnotationOverlay({
             </ToggleGroupItem>
             <ToggleGroupItem value="arrow" aria-label={gt("Draw an arrow (A)")}>
               <MoveUpRightIcon />
-              <span className="max-sm:sr-only">{gt("Arrow")}</span>
+              <span className="max-lg:sr-only">{gt("Arrow")}</span>
             </ToggleGroupItem>
             <ToggleGroupItem value="text" aria-label={gt("Add a text label (T)")}>
               <TypeIcon />
-              <span className="max-sm:sr-only">{gt("Text")}</span>
+              <span className="max-lg:sr-only">{gt("Text")}</span>
             </ToggleGroupItem>
             <ToggleGroupItem value="erase" aria-label={gt("Erase a stroke (E)")}>
               <EraserIcon />
