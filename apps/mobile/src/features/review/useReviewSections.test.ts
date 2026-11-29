@@ -56,6 +56,9 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/use-thread-detail", () => ({
   useSelectedThreadProjection: () => ({ projection: {} }),
 }));
+vi.mock("../../state/use-thread-selection", () => ({
+  useThreadSelection: () => ({ selectedThreadProject: null }),
+}));
 vi.mock("../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
