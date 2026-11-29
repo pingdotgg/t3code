@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type PullRequestDetail,
+  PullRequestDiffInput,
   PullRequestDiffResult,
   PullRequestListResult,
   PullRequestOperationError,
@@ -89,6 +90,8 @@ describe("PullRequestListResult", () => {
   });
 });
 
+const decodePullRequestDiffInput = Schema.decodeSync(PullRequestDiffInput);
+
 describe("PullRequestDiffResult", () => {
   it("keeps omitted file names that differ only by a trailing space", () => {
     const codec = Schema.toCodecJson(PullRequestDiffResult);
@@ -103,6 +106,17 @@ describe("PullRequestDiffResult", () => {
     };
 
     expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(result))).toStrictEqual(result);
+  });
+
+  it("reads back a withheld file whose name ends in a space", () => {
+    const input = decodePullRequestDiffInput({
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 1,
+      path: "report.txt ",
+    });
+
+    expect(input.path).toBe("report.txt ");
   });
 });
 
