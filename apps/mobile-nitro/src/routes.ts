@@ -253,6 +253,7 @@ export type SettingsRoutes = {
   Project: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;
+  Diagnostics: undefined;
   Licenses: undefined;
   Legal: undefined;
   Labs: undefined;

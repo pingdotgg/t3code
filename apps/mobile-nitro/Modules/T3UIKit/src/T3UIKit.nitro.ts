@@ -207,6 +207,15 @@ export declare class T3UIKit extends HybridObject {
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 
+  /** Whether frame hitch recording is on; it persists across launches. */
+  isHitchRecording(): boolean;
+  /** Turns frame hitch recording on or off. On keeps the display at its top rate. */
+  setHitchRecording(enabled: boolean): void;
+  /** A plain-text report of recorded frame hitches and the list binds inside them. */
+  hitchReport(): string;
+  /** Forgets recorded hitches and restarts the clock. */
+  clearHitches(): void;
+
   /**
    * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
    * cannot decode SVG. Rejects when CoreSVG cannot read it.

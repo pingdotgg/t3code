@@ -170,6 +170,14 @@ export function hideToast(): void {
   native.hideToast();
 }
 
+/** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
+export const hitchRecorder = {
+  isOn: (): boolean => (native ??= new T3UIKit()).isHitchRecording(),
+  set: (enabled: boolean): void => (native ??= new T3UIKit()).setHitchRecording(enabled),
+  report: (): string => (native ??= new T3UIKit()).hitchReport(),
+  clear: (): void => (native ??= new T3UIKit()).clearHitches(),
+};
+
 export function impactHaptic(): void {
   native ??= new T3UIKit();
   native.impactHaptic();

@@ -71,6 +71,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         ComposeTab.install(
           title: title, systemImage: systemImage, selectedSystemImages: selectedSystemImages,
           onPress: onPress, attempts: 30)
+        HitchMonitor.shared.startIfEnabled()
       }
     }
   }
@@ -334,6 +335,22 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async {
       MainActor.assumeIsolated { ToastView.hide() }
     }
+  }
+
+  func isHitchRecording() throws -> Bool {
+    MainActor.assumeIsolated { HitchMonitor.shared.isEnabled }
+  }
+
+  func setHitchRecording(enabled: Bool) throws {
+    MainActor.assumeIsolated { HitchMonitor.shared.setEnabled(enabled) }
+  }
+
+  func hitchReport() throws -> String {
+    MainActor.assumeIsolated { HitchMonitor.shared.report() }
+  }
+
+  func clearHitches() throws {
+    MainActor.assumeIsolated { HitchMonitor.shared.clear() }
   }
 
   func impactHaptic() throws {
@@ -652,7 +669,9 @@ private final class ComposeTab: UIView {
   private var usesRail: Bool {
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      switch traitCollection.verticalBarEdge {
+      // The tab bar controller's traits settle before this overlay's, which can still be the
+      // window's launch traits when placement first runs.
+      switch (controller?.traitCollection ?? traitCollection).verticalBarEdge {
       case .leading, .trailing: return true
       default: return false
       }
@@ -670,9 +689,17 @@ private final class ComposeTab: UIView {
     current?.applyPlacement(animated: true)
   }
 
+  private var appliedRail: Bool?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { applyPlacement() }
+  }
+
   fileprivate func applyPlacement(animated: Bool = false) {
     guard let controller else { return }
     let rail = usesRail
+    appliedRail = rail
     let hidden = rail || Self.pushed
     controller.tabBar.isHidden = !rail
     // What the hidden UITabBar reserved, so tab content still clears the floating bar.
@@ -719,6 +746,13 @@ private final class ComposeTab: UIView {
       controller: controller, title: title, systemImage: systemImage, onPress: onPress)
     current = bar
     controller.view.addSubview(bar)
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      controller.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+        [weak bar] (_: UITabBarController, _: UITraitCollection) in bar?.applyPlacement()
+      }
+    }
+    #endif
     NSLayoutConstraint.activate([
       bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 28),
       bar.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -16),
@@ -796,6 +830,8 @@ private final class ComposeTab: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // A launch-time read of the rail can be stale with no trait change to follow; layout catches it.
+    if appliedRail != usesRail { applyPlacement() }
     if buttons.count != (controller?.viewControllers?.count ?? 0) { rebuildButtons() }
     updateSelection(animated: false)
   }

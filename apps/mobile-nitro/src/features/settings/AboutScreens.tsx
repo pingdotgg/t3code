@@ -20,11 +20,11 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
-import { ConfirmRow, Note, NOT_AVAILABLE_YET, SettingsPage, TextBlock } from "./controls.tsx";
+import { hitchRecorder } from "../../ui/uikit.ts";
+import { ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { NITRO_LICENSES } from "./licenses.ts";
 
 export function AboutScreen() {
-  const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   return (
@@ -44,10 +44,9 @@ export function AboutScreen() {
         />
         <GroupedRow
           icon="stethoscope"
-          iconColor={theme.tertiary}
           title="Diagnostics"
-          tint={theme.tertiary}
-          detail={NOT_AVAILABLE_YET}
+          chevron
+          onPress={() => navigation.push("Diagnostics", undefined)}
         />
         <GroupedRow
           icon="doc.on.doc"
@@ -298,5 +297,55 @@ export function LegalScreen() {
         </View>
       )}
     </View>
+  );
+}
+
+/** Frame hitch recording: every dropped frame and the list rows that were being built in it. */
+export function DiagnosticsScreen() {
+  const theme = useTheme();
+  const [on, setOn] = useState(() => hitchRecorder.isOn());
+  const [report, setReport] = useState(() => hitchRecorder.report());
+  return (
+    <SettingsPage>
+      <GroupedSection
+        key="record"
+        title="Frame hitches"
+        footer="Records every frame that misses the display's refresh, with the list rows built during it. Keeps the screen at 120 Hz while on, so turn it off when done."
+      >
+        <ToggleRow
+          title="Record frame hitches"
+          value={on}
+          onChange={(value) => {
+            hitchRecorder.set(value);
+            setOn(value);
+            setReport(hitchRecorder.report());
+          }}
+        />
+        <GroupedRow
+          icon="arrow.clockwise"
+          title="Refresh report"
+          tint={theme.primary}
+          onPress={() => setReport(hitchRecorder.report())}
+        />
+        <GroupedRow
+          icon="doc.on.doc"
+          title="Copy report"
+          tint={theme.primary}
+          onPress={() => t3Platform().copyText(hitchRecorder.report())}
+        />
+        <GroupedRow
+          icon="trash"
+          title="Clear"
+          tint={theme.danger}
+          onPress={() => {
+            hitchRecorder.clear();
+            setReport(hitchRecorder.report());
+          }}
+        />
+      </GroupedSection>
+      <GroupedSection key="report" title="Report">
+        <TextBlock lines={report.split("\n").slice(0, 40)} />
+      </GroupedSection>
+    </SettingsPage>
   );
 }

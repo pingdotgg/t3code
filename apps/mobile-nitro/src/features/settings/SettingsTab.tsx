@@ -3,7 +3,13 @@ import { createStackNavigator } from "react-nitro-navigation";
 
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { addProjectScreens } from "../projects/addProjectStack.tsx";
-import { AboutScreen, ClientStorageScreen, LegalScreen, LicensesScreen } from "./AboutScreens.tsx";
+import {
+  AboutScreen,
+  ClientStorageScreen,
+  DiagnosticsScreen,
+  LegalScreen,
+  LicensesScreen,
+} from "./AboutScreens.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
@@ -121,6 +127,11 @@ export function SettingsTab() {
         name="ClientStorage"
         component={ClientStorageScreen}
         options={{ title: "Client storage" }}
+      />
+      <SettingsStack.Screen
+        name="Diagnostics"
+        component={DiagnosticsScreen}
+        options={{ title: "Diagnostics" }}
       />
       <SettingsStack.Screen
         name="Licenses"

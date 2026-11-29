@@ -1,5 +1,5 @@
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..d253224c2e08065d47b2ccabbca04dc263a72664 100644
+index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..064c25268d2b4bd409334d7881490db20db8e93d 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 @@ -17,6 +17,7 @@ final class NativeListCollectionView: UICollectionView {
@@ -116,6 +116,36 @@ index 037ae357e39dfa77bc7bde6640f9ad4f1237d5ad..d253224c2e08065d47b2ccabbca04dc2
      }
    }
  
+@@ -201,10 +268,29 @@ final class NativeListCollectionView: UICollectionView {
+     guard renderableIds.contains(itemId), let cellRenderer, let cellId = cell.cellId, let index = indices[itemId] else { return }
+     let itemIndex = Double(index)
+     let arguments: (Double, any HybridViewSpec, String, Double) = (cellId, cell.container, itemId, itemIndex)
++    let start = CACurrentMediaTime()
+     do {
+       try cellRenderer.callSync(arguments)
+     } catch {
+       UIErrorHandler.report(error)
+     }
++    ListBindLog.record(type: item.type, start: start, end: CACurrentMediaTime())
++  }
++}
++
++/// Recent slow cell binds (rendering a row's React tree on the main thread), for hitch diagnostics.
++public enum ListBindLog {
++  public struct Entry: Sendable {
++    public let type: String
++    public let start: Double
++    public let end: Double
++  }
++
++  nonisolated(unsafe) public private(set) static var entries: [Entry] = []
++
++  static func record(type: String, start: Double, end: Double) {
++    guard end - start > 0.002 else { return }
++    entries.append(Entry(type: type, start: start, end: end))
++    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
+   }
+ }
 diff --git a/src/index.ts b/src/index.ts
 index eb394a48916f27c34f0ab7051260a2279d2a1c57..9038e225f080be18ffc095c6c5ccb1d8c46b5b44 100644
 --- a/src/index.ts

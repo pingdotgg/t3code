@@ -84,6 +84,14 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
 
   override fun impactHaptic() {}
 
+  override fun isHitchRecording(): Boolean = false
+
+  override fun setHitchRecording(enabled: Boolean) = Unit
+
+  override fun hitchReport(): String = "Frame hitch recording is iOS-only."
+
+  override fun clearHitches() = Unit
+
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.rejected(UnsupportedOperationException("SVG rasterizing is iOS-only in the trial"))
 
