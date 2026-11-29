@@ -2,6 +2,7 @@ import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePrefere
 import { use, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
@@ -14,13 +15,18 @@ import {
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { FabTopContext } from "./FabScrollContext";
+import { HostPressurePill } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-export function ThreadUndoNotice(props: { readonly visible: boolean }) {
+/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+export function ThreadUndoNotice(props: {
+  readonly visible: boolean;
+  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+}) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const notice = useThreadUndoNotice();
@@ -47,7 +53,7 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible || notice === null) return null;
+  if (!props.visible) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -85,26 +91,30 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
     >
-      <Toast
-        message={
-          notice.action === "Settled"
-            ? gt("Settled thread")
-            : notice.action === "Snoozed"
-              ? gt("Snoozed thread")
-              : gt("Unpinned thread")
-        }
-        action={{
-          label: gt("Undo"),
-          onPress: () => {
-            void notice.undo();
-          },
-        }}
-        dismissMode="swipe"
-        onDismiss={() => {
-          // A newer action can replace the notice while the swipe is animating out.
-          if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-        }}
-      />
+      {notice === null ? (
+        <HostPressurePill onSelectThread={props.onSelectThread} />
+      ) : (
+        <Toast
+          message={
+            notice.action === "Settled"
+              ? gt("Settled thread")
+              : notice.action === "Snoozed"
+                ? gt("Snoozed thread")
+                : gt("Unpinned thread")
+          }
+          action={{
+            label: gt("Undo"),
+            onPress: () => {
+              void notice.undo();
+            },
+          }}
+          dismissMode="swipe"
+          onDismiss={() => {
+            // A newer action can replace the notice while the swipe is animating out.
+            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+          }}
+        />
+      )}
     </View>
   );
 }

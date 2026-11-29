@@ -1,0 +1,100 @@
+import {
+  type EnvironmentId,
+  type HostPressure,
+  HostPressureKind,
+  severeHostPressureKinds,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+/** One machine's warning of one kind, hidden on this device. */
+export const HostPressureDismissal = Schema.Struct({
+  environmentId: Schema.String,
+  kind: HostPressureKind,
+  /** The episode's `severeSince`; null from a server that does not send it. */
+  since: Schema.NullOr(Schema.Number),
+  /** When it may show again, in epoch ms; null hides it until the episode ends. */
+  until: Schema.NullOr(Schema.Number),
+});
+export type HostPressureDismissal = typeof HostPressureDismissal.Type;
+
+export const HostPressureDismissals = Schema.Array(HostPressureDismissal);
+export type HostPressureDismissals = typeof HostPressureDismissals.Type;
+
+export type HostPressureHide = "untilClear" | "hour" | "tomorrow";
+
+export interface HostPressureTarget {
+  readonly environmentId: EnvironmentId;
+  readonly pressure: HostPressure;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
+  pressure.severeSince?.[kind] ?? null;
+
+/** Severe kinds not hidden. A hide covers one episode, so a problem that returns shows again. */
+export function shownHostPressureKinds(
+  dismissals: HostPressureDismissals,
+  target: HostPressureTarget,
+  now: number,
+): ReadonlyArray<HostPressureKind> {
+  return severeHostPressureKinds(target.pressure).filter(
+    (kind) =>
+      !dismissals.some(
+        (dismissal) =>
+          dismissal.environmentId === target.environmentId &&
+          dismissal.kind === kind &&
+          dismissal.since === episodeOf(target.pressure, kind) &&
+          (dismissal.until === null || now < dismissal.until),
+      ),
+  );
+}
+
+/** Without episode times the end of a problem is unknowable, so only timed hides are offered. */
+export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressureTarget>): boolean {
+  return targets.every((target) => target.pressure.severeSince !== undefined);
+}
+
+/** 9:00 the next local day, the default "Tomorrow" snooze. */
+function tomorrowMorning(now: number): number {
+  // @effect-diagnostics-next-line globalDate:off -- the device's local calendar, outside any Effect.
+  const date = new Date(now);
+  date.setDate(date.getDate() + 1);
+  date.setHours(9, 0, 0, 0);
+  return date.getTime();
+}
+
+/** Hides every kind the targets show now, dropping hides that have expired. */
+export function hideHostPressure(
+  dismissals: HostPressureDismissals,
+  targets: ReadonlyArray<HostPressureTarget>,
+  hide: HostPressureHide,
+  now: number,
+): HostPressureDismissals {
+  const added = targets.flatMap((target) =>
+    shownHostPressureKinds(dismissals, target, now).map((kind): HostPressureDismissal => {
+      const since = episodeOf(target.pressure, kind);
+      return {
+        environmentId: target.environmentId,
+        kind,
+        since,
+        until:
+          hide === "tomorrow"
+            ? tomorrowMorning(now)
+            : hide === "hour" || since === null
+              ? now + HOUR_MS
+              : null,
+      };
+    }),
+  );
+  const replaced = (dismissal: HostPressureDismissal) =>
+    added.some(
+      (next) => next.environmentId === dismissal.environmentId && next.kind === dismissal.kind,
+    );
+  return [
+    ...dismissals.filter(
+      (dismissal) => !replaced(dismissal) && (dismissal.until === null || now < dismissal.until),
+    ),
+    ...added,
+  ];
+}

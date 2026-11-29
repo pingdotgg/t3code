@@ -28,7 +28,7 @@ export type ToastProps = {
   readonly message: string;
   readonly description?: string;
   readonly singleLine?: boolean;
-  readonly tone?: "default" | "success" | "danger";
+  readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
 } & (
@@ -85,10 +85,18 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           <AppActivityIndicator />
         ) : (
           <SymbolView
-            name={props.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
+            name={
+              props.tone === "danger" || props.tone === "warning"
+                ? "exclamationmark.triangle"
+                : "checkmark.circle"
+            }
             size={20}
             tintColorClassName={
-              props.tone === "danger" ? "accent-danger-foreground" : "accent-icon"
+              props.tone === "danger"
+                ? "accent-danger-foreground"
+                : props.tone === "warning"
+                  ? "accent-warning-foreground"
+                  : "accent-icon"
             }
           />
         )}

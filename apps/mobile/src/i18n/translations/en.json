@@ -5777,5 +5777,9 @@
   "5d9bc70d1cb3b596": "{count} machines are almost out of disk space",
   "7bb6d3c4fe5cea0f": "{count} machines are overloaded",
   "b48a4b390016a4f0": "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
-  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest."
+  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
+  "8d712e3b01096e79": "Details",
+  "3cc96754019ddc33": "Hide until it clears",
+  "9500cd10d705694d": "Hide for 1 hour",
+  "f2881f871f05babf": "Hide until tomorrow"
 }

@@ -5775,5 +5775,9 @@
   "5d9bc70d1cb3b596": "{count} Rechnern geht der Speicherplatz aus",
   "7bb6d3c4fe5cea0f": "{count} Rechner sind überlastet",
   "b48a4b390016a4f0": "Belegt {usage}, während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen.",
-  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
+  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen.",
+  "8d712e3b01096e79": "Details",
+  "3cc96754019ddc33": "Ausblenden, bis es behoben ist",
+  "9500cd10d705694d": "Für 1 Stunde ausblenden",
+  "f2881f871f05babf": "Bis morgen ausblenden"
 }
