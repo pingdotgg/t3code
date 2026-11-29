@@ -32,6 +32,7 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
+  type RunId,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
@@ -688,14 +689,22 @@ function ThreadRouteContent(
   const handleOpenConnectionEditor = () => {
     void navigation.navigate("Connections");
   };
-  const handleStopThread = () => {
+  const confirmedStopTargetRef = useRef<string | null>(null);
+  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
     if (
       !selectedThread ||
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
       !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null
+      composer.interruptibleRunId === null ||
+      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
     ) {
       return;
     }
+    confirmedStopTargetRef.current = JSON.stringify([
+      selectedThread.environmentId,
+      selectedThread.id,
+      composer.interruptibleRunId,
+    ]);
     return interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
@@ -703,7 +712,7 @@ function ThreadRouteContent(
         runId: composer.interruptibleRunId,
       },
     });
-  };
+  });
 
   const handleResumeQueue = async () => {
     if (!selectedThread) return;
@@ -914,15 +923,17 @@ function ThreadRouteContent(
           composer.interruptibleRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
-  const confirmedStopTargetRef = useRef<string | null>(null);
   const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (target !== stopTarget) return;
+    if (!selectedThread || target !== stopTarget) return;
     confirmedStopTargetRef.current = target;
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
-    void handleStopThread();
+    void handleStopThread(
+      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+      composer.interruptibleRunId,
+    );
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
