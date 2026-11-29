@@ -37,6 +37,13 @@ export interface ProviderTerminalSession {
   readonly keybindings: ServerConfig["keybindings"];
 }
 
+/** Whether a command is still running in a provider setup terminal on this environment. */
+export function useProviderSetupCommandRunning(environmentId: EnvironmentId): boolean {
+  return (
+    useThreadRunningTerminalIds({ environmentId, threadId: PROVIDER_SETUP_THREAD_ID }).length > 0
+  );
+}
+
 export function ProviderTerminalAction({
   name,
   signIn,

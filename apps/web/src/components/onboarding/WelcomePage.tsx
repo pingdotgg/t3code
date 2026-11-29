@@ -100,6 +100,7 @@ import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
 import {
   ProviderInstallTerminal,
   ProviderTerminalAction,
+  useProviderSetupCommandRunning,
   type ProviderTerminalSession,
 } from "../ProviderInstallTerminal";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -463,6 +464,7 @@ function AgentsSection({
   });
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const setupCommandRunning = useProviderSetupCommandRunning(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const [terminalSession, setTerminalSession] = useState<ProviderTerminalSession | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
@@ -626,9 +628,10 @@ function AgentsSection({
           name={name}
           signIn={state === "signIn"}
           disabled={
-            // An install terminal left open after the CLI lands must not block signing in.
+            // A finished install terminal must not block signing in, but a running installer must
+            // finish first: signing in replaces its terminal and would kill it.
             (terminalSession?.providerInstanceId === provider.instanceId &&
-              terminalSession.signIn === provider.installed) ||
+              (terminalSession.signIn === provider.installed || setupCommandRunning)) ||
             serverConfig === null ||
             !canOperateTerminal
           }

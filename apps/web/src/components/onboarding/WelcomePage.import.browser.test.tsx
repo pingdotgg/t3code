@@ -747,9 +747,17 @@ it("checks an agent again once its install command finishes in the setup termina
 
   await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
   expect(state.refreshProviders).not.toHaveBeenCalledWith(recheck);
+  // The CLI can appear while its installer is still running; signing in then would close it.
+  await act(async () =>
+    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+      { ...readyClaude, status: "error", auth: { status: "unauthenticated" } },
+    ]),
+  );
+  await vi.waitFor(() => expect(button("Sign in").disabled).toBe(true));
   // The shell stays open at its prompt after the install, so only the command exits.
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
+  await vi.waitFor(() => expect(button("Sign in").disabled).toBe(false));
   expect(state.closeTerminal).not.toHaveBeenCalled();
 });
 
