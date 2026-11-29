@@ -1080,7 +1080,21 @@ const make = Effect.gen(function* () {
         baseRefName: start.baseRefName,
         path: worktreePath,
       })
-      .pipe(Effect.onExit(recordBranch));
+      .pipe(
+        Effect.onExit(recordBranch),
+        // Git keeps a worktree whose post-checkout hook failed. Remove that one by its path: the
+        // rollback no longer prunes, since a prune can break a concurrent `git worktree add`.
+        Effect.onError(() =>
+          occupied(worktreePath).pipe(
+            Effect.flatMap((left) =>
+              left
+                ? removeCheckout({ repositoryPath: repository.path, worktreePath }, true, undefined)
+                : Effect.void,
+            ),
+            Effect.ignoreCause({ log: true }),
+          ),
+        ),
+      );
     return {
       repository: {
         repositoryPath: repository.path,
