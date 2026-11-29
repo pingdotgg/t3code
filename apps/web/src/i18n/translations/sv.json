@@ -512,7 +512,7 @@
   "f5bf314f4bd18441": "Den här enheten väntar på godkännande på värden.",
   "94c2caab0a9d17a6": "Miljön kunde inte auktorisera anslutningen.",
   "d084f7f88e5bf041": "{host} frös i {seconds} s",
-  "ca97b6934f016952": "Processorn är överbelastad (belastning {load} på {cpuCount} kärnor).",
+  "08b9f06856f3c309": "Processorn är överbelastad (belastning {load} på {cpuCount, plural, one {{cpuCount} kärna} other {{cpuCount} kärnor}}).",
   "93e37fedae7eaa5b": "T3 Code på {host} var för upptagen för att svara.",
   "5c5941732d5dfac6": "Uppgifterna för parkopplingen är ogiltiga.",
   "b8ca23ad7dda376e": "Den adressen leder till {host}, en annan dator. Lägg till den som en egen miljö i stället.",

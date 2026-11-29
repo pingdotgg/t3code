@@ -512,7 +512,7 @@
   "f5bf314f4bd18441": "Cet appareil attend une approbation sur l’hôte.",
   "94c2caab0a9d17a6": "L’environnement n’a pas pu autoriser la connexion.",
   "d084f7f88e5bf041": "{host} a été figé pendant {seconds} s",
-  "ca97b6934f016952": "Son processeur est surchargé (charge {load} sur {cpuCount} cœurs).",
+  "08b9f06856f3c309": "Son processeur est surchargé (charge {load} sur {cpuCount, plural, one {{cpuCount} cœur} other {{cpuCount} cœurs}}).",
   "93e37fedae7eaa5b": "T3 Code sur {host} était trop occupé pour répondre.",
   "5c5941732d5dfac6": "Les informations d’appairage ne sont pas valides.",
   "b8ca23ad7dda376e": "Cette adresse mène à {host}, une autre machine. Ajoutez-la plutôt comme environnement distinct.",

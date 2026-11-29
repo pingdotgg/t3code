@@ -28,10 +28,13 @@ export function hostFreezeNotice(
     description:
       loadAverage !== undefined && loadAverage > cpuCount
         ? resolve(
-            msg("Its CPU is overloaded (load {load} on {cpuCount} cores).", {
-              load: Math.round(loadAverage),
-              cpuCount,
-            }),
+            msg(
+              "Its CPU is overloaded (load {load} on {cpuCount, plural, one {{cpuCount} core} other {{cpuCount} cores}}).",
+              {
+                load: Math.round(loadAverage),
+                cpuCount,
+              },
+            ),
           )
         : resolve(msg("T3 Code on {host} was too busy to answer.", { host: hostLabel })),
   };
