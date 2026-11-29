@@ -46,7 +46,7 @@ export function contractCommands() {
   return new Set(Array.from(list?.[1].matchAll(/"([^"]+)"/g) ?? [], (m) => m[1]));
 }
 
-const COMMANDS_RS = "crates/conn-engine/src/commands.rs";
+const COMMANDS_RS = "crates/conn-engine/src/commands/mod.rs";
 const HANDLER = "fn handler(command_type: &str)";
 const FALLBACK = "_ => return None";
 
@@ -74,7 +74,7 @@ function withoutComments(text) {
 }
 
 /**
- * The command types that head an arm of `fn handler` in crates/conn-engine/src/commands.rs,
+ * The command types that head an arm of `fn handler` in crates/conn-engine/src/commands/mod.rs,
  * before any contract filter: each run of string patterns right before `=>`, between the
  * function's signature and its fallback arm, comments left out. `fn refusal` names commands
  * too, and the engine refuses those, so the span must be the body of `fn handler` and nothing

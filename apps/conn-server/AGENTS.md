@@ -149,7 +149,7 @@ the audit kit reads them; the checks and the build need nothing outside this fol
 | A new area | a new file there, and one line in `methods/mod.rs` | |
 | A feature service (state that methods, `/mcp` tools or the engine host share) | one field in `conn_mcp::Features` and one line in `feature_services` in `crates/conn-server/src/serve.rs` | `Deps`, the engine host and `/mcp` hold the same struct; nothing to copy |
 | A part that must stop | one line in `stop_in_order` in `crates/conn-server/src/serve.rs` | say why it sits where it does |
-| An engine command or event | `crates/conn-engine` (`commands.rs`, `runner.rs`, `store/`) | prove it with an engine test |
+| An engine command or event | `crates/conn-engine` (`commands/`, `runner.rs`, `store/`) | prove it with an engine test |
 | An `/mcp` tool | `crates/conn-mcp/src/tools/` and its row in the hand-owned catalog | a `conn-mcp` test |
 | A provider | a crate that implements `Provider` and `Session` from `crates/conn-provider`; shared parts go in `crates/conn-provider-support` | replay tests against the T3 adapter's events, and the comparison in [Providers](#providers) |
 | A settings rule | `crates/conn-server/src/settings.rs` | a test there |
