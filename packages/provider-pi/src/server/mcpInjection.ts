@@ -16,6 +16,8 @@ import {
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
+  "--codey-worktree-trust",
+  "--codey-worktree-trust-capabilities",
   "--continue",
   "-c",
   "--export",

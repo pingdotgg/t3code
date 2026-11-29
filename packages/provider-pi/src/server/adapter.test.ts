@@ -2610,6 +2610,66 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("retires a resumed Codey session that exits before worktree trust is ready", () =>
+    Effect.gen(function* () {
+      const child = yield* makeFakePi;
+      const exitCode = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      let launchCount = 0;
+      const fake = {
+        ...child,
+        spawner: ChildProcessSpawner.make((command) =>
+          child.spawner.spawn(command).pipe(
+            Effect.map((handle) => {
+              if (
+                ChildProcess.isStandardCommand(command) &&
+                command.args.includes("--codey-worktree-trust-capabilities")
+              ) {
+                return ChildProcessSpawner.makeHandle({
+                  ...handle,
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  stdout: Stream.make(new TextEncoder().encode('{"codeyWorktreeTrust":1}')),
+                });
+              }
+              launchCount++;
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: Deferred.await(exitCode),
+              });
+            }),
+          ),
+        ),
+      };
+      const adapter = yield* makeAdapter(fake, "", undefined, undefined, "codey");
+      const selection = { instanceId: adapter.instanceId, model: "default" };
+      const policy = { ...runtimePolicy, codeyWorktreeTrust: { runId: RunId.make("trust-start") } };
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: selection,
+        runtimePolicy: policy,
+        initialNativeThreadId: FAKE_SESSION_FILE,
+      });
+      assert.include(child.lastSpawn().args, "--session");
+      assert.include(child.lastSpawn().args, "--codey-worktree-trust");
+      const sessionExit = yield* runtime.events.pipe(
+        Stream.runDrain,
+        Effect.exit,
+        Effect.forkChild,
+      );
+
+      const registering = yield* runtime
+        .ensureThread({ threadId: THREAD_ID, modelSelection: selection, runtimePolicy: policy })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.succeed(exitCode, ChildProcessSpawner.ExitCode(1));
+      yield* child.closeStdout;
+      const result = yield* Fiber.join(registering);
+      assert.isTrue(result._tag === "Failure" && isProviderProtocolError(result.failure.cause));
+      assert.deepEqual(child.allRequests(), []);
+      assert.equal(launchCount, 1);
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(sessionExit)));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("rejects a resume while a turn is active", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

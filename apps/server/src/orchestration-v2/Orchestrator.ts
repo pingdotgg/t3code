@@ -12022,6 +12022,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "runtime-request.respond",
             providerSessionId,
             requestId: command.requestId,
+            ...(runtimeRequest.responseCapability.type === "live" &&
+            runtimeRequest.responseCapability.worktreeTrustRunId !== undefined
+              ? { worktreeTrustRunId: runtimeRequest.responseCapability.worktreeTrustRunId }
+              : {}),
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(answers === undefined ? {} : { answers }),

@@ -97,6 +97,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("runtime-request.respond"),
     providerSessionId: ProviderSessionId,
     requestId: RuntimeRequestId,
+    worktreeTrustRunId: Schema.optional(RunId),
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
@@ -370,6 +371,23 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
+              )
+            )
+            -- A Codey trust reply must bypass its waiting startup and work queued behind it.
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS startup
+                WHERE startup.thread_id = candidate.thread_id
+                  AND startup.status = 'running'
+                  AND startup.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                  AND json_extract(startup.payload_json, '$.runId') =
+                    json_extract(candidate.payload_json, '$.worktreeTrustRunId')
+                  AND (
+                    active.rowid = startup.rowid
+                    OR (active.status = 'pending' AND active.rowid > startup.rowid)
+                  )
               )
             )
             AND (

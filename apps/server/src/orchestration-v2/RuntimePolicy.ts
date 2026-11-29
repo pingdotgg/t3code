@@ -10,13 +10,17 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -142,7 +146,20 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = settings;
+    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const path = yield* Effect.serviceOption(Path.Path);
+    const isManagedWorktreePath =
+      Option.isSome(config) && Option.isSome(fs) && Option.isSome(path)
+        ? yield* makeIsManagedWorktreePath.pipe(
+            Effect.provideService(ServerConfig.ServerConfig, config.value),
+            Effect.provideService(FileSystem.FileSystem, fs.value),
+            Effect.provideService(Path.Path, path.value),
+            Effect.provideService(ServerSettings.ServerSettingsService, settings),
+          )
+        : undefined;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -190,12 +207,44 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const worktreePath = input.thread.worktreePath;
+        const canNegotiateTrust =
+          instance?.driverKind === "codey" &&
+          worktreePath !== null &&
+          input.thread.delegatedFrom === undefined &&
+          input.thread.workflowRun === undefined &&
+          managedPolicy === undefined;
+        let sourceRepository: string | undefined;
+        if (canNegotiateTrust) {
+          sourceRepository = workspace?.recordedWorktreeSource;
+          if (
+            sourceRepository === undefined &&
+            isManagedWorktreePath !== undefined &&
+            (yield* isManagedWorktreePath(worktreePath))
+          ) {
+            // A single-repository checkout has no TaskFolder row. Restrict the fallback to the
+            // host's managed store, and let Codey verify Git's private registration against the
+            // server-owned project record before it can use the original directory's decision.
+            sourceRepository = yield* projects.get(input.thread.projectId).pipe(
+              Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+              Effect.orElseSucceed(() => undefined),
+            );
+          }
+        }
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(canNegotiateTrust
+            ? {
+                codeyWorktreeTrust:
+                  sourceRepository === undefined ? {} : { source: sourceRepository },
+              }
+            : {}),
+          ...(workspace === undefined || workspace.folders.length === 0
+            ? {}
+            : { workspace: { folders: workspace.folders, extraRoots: workspace.extraRoots } }),
         });
       }),
     });
@@ -215,7 +264,9 @@ export function layerWithOverride(
             Effect.map((policy) =>
               ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
                 ...policy,
-                ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
+                ...(override.cwd === undefined
+                  ? {}
+                  : { cwd: override.cwd, codeyWorktreeTrust: undefined }),
                 ...(override.approvalPolicy === undefined
                   ? {}
                   : { approvalPolicy: override.approvalPolicy }),

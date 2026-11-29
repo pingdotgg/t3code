@@ -86,6 +86,7 @@ import {
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
+import { runPiVersionCommand } from "./status.ts";
 import { CODEY_TASK_LIST_TOOL, parseCodeyTaskList } from "./codeyTaskList.ts";
 
 export const PI_PROVIDER = PI_FAMILY.pi.driver;
@@ -99,6 +100,19 @@ const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
+const WORKTREE_TRUST_REQUEST_TIMEOUT_MS = 55_000;
+const WORKTREE_TRUST_STARTUP_TIMEOUT_MS = 65_000;
+const worktreeTrustProbe = [
+  "--codey-worktree-trust-capabilities",
+  "--mode",
+  "rpc",
+  "--no-session",
+  "--no-extensions",
+  "--no-tools",
+  "--no-mcp",
+  "--no-approve",
+  "--offline",
+] as const;
 const CODEY_SERVICE_TIER_COMMAND = "codey-service-tier";
 const MAX_EXTENSION_STATUSES = 32;
 const MAX_EXTENSION_STATUS_KEY_LENGTH = 256;
@@ -464,6 +478,7 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  readonly worktreeTrustCwd?: string;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -585,6 +600,45 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           "Codey Auto cannot honor the additional workspace or approval policy.",
         );
       }
+      const worktreePolicy = input.runtimePolicy.codeyWorktreeTrust;
+      const worktreeTrustCwd =
+        family === "codey" &&
+        !auto &&
+        worktreePolicy?.runId !== undefined &&
+        input.runtimePolicy.approvalPolicy === undefined &&
+        input.runtimePolicy.sandboxPolicy === undefined &&
+        input.runtimePolicy.maxRuntimeMode === undefined &&
+        !resolvedLaunchArgs.args.some(
+          (arg) =>
+            ["--approve", "-a", "--no-approve", "-na"].includes(arg) ||
+            /^--(?:sandbox|native-auto|workspace)(?:=|$)/.test(arg),
+        )
+          ? yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+      const supportsWorktreeTrust =
+        worktreeTrustCwd !== undefined &&
+        (yield* runPiVersionCommand(
+          options.settings,
+          options.environment,
+          host.paths.providerStatusCacheDir,
+          "codey",
+          worktreeTrustProbe,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.timeoutOption("5 seconds"),
+          Effect.map((value) => {
+            const result = Option.getOrUndefined(value);
+            return (
+              result?.code === 0 &&
+              result.stdout.length < 128 &&
+              recordNumber(
+                Option.getOrUndefined(decodePiJson(result.stdout.trim())),
+                "codeyWorktreeTrust",
+              ) === 1
+            );
+          }),
+          Effect.orElseSucceed(() => false),
+        ));
       const agentHome =
         options.environment.HOME || options.environment.USERPROFILE || NodeOS.homedir();
       const canonicalHome =
@@ -681,7 +735,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         (auto || (yield* sessionHeaderNamesCwd(input.initialNativeThreadId)))
           ? input.initialNativeThreadId
           : undefined;
-      const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
+      const startConnection = Effect.fnUntraced(function* (
+        sessionPath?: string,
+        retryRestricted = false,
+      ) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
           const extensionPath =
@@ -719,9 +776,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             runtimeMode:
               lane === "fallback" ? "approval-required" : input.runtimePolicy.runtimeMode,
           });
+          const worktreeTrust =
+            supportsWorktreeTrust && worktreeTrustCwd !== undefined && !retryRestricted
+              ? {
+                  cwd: worktreeTrustCwd,
+                  ready: yield* Deferred.make<void>(),
+                  requestId: undefined as string | undefined,
+                  completed: false,
+                }
+              : undefined;
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || family,
-            args: launch.args,
+            args:
+              worktreeTrust !== undefined
+                ? ["--codey-worktree-trust", worktreePolicy?.source ?? "", ...launch.args]
+                : supportsWorktreeTrust && retryRestricted
+                  ? [...launch.args, "--no-approve"]
+                  : launch.args,
             name: family,
             threadId: input.threadId,
             env: launch.env,
@@ -781,7 +852,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.forkIn(connectionScope),
             );
           }
-          return { connection, scope: connectionScope, lane };
+          return { connection, scope: connectionScope, lane, worktreeTrust };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onExit((exit) =>
@@ -1116,10 +1187,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         record: PiRpcRecord,
         timeoutMs = PI_REQUEST_TIMEOUT_MS,
       ) {
-        if (!initialActivationPending || initialRequestStarted)
+        const send = Effect.gen(function* () {
+          const trust = started.worktreeTrust;
+          if (trust !== undefined) {
+            yield* Deferred.await(trust.ready).pipe(
+              Effect.raceFirst(
+                connection.exited.pipe(
+                  Effect.andThen(
+                    Effect.fail(protocolError("Codey exited during worktree trust startup.")),
+                  ),
+                ),
+              ),
+              Effect.timeoutOrElse({
+                duration: WORKTREE_TRUST_STARTUP_TIMEOUT_MS,
+                orElse: () => Effect.fail(protocolError("Codey worktree trust startup timed out.")),
+              }),
+            );
+          }
           return yield* connection.request(record, timeoutMs);
+        });
+        if (!initialActivationPending || initialRequestStarted) return yield* send;
         initialRequestStarted = true;
-        return yield* connection.request(record, timeoutMs).pipe(
+        return yield* send.pipe(
           Effect.catchTags({
             PiRpcError: Effect.fn("PiAdapter.recoverSpawnSession")(function* (error: PiRpcError) {
               if (
@@ -1130,12 +1219,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 (error.operation !== "read" && error.operation !== "write")
               )
                 return yield* error;
-              // Pi can exit on an unusable --session before RPC starts.
-              // Finish failing its queue before retiring the readers.
+              // Only RPC read/write failures can recover an unusable --session.
+              // Trust readiness failure must not trigger a different launch.
+              // Finish failing the old queue before retiring its readers.
               yield* Queue.fail(connection.events, error);
               yield* Scope.close(started.scope, Exit.void);
               yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
-              started = yield* startConnection().pipe(
+              started = yield* startConnection(undefined, true).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               );
               connection = started.connection;
@@ -1954,15 +2044,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const cancelPrompt = Effect.fn("PiAdapter.cancelPrompt")(function* (
         pending: PendingPiPrompt,
         resolvedAt: DateTime.Utc,
+        notifyChild = true,
       ) {
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-        yield* connection
-          .send({
-            type: "extension_ui_response",
-            id: pending.nativeRequestId,
-            cancelled: true,
-          })
-          .pipe(Effect.ignore);
+        if (notifyChild)
+          yield* connection
+            .send({
+              ...(pending.worktreeTrustCwd !== undefined
+                ? {
+                    type: "codey_worktree_trust_response",
+                    version: 1,
+                    cwd: pending.worktreeTrustCwd,
+                    allow: false,
+                  }
+                : { type: "extension_ui_response", cancelled: true }),
+              id: pending.nativeRequestId,
+            })
+            .pipe(Effect.ignore);
         pending.runtimeRequest = {
           ...pending.runtimeRequest,
           status: "cancelled",
@@ -2110,7 +2208,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
       });
 
-      const handleExtensionUiRequest = Effect.fnUntraced(function* (event: PiRpcRecord) {
+      const handleExtensionUiRequest = Effect.fnUntraced(function* (
+        event: PiRpcRecord,
+        worktreeTrustCwd?: string,
+      ) {
+        const worktreeTrustRunId =
+          worktreeTrustCwd === undefined ? undefined : worktreePolicy?.runId;
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
         if (method === undefined) return;
@@ -2162,7 +2265,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
+        if (
+          worktreeTrustCwd === undefined &&
+          method === "confirm" &&
+          sessionApprovals.has(approvalKey)
+        ) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -2197,7 +2304,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestRef: providerRef(nativeRequestId),
           kind: method === "confirm" ? "command" : "user_input",
           status: "pending",
-          responseCapability: { type: "live", providerSessionId: input.providerSessionId },
+          responseCapability: {
+            type: "live",
+            providerSessionId: input.providerSessionId,
+            ...(worktreeTrustRunId === undefined ? {} : { worktreeTrustRunId }),
+          },
           createdAt,
           resolvedAt: null,
         };
@@ -2246,14 +2357,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
-                ...(lane === "fallback"
+                ...(worktreeTrustCwd !== undefined
                   ? {
                       options: [
-                        { decision: "accept", label: "Allow once" },
-                        { decision: "decline", label: "Decline" },
+                        { decision: "accept", label: "Trust for this launch" },
+                        { decision: "decline", label: "Continue without trust" },
                       ],
                     }
-                  : {}),
+                  : lane === "fallback"
+                    ? {
+                        options: [
+                          { decision: "accept", label: "Allow once" },
+                          { decision: "decline", label: "Decline" },
+                        ],
+                      }
+                    : {}),
               }
             : {
                 ...itemBase,
@@ -2266,6 +2384,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           method,
           questionId: nativeRequestId,
           approvalKey,
+          ...(worktreeTrustCwd === undefined ? {} : { worktreeTrustCwd }),
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -2563,6 +2682,47 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
+        if (
+          event["type"] === "codey_worktree_trust_request" ||
+          event["type"] === "codey_worktree_trust_ready"
+        ) {
+          const trust = started.worktreeTrust;
+          if (trust === undefined || trust.completed || event["version"] !== 1) return;
+          if (event["type"] === "codey_worktree_trust_ready") {
+            trust.completed = true;
+            for (const [key, pending] of pendingPrompts) {
+              if (pending.worktreeTrustCwd === undefined) continue;
+              pendingPrompts.delete(key);
+              yield* cancelPrompt(pending, yield* DateTime.now, false);
+            }
+            yield* Deferred.succeed(trust.ready, undefined);
+            return;
+          }
+          const id = recordString(event, "id");
+          if (
+            trust.requestId !== undefined ||
+            !id ||
+            !/^[0-9a-f-]{36}$/.test(id) ||
+            event["cwd"] !== trust.cwd
+          ) {
+            yield* connection.terminate;
+            return;
+          }
+          trust.requestId = id;
+          yield* handleExtensionUiRequest(
+            {
+              method: "confirm",
+              id,
+              title: "Trust this Codey worktree?",
+              message: `${trust.cwd}
+
+Trust lets Codey load this worktree's project settings, extensions, skills, prompts and MCP servers for this launch.`,
+              timeout: WORKTREE_TRUST_REQUEST_TIMEOUT_MS,
+            },
+            trust.cwd,
+          );
+          return;
+        }
         if (event["type"] === "t3.extension_status_reset") {
           const reset = extensionStatusReset;
           if (reset !== null && event["reset"] === reset) {
@@ -4254,6 +4414,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 `No pending Pi extension request ${requestInput.requestId}`,
               );
             }
+            if (
+              pending.worktreeTrustCwd !== undefined &&
+              requestInput.decision !== "accept" &&
+              requestInput.decision !== "decline" &&
+              requestInput.decision !== "cancel"
+            ) {
+              return yield* protocolError("Codey worktree trust accepts only a one-launch choice.");
+            }
             if (lane === "fallback" && requestInput.decision === "acceptForSession") {
               return yield* protocolError(
                 "Codey Auto's Supervised fallback only supports one-time approval.",
@@ -4285,14 +4453,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               response = { value: route.sentinel };
             }
             yield* connection.send({
-              type: "extension_ui_response",
+              ...(pending.worktreeTrustCwd !== undefined
+                ? {
+                    type: "codey_worktree_trust_response",
+                    version: 1,
+                    cwd: pending.worktreeTrustCwd,
+                    allow: requestInput.decision === "accept",
+                  }
+                : { type: "extension_ui_response", ...response }),
               id: pending.nativeRequestId,
-              ...response,
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (
               !auto &&
+              pending.worktreeTrustCwd === undefined &&
               pending.method === "confirm" &&
               requestInput.decision === "acceptForSession"
             ) {
