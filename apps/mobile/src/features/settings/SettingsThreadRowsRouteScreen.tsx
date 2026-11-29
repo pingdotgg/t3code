@@ -9,6 +9,7 @@ import {
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowItemForms,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
@@ -96,6 +97,7 @@ function useSampleContent() {
       iconUrl: null,
       nameLabel: null,
     },
+    subagents: 2,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
     metrics,
     tone: {
@@ -114,6 +116,7 @@ function useSampleContent() {
     pr: null,
     environmentLabel: null,
     agents: null,
+    subagents: 0,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 48 * HOUR).toISOString(), SAMPLE_NOW, m),
   };
   const done: ThreadRowItemContent = {
@@ -121,6 +124,7 @@ function useSampleContent() {
     title: gt("Fix the flaky deploy check", { $context: "sample thread title" }),
     issues: undefined,
     pr: null,
+    subagents: 0,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 26 * HOUR).toISOString(), SAMPLE_NOW, m),
   };
   const statusOf = (
@@ -138,7 +142,7 @@ function useSampleContent() {
   return { full, rows };
 }
 
-/** A pictured choice card, used for Row height and for Icon only or Icon and name. */
+/** A pictured choice card, used for Row height and for an item's forms. */
 function PictureChoice(props: {
   readonly label: string;
   readonly picture: ReactNode;
@@ -317,7 +321,7 @@ export function SettingsThreadRowsRouteScreen() {
             </Pressable>
           }
           footer={gt(
-            "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap Branch or Environment to show it as an icon only.",
+            "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
           )}
         >
           <ThreadRowLayoutLanes
@@ -388,7 +392,10 @@ export function SettingsThreadRowsRouteScreen() {
   );
 }
 
-/** Icon only keeps a name, such as a computer's, off the thread list. */
+// Icon only comes first, as it is the reason to open the sheet.
+const FORM_ORDER: ReadonlyArray<SidebarRowItemForm> = ["compact", "wide", "truncate", "wrap"];
+
+/** Icon only keeps a name, such as a computer's, off the thread list; Title can wrap or not. */
 function ItemFormSheet(props: {
   readonly token: SidebarRowToken;
   readonly form: SidebarRowItemForm;
@@ -401,6 +408,19 @@ function ItemFormSheet(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const forms = FORM_ORDER.filter((form) => sidebarRowItemForms(props.token.id).includes(form));
+  const formLabel = (form: SidebarRowItemForm) => {
+    switch (form) {
+      case "compact":
+        return gt("Icon only");
+      case "wide":
+        return gt("Icon and name");
+      case "truncate":
+        return gt("One line", { $context: "thread title stays on one line" });
+      case "wrap":
+        return gt("Wrap to two lines", { $context: "thread title may wrap" });
+    }
+  };
   const name = m(
     SIDEBAR_ROW_ITEMS.find((item) => item.id === props.token.id)?.label ??
       SIDEBAR_ROW_ITEMS[0].label,
@@ -412,14 +432,25 @@ function ItemFormSheet(props: {
         contentContainerClassName="gap-4 px-5 pt-2 pb-8"
       >
         <View className="flex-row gap-2.5">
-          {(["compact", "wide"] as const).map((form) => (
+          {forms.map((form) => (
             <PictureChoice
               key={form}
-              label={form === "compact" ? gt("Icon only") : gt("Icon and name")}
+              label={formLabel(form)}
               picture={
                 <View className="h-16 items-center justify-center overflow-hidden rounded-xl bg-screen px-3">
-                  <View className="max-w-full flex-row items-center">
-                    {threadRowItemNode({ ...props.token, form }, props.content)}
+                  <View
+                    className={cn(
+                      "max-w-full flex-row items-center",
+                      props.token.id === "title" && "w-full",
+                    )}
+                  >
+                    {props.token.id === "title" ? (
+                      <View className="flex-1">
+                        {threadRowItemNode({ ...props.token, form }, props.content)}
+                      </View>
+                    ) : (
+                      threadRowItemNode({ ...props.token, form }, props.content)
+                    )}
                   </View>
                 </View>
               }

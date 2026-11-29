@@ -5817,10 +5817,14 @@
   "f7ca8220d04e4523": "gałąź",
   "c511023c0b21cb0a": "nazwa projektu",
   "8d429e0d56ba1d4f": "wysokość wiersza",
-  "72dd28264eae6bd2": "Dotknij i przytrzymaj element, aby przeciągnąć go do innej linii albo do sekcji Ukryte, aby go ukryć. Stuknij Gałąź lub Środowisko, aby pokazać je tylko jako ikonę.",
   "c367bda93b4b1629": "Pokaż {item} jako",
   "6f135da403c837bd": "Tylko ikona",
   "864dd84b7fce0f84": "Ikona i nazwa",
   "dd9b6fa871d8a923": "Czas i status",
-  "82af6641c9b4d27c": "Napraw niestabilny test wdrożenia"
+  "82af6641c9b4d27c": "Napraw niestabilny test wdrożenia",
+  "1cdb35ff9bb7715d": "Dostawca",
+  "7385ca17ce898a69": "Działające podagenty",
+  "f1fe5ff1f4c8bef4": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
+  "0d42104c6921fb4a": "Jedna linia",
+  "c799f2ecb8c6429a": "Zawijaj do dwóch linii"
 }

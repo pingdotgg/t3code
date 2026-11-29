@@ -5815,10 +5815,14 @@
   "f7ca8220d04e4523": "Branch",
   "c511023c0b21cb0a": "Projektname",
   "8d429e0d56ba1d4f": "Zeilenhöhe",
-  "72dd28264eae6bd2": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf Branch oder Umgebung, um nur das Symbol zu zeigen.",
   "c367bda93b4b1629": "{item} anzeigen als",
   "6f135da403c837bd": "Nur Symbol",
   "864dd84b7fce0f84": "Symbol und Name",
   "dd9b6fa871d8a923": "Zeit und Status",
-  "82af6641c9b4d27c": "Den unzuverlässigen Deploy-Check reparieren"
+  "82af6641c9b4d27c": "Den unzuverlässigen Deploy-Check reparieren",
+  "1cdb35ff9bb7715d": "Anbieter",
+  "7385ca17ce898a69": "Laufende Subagenten",
+  "f1fe5ff1f4c8bef4": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
+  "0d42104c6921fb4a": "Eine Zeile",
+  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen"
 }

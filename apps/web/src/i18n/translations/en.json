@@ -13207,8 +13207,6 @@
   "b0258191704d636d": "Move {item}",
   "5ea11a0779e8bcd5": "Add dynamic workflows to mobile",
   "1fe69c1f0181c2c3": "Quick question about the sidebar",
-  "e698170396e48a93": "3h",
-  "f95d18041159ca7b": "2d",
   "a194d573b582a037": "Studio Mac",
   "d4be977289a7c565": "Same height",
   "b2ecc86db46d9e00": "Fit each thread",
@@ -13236,5 +13234,10 @@
   "f99ec4282ebf9fc9": "Speed up the build cache",
   "bb1b1c48b259bbf1": "Review the onboarding copy",
   "567338e7c98df1d6": "Upgrade the editor to the new API",
-  "055669b2b8da8f6d": "Find out why the sidebar jumps when the window is resized in split view"
+  "055669b2b8da8f6d": "Find out why the sidebar jumps when the window is resized in split view",
+  "1cdb35ff9bb7715d": "Provider",
+  "7385ca17ce898a69": "Running subagents",
+  "0d42104c6921fb4a": "One line",
+  "c799f2ecb8c6429a": "Wrap to two lines",
+  "6a9f6e062d32e334": "{count, plural, one {# subagent running} other {# subagents running}}"
 }

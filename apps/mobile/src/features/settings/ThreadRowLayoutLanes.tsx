@@ -416,26 +416,21 @@ function LayoutChip(props: {
   }
   return (
     <View className="h-[30px] min-w-10 items-center justify-center rounded-full bg-subtle px-3">
-      {token.id === "title" ? (
-        <Text
-          className="font-t3-medium text-foreground"
-          numberOfLines={1}
-          style={{ maxWidth: 170 }}
-        >
-          {content.title}
-        </Text>
-      ) : (
-        <View className="flex-row items-center gap-1.5" style={{ maxWidth: 150 }}>
-          {threadRowItemNode(token, content)}
-          {token.form ? (
-            <SymbolView
-              name="chevron.down"
-              size={10}
-              tintColorClassName="accent-foreground-muted"
-            />
-          ) : null}
-        </View>
-      )}
+      <View
+        className="flex-row items-center gap-1.5"
+        style={{ maxWidth: token.id === "title" ? 170 : 150 }}
+      >
+        {token.id === "title" ? (
+          <Text className="shrink font-t3-medium text-foreground" numberOfLines={1}>
+            {content.title}
+          </Text>
+        ) : (
+          threadRowItemNode(token, content)
+        )}
+        {token.form ? (
+          <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />
+        ) : null}
+      </View>
     </View>
   );
 }

@@ -16,7 +16,15 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { SidebarThreadSummary } from "../../types";
 
 /** The states a sample thread can be in; each maps to the status the sidebar row derives. */
-export type PreviewStatus = "working" | "input" | "approval" | "failed" | "done" | "woke" | "idle";
+export type PreviewStatus =
+  | "working"
+  | "waiting"
+  | "input"
+  | "approval"
+  | "failed"
+  | "done"
+  | "woke"
+  | "idle";
 
 interface PreviewSpec {
   readonly title: number;
@@ -32,6 +40,8 @@ interface PreviewSpec {
   readonly minutesAgo: number;
   /** Which machine the sample runs on, when the preview shows several. */
   readonly remote: boolean;
+  /** Running subagents; a thread waiting on them reads as Waiting, as in the sidebar. */
+  readonly subagents: number;
 }
 
 export interface PreviewThread {
@@ -73,6 +83,7 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 2,
     minutesAgo: 4,
     remote: false,
+    subagents: 0,
   },
   {
     title: 3,
@@ -83,6 +94,7 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 0,
     minutesAgo: 12,
     remote: true,
+    subagents: 0,
   },
   {
     title: 2,
@@ -93,6 +105,7 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 1,
     minutesAgo: 35,
     remote: false,
+    subagents: 0,
   },
   {
     title: 6,
@@ -103,6 +116,7 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 0,
     minutesAgo: 50,
     remote: true,
+    subagents: 0,
   },
   {
     title: 5,
@@ -113,26 +127,29 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 0,
     minutesAgo: 180,
     remote: false,
+    subagents: 0,
   },
   {
     title: 4,
-    status: "failed",
+    status: "waiting",
     project: 0,
     branch: BRANCHES[3],
     pullRequest: null,
     issues: 3,
-    minutesAgo: 95,
+    minutesAgo: 9,
     remote: true,
+    subagents: 2,
   },
   {
     title: 7,
-    status: "idle",
+    status: "failed",
     project: 0,
     branch: BRANCHES[4],
     pullRequest: { number: 18501, state: "closed", draft: false },
     issues: 0,
     minutesAgo: 300,
     remote: false,
+    subagents: 0,
   },
   {
     title: 1,
@@ -143,11 +160,13 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     issues: 0,
     minutesAgo: 2880,
     remote: false,
+    subagents: 0,
   },
 ];
 
 const STATUSES: ReadonlyArray<PreviewStatus> = [
   "working",
+  "waiting",
   "input",
   "approval",
   "failed",
@@ -164,7 +183,8 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
   const titles = TITLES.map((_, index) => index).toSorted(() => random() - 0.5);
   return titles.map((title) => {
     const status = pick(STATUSES);
-    const running = status === "working" || status === "input" || status === "approval";
+    const running =
+      status === "working" || status === "waiting" || status === "input" || status === "approval";
     return {
       title,
       status,
@@ -182,6 +202,7 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
       // A run in progress started minutes ago; anything else may be days old.
       minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
       remote: random() < 0.4,
+      subagents: status === "waiting" ? 1 + Math.floor(random() * 3) : 0,
     };
   });
 }
@@ -228,7 +249,10 @@ function previewThread(
   const at = (minutesAgo: number) => DateTime.makeUnsafe(iso(now, minutesAgo));
   const ran = spec.status !== "idle" || spec.minutesAgo < 600;
   const running =
-    spec.status === "working" || spec.status === "input" || spec.status === "approval";
+    spec.status === "working" ||
+    spec.status === "waiting" ||
+    spec.status === "input" ||
+    spec.status === "approval";
   // Seen after the run ended, except where the status needs the run to be unseen.
   const unseen = spec.status === "done" || spec.status === "failed" || spec.status === "woke";
   const shell: OrchestrationV2ThreadShell = {
@@ -251,7 +275,12 @@ function previewThread(
     // A finished run is "completed"; "idle" would read as a live session waiting for its next turn.
     status: running ? "running" : spec.status === "failed" ? "failed" : "completed",
     latestRunStartedAt: at(spec.minutesAgo),
-    latestRunCompletedAt: running ? null : at(spec.minutesAgo),
+    // Waiting counts from when the agent's own turn ended, while its subagents work on.
+    latestRunCompletedAt: running && spec.status !== "waiting" ? null : at(spec.minutesAgo),
+    pendingBackgroundTasks: Array.from({ length: spec.subagents }, (_, task) => ({
+      taskId: `preview-task-${index}-${task}`,
+      kind: "subagent" as const,
+    })),
     activityRunStartedAt: running ? at(spec.minutesAgo) : undefined,
     lastError: spec.status === "failed" ? "The build cache could not be restored." : null,
     pendingRuntimeRequest:

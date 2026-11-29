@@ -5809,10 +5809,14 @@
   "f7ca8220d04e4523": "branche",
   "c511023c0b21cb0a": "nom du projet",
   "8d429e0d56ba1d4f": "hauteur de ligne",
-  "72dd28264eae6bd2": "Maintenez un élément appuyé pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez Branche ou Environnement pour n’afficher que son icône.",
   "c367bda93b4b1629": "Afficher {item} comme",
   "6f135da403c837bd": "Icône seule",
   "864dd84b7fce0f84": "Icône et nom",
   "dd9b6fa871d8a923": "Heure et statut",
-  "82af6641c9b4d27c": "Corriger la vérification de déploiement instable"
+  "82af6641c9b4d27c": "Corriger la vérification de déploiement instable",
+  "1cdb35ff9bb7715d": "Fournisseur",
+  "7385ca17ce898a69": "Sous-agents en cours",
+  "f1fe5ff1f4c8bef4": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage.",
+  "0d42104c6921fb4a": "Une ligne",
+  "c799f2ecb8c6429a": "Sur deux lignes"
 }

@@ -5817,10 +5817,14 @@
   "f7ca8220d04e4523": "branch",
   "c511023c0b21cb0a": "project name",
   "8d429e0d56ba1d4f": "row height",
-  "72dd28264eae6bd2": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap Branch or Environment to show it as an icon only.",
   "c367bda93b4b1629": "Show {item} as",
   "6f135da403c837bd": "Icon only",
   "864dd84b7fce0f84": "Icon and name",
   "dd9b6fa871d8a923": "Time and status",
-  "82af6641c9b4d27c": "Fix the flaky deploy check"
+  "82af6641c9b4d27c": "Fix the flaky deploy check",
+  "1cdb35ff9bb7715d": "Provider",
+  "7385ca17ce898a69": "Running subagents",
+  "f1fe5ff1f4c8bef4": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
+  "0d42104c6921fb4a": "One line",
+  "c799f2ecb8c6429a": "Wrap to two lines"
 }

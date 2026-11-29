@@ -1508,6 +1508,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           nameLabel: providerNameLabel,
         }
       : null,
+    subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
     timeLabel,
     metrics,
     tone: {
@@ -1832,6 +1833,8 @@ export interface ThreadRowItemContent {
     readonly iconUrl: string | null | undefined;
     readonly nameLabel: string | null;
   } | null;
+  /** Subagents the thread is running. */
+  readonly subagents: number;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -1854,7 +1857,7 @@ export function threadRowItemNode(
       return (
         <Text
           className={content.titleClassName}
-          numberOfLines={2}
+          numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
         >
           {content.title}
@@ -1998,6 +2001,13 @@ export function threadRowItemNode(
               {agents.nameLabel}
             </Text>
           ) : null}
+        </View>
+      ) : null;
+    case "subagents":
+      return content.subagents > 0 ? (
+        <View className="flex-row items-center gap-1">
+          <SymbolView name="person.2" size={12} tintColorClassName={tone.icon} />
+          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
         </View>
       ) : null;
     case "time":

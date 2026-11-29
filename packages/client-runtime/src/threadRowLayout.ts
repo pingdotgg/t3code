@@ -13,7 +13,12 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "terminals", label: msg("Running terminals") },
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
-  { id: "agents", label: msg("Agents") },
+  // Stored as "agents" from before it was named; it is the provider running the thread.
+  {
+    id: "agents",
+    label: msg("Provider", { $context: "the AI provider running a thread, shown as its logo" }),
+  },
+  { id: "subagents", label: msg("Running subagents") },
   // A thread's status, such as Working or Done, shows in the time's place.
   {
     id: "time",
@@ -25,14 +30,24 @@ export const SIDEBAR_ROW_ITEMS = [
 ] as const;
 
 export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
-export type SidebarRowItemForm = "wide" | "compact";
+export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
 
-/** Items shown as icon and name ("wide") or icon only ("compact"); the first form is the default. */
+/**
+ * Items with more than one look; the first form is the default. Environment and branch show as
+ * icon and name ("wide") or icon only ("compact"); the title stays on one line ("truncate") or
+ * wraps onto a second ("wrap").
+ */
 const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
   {
     environment: ["wide", "compact"],
     branch: ["wide", "compact"],
+    title: ["truncate", "wrap"],
   };
+
+/** The forms an item can take, in their default-first order; empty for items with one look. */
+export function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<SidebarRowItemForm> {
+  return SIDEBAR_ROW_ITEM_FORMS[id] ?? [];
+}
 
 export interface SidebarRowToken {
   readonly id: SidebarRowItemId;
@@ -66,6 +81,7 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
     "branch:wide",
     "spacer",
     "terminals",
+    "subagents",
     "pullRequest",
     "issues",
     "environment:compact",
@@ -88,10 +104,10 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 
 /** Mobile's thread list keeps its two-line look until someone edits the layout. */
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title", "time"],
+  top: ["projectIcon", "title:wrap", "time"],
   middle: [],
   bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch:wide", "terminals", "issues"],
+  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
   keep: ["middle", "bottom"],
 };
 
@@ -162,10 +178,12 @@ export function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ) {
+  // Compared resolved, so a default written without its form ("title") equals "title:truncate".
   const stored = storedLines(layout);
+  const expected = storedLines(resolveSidebarRowLayout({}, defaults));
   return (
-    stored.keep.join() === (defaults.keep ?? []).join() &&
-    SIDEBAR_ROW_LINES.every((line) => stored[line].join() === defaults[line].join())
+    stored.keep.join() === expected.keep.join() &&
+    SIDEBAR_ROW_LINES.every((line) => stored[line].join() === expected[line].join())
   );
 }
 
@@ -227,7 +245,11 @@ export function setSidebarRowTokenForm(
   form: SidebarRowItemForm,
 ): SidebarRowLayout {
   return mapLines(layout, (tokens) =>
-    tokens.map((token) => (token.key === key && token.form ? { ...token, form } : token)),
+    tokens.map((token) =>
+      token.key === key && sidebarRowItemForms(token.id).includes(form)
+        ? { ...token, form }
+        : token,
+    ),
   );
 }
 

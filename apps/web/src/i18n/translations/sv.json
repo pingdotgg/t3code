@@ -13206,8 +13206,6 @@
   "b0258191704d636d": "Flytta {item}",
   "5ea11a0779e8bcd5": "Lägg till dynamiska arbetsflöden i mobilappen",
   "1fe69c1f0181c2c3": "Snabb fråga om sidofältet",
-  "e698170396e48a93": "3 tim",
-  "f95d18041159ca7b": "2 d",
   "a194d573b582a037": "Studio-Mac",
   "d4be977289a7c565": "Samma höjd",
   "b2ecc86db46d9e00": "Anpassa efter varje tråd",
@@ -13235,5 +13233,10 @@
   "f99ec4282ebf9fc9": "Snabba upp byggcachen",
   "bb1b1c48b259bbf1": "Granska introduktionstexterna",
   "567338e7c98df1d6": "Uppgradera redigeraren till nya API:et",
-  "055669b2b8da8f6d": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy"
+  "055669b2b8da8f6d": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "1cdb35ff9bb7715d": "Leverantör",
+  "7385ca17ce898a69": "Körande subagenter",
+  "0d42104c6921fb4a": "En rad",
+  "c799f2ecb8c6429a": "Radbryt till två rader",
+  "6a9f6e062d32e334": "{count, plural, one {# subagent körs} other {# subagenter körs}}"
 }

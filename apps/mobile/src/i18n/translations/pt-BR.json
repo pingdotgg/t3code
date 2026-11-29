@@ -5809,10 +5809,14 @@
   "f7ca8220d04e4523": "branch",
   "c511023c0b21cb0a": "nome do projeto",
   "8d429e0d56ba1d4f": "altura da linha",
-  "72dd28264eae6bd2": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para ocultá-lo. Toque em Branch ou Ambiente para mostrar só o ícone.",
   "c367bda93b4b1629": "Mostrar {item} como",
   "6f135da403c837bd": "Só ícone",
   "864dd84b7fce0f84": "Ícone e nome",
   "dd9b6fa871d8a923": "Tempo e status",
-  "82af6641c9b4d27c": "Corrigir a verificação de deploy instável"
+  "82af6641c9b4d27c": "Corrigir a verificação de deploy instável",
+  "1cdb35ff9bb7715d": "Provedor",
+  "7385ca17ce898a69": "Subagentes em execução",
+  "f1fe5ff1f4c8bef4": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para escondê-lo. Toque no título, Branch ou Ambiente para mudar como ele aparece.",
+  "0d42104c6921fb4a": "Uma linha",
+  "c799f2ecb8c6429a": "Quebrar em duas linhas"
 }

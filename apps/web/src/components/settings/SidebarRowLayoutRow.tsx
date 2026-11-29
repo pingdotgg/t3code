@@ -12,12 +12,17 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   ChevronDownIcon,
+  ClockIcon,
+  FolderIcon,
   GitBranchIcon,
   GripVerticalIcon,
   LaptopIcon,
   PlusIcon,
   ShuffleIcon,
+  CpuIcon,
+  SquareDashedIcon,
   TerminalIcon,
+  TypeIcon,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -45,8 +50,7 @@ import { previewThreads } from "./sidebarRowPreviewThreads";
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { ProjectMonogram } from "../ProjectMonogram";
-import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_ITEMS,
@@ -62,6 +66,7 @@ import {
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowItemForms,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
 } from "../sidebar/sidebarRowLayout";
@@ -495,9 +500,23 @@ function DraggableChip(props: {
   );
 }
 
+/** What each form is called, for the chip and its menu. */
+function useFormLabel() {
+  const gt = useGT();
+  return (form: SidebarRowItemForm) =>
+    form === "compact"
+      ? gt("Icon only")
+      : form === "wide"
+        ? gt("Icon and name")
+        : form === "truncate"
+          ? gt("One line", { $context: "thread title stays on one line" })
+          : gt("Wrap to two lines", { $context: "thread title may wrap" });
+}
+
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
 function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
   const gt = useGT();
+  const formLabel = useFormLabel();
   return (
     <Menu>
       <MenuTrigger
@@ -521,15 +540,10 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
               saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
-            {(["compact", "wide"] as const).map((form) => (
+            {sidebarRowItemForms(props.token.id).map((form) => (
               <MenuRadioItem key={form} value={form} closeOnClick>
                 <span className="flex items-center gap-3">
-                  <span className="flex-1">
-                    {form === "compact" ? gt("Icon only") : gt("Icon and name")}
-                  </span>
-                  <span className="inline-flex h-6 w-28 items-center rounded-md bg-muted px-2 text-xs">
-                    <SampleItem token={{ ...props.token, form }} sample="full" />
-                  </span>
+                  <span className="flex-1">{formLabel(form)}</span>
                   <span className="flex size-3.5 shrink-0">
                     <MenuRadioItemIndicator />
                   </span>
@@ -543,7 +557,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
   );
 }
 
-/** A chip shows the item as the sample row draws it, so each one is easy to match. */
+/** A chip names its item; the preview above shows how the sidebar draws it. */
 function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: boolean }) {
   if (props.token.id === "spacer") {
     return (
@@ -561,7 +575,7 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
       )}
     >
       <GripVerticalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/50" />
-      <SampleItem token={props.token} sample="full" />
+      <ItemFace token={props.token} />
       {props.lifted && props.token.form ? (
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       ) : null}
@@ -642,8 +656,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
           </Button>
         </span>
       </div>
-      <div className="flex justify-center rounded-lg border border-border/60 bg-muted/60 px-4 py-3">
-        <div className="max-h-96 w-64 max-w-full overflow-y-auto rounded-md bg-sidebar text-sidebar-foreground">
+      {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
+      <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/60 px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="h-fit w-64 max-w-full rounded-md bg-sidebar text-sidebar-foreground">
           {/* Inert: the rows are pictures of the sidebar, not threads to open. */}
           <ul role="presentation" inert className="flex flex-col p-1">
             {threads.map((sample) => (
@@ -705,84 +720,34 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   );
 }
 
-type Sample = "full" | "sparse";
+const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> = {
+  title: TypeIcon,
+  projectIcon: SquareDashedIcon,
+  projectName: FolderIcon,
+  environment: LaptopIcon,
+  branch: GitBranchIcon,
+  terminals: TerminalIcon,
+  subagents: BotIcon,
+  pullRequest: PullRequestGlyph.pullRequest,
+  issues: IssueGlyph.issue,
+  agents: CpuIcon,
+  time: ClockIcon,
+};
 
-/** The sample thread's value for each item; the sparse thread has only its project and title. */
-function SampleItem(props: { token: SidebarRowToken; sample: Sample }) {
-  const gt = useGT();
-  const full = props.sample === "full";
-  switch (props.token.id) {
-    case "projectIcon":
-      return <ProjectMonogram text="T3" color="blue" className="size-4 shrink-0" />;
-    case "projectName":
-      return <span className="min-w-0 truncate text-secondary-label">t3code</span>;
-    case "title":
-      return (
-        <span className="min-w-0 truncate font-medium text-foreground">
-          {full ? gt("Add dynamic workflows to mobile") : gt("Quick question about the sidebar")}
-        </span>
-      );
-    case "time":
-      // The chip says both, since a thread's status takes the time's place.
-      return (
-        <span className="shrink-0 text-secondary-label tabular-nums">
-          {gt("Working", { $context: "thread status" })} ·{" "}
-          {full ? gt("3h", { $context: "3 hours ago" }) : gt("2d", { $context: "2 days ago" })}
-        </span>
-      );
-    case "branch":
-      return full ? (
-        <span className="flex min-w-0 items-center gap-1 text-secondary-label">
-          <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-          {props.token.form === "compact" ? null : (
-            <span className="min-w-0 truncate">t3/mobile-workflows</span>
-          )}
-        </span>
-      ) : null;
-    case "terminals":
-      return full ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-secondary-label">
-          <TerminalIcon aria-hidden className="size-3" />2
-        </span>
-      ) : null;
-    case "pullRequest":
-      return full ? (
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1",
-            PULL_REQUEST_STATE_PRESENTATION.open.toneClassName,
-          )}
-        >
-          <PULL_REQUEST_STATE_PRESENTATION.open.Icon aria-hidden className="size-3" />
-          18642
-        </span>
-      ) : null;
-    case "issues":
-      return full ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-secondary-label">
-          <IssueGlyph.issue aria-hidden className="size-3" />2
-        </span>
-      ) : null;
-    case "environment":
-      return full ? (
-        <span className="flex min-w-0 items-center gap-1 text-secondary-label">
-          <LaptopIcon aria-hidden className="size-3.5 shrink-0" />
-          {props.token.form === "compact" ? null : (
-            <span className="min-w-0 truncate">
-              {gt("Studio Mac", { $context: "sample computer name" })}
-            </span>
-          )}
-        </span>
-      ) : null;
-    case "agents":
-      return full ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-secondary-label">
-          <BotIcon aria-hidden className="size-3" />3
-        </span>
-      ) : null;
-    case "spacer":
-      return <span className="min-w-0 flex-1" />;
-  }
+function ItemFace(props: { token: SidebarRowToken }) {
+  const label = useItemLabel();
+  const formLabel = useFormLabel();
+  if (props.token.id === "spacer") return null;
+  const Icon = ITEM_ICONS[props.token.id];
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 truncate">{label(props.token.id)}</span>
+      {props.token.form ? (
+        <span className="shrink-0 text-muted-foreground/70">{formLabel(props.token.form)}</span>
+      ) : null}
+    </span>
+  );
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */

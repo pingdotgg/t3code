@@ -38,6 +38,7 @@ import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
+  BotIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -1146,6 +1147,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         props.layout[line].some((token) => token.id === "title") &&
         props.layout[line].some((token) => token.id === "spacer"),
     );
+  // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
+  const titleWraps =
+    variant === "card" &&
+    (["top", "middle", "bottom"] as const).some((line) =>
+      props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+    );
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1164,7 +1171,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
-                "truncate",
+                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
                 shouldRecede
                   ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
                   : status === "failed" && !isUnread && !isWoke
@@ -1402,6 +1409,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
+  const runningSubagents = thread.pendingBackgroundTasks.filter(
+    (task) => task.kind === "subagent",
+  ).length;
+  const subagentsLabel = gt(
+    "{count, plural, one {# subagent running} other {# subagents running}}",
+    { count: runningSubagents },
+  );
+  const subagentsBadge =
+    runningSubagents > 0 ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={subagentsLabel}
+            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs"
+          />
+        }
+        side="top"
+        label={subagentsLabel}
+      >
+        <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+        {runningSubagents}
+      </SharedTooltipTrigger>
+    ) : null;
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
@@ -1500,6 +1531,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         );
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
+      case "subagents":
+        return subagentsBadge;
       case "pullRequest":
         return prBadge;
       case "issues":
@@ -1603,7 +1636,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         // A kept line holds its height with nothing on it.
         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs",
-        titleLine === "bottom" && !inFolderVariant && "h-5",
+        titleLine === "bottom" && !inFolderVariant && (titleWraps ? "min-h-5 items-start" : "h-5"),
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
@@ -1872,10 +1905,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {/* Set through a class, not an inline height: without app CSS (browser tests), the
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
-          className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
+          className={cn(
+            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            // A wrapping title can add a line, so the computed height is only a floor.
+            titleWraps ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
+          )}
           style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
         >
-          <div className="flex h-5 min-w-0 items-center gap-1.5">
+          <div
+            className={cn(
+              "flex min-w-0 gap-1.5",
+              titleWraps && titleLine === "top" ? "min-h-5 items-start" : "h-5 items-center",
+            )}
+          >
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
@@ -1980,7 +2022,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {middleFolds ? null : (
-            <div className="mt-1 flex h-5 min-w-0 items-center gap-1.5">{titleLineItems}</div>
+            <div
+              className={cn(
+                "mt-1 flex min-w-0 gap-1.5",
+                titleWraps && titleLine === "middle" ? "min-h-5 items-start" : "h-5 items-center",
+              )}
+            >
+              {titleLineItems}
+            </div>
           )}
           {metaLine}
         </div>

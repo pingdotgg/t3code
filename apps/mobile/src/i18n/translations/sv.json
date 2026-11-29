@@ -5815,10 +5815,14 @@
   "f7ca8220d04e4523": "gren",
   "c511023c0b21cb0a": "projektnamn",
   "8d429e0d56ba1d4f": "radhöjd",
-  "72dd28264eae6bd2": "Håll in ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på Gren eller Miljö för att bara visa ikonen.",
   "c367bda93b4b1629": "Visa {item} som",
   "6f135da403c837bd": "Endast ikon",
   "864dd84b7fce0f84": "Ikon och namn",
   "dd9b6fa871d8a923": "Tid och status",
-  "82af6641c9b4d27c": "Fixa den instabila deploy-kontrollen"
+  "82af6641c9b4d27c": "Fixa den instabila deploy-kontrollen",
+  "1cdb35ff9bb7715d": "Leverantör",
+  "7385ca17ce898a69": "Körande subagenter",
+  "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
+  "0d42104c6921fb4a": "En rad",
+  "c799f2ecb8c6429a": "Radbryt till två rader"
 }

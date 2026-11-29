@@ -13199,8 +13199,6 @@
   "b0258191704d636d": "{item} verschieben",
   "5ea11a0779e8bcd5": "Dynamische Workflows zur mobilen App hinzufügen",
   "1fe69c1f0181c2c3": "Kurze Frage zur Seitenleiste",
-  "e698170396e48a93": "3 Std.",
-  "f95d18041159ca7b": "2 T.",
   "a194d573b582a037": "Studio-Mac",
   "d4be977289a7c565": "Gleiche Höhe",
   "b2ecc86db46d9e00": "An jeden Thread anpassen",
@@ -13228,5 +13226,10 @@
   "f99ec4282ebf9fc9": "Den Build-Cache beschleunigen",
   "bb1b1c48b259bbf1": "Die Onboarding-Texte prüfen",
   "567338e7c98df1d6": "Den Editor auf die neue API umstellen",
-  "055669b2b8da8f6d": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird"
+  "055669b2b8da8f6d": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "1cdb35ff9bb7715d": "Anbieter",
+  "7385ca17ce898a69": "Laufende Subagenten",
+  "0d42104c6921fb4a": "Eine Zeile",
+  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen",
+  "6a9f6e062d32e334": "{count, plural, one {# Subagent läuft} other {# Subagenten laufen}}"
 }

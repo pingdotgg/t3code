@@ -5809,10 +5809,14 @@
   "f7ca8220d04e4523": "rama",
   "c511023c0b21cb0a": "nombre del proyecto",
   "8d429e0d56ba1d4f": "altura de fila",
-  "72dd28264eae6bd2": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca Rama o Entorno para mostrar solo su icono.",
   "c367bda93b4b1629": "Mostrar {item} como",
   "6f135da403c837bd": "Solo icono",
   "864dd84b7fce0f84": "Icono y nombre",
   "dd9b6fa871d8a923": "Hora y estado",
-  "82af6641c9b4d27c": "Arreglar la comprobación de despliegue inestable"
+  "82af6641c9b4d27c": "Arreglar la comprobación de despliegue inestable",
+  "1cdb35ff9bb7715d": "Proveedor",
+  "7385ca17ce898a69": "Subagentes en ejecución",
+  "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
+  "0d42104c6921fb4a": "Una línea",
+  "c799f2ecb8c6429a": "Ajustar a dos líneas"
 }
