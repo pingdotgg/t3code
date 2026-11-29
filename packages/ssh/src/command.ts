@@ -46,15 +46,12 @@ export interface RunSshCommandOptions extends SshAuthOptions {
 function parseSshConfigOutput(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) {
+    // `ssh -G` prints `key value`; a control path may keep runs of spaces or a trailing space.
+    const [, key, value] = /^\s*(\S+)\s(.*)$/u.exec(line) ?? [];
+    if (!key || !value?.trim() || values.has(key)) {
       continue;
     }
-    const [key, ...rest] = trimmed.split(/\s+/u);
-    if (!key || rest.length === 0 || values.has(key)) {
-      continue;
-    }
-    values.set(key, rest.join(" ").trim());
+    values.set(key, value);
   }
   return values;
 }
@@ -129,9 +126,10 @@ export function baseSshArgs(
 }
 
 // `-F none` keeps the user's configured forwards out of T3's requests, and ProxyCommand=false
-// fails closed instead of dialing the host directly once the master is gone.
+// fails closed instead of dialing the host directly once the master is gone. `-S` takes the
+// path verbatim (`-o` would split it on spaces), and `ssh -G` prints it with `%` already expanded.
 export function controlMasterArgs(controlPath: string): string[] {
-  return ["-F", "none", "-o", `ControlPath=${controlPath}`, "-o", "ProxyCommand=false"];
+  return ["-F", "none", "-S", controlPath.replaceAll("%", "%%"), "-o", "ProxyCommand=false"];
 }
 
 export function getLastNonEmptyOutputLine(stdout: string): string | null {

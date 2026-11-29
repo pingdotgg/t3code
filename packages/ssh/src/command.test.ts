@@ -12,13 +12,23 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { baseSshArgs, parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
+import {
+  baseSshArgs,
+  findLiveControlPath,
+  parseSshResolveOutput,
+  remoteStateKey,
+  runSshCommand,
+} from "./command.ts";
 import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
 const isSshCommandError = Schema.is(SshCommandError);
 
-const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: string }) => {
+const makeProcess = (input: {
+  readonly stdout: string;
+  readonly stderr?: string;
+  readonly exitCode: number;
+}) => {
   const stdoutStream = Stream.make(encoder.encode(input.stdout));
   const stderrStream = input.stderr ? Stream.make(encoder.encode(input.stderr)) : Stream.empty;
   return ChildProcessSpawner.makeHandle({
@@ -26,7 +36,7 @@ const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: s
     stdout: stdoutStream,
     stderr: stderrStream,
     all: Stream.empty,
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(input.exitCode)),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: Sink.drain,
@@ -35,6 +45,9 @@ const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: s
     unref: Effect.succeed(Effect.void),
   });
 };
+
+const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: string }) =>
+  makeProcess({ ...input, exitCode: 1 });
 
 describe("ssh command", () => {
   it.effect("parses resolved ssh config output into a target", () =>
@@ -67,6 +80,45 @@ describe("ssh command", () => {
       Effect.flip,
       Effect.map(() => {
         assert.deepEqual(spawned[0]?.slice(-4), ["--", "-oProxyCommand=false", "sh", "-s"]);
+      }),
+      Effect.provide(
+        Layer.merge(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
+  it.effect("reuses a live ControlMaster whose socket path has spaces and percent signs", () => {
+    const controlPath = "/Users/John  Smith/50%/cm-abc ";
+    const checks: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+      if (args.includes("-G")) {
+        return Effect.succeed(makeProcess({ stdout: `controlpath ${controlPath}\n`, exitCode: 0 }));
+      }
+      checks.push(args.slice(args.indexOf("-F"), args.indexOf("--")));
+      return Effect.succeed(makeProcess({ stdout: "", exitCode: 0 }));
+    });
+    return findLiveControlPath({
+      alias: "devbox",
+      hostname: "devbox",
+      username: null,
+      port: null,
+    }).pipe(
+      Effect.map((live) => {
+        assert.equal(live, controlPath);
+        assert.deepEqual(checks[0], [
+          "-F",
+          "none",
+          "-S",
+          "/Users/John  Smith/50%%/cm-abc ",
+          "-o",
+          "ProxyCommand=false",
+          "-O",
+          "check",
+        ]);
       }),
       Effect.provide(
         Layer.merge(
