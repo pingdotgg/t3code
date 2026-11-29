@@ -67,8 +67,8 @@ import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as ProviderRuntimeRecoveryLive from "./ProviderRuntimeRecoveryServiceLive.ts";
 
 const workerStatements = vi.hoisted(
   (): Array<{ readonly readOnly: boolean; readonly sql: string }> => [],
@@ -661,7 +661,7 @@ it.effect.each([false])("groups shutdown commits with rollback=%s", (fail) => {
     );
     let eventlessNotifications = 0;
     let armed = fail;
-    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+    const recovery = yield* ProviderRuntimeRecoveryLive.make.pipe(
       Effect.provide(ServerSettings.layerTest()),
       Effect.provideService(EffectOutbox.EffectOutboxV2, {
         ...outbox,
@@ -2855,7 +2855,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           runtimeRequests: [],
           turnItems: [],
         } as unknown as OrchestrationV2ThreadProjection;
-        const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+        const recovery = yield* ProviderRuntimeRecoveryLive.make.pipe(
           Effect.provide(
             Layer.mergeAll(
               ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -3039,7 +3039,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       });
       assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
 
-      const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      const recovery = yield* ProviderRuntimeRecoveryLive.make.pipe(
         Effect.provide(ServerSettings.layerTest()),
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,
@@ -3256,7 +3256,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         effects: [],
       });
 
-      const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      const recovery = yield* ProviderRuntimeRecoveryLive.make.pipe(
         Effect.provide(ServerSettings.layerTest()),
         Effect.provideService(
           EffectWorker.OrchestrationEffectWorkerV2,

@@ -1495,3 +1495,40 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     assert.deepEqual(noted, [`subagent ${nativeSubagentId}`]);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect("reconciles orphaned outbox work even without runtime recovery candidates", () => {
+  let reconciliations = 0;
+  return Effect.gen(function* () {
+    const service = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const result = yield* service.recover;
+    assert.strictEqual(reconciliations, 1);
+    assert.deepEqual(result, {
+      terminalizedRuns: 0,
+      stoppedSessions: 0,
+      closedRequests: 0,
+      retiredEffects: 2,
+      requeuedEffects: 1,
+    });
+  }).pipe(
+    Effect.provide(
+      ProviderRuntimeRecovery.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest(),
+            IdAllocator.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([]),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              reconcileAfterProcessLoss: Effect.sync(() => {
+                reconciliations++;
+                return { cancelled: 2, requeued: 1 };
+              }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});

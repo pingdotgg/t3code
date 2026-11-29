@@ -48,6 +48,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as CheckpointServiceLive from "./CheckpointServiceLive.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
@@ -107,7 +108,7 @@ const layerFor = (state: State, options: Options) => {
     ),
     Layer.provide(layerNode),
   );
-  const layerCheckpoints = CheckpointService.layer.pipe(
+  const layerCheckpoints = CheckpointServiceLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         IdAllocator.layer,

@@ -1,3 +1,5 @@
+import * as EffectWorkerExecutor from "./EffectExecutor.ts";
+import * as ProviderTurnStartLive from "./ProviderTurnStartServiceLive.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
@@ -171,7 +173,7 @@ function startWithMissingWorktree(
       : Effect.fail(createWorktreeFailure),
   );
   const listLocalBranchNames = vi.fn(() => Effect.succeed(["feature/restore"]));
-  const layer = ProviderTurnStart.layer.pipe(
+  const layer = ProviderTurnStartLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
@@ -1422,7 +1424,7 @@ function makeLocalCommandHarness(input: {
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = vi.fn(() => Effect.void);
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
-  const layer = ProviderTurnStart.layer.pipe(
+  const layer = ProviderTurnStartLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
@@ -1574,7 +1576,7 @@ function layerStartEffectWorker(
   harness: ReturnType<typeof makeLocalCommandHarness>,
   control: Partial<ProviderTurnControlService.ProviderTurnControlServiceV2["Service"]> = {},
 ) {
-  const executor = EffectWorker.layerExecutor.pipe(
+  const executor = EffectWorkerExecutor.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
         harness.layer,

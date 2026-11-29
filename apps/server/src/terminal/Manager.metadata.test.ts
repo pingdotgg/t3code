@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
-import { makeWithOptions } from "./Manager.ts";
+import { makeWithOptions } from "./ManagerLive.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));

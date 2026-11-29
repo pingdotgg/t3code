@@ -1,3 +1,4 @@
+import * as ThreadLaunchLive from "./ThreadLaunchServiceLive.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -281,7 +282,7 @@ function makeHarness(options: HarnessOptions = {}) {
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
-  const layerLaunch = ThreadLaunch.layer.pipe(
+  const layerLaunch = ThreadLaunchLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerExternalServices,

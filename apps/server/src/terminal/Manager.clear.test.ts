@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import { expect, vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { makeWithOptions } from "./Manager.ts";
+import { makeWithOptions } from "./ManagerLive.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 

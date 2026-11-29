@@ -40,6 +40,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as CheckpointServiceLive from "./CheckpointServiceLive.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
@@ -321,7 +322,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             Layer.mergeAll(
               IdAllocator.layer,
               refLookupFails
-                ? CheckpointService.layer.pipe(
+                ? CheckpointServiceLive.layer.pipe(
                     Layer.provide(
                       Layer.mergeAll(
                         IdAllocator.layer,
@@ -836,7 +837,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
-              CheckpointService.layer.pipe(
+              CheckpointServiceLive.layer.pipe(
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
@@ -1308,7 +1309,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            CheckpointService.layer.pipe(
+            CheckpointServiceLive.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
                   IdAllocator.layer,
@@ -1411,7 +1412,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
         Layer.provide(layerNode),
       );
-      const layerCheckpointService = CheckpointService.layer.pipe(
+      const layerCheckpointService = CheckpointServiceLive.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,

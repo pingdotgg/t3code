@@ -197,6 +197,7 @@ import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.t
 import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
+import { makeWithOptions } from "../src/terminal/ManagerLive.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
@@ -1017,7 +1018,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       let vcsRefStamp = "refs-rev-0";
 
       const ptyAdapter = new InMemoryPtyAdapter();
-      const terminalManager = yield* TerminalManager.makeWithOptions({
+      const terminalManager = yield* makeWithOptions({
         logsDir: terminalLogsDir,
         historyLineLimit: 2_000,
         ptyAdapter,
@@ -1307,7 +1308,11 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
 
       const layerUnusedServices = Layer.mergeAll(
-        Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+        Layer.succeed(BuiltInDrivers.SourceControlDrivers, {
+          kinds: [],
+          get: () => Effect.succeed(null),
+          loaded: () => [],
+        }),
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),

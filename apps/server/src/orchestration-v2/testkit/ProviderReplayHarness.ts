@@ -1,3 +1,4 @@
+import * as EffectWorkerExecutor from "../EffectExecutor.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -30,7 +31,6 @@ import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as CheckpointCaptureService from "../CheckpointCaptureService.ts";
-import * as CheckpointService from "../CheckpointService.ts";
 import * as CheckpointRollbackService from "../CheckpointRollbackService.ts";
 import * as CommandPolicy from "../CommandPolicy.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
@@ -57,12 +57,10 @@ import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import * as ProviderSwitchService from "../ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../ProviderTurnControlService.ts";
-import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
-import * as RunFinalizationService from "../RunFinalizationService.ts";
 import * as ThreadTitleRegenerationService from "../ThreadTitleRegenerationService.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
@@ -82,6 +80,11 @@ import {
   makeProviderReplayGate,
   type ProviderReplayGate,
 } from "@t3tools/provider-testing/replayGate";
+import * as CheckpointServiceLive from "../CheckpointServiceLive.ts";
+import * as OrchestratorLive from "../OrchestratorLive.ts";
+import * as ProviderSessionManagerLive from "../ProviderSessionManagerLive.ts";
+import * as ProviderTurnStartServiceLive from "../ProviderTurnStartServiceLive.ts";
+import * as RunFinalizationServiceLive from "../RunFinalizationServiceLive.ts";
 
 export function makeReplayServerConfig(
   scenario: string,
@@ -418,7 +421,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(layerVcsDriverRegistry),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
+  const layerCheckpointServiceProvided = CheckpointServiceLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointStore,
@@ -444,7 +447,7 @@ export function layerWithRegistry<Error>(
   const layerCommandOutputHubProvided = CommandOutputRecorder.layer.pipe(
     Layer.provide(Layer.merge(layerEventSinkProvided, layerStores)),
   );
-  const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
+  const layerProviderSessionManagerProvided = ProviderSessionManagerLive.layerWithOptions({
     configureMcp: false,
   }).pipe(
     Layer.provide(
@@ -480,7 +483,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
+  const layerProviderTurnStartServiceProvided = ProviderTurnStartServiceLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerContextHandoffServiceProvided,
@@ -543,7 +546,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
+  const layerRunFinalizationServiceProvided = RunFinalizationServiceLive.layer.pipe(
     Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, layerStores)),
   );
   const layerThreadTitleRegenerationTest = Layer.succeed(
@@ -554,7 +557,7 @@ export function layerWithRegistry<Error>(
       }),
     }),
   );
-  const layerOrchestratorProvided = Orchestrator.layer.pipe(
+  const layerOrchestratorProvided = OrchestratorLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
@@ -599,7 +602,7 @@ export function layerWithRegistry<Error>(
           ),
         )
       : Layer.empty;
-  const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
+  const layerEffectExecutorProvided = EffectWorkerExecutor.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerRunFinalizationServiceProvided,

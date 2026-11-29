@@ -1,3 +1,4 @@
+import * as EffectWorkerExecutor from "./EffectExecutor.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -34,6 +35,7 @@ import * as RunFinalization from "./RunFinalizationService.ts";
 import * as RuntimeRequests from "./RuntimeRequestService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitles from "./ThreadTitleRegenerationService.ts";
+import * as RunFinalizationLive from "./RunFinalizationServiceLive.ts";
 
 const threadId = ThreadId.make("thread:finalization-queue");
 const runId = RunId.make("run:finalization-queue");
@@ -85,7 +87,7 @@ const makeWorker = (
       ),
     ),
   );
-  const finalization = RunFinalization.layer.pipe(
+  const finalization = RunFinalizationLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         projections,
@@ -96,7 +98,7 @@ const makeWorker = (
       ),
     ),
   );
-  const executor = EffectWorker.layerExecutor.pipe(
+  const executor = EffectWorkerExecutor.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
         finalization,

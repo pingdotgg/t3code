@@ -1,3 +1,4 @@
+import * as CheckpointServiceLive from "./CheckpointServiceLive.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -66,7 +67,7 @@ it.effect(
           detail: "The workspace directory is ignored by its Git repository.",
         }),
       ]) {
-        const layerTest = CheckpointService.layer.pipe(
+        const layerTest = CheckpointServiceLive.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
@@ -136,7 +137,7 @@ it.effect(
       const refs = yield* Ref.make<ReadonlySet<string>>(new Set());
       const snapshots = yield* Ref.make(0);
       const firstSnapshotStarted = yield* Deferred.make<void>();
-      const layerTest = CheckpointService.layer.pipe(
+      const layerTest = CheckpointServiceLive.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -222,7 +223,7 @@ it.effect.each([
     };
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
-    const layerTest = CheckpointService.layer.pipe(
+    const layerTest = CheckpointServiceLive.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
@@ -282,7 +283,7 @@ it.effect(
       const slow = yield* Ref.make(true);
       const slowStarted = yield* Deferred.make<void>();
       const othersSeen = yield* Deferred.make<void>();
-      const layerTest = CheckpointService.layer.pipe(
+      const layerTest = CheckpointServiceLive.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -450,7 +451,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
     const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
-    const layerTest = CheckpointService.layer.pipe(
+    const layerTest = CheckpointServiceLive.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,

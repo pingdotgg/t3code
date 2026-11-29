@@ -1,3 +1,4 @@
+import * as EffectWorkerExecutor from "./EffectExecutor.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -171,7 +172,7 @@ function layerExecutorFor(input: {
       }),
     ),
   );
-  return EffectWorker.layerExecutor.pipe(
+  return EffectWorkerExecutor.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerDependencies,
