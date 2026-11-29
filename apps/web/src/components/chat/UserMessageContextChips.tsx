@@ -25,10 +25,16 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { SlackContextChip } from "../slack/mention/SlackContextChip";
+import { openSlackConversationInPanel } from "../slack/slackPanel";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
-import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
+import type {
+  ComposerContextId,
+  KnownComposerContextRecord,
+  SlackContextRecord,
+} from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";
@@ -106,6 +112,22 @@ function UserMessageMentionChip(props: {
         />
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+function UserMessageSlackChip(props: { record: SlackContextRecord; copyMarkdown: string }) {
+  const { threadRef } = use(TimelineRowCtx);
+  const { channelId, threadTs } = props.record;
+  return (
+    <SlackContextChip
+      record={props.record}
+      copyMarkdown={props.copyMarkdown}
+      onOpen={
+        threadRef === null
+          ? undefined
+          : () => openSlackConversationInPanel(threadRef, { channelId, threadTs })
+      }
+    />
   );
 }
 
@@ -326,6 +348,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "thread" ? (
           <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "slack",
+      canRender: (record) => record.kind === "slack",
+      render: (record, context) =>
+        record.kind === "slack" ? (
+          <UserMessageSlackChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

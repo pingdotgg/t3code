@@ -2,16 +2,22 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ForwardCompatibleArray } from "./baseSchemas.ts";
 import {
   COMPOSER_CONTEXT_KINDS,
+  ComposerContextKind,
   ComposerContextRecord,
+  KnownComposerContextRecord,
   OrchestrationMessageContext,
+  UnknownContextRecord,
 } from "./composerContext.ts";
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
 const base = { version: 1, contextId: "ctx_1" } as const;
+
+const slackPermalinkAtLimit = "https://example.slack.com/" + "x".repeat(2_022);
 
 const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<string, unknown>> = {
   image: {
@@ -139,9 +145,126 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
+  slack: {
+    ...base,
+    kind: "slack",
+    label: "#deploys · thread",
+    channelId: "C0000000001",
+    threadTs: "1764400000.123456",
+    permalink: "https://example.slack.com/archives/C0000000001/p1764400000123456",
+  },
 };
 
 describe("ComposerContextRecord", () => {
+  it("decodes a Slack thread in message context with its identity only", () => {
+    expect(
+      decodeContext({
+        version: 1,
+        records: [{ ...knownRecords.slack, text: "Deploy is on Tuesday." }],
+      }),
+    ).toEqual({ version: 1, records: [knownRecords.slack] });
+  });
+
+  it("accepts a 200-character Slack label and a 2048-character HTTPS permalink", () => {
+    const record = {
+      ...knownRecords.slack,
+      label: "x".repeat(200),
+      permalink: slackPermalinkAtLimit,
+    };
+    expect(Option.getOrThrow(decodeRecord(record))).toEqual(record);
+  });
+
+  it.each([
+    ["neither optional field", {}],
+    ["a thread timestamp only", { threadTs: "0.000000" }],
+    ["a permalink only", { permalink: "https://example.slack.com/archives/D0000000001" }],
+  ])("decodes a Slack record with %s", (_case, optionalFields) => {
+    const record = {
+      ...base,
+      kind: "slack",
+      label: "Ada Park",
+      channelId: "D0000000001",
+      ...optionalFields,
+    };
+    expect(Option.getOrThrow(decodeRecord(record))).toEqual(record);
+  });
+
+  it("accepts the shortest Slack channel id, an empty label, and a 12-digit timestamp", () => {
+    const record = {
+      ...knownRecords.slack,
+      channelId: "G00",
+      label: "",
+      threadTs: "999999999999.999999",
+    };
+    expect(Option.getOrThrow(decodeRecord(record))).toEqual(record);
+  });
+
+  it.each([
+    ["a channel name", { channelId: "general" }],
+    ["a missing channel id", { channelId: undefined }],
+    ["an empty channel id", { channelId: "" }],
+    ["a channel id with too few characters", { channelId: "C0" }],
+    ["a timestamp without a fractional part", { threadTs: "1764400000" }],
+    ["an empty timestamp", { threadTs: "" }],
+    ["a null timestamp", { threadTs: null }],
+    ["a negative timestamp", { threadTs: "-1.000000" }],
+    ["a timestamp with 13 digits before the decimal", { threadTs: "1000000000000.000000" }],
+    ["a timestamp with 5 fractional digits", { threadTs: "1764400000.12345" }],
+    ["a timestamp with 7 fractional digits", { threadTs: "1764400000.1234567" }],
+    ["a missing label", { label: undefined }],
+    ["a label over 200 characters", { label: "x".repeat(201) }],
+    ["a JavaScript permalink", { permalink: "javascript:alert(1)" }],
+    ["an HTTP permalink", { permalink: "http://example.slack.com/archives/C0000000001" }],
+    ["an empty permalink", { permalink: "" }],
+    ["a null permalink", { permalink: null }],
+    ["a permalink over 2048 characters", { permalink: slackPermalinkAtLimit + "x" }],
+  ])("rejects Slack records with %s even with an unknown-record payload", (_case, fields) => {
+    const record = { ...knownRecords.slack, ...fields };
+    expect(decodeRecord(record)).toEqual(Option.none());
+    expect(decodeRecord({ ...record, payload: { compatible: true } })).toEqual(Option.none());
+  });
+
+  it("an older build drops a Slack record without a payload and keeps its valid sibling and message", () => {
+    const olderKnown = KnownComposerContextRecord.members.filter(
+      (member) => member.fields.kind.literal !== "slack",
+    );
+    const olderKnownKinds = olderKnown.map((member) => member.fields.kind.literal).join("|");
+    const olderUnknown = Schema.Struct({
+      ...UnknownContextRecord.fields,
+      kind: ComposerContextKind.check(Schema.isPattern(new RegExp(`^(?!(?:${olderKnownKinds})$)`))),
+    });
+    const olderMessage = Schema.Struct({
+      text: Schema.String,
+      context: Schema.Struct({
+        ...OrchestrationMessageContext.fields,
+        records: ForwardCompatibleArray(Schema.Union([...olderKnown, olderUnknown])),
+      }),
+    });
+    const decodeOlderMessage = Schema.decodeUnknownSync(olderMessage);
+    const sibling = { ...knownRecords.skill, contextId: "ctx_skill" };
+    const text = "What did they decide?";
+    for (const records of [
+      [knownRecords.slack, sibling],
+      [sibling, knownRecords.slack],
+    ]) {
+      expect(decodeOlderMessage({ text, context: { version: 1, records } })).toEqual({
+        text,
+        context: { version: 1, records: [sibling] },
+      });
+    }
+    expect(
+      Schema.decodeUnknownSync(olderUnknown)({
+        ...knownRecords.slack,
+        payload: { compatible: true },
+      }),
+    ).toEqual({
+      ...base,
+      kind: "slack",
+      label: "#deploys · thread",
+      payload: { compatible: true },
+    });
+  });
+
   it("keeps unknown kinds with their payload", () => {
     const decoded = decodeRecord({
       ...base,

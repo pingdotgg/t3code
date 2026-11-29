@@ -16,6 +16,7 @@ export const CONTEXT_CHIP_ACCENTS = {
   model: "oklch(0.62 0.13 105)",
   thread: "oklch(0.62 0.12 190)",
   environment: "oklch(0.62 0.11 145)",
+  slack: "oklch(0.6 0.15 355)",
   citation: "oklch(0.62 0.16 259)",
   "doc-pdf": "oklch(0.62 0.16 24)",
   "doc-word": "oklch(0.62 0.136 248)",
