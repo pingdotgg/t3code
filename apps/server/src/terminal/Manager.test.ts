@@ -584,6 +584,13 @@ it("stops holding a control sequence that outgrows its limit", () => {
   }
 });
 
+it("reads the working directory from lsof field output", () => {
+  expect(TerminalManager.parseLsofCwd("p123\nfcwd\nn/Users/me/my project/sub\n")).toBe(
+    "/Users/me/my project/sub",
+  );
+  expect(TerminalManager.parseLsofCwd("")).toBeNull();
+});
+
 it.layer(
   Layer.mergeAll(
     NodeServices.layer,
@@ -2731,7 +2738,7 @@ it.layer(
       }),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "reports the live directory of the shell and of its foreground job",
     () =>
       Effect.gen(function* () {

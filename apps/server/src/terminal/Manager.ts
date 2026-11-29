@@ -908,6 +908,12 @@ function deriveSubprocessInspectResult(
   };
 }
 
+// `lsof -Fn` prints one field per line; the name field ("n" prefix) holds the directory.
+export function parseLsofCwd(stdout: string): string | null {
+  const line = stdout.split("\n").find((field) => field.startsWith("n/"));
+  return line === undefined ? null : line.slice(1);
+}
+
 // Field 8 of /proc/<pid>/stat is the tty's foreground process group; comm (field 2) may hold spaces or parens.
 function parseProcStatForegroundProcessGroup(stat: string): number | null {
   const tpgid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
@@ -4291,12 +4297,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const currentCwd: TerminalManager["Service"]["currentCwd"] = Effect.fn("terminal.currentCwd")(
     function* (input) {
       const session = yield* getSession(input.threadId, input.terminalId);
-      if (platform !== "linux" || Option.isNone(session)) return { cwd: null };
+      // Windows exposes no other process's working directory.
+      if (platform === "win32" || Option.isNone(session)) return { cwd: null };
       const live = session.value;
       const { pid, process } = live;
       if (pid === null || live.status !== "running") return { cwd: null };
       const readCwd = (target: number) =>
-        fileSystem.readLink(`/proc/${target}/cwd`).pipe(Effect.option);
+        platform === "linux"
+          ? fileSystem.readLink(`/proc/${target}/cwd`).pipe(Effect.option)
+          : processRunner
+              .run({
+                command: "lsof",
+                args: ["-a", "-p", String(target), "-d", "cwd", "-Fn"],
+                timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+                timeoutBehavior: "timedOutResult",
+              })
+              .pipe(
+                Effect.map((result) =>
+                  Option.fromNullishOr(
+                    result.code === 0 && !result.timedOut ? parseLsofCwd(result.stdout) : null,
+                  ),
+                ),
+                Effect.orElseSucceed(() => Option.none<string>()),
+              );
       // A foreground job (a nested shell, a REPL) prints relative to its own directory.
       const group = yield* foregroundProcessGroup(pid);
       let cwd =
