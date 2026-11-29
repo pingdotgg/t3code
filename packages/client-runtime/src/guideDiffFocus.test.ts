@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { guideFocusedRows } from "./reviewGuideTour";
+import { guideFocusedRows } from "./reviewGuideTour.ts";
 
 it("focuses a range that crosses diff sides in either direction", () => {
   const rows = [

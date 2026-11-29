@@ -3,7 +3,7 @@ import {
   clearSubmittedReview,
   reviewDraftReplacement,
   type ReviewDraft,
-} from "./pullRequestReviewDrafts";
+} from "./pullRequestReviewDrafts.ts";
 const comment = {
   id: "one",
   path: "renamed.ts",
