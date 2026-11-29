@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentHttpCommonError,
   PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectFaviconPath,
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
@@ -576,6 +577,54 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const decodeProjectFaviconPath = Schema.decodeEffect(ProjectFaviconPath);
+
+const projectIconCommand = Command.make("icon", {
+  ...projectLocationFlags,
+  project: Argument.String("project").pipe(
+    Argument.withDescription("Project id or workspace root."),
+  ),
+  faviconPath: Argument.String("file").pipe(
+    Argument.withDescription(
+      "Image file shown as the project's icon: absolute, or relative to the project folder.",
+    ),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Show an image file as a project's icon, replacing a chosen symbol, emoji or monogram.",
+  ),
+  Command.withHandler((flags) =>
+    runProjectMutation(
+      flags,
+      Effect.fn("projectIconMutation")(function* ({
+        snapshot,
+        dispatch,
+      }: {
+        readonly snapshot: ProjectSnapshot;
+        readonly dispatch: (
+          command: ProjectCliDispatchCommand,
+        ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
+      }) {
+        const target = yield* findActiveProjectTarget({ snapshot, identifier: flags.project });
+        const faviconPath = yield* decodeProjectFaviconPath(flags.faviconPath.trim());
+        const current = snapshot.projects.find((project) => project.id === target.id);
+        if (current?.faviconPath === faviconPath && !current.projectIcon) {
+          return `Project ${target.id} (${target.title}) already shows ${faviconPath}.`;
+        }
+        yield* dispatch({
+          type: "project.update",
+          commandId: CommandId.make(yield* projectCommandUuid),
+          projectId: target.id,
+          faviconPath,
+          // A chosen icon wins over the file on every client; mobile draws symbols only as letters.
+          projectIcon: null,
+        });
+        return `Project ${target.id} (${target.title}) shows ${faviconPath}.`;
+      }),
+    ),
+  ),
+);
+
 const projectMoveCommand = Command.make("move", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
@@ -645,5 +694,6 @@ export const projectCommand = Command.make("project").pipe(
     projectRemoveCommand,
     projectRenameCommand,
     projectMoveCommand,
+    projectIconCommand,
   ]),
 );
