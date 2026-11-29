@@ -8,6 +8,7 @@ import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
@@ -40,6 +41,11 @@ export function SettingsTab() {
         name="AddEnvironment"
         component={AddEnvironmentScreen}
         options={{ title: "Add Environment" }}
+      />
+      <SettingsStack.Screen
+        name="Notifications"
+        component={NotificationsScreen}
+        options={{ title: "Notifications" }}
       />
       <SettingsStack.Screen
         name="General"

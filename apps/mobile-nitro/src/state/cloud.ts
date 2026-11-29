@@ -21,6 +21,10 @@ import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import type { ViewController } from "react-nitro-renderer";
 
+import {
+  setPushRegistrationSession,
+  unregisterPushDevice,
+} from "../features/notifications/pushRegistration.ts";
 import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog } from "./environments.ts";
@@ -77,20 +81,23 @@ const nativeClerk = () => (clerk ??= new T3Clerk());
 
 let started: Promise<void> | undefined;
 
+const readRelayClerkToken = async () =>
+  (await nativeClerk().getToken(CLERK_RELAY_JWT_TEMPLATE)) ?? null;
+
 function activate(): void {
   const user = nativeClerk().getUser();
   if (user === undefined) {
     deactivate();
     return;
   }
-  setManagedRelaySession(appAtomRegistry, {
-    accountId: user.id,
-    readClerkToken: async () => (await nativeClerk().getToken(CLERK_RELAY_JWT_TEMPLATE)) ?? null,
-  });
+  const session = { accountId: user.id, readClerkToken: readRelayClerkToken };
+  setManagedRelaySession(appAtomRegistry, session);
+  setPushRegistrationSession(session);
   appAtomRegistry.set(cloudAccountAtom, { userId: user.id, email: user.primaryEmail ?? null });
 }
 
 function deactivate(): void {
+  setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
   appAtomRegistry.set(cloudAccountAtom, null);
 }
@@ -132,6 +139,8 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
 
 /** Drops relay environments and relay tokens locally, then ends the Clerk session. */
 export async function signOutOfConnect(): Promise<void> {
+  // Before the session ends, so the relay stops pushing to this device.
+  await unregisterPushDevice(readRelayClerkToken).catch(() => undefined);
   deactivate();
   for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
     const result = await runAtomCommand(appAtomRegistry, command, undefined);

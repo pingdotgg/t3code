@@ -72,6 +72,7 @@ function settingsSections(input: {
           icon: "bell.badge",
           title: "Notifications",
           terms: ["push", "alerts", "live activity", "agent activity"],
+          open: (navigation) => navigation.push("Notifications", undefined),
         },
       ],
     },
