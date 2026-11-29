@@ -38,4 +38,8 @@ describe("truncate", () => {
   ] as const)("moves the cut back %s", (_boundary, emoji, offset) => {
     expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
   });
+
+  it("keeps the cluster before a joiner preceded by a spacing mark", () => {
+    expect(truncate("Title 👩\u093E\u200D💻 notes", 9)).toBe("Title 👩\u093E\u200D...");
+  });
 });

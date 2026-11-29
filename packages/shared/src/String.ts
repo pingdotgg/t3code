@@ -1,4 +1,5 @@
-const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
+const CUTOFF_EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
+const EMOJI_EXTENDER = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 const ZWJ = "\u200d";
 
@@ -15,7 +16,7 @@ export function truncate(text: string, maxLength = 50): string {
     return trimmed;
   }
 
-  while (end > 0 && EXTENDER.test(characters[end] ?? "")) {
+  while (end > 0 && CUTOFF_EXTENDER.test(characters[end] ?? "")) {
     end -= 1;
   }
   while (end > 0) {
@@ -23,7 +24,7 @@ export function truncate(text: string, maxLength = 50): string {
     if (characters[joiner] !== ZWJ || !PICTOGRAPH.test(characters[joiner + 1] ?? "")) break;
 
     let start = joiner - 1;
-    while (EXTENDER.test(characters[start] ?? "")) {
+    while (EMOJI_EXTENDER.test(characters[start] ?? "")) {
       start -= 1;
     }
     if (!PICTOGRAPH.test(characters[start] ?? "")) break;
