@@ -654,6 +654,13 @@ describe("AcpRegistryAdapterV2", () => {
       retryable: null,
     });
     assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
+    const kimiLimit = new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      errorMessage:
+        "You've reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends.",
+    });
+    assert.equal(acpRegistryPromptFailure("kimi-code", kimiLimit).class, "usage_limit");
+    assert.equal(acpRegistryPromptFailure("other-agent", kimiLimit).class, "provider_error");
     assert.equal(
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
       "Provider turn failed.",

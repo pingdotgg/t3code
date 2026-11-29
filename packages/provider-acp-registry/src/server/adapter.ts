@@ -10,7 +10,7 @@ import {
   devinAnswerablePermissionOptions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
-import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
+import { isKimiUsageLimitMessage, makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
@@ -129,7 +129,8 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
           message: cause.errorMessage,
           code: String(cause.code),
           class:
-            agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
+            (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
+            (agentId === "kimi-code" && isKimiUsageLimitMessage(cause.errorMessage))
               ? ("usage_limit" as const)
               : ("provider_error" as const),
         }
@@ -280,7 +281,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true, deferMcpTools: "proxy" }
       : {}),
     promptFailure: (cause) =>
-      acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
+      acpRegistryPromptFailure(
+        isVibe ? "mistral-vibe" : isKimi ? "kimi-code" : registryAgentId,
+        cause,
+      ),
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
       : isOmp

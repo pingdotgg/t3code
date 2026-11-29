@@ -20,7 +20,15 @@ const KimiTurnEnded = Schema.fromJsonString(
     error: Schema.optional(
       Schema.Struct({
         code: Schema.optional(Schema.String),
+        name: Schema.optional(Schema.NullOr(Schema.String)),
         message: Schema.optional(Schema.String),
+        details: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              statusCode: Schema.optional(Schema.NullOr(Schema.Number)),
+            }),
+          ),
+        ),
         retryable: Schema.optional(Schema.Boolean),
       }),
     ),
@@ -34,18 +42,37 @@ class KimiTurnNotEnded extends Schema.TaggedError<KimiTurnNotEnded>()("KimiTurnN
 const noOutcome = (_result: EffectAcpSchema.PromptResponse) =>
   Effect.succeed<OrchestrationV2ProviderFailure | undefined>(undefined);
 
+const KIMI_USAGE_LIMIT_NAME = /(?:QuotaExhausted|RateLimit)/i;
+const KIMI_USAGE_LIMIT_MESSAGE =
+  /\b(?:reached your (?:\S+\s+)?usage limit|usage limit(?: reached| exceeded)?|quota(?: has been)? exhausted|rate limit(?:ed| exceeded)?)\b/i;
+
+export function isKimiUsageLimitMessage(message: string | undefined): boolean {
+  return typeof message === "string" && KIMI_USAGE_LIMIT_MESSAGE.test(message);
+}
+
+// Kimi records 5-hour quota exhaustion as provider.api_error with 429 and APIProviderQuotaExhaustedError.
+function isKimiUsageLimitError(error: KimiTurnEnded["error"]): boolean {
+  if (error === undefined) return false;
+  if (error.code === "provider.rate_limit" || error.code === "provider.quota_exhausted") {
+    return true;
+  }
+  if (error.details?.statusCode === 429) return true;
+  if (error.details?.statusCode === 402) return false;
+  if (typeof error.name === "string" && KIMI_USAGE_LIMIT_NAME.test(error.name)) return true;
+  return isKimiUsageLimitMessage(error.message);
+}
+
 function turnFailure(ended: KimiTurnEnded): OrchestrationV2ProviderFailure | undefined {
   if (ended.reason !== "failed") return undefined;
   const code = ended.error?.code;
   return makeProviderFailure({
     message: ended.error?.message ?? "Kimi stopped this turn because of an error.",
     code: code ?? null,
-    class:
-      code === "provider.rate_limit"
-        ? "usage_limit"
-        : code === "provider.connection_error"
-          ? "transport_error"
-          : "provider_error",
+    class: isKimiUsageLimitError(ended.error)
+      ? "usage_limit"
+      : code === "provider.connection_error"
+        ? "transport_error"
+        : "provider_error",
     retryable: ended.error?.retryable ?? null,
   });
 }
