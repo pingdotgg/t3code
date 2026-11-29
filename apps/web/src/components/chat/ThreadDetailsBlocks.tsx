@@ -111,12 +111,14 @@ export function ThreadDetailsBlocks(props: {
           onDragStart: ({ active }) => gt("Picked up {item}.", { item: blockName(active.id) }),
           // dnd-kit calls this only when the target changes, so moving within one stays quiet.
           onDragOver: ({ active, over }) =>
-            over === null || over.id === active.id
+            over === null
               ? undefined
-              : gt("{item} is over {target}.", {
-                  item: blockName(active.id),
-                  target: blockName(over.id),
-                }),
+              : over.id === active.id
+                ? gt("{item} is back in its place.", { item: blockName(active.id) })
+                : gt("{item} is over {target}.", {
+                    item: blockName(active.id),
+                    target: blockName(over.id),
+                  }),
           onDragMove: () => undefined,
           onDragEnd: ({ active, over }) =>
             over === null || over.id === active.id

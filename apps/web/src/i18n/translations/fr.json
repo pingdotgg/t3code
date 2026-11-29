@@ -13229,5 +13229,6 @@
   "05bf3d0761a07bf3": "Largeur de l'aperçu",
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
-  "b0fd34adb523d69c": "{item} déposé sur {target}."
+  "b0fd34adb523d69c": "{item} déposé sur {target}.",
+  "f8dbc1bf18416476": "{item} est revenu à sa place."
 }

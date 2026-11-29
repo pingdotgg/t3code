@@ -13162,5 +13162,6 @@
   "05bf3d0761a07bf3": "미리보기 너비",
   "9a0d4e2bbb72187d": "블록을 집으려면 Space 또는 Enter를 누르세요. 화살표 키로 옮기고, Space 또는 Enter로 놓고, Escape로 취소합니다.",
   "e4ed2fe1630d8098": "{item}이(가) {target} 위에 있습니다.",
-  "b0fd34adb523d69c": "{item}을(를) {target}에 놓았습니다."
+  "b0fd34adb523d69c": "{item}을(를) {target}에 놓았습니다.",
+  "f8dbc1bf18416476": "{item}이(가) 원래 위치로 돌아왔습니다."
 }
