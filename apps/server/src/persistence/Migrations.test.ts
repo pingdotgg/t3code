@@ -17,7 +17,7 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { forkMigrationManifest, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -329,7 +329,8 @@ it.effect("registers every migration file", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = path.join(import.meta.dirname, "Migrations");
-    const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
+    const entries = yield* fs.readDirectory(dir);
+    const files = entries.flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
       return match ? [[Number(match[1]), match[2]] as const] : [];
     });
@@ -337,5 +338,44 @@ it.effect("registers every migration file", () =>
       files.toSorted(([a], [b]) => a - b),
       migrationManifest,
     );
+    const forkFiles = entries.flatMap((name) => {
+      const match = /^Mncode(\d+)_(\w+)\.ts$/.exec(name);
+      return match ? [[Number(match[1]), match[2]] as const] : [];
+    });
+    assert.deepStrictEqual(
+      forkFiles.toSorted(([a], [b]) => a - b),
+      forkMigrationManifest,
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "tracks fork migrations in mncode_migrations without touching upstream effect_sql_migrations ids",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM mncode_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        forkRows.map((row) => [row.migration_id, row.name] as const),
+        forkMigrationManifest,
+      );
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name IN ('orchestration_v2_stretch_budgets', 'mcp_audit', 'mcp_approvals', 'agent_memory_entries')
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(
+        tables.map((row) => row.name),
+        ["agent_memory_entries", "mcp_approvals", "mcp_audit", "orchestration_v2_stretch_budgets"],
+      );
+
+      // Re-checking under query_only must perform zero writes.
+      yield* sql`PRAGMA query_only = ON`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

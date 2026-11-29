@@ -132,7 +132,7 @@ import Migration0118 from "./Migrations/118_WorkflowPools.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
 import Migration0120 from "./Migrations/120_InferenceRequests.ts";
 import Migration0121 from "./Migrations/121_Training.ts";
-import Migration0122 from "./Migrations/122_AgentControlPlane.ts";
+import ForkMigration0001 from "./Migrations/Mncode001_AgentControlPlane.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -257,8 +257,13 @@ const migrationEntries = [
   [119, "WorkflowRunSubject", Migration0119],
   [120, "InferenceRequests", Migration0120],
   [121, "Training", Migration0121],
-  [122, "AgentControlPlane", Migration0122],
 ] as const;
+
+// Fork-specific schema runs in its own ledger (`mncode_migrations`) so upstream `effect_sql_migrations`
+// ids (122, 123, ...) never collide or get skipped across `git merge upstream/main`.
+const forkMigrationEntries = [[1, "AgentControlPlane", ForkMigration0001]] as const;
+
+export const forkMigrationManifest = forkMigrationEntries.map(([id, name]) => [id, name] as const);
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
@@ -318,6 +323,47 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
 
+const readAppliedForkMigrationIds = Effect.fn("readAppliedForkMigrationIds")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mncode_migrations'
+  `;
+  if (tables.length === 0) return new Set<number>();
+  const rows = yield* sql<{ readonly migration_id: number }>`
+    SELECT migration_id FROM mncode_migrations
+  `;
+  return new Set(rows.map((row) => row.migration_id));
+});
+
+const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
+  const applied = yield* readAppliedForkMigrationIds();
+  const pending = forkMigrationEntries.filter(([id]) => !applied.has(id));
+  if (pending.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
+
+  const sql = yield* SqlClient.SqlClient;
+  const executed: Array<readonly [id: number, name: string]> = [];
+  for (const [id, name, migration] of pending) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS mncode_migrations (
+            migration_id INTEGER PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+          )
+        `;
+        yield* migration;
+        yield* sql`
+          INSERT OR IGNORE INTO mncode_migrations (migration_id, name, applied_at)
+          VALUES (${id}, ${name}, ${new Date().toISOString()})
+        `;
+      }),
+    );
+    executed.push([id, name]);
+  }
+  return executed;
+});
+
 // Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -332,7 +378,11 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) {
+    return true;
+  }
+  const appliedFork = yield* readAppliedForkMigrationIds();
+  return forkMigrationEntries.some(([id]) => !appliedFork.has(id));
 });
 
 const run = Migrator.make({});
@@ -393,7 +443,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  const forkExecuted = toMigrationInclusive === undefined ? yield* runForkMigrations() : [];
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...forkExecuted.map(([id, name]) => `mncode_${id}_${name}`),
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));

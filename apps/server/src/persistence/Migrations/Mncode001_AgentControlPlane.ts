@@ -10,7 +10,7 @@ export default Effect.gen(function* () {
 
   // Pillar 2 — Atomic cross-thread stretch budgets + CAS Continue token
   yield* sql`
-    CREATE TABLE orchestration_v2_stretch_budgets (
+    CREATE TABLE IF NOT EXISTS orchestration_v2_stretch_budgets (
       stretch_id TEXT PRIMARY KEY,
       root_thread_id TEXT NOT NULL,
       initiator TEXT NOT NULL,
@@ -28,13 +28,13 @@ export default Effect.gen(function* () {
     )
   `;
   yield* sql`
-    CREATE INDEX idx_stretch_budgets_root_updated
+    CREATE INDEX IF NOT EXISTS idx_stretch_budgets_root_updated
     ON orchestration_v2_stretch_budgets(root_thread_id, updated_at DESC)
   `;
 
   // Pillar 4 — Audit-before-act MCP ledger
   yield* sql`
-    CREATE TABLE mcp_audit (
+    CREATE TABLE IF NOT EXISTS mcp_audit (
       audit_id TEXT PRIMARY KEY,
       attempt_id TEXT NOT NULL,
       occurred_at TEXT NOT NULL,
@@ -50,12 +50,12 @@ export default Effect.gen(function* () {
       reason TEXT
     )
   `;
-  yield* sql`CREATE INDEX idx_mcp_audit_occurred ON mcp_audit(occurred_at DESC)`;
-  yield* sql`CREATE INDEX idx_mcp_audit_attempt ON mcp_audit(attempt_id)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS idx_mcp_audit_occurred ON mcp_audit(occurred_at DESC)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS idx_mcp_audit_attempt ON mcp_audit(attempt_id)`;
 
   // Pillar 4 — Asynchronous durable exactly-once MCP approvals
   yield* sql`
-    CREATE TABLE mcp_approvals (
+    CREATE TABLE IF NOT EXISTS mcp_approvals (
       approval_id TEXT PRIMARY KEY,
       thread_id TEXT,
       agent_profile_id TEXT,
@@ -76,11 +76,11 @@ export default Effect.gen(function* () {
       decision_note TEXT
     )
   `;
-  yield* sql`CREATE INDEX idx_mcp_approvals_status_created ON mcp_approvals(status, created_at DESC)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS idx_mcp_approvals_status_created ON mcp_approvals(status, created_at DESC)`;
 
   // Pillar 5 — File-first provenance-gated memory with FTS5 index & 1-click Undo
   yield* sql`
-    CREATE TABLE agent_memory_entries (
+    CREATE TABLE IF NOT EXISTS agent_memory_entries (
       entry_id TEXT PRIMARY KEY,
       agent_profile_id TEXT,
       project_id TEXT,
@@ -96,12 +96,12 @@ export default Effect.gen(function* () {
     )
   `;
   yield* sql`
-    CREATE INDEX idx_agent_memory_scope
+    CREATE INDEX IF NOT EXISTS idx_agent_memory_scope
     ON agent_memory_entries(agent_profile_id, project_id, created_at DESC)
     WHERE retracted_at IS NULL
   `;
   yield* sql`
-    CREATE VIRTUAL TABLE agent_memory_fts USING fts5(
+    CREATE VIRTUAL TABLE IF NOT EXISTS agent_memory_fts USING fts5(
       entry_id UNINDEXED,
       title,
       body
