@@ -3906,16 +3906,13 @@ export const renderStandingRuleChanges = (
 ) => {
   if (notes.length > SESSION_CHANGES_CAP) return { _tag: "overflow" } as const;
   if (notes.length === 0) return { _tag: "ready", text: undefined, count: 0 } as const;
-  const heading = PROMPT_HEADINGS.standingRuleChanges;
-  const lines = [];
-  let chars = heading.length + 1;
-  for (const note of notes) {
-    const line = renderChangeNote(note, now, zone, (value) => encoded(value));
-    chars += line.length + 1;
-    if (line.length > 2_000 || chars > SESSION_CONTEXT_CHARS) return { _tag: "overflow" } as const;
-    lines.push(line);
-  }
-  return { _tag: "ready", text: `${heading}\n\n${lines.join("\n")}`, count: lines.length } as const;
+  // Whole at any length: a longer delta goes in the message, and a fresh start would resend it all.
+  const lines = notes.map((note) => renderChangeNote(note, now, zone, (value) => encoded(value)));
+  return {
+    _tag: "ready",
+    text: `${PROMPT_HEADINGS.standingRuleChanges}\n\n${lines.join("\n")}`,
+    count: lines.length,
+  } as const;
 };
 
 /** The whole message of a keep-warm request, after the seat's first block (`sessionUpkeep.ts`). */

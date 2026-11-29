@@ -315,11 +315,9 @@ it.live.each([
           rules: yield* fs.readFileString(`${source}/rules.md`),
           index: yield* memory.readIndex(orgA),
         });
-        const storedRuleCommit = yield* git(["log", "-1", "--format=%ct%x00%an", "--", "rules.md"]);
-        const [ruleAt, ruleAuthor] = storedRuleCommit.stdout.trimEnd().split("\0");
+        const storedRuleCommit = yield* git(["log", "-1", "--format=%ct", "--", "rules.md"]);
         expect(yield* memory.standingChange(orgA, prepared.head)).toEqual({
-          at: Number(ruleAt) * 1_000,
-          who: ruleAuthor,
+          at: Number(storedRuleCommit.stdout.trim()) * 1_000,
         });
         expect(promptSnapshot.items.map((item) => item.id).toSorted()).toEqual([
           "com-001",

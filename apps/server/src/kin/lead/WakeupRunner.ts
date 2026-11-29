@@ -1710,7 +1710,7 @@ const make = Effect.gen(function* () {
             .standingChange(row.orgId, cursor.memoryHead)
             .pipe(Effect.catch(() => Effect.undefined))
         : undefined;
-    if (ruleChanged && ruleStamp?.who === undefined) return { _tag: "unseen" } as const;
+    if (ruleChanged && ruleStamp === undefined) return { _tag: "unseen" } as const;
     const standing = renderStandingRuleChanges(
       standingRuleChanges(was, current, ruleStamp),
       cursor.at,

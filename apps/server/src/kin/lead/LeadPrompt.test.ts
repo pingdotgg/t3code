@@ -1034,7 +1034,9 @@ it("a standing note is outside the data quote, and hostile fields stay on one li
     at,
     "UTC",
   );
-  expect(long._tag === "ready" && long.text).toContain(JSON.stringify(rulebook));
+  expect(long._tag === "ready" && long.text).toContain(
+    JSON.stringify(rulebook).replaceAll(String.raw`\n`, String.raw`\u000a`),
+  );
 });
 
 it("a session restarted from its summary, and a keep-warm request, read Kin's own words", () => {
