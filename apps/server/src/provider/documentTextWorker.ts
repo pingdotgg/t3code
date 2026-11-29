@@ -761,6 +761,12 @@ function decodeXstring(value: string): string {
   );
 }
 
+function normalizeNumberFormatId(value: string | undefined): string | undefined {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return value;
+  const id = Number(value);
+  return id >= 0 && id <= 0xffff_ffff ? String(id) : value;
+}
+
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.name !== "t" && node.name !== "v") {
@@ -1821,11 +1827,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath) : undefined;
       const customFormats = new Map(
         styles
-          ? [...all(styles, "numFmt")].map((node) => [node.attrs.numFmtId, node.attrs.formatCode])
+          ? [...all(styles, "numFmt", ["dxfs", "dxf"])].map((node) => [
+              normalizeNumberFormatId(node.attrs.numFmtId),
+              node.attrs.formatCode,
+            ])
           : [],
       );
       const cellFormats = styles ? all(styles, "cellXfs").next().value : undefined;
-      const formats = cellFormats ? children(cellFormats) : [];
+      const formats = cellFormats
+        ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
+        : [];
       const sharedPath = workbookPartPath("sharedStrings");
       const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
@@ -1883,7 +1894,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             else {
               if (value && hasXstringText(value)) yield* inCell(xstringText(value));
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
-              const formatId = formats[Number(cell.attrs.s ?? 0)]?.attrs.numFmtId;
+              const formatId = formats[Number(cell.attrs.s ?? 0)];
               const format = formatId ? customFormats.get(formatId) : undefined;
               if (
                 (cell.attrs.t === undefined || cell.attrs.t === "n") &&
