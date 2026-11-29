@@ -547,6 +547,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     (input) => input,
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
+        // The receiving half of a move, which only arrives over a link.
+        if ((yield* McpInvocationContext.McpInvocationContext).client?.linked !== true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment moving a thread here can import one.",
+          });
         const projects = yield* access;
         const project = yield* projects
           .getById(input.projectId)

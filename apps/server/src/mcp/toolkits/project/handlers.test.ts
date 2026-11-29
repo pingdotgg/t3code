@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -1195,6 +1196,40 @@ it.effect("a launch into an unknown project says the project was not found", () 
       });
     }
     expect(launched).toHaveLength(0);
+  }),
+);
+
+it.effect("a client that is not a linked environment cannot import a thread", () =>
+  Effect.gen(function* () {
+    const { modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-1",
+        },
+        projectId: ProjectId.make("project:client-target"),
+        title: "Moved",
+        modelSelection,
+        messages: [],
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.merge(dependencies, Layer.mock(ThreadImportService.ThreadImportService)({})),
+        ),
+      );
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
   }),
 );
 

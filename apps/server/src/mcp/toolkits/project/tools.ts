@@ -211,8 +211,8 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
-  // A linked environment's handoff calls this; no agent in a thread is offered it.
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+  // A linked environment's handoff calls this; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
