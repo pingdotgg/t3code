@@ -38,6 +38,8 @@ import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { pluginData } from "~/plugins/data";
+import { pluginFeatures } from "~/plugins/features";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -1429,4 +1431,45 @@ it("picking /clear while editing a queued message does not arm a fresh session",
   await expect
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();
+});
+
+it("a composer banner plugin reads the thread's provider, and no thread on a draft", async () => {
+  const thread = threadWithHistory("plugin-composer", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  function ComposerProbe() {
+    const composer = pluginData.useComposer();
+    return (
+      <output data-testid="composer-probe">
+        {`${composer?.threadRef?.threadId ?? "no thread"} ${composer?.provider?.instanceId ?? "no provider"}`}
+      </output>
+    );
+  }
+  using _probe = {
+    [Symbol.dispose]: pluginFeatures.register("test.composer-probe", [
+      { slot: "chat.composer.banners", id: "probe", load: () => ComposerProbe },
+    ]),
+  };
+  const draftId = DraftId.make("draft-plugin-composer");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-plugin-composer-draft"),
+    });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByTestId("composer-probe")).toHaveTextContent(`${thread.id} codex`);
+
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+  await expect.element(page.getByTestId("composer-probe")).toHaveTextContent("no thread codex");
 });
