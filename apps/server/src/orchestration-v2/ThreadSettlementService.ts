@@ -799,6 +799,7 @@ export const make = Effect.gen(function* () {
   // Settle scripts run one at a time: a script may clean up across the repository, and a burst of
   // settlements (a restart sweep, a bulk settle) would otherwise start one shell per thread at once.
   const settleScriptRuns = yield* FiberSet.make<void>();
+  const deviceReleases = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
 
@@ -884,6 +885,8 @@ export const make = Effect.gen(function* () {
       const settled = yield* projections.getThread(threadId);
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
+      // Forked: the release waits on the device lifecycle lock (a tool install, an SSH reconnect),
+      // and events are handled one at a time.
       yield* devices.releaseThread(threadId).pipe(
         Effect.catch((error) =>
           Effect.logWarning("releasing devices for a settled thread failed", {
@@ -891,6 +894,7 @@ export const make = Effect.gen(function* () {
             error: error.message,
           }),
         ),
+        FiberSet.run(deviceReleases),
       );
       if (settled.worktreePath === null) return;
       yield* runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns));

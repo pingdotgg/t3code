@@ -2726,12 +2726,12 @@ describe("ThreadSettlementServiceV2 terminals", () => {
   );
 
   it.effect(
-    "releases devices on settlement even without a worktree and logs failures without blocking scripts",
+    "releases devices on settlement without blocking later threads, and logs failures",
     () =>
       Effect.gen(function* () {
-        const warnings: string[] = [];
+        const warnings = yield* Queue.unbounded<string>();
         const logger = Logger.make(({ logLevel, message }) => {
-          if (logLevel === "Warn") warnings.push(JSON.stringify(message));
+          if (logLevel === "Warn") Queue.offerUnsafe(warnings, JSON.stringify(message));
         });
         const shared = appThread("shared-checkout-thread", "settled");
         const worktree = appThread("worktree-thread", "settled", "/worktrees/thread");
@@ -2740,14 +2740,14 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           currentThreads: [shared, worktree],
           existingWorktreePaths: ["/worktrees/thread"],
           onReleaseDevices: (threadId) =>
-            threadId === worktree.id
-              ? Effect.fail(
+            threadId === shared.id
+              ? Effect.never
+              : Effect.fail(
                   new DeviceHostUnavailableError({
                     hostId: "ssh-host",
                     reason: "Device host is reconnecting.",
                   }),
-                )
-              : Effect.void,
+                ),
         });
 
         yield* Effect.gen(function* () {
@@ -2758,8 +2758,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           assert.strictEqual(yield* Queue.take(fixture.releasedDevices), shared.id);
           assert.strictEqual(yield* Queue.take(fixture.releasedDevices), worktree.id);
           assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, worktree.id);
-          assert.strictEqual(warnings.length, 1);
-          assert.include(warnings[0], "releasing devices for a settled thread failed");
+          assert.include(
+            yield* Queue.take(warnings),
+            "releasing devices for a settled thread failed",
+          );
         }).pipe(
           Effect.provide(
             fixture.layer.pipe(
