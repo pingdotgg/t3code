@@ -5,8 +5,7 @@ import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
-import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
-import { terminalOutputCollapseRedraws } from "@t3tools/shared/terminalOutput";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -54,6 +53,7 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
@@ -550,6 +550,11 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
+      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+      (odf &&
+        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+          odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
+        )) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (extension === ".odt" &&
         node.name === "section" &&
@@ -562,9 +567,9 @@ function xml(
       (extension === ".odp" &&
         node.name === "page-thumbnail" &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
-      // Calc anchors floating shapes inside cells; their text is not cell data.
+      // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
-        parent.name === "table-cell" &&
+        stack.some((ancestor) => ancestor.name === "table-cell") &&
         namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) ||
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
@@ -754,6 +759,12 @@ function decodeXstring(value: string): string {
     (_, literal?: string, hex?: string) =>
       literal ? `_${literal}` : String.fromCharCode(Number.parseInt(hex!, 16)),
   );
+}
+
+function normalizeNumberFormatId(value: string | undefined): string | undefined {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return value;
+  const id = Number(value);
+  return id >= 0 && id <= 0xffff_ffff ? String(id) : value;
 }
 
 function* xstringText(node: XmlNode): Generator<string, void> {
@@ -1260,8 +1271,10 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
-    const plain = NodeUtil.stripVTControlCharacters([...lines(value)].join(""));
-    return stream ? terminalOutputCollapseRedraws(plain) : plain;
+    const text = [...lines(value)].join("");
+    return stream
+      ? notebookStreamText(text, NodeUtil.stripVTControlCharacters)
+      : NodeUtil.stripVTControlCharacters(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
@@ -1814,11 +1827,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath) : undefined;
       const customFormats = new Map(
         styles
-          ? [...all(styles, "numFmt")].map((node) => [node.attrs.numFmtId, node.attrs.formatCode])
+          ? [...all(styles, "numFmt", ["dxfs", "dxf"])].map((node) => [
+              normalizeNumberFormatId(node.attrs.numFmtId),
+              node.attrs.formatCode,
+            ])
           : [],
       );
       const cellFormats = styles ? all(styles, "cellXfs").next().value : undefined;
-      const formats = cellFormats ? children(cellFormats) : [];
+      const formats = cellFormats
+        ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
+        : [];
       const sharedPath = workbookPartPath("sharedStrings");
       const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
@@ -1876,7 +1894,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             else {
               if (value && hasXstringText(value)) yield* inCell(xstringText(value));
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
-              const formatId = formats[Number(cell.attrs.s ?? 0)]?.attrs.numFmtId;
+              const formatId = formats[Number(cell.attrs.s ?? 0)];
               const format = formatId ? customFormats.get(formatId) : undefined;
               if (
                 (cell.attrs.t === undefined || cell.attrs.t === "n") &&

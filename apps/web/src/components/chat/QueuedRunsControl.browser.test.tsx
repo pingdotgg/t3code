@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { Profiler, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -90,8 +90,9 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider } from "../ui/toast";
 import { QueuedRunsControl } from "./QueuedRunsControl";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
@@ -514,4 +515,49 @@ it("lets a message that is still saving be removed, on the same fill as a saved 
   await expect.element(remove).toBeEnabled();
   await remove.click();
   expect(onRemovePending).toHaveBeenCalledExactlyOnceWith("message:saving");
+});
+
+it("shares the hover tooltip between Remove and Edit and keeps it when Edit is disabled", async () => {
+  setup();
+  const reason = "Answer the question to edit queued messages";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} editBlockedReason={reason} />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  const editButton = screen.getByRole("button", { name: "Edit queued message", exact: true });
+  const removeButton = screen.getByRole("button", { name: "Remove queued message", exact: true });
+  expect(editButton.element()).toBeDisabled();
+
+  await userEvent.hover(editButton.element().parentElement!);
+  await act(() => vi.advanceTimersByTime(600));
+  expect(page.getByText(reason).element()).toBeVisible();
+
+  await userEvent.hover(removeButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Remove from queue").element()).toBeVisible();
+  expect(page.getByText(reason).query()).toBeNull();
+
+  await screen.rerender(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} />
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(editButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Edit in the composer").element()).toBeVisible();
+  expect(page.getByText("Remove from queue").query()).toBeNull();
 });

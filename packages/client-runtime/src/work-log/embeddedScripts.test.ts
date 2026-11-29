@@ -96,6 +96,7 @@ describe("embeddedScripts", () => {
     [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash +x -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash -c -- -e`, "shellscript", "-e"],
+    [`bash -s -c 'echo 1' <<'EOF'\necho 2\nEOF`, "shellscript", "echo 1"],
     [`sh --rcfile /dev/null -c 'echo SCRIPT'`, "shellscript", "echo SCRIPT"],
     [`fish -c -e "python3 -c 'print(1)'"`, "fish", "-e"],
     [`fish -lc 'echo hi'`, "fish", "echo hi"],
@@ -145,6 +146,22 @@ describe("embeddedScripts", () => {
     [`ruby -e'puts 1' -- -e'puts 2'`, "ruby", "puts 1"],
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
+    [
+      `osascript -e 'tell application "Finder" to activate'`,
+      "applescript",
+      'tell application "Finder" to activate',
+    ],
+    [
+      `osascript -l JavaScript -e 'Application("Finder").activate()'`,
+      "javascript",
+      'Application("Finder").activate()',
+    ],
+    [
+      `osascript -lJavaScript <<'EOF'\nApplication("Finder").activate()\nEOF`,
+      "javascript",
+      'Application("Finder").activate()\n',
+    ],
+    [`osascript -l JavaScript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
@@ -157,6 +174,7 @@ describe("embeddedScripts", () => {
     [`timeout 30 env FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`node --eval="process.exit(0)"`, "javascript", "process.exit(0)"],
     [`psql --command='select 1'`, "sql", "select 1"],
+    [`psql -c 'select 1' <<'EOF'\nselect 2;\nEOF`, "sql", "select 1"],
     [`mysql -c -e 'select 1'`, "sql", "select 1"],
     [`psql -Atc 'select 1'`, "sql", "select 1"],
     [`mysql -Ne 'select 1'`, "sql", "select 1"],
@@ -197,6 +215,15 @@ describe("embeddedScripts", () => {
   );
 
   it.each([
+    [`psql -c 'select 1' -f - <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
+    [`psql --command='select 1' -f - <<< 'select 2;'`, ["select 1", "select 2;"]],
+  ])("highlights both inline and stdin SQL in %s", (command, expected) => {
+    expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual(
+      expected.map((text) => ["sql", text]),
+    );
+  });
+
+  it.each([
     ["the file `cat` writes", `cat > src/app.ts <<'EOF'\nconst a = 1;\nEOF`, "typescript"],
     ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
@@ -206,6 +233,10 @@ describe("embeddedScripts", () => {
       `bash -euxs -- prod <<'EOF'\necho "$1"\nEOF`,
       "shellscript",
     ],
+    ["psql reading stdin with -f -", `psql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql reading stdin with --file=-", `psql --file=- <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql reading stdin with attached -f-", `psql -Atf- <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql mixing a file and -f -", `psql -f schema.sql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
@@ -245,6 +276,9 @@ describe("embeddedScripts", () => {
     ["a bare psql -c before a heredoc", `psql -c <<'EOF'\nselect 1;\nEOF`],
     ["a psql -d database named c", `psql -dc 'select 1'`],
     ["a bundled psql -f script file", `psql -Atf query.sql <<'EOF'\nselect 1;\nEOF`],
+    ["a bare psql -f before a heredoc", `psql -f <<'EOF'\nselect 1;\nEOF`],
+    ["a psql -f - followed by a bare -f before a heredoc", `psql -f - -f <<'EOF'\nselect 1;\nEOF`],
+    ["a duckdb -f - before a heredoc", `duckdb -f - <<'EOF'\nselect 1;\nEOF`],
     ["a fish -C init command named c", `fish -Cc 'echo hi'`],
     ["a shell whose -c has no script, before a heredoc", `sh -c -- <<'EOF'\necho hi\nEOF`],
     [
