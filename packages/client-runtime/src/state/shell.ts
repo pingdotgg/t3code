@@ -341,8 +341,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
+            case "thread.patched":
               // Replayed catch-up deltas may predate a backward host clock correction.
-              if (!waiting) {
+              if (!waiting && delta.thread.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
                   DateTime.toEpochMillis(delta.thread.updatedAt),
@@ -706,7 +707,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
-          omitUnchangedPullRequests: true as const,
+          patchThreadUpdates: true as const,
         };
         if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
           return { ...omission, requestCompletionMarker: true as const };

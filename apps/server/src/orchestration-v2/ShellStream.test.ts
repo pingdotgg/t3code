@@ -24,6 +24,7 @@ import {
   omitIdleSubagentShells,
   omitOlderSettledShells,
   patchThreadUpdates,
+  type ShellDelta,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
@@ -92,10 +93,7 @@ describe("subagent shell events", () => {
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>
   Effect.gen(function* () {
-    const input = yield* Queue.unbounded<
-      Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>,
-      Cause.Done
-    >();
+    const input = yield* Queue.unbounded<ShellDelta, Cause.Done>();
     const drained = yield* Deferred.make<void>();
     const shell = shellFixture({ id: ThreadId.make("same"), title: "Before" });
     const project = {
@@ -129,7 +127,7 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
       { kind: "project.updated", sequence: 9, project: { ...project, title: "Recreated" } },
       { ...initial, sequence: 10, thread: { ...shell, title: "Recreated" } },
       { kind: "thread.removed", sequence: 11, location: "archive", threadId: shell.id },
-    ] satisfies Array<Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>>;
+    ] satisfies Array<ShellDelta>;
     const pull = yield* Stream.toPull(
       bufferShellLiveStream(
         Stream.fromQueue(input).pipe(Stream.ensuring(Deferred.succeed(drained, undefined))),

@@ -42,9 +42,9 @@ Core wire invariants:
   through `turn_item.updated`—a busy command would flood the event store and stall every thread.
 - **Incremental shell sync.** Initial shells send active navigation rows only (omitting archived
   rows, idle subagents, and older settled threads), and resumes send deltas rather than full
-  snapshots. A `thread.updated` leaves out pull request links the subscription already sent
-  (`omitUnchangedPullRequests`); that stage runs last, after coalescing, so it only remembers
-  what the client received.
+  snapshots. After a thread's first full row, a subscription sends only the fields that changed
+  (`patchThreadUpdates`); that stage runs last, after coalescing, so it only remembers what the
+  client received.
 
 ## Server process metrics
 

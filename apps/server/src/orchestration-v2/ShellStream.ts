@@ -17,7 +17,7 @@ import {
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
-  ThreadPullRequestWireLink,
+  threadShellPatch,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -39,7 +39,11 @@ import type * as OrchestrationEventStore from "../persistence/OrchestrationEvent
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 
-type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
+// Patches are made after buffering, from what the client receives.
+export type ShellDelta = Exclude<
+  Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>,
+  { readonly kind: "thread.patched" }
+>;
 
 // Replaying each intervening event costs a shell refetch; past this gap a
 // single O(active-threads) snapshot is cheaper and bounded.
@@ -789,19 +793,17 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
   });
 }
 
-const samePullRequests = Schema.toEquivalence(Schema.Array(ThreadPullRequestWireLink));
-
 /**
- * For `omitUnchangedPullRequests`: a `thread.updated` whose links equal the ones this subscription
- * last sent for that thread leaves them out and is marked. It must run on what the client
- * receives, after coalescing, and forgets a thread whenever the client may no longer hold its
- * links: a removal, an archive delta, or an authoritative snapshot that replaces every row.
+ * For `patchThreadUpdates`: a `thread.updated` for a thread this subscription already sent goes
+ * out as a `thread.patched` of the fields that changed. It must run on what the client receives,
+ * after coalescing, and forgets a thread whenever the client may no longer hold the row it sent:
+ * a removal, an archive delta, or an authoritative snapshot that replaces every row.
  */
-export function omitUnchangedPullRequests<E, R>(
+export function patchThreadUpdates<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent = new Map<ThreadId, NonNullable<OrchestrationV2ThreadShell["pullRequests"]>>();
+    const lastSent = new Map<ThreadId, OrchestrationV2ThreadShell>();
     return stream.pipe(
       Stream.map((item): OrchestrationV2ShellStreamItem => {
         switch (item.kind) {
@@ -812,22 +814,19 @@ export function omitUnchangedPullRequests<E, R>(
             lastSent.delete(item.threadId);
             return item;
           case "thread.updated": {
-            const { id, pullRequests } = item.thread;
-            if (
-              item.location !== "active" ||
-              pullRequests === undefined ||
-              pullRequests.length === 0
-            ) {
-              lastSent.delete(id);
+            if (item.location !== "active") {
+              lastSent.delete(item.thread.id);
               return item;
             }
-            const previous = lastSent.get(id);
-            if (previous === undefined || !samePullRequests(previous, pullRequests)) {
-              lastSent.set(id, pullRequests);
-              return item;
-            }
-            const { pullRequests: _unchanged, ...thread } = item.thread;
-            return { ...item, thread, pullRequestsUnchanged: true };
+            const previous = lastSent.get(item.thread.id);
+            lastSent.set(item.thread.id, item.thread);
+            return previous === undefined
+              ? item
+              : {
+                  kind: "thread.patched",
+                  sequence: item.sequence,
+                  ...threadShellPatch(previous, item.thread),
+                };
           }
           default:
             return item;
