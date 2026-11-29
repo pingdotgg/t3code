@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The PATH walk's stop predicate is sync; the Effect checks below stay authoritative.
+import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -5,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "./HostProcess.ts";
-import { CommandResolutionCache, resolveCommandPath } from "./shell.ts";
+import { resolveCommandPaths } from "./shell.ts";
 
 const NodeRuntimeFeature = Schema.Literals([
   "Local device support",
@@ -52,6 +54,17 @@ export const selfInvocationArgs = (
 ): ReadonlyArray<string> =>
   invocation.entrypoint === undefined ? args : [invocation.entrypoint, ...args];
 
+const isSelfAlias = (candidate: string, executable: string): boolean => {
+  try {
+    if (NodeFS.realpathSync(candidate) === executable) return true;
+    const node = NodeFS.statSync(candidate, { bigint: true });
+    const host = NodeFS.statSync(executable, { bigint: true });
+    return node.dev === host.dev && node.ino > 0n && node.ino === host.ino;
+  } catch {
+    return false;
+  }
+};
+
 export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutable")(function* (
   feature: typeof NodeRuntimeFeature.Type,
   environment?: NodeJS.ProcessEnv,
@@ -63,10 +76,12 @@ export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutabl
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const env = environment ?? (yield* HostProcess.Environment);
-  const resolvedNodePath = yield* resolveCommandPath(platform === "win32" ? "node.exe" : "node", {
+  const matches = yield* resolveCommandPaths(platform === "win32" ? "node.exe" : "node", {
     env: platform === "win32" ? { ...env, PATHEXT: ".EXE" } : env,
-  }).pipe(Effect.provideService(CommandResolutionCache, new Map()));
-  if (resolvedNodePath === null) return yield* new NodeRuntimeUnavailableError({ feature });
+    until: (match) => !isSelfAlias(match, executablePath),
+  });
+  const resolvedNodePath = matches.at(-1);
+  if (resolvedNodePath === undefined) return yield* new NodeRuntimeUnavailableError({ feature });
   const nodePath = path.resolve(resolvedNodePath);
   const resolvedPath = yield* fs
     .realPath(nodePath)
