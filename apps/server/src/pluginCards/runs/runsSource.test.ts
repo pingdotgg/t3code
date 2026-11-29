@@ -98,6 +98,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
   const events = yield* Queue.unbounded<string>();
   const readinessEvents = yield* Queue.unbounded<void>();
   const queueEvents = yield* Queue.unbounded<void>();
+  const mappingEvents = yield* Queue.unbounded<void>();
   const readiness = yield* Ref.make(dpStatus);
   const messages = yield* Ref.make<ReadonlyArray<PluginRunMessage>>([]);
   const nudges: Array<string> = [];
@@ -155,7 +156,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
           threadForClaudeSession: () => Effect.succeed(null),
           threadsForDir: () => Effect.succeed([]),
         }),
-        decisionMappingChanges: Stream.empty,
+        decisionMappingChanges: Stream.fromQueue(mappingEvents),
         checkouts: Effect.succeed([]),
       }),
     ),
@@ -225,6 +226,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
     lookups,
     threads,
     watched,
+    changeMapping: Queue.offer(mappingEvents, undefined),
     setReadiness: (value: PluginDispatchReadiness) =>
       Ref.set(readiness, value).pipe(Effect.andThen(Queue.offer(readinessEvents, undefined))),
     setMessages: (value: ReadonlyArray<PluginRunMessage>) =>
@@ -875,30 +877,43 @@ it.layer(services)("runs source", (it) => {
       }),
   );
 
-  it.effect("looks a session up again until it has a thread, then keeps the thread", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup();
-      yield* fixture.reply(
-        statusReply(
-          pair("alpha", {
-            roles: {
-              driver: { session_id: "late-driver", incarnation: 1 },
-              supervisor: { session_id: "supervisor", incarnation: 1 },
-            },
-          }),
-        ),
-      );
-      yield* fixture.reply(digestReply());
-      const source = yield* fixture.source;
-      const roleThreads = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
-        runs[0] && [runs[0].roles.driver.threadId, runs[0].roles.supervisor.threadId];
-      expect(roleThreads(yield* source.snapshot)).toEqual([null, SUPERVISOR_THREAD]);
-      fixture.threads.set("late-driver", LATE_THREAD);
-      expect(roleThreads(yield* source.snapshot)).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
-      const lookedUp = fixture.lookups.length;
-      expect(roleThreads(yield* source.snapshot)).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
-      expect(fixture.lookups).toHaveLength(lookedUp);
-    }),
+  it.effect(
+    "remembers an unmapped session until the thread mapping changes, then keeps the thread",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup();
+        yield* fixture.reply(
+          statusReply(
+            pair("alpha", {
+              roles: {
+                driver: { session_id: "late-driver", incarnation: 1 },
+                supervisor: { session_id: "supervisor", incarnation: 1 },
+              },
+            }),
+          ),
+        );
+        yield* fixture.reply(digestReply());
+        const source = yield* fixture.source;
+        const roleThreads = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
+          runs[0] && [runs[0].roles.driver.threadId, runs[0].roles.supervisor.threadId];
+        const lateLookups = () => fixture.lookups.filter((id) => id === "late-driver").length;
+        const published = yield* observe(source);
+        expect(roleThreads(yield* source.snapshot)).toEqual([null, SUPERVISOR_THREAD]);
+        fixture.threads.set("late-driver", LATE_THREAD);
+        for (let round = 0; round < 3; round++) {
+          expect(roleThreads(yield* source.snapshot)).toEqual([null, SUPERVISOR_THREAD]);
+        }
+        yield* source.sessions({ slug: "alpha", role: "driver" });
+        expect(lateLookups()).toBe(1);
+
+        yield* fixture.changeMapping;
+        expect(roleThreads(yield* Queue.take(published))).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
+        expect(lateLookups()).toBe(2);
+        for (let round = 0; round < 3; round++) {
+          expect(roleThreads(yield* source.snapshot)).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
+        }
+        expect(lateLookups()).toBe(2);
+      }),
   );
 
   it.effect(

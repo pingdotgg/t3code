@@ -132,6 +132,8 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     statusIncompatible: null,
   });
   const threads = new Map<string, ThreadId>();
+  const unmapped = new Set<string>();
+  let mappingGeneration = 0;
   const diskEvents = yield* Queue.sliding<void>(1);
   // The first subscriber may arrive while the live state is building its initial snapshot.
   const signals = yield* PubSub.sliding<void>({ capacity: 1, replay: 1 });
@@ -270,8 +272,12 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
   ) {
     const cached = threads.get(sessionId);
     if (cached !== undefined) return cached;
+    if (unmapped.has(sessionId)) return null;
+    const generation = mappingGeneration;
     const thread = yield* index.threadForClaudeSession(sessionId);
     if (thread !== null) threads.set(sessionId, thread);
+    // A mapping change during the lookup can make this null already stale.
+    else if (generation === mappingGeneration) unmapped.add(sessionId);
     return thread;
   });
 
@@ -530,6 +536,15 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     ),
   );
 
+  yield* index.decisionMappingChanges.pipe(
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        mappingGeneration += 1;
+        unmapped.clear();
+      }).pipe(Effect.andThen(PubSub.publish(signals, undefined))),
+    ),
+    Effect.forkIn(scope, { startImmediately: true }),
+  );
   yield* syncWatchers();
   yield* Stream.mergeAll(
     [
