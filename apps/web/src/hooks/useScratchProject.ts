@@ -69,8 +69,15 @@ export function createScratchProjectActions(input: {
       const offering = [...input.environments()].filter((entry) => eligible(entry.environmentId));
       return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
     };
-    const anyAutomatic = [...input.environments()].some((entry) => automatic(entry.environmentId));
-    return pick(anyAutomatic ? automatic : offers);
+    const automaticOffering = [...input.environments()].filter((entry) =>
+      automatic(entry.environmentId),
+    );
+    if (automaticOffering.length === 0) return pick(offers);
+    // A scratch-capable Manual-only primary keeps No project available via an automatic machine.
+    return (
+      pick(automatic) ??
+      (offers(input.primaryEnvironmentId()) ? (automaticOffering[0]?.environmentId ?? null) : null)
+    );
   };
 
   const openScratchProject = async (
