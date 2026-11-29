@@ -471,6 +471,11 @@ function EnvironmentBots(props: {
 
 type ImportSourceKind = "openbot" | "openmausbot" | "folder" | "package";
 
+async function pickPackageDocument() {
+  const { getDocumentAsync } = await import("expo-document-picker");
+  return getDocumentAsync({ copyToCacheDirectory: true });
+}
+
 function ImportBotsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly onImported: (bots: ReadonlyArray<Bot>) => void;
@@ -560,8 +565,7 @@ function ImportBotsPanel(props: {
   };
 
   const pickPackage = async () => {
-    const { getDocumentAsync } = await import("expo-document-picker");
-    const picked = await getDocumentAsync({ copyToCacheDirectory: true });
+    const picked = await pickPackageDocument();
     const asset = picked.canceled ? null : (picked.assets[0] ?? null);
     if (asset === null) return;
     try {
