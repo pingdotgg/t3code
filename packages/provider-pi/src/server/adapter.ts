@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -33,6 +34,8 @@ import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Duration from "effect/Duration";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -196,6 +199,46 @@ const PiProviderCapabilitiesV2 = {
     nativeRequestIds: "strong",
   },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+const CodeyAutoCapabilities = {
+  ...PiProviderCapabilitiesV2,
+  runtimePolicy: { enforcement: "native" },
+  threads: {
+    ...PiProviderCapabilitiesV2.threads,
+    canRollbackThread: false,
+    canForkThread: false,
+    canForkFromTurn: false,
+  },
+  turns: {
+    ...PiProviderCapabilitiesV2.turns,
+    supportsActiveSteering: false,
+    supportsQueuedMessages: false,
+  },
+  tools: { ...PiProviderCapabilitiesV2.tools, supportsMcpTools: false },
+  approvals: {
+    ...PiProviderCapabilitiesV2.approvals,
+    supportsCommandApproval: false,
+    supportsFileChangeApproval: false,
+  },
+  planning: { ...PiProviderCapabilitiesV2.planning, supportsStructuredQuestions: false },
+  subagents: {
+    ...PiProviderCapabilitiesV2.subagents,
+    supportsSubagents: false,
+    emitsSubagentLifecycle: false,
+  },
+  checkpointing: {
+    ...PiProviderCapabilitiesV2.checkpointing,
+    providerCanRollbackConversation: false,
+    providerRollbackReturnsSnapshot: false,
+  },
+} satisfies OrchestrationV2ProviderCapabilities;
+
+const codeyAutoResumeMessage =
+  "Codey Auto chats can only resume in their original mode and workspace. Start a new chat to switch modes or workspaces.";
+const codeyAutoFallbackStatus = {
+  key: "codey-auto",
+  text: "Codey Auto unavailable. Using Supervised approvals without an operating-system sandbox.",
+};
 
 export interface PiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -496,7 +539,94 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     ) {
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
-      const mcpSession = yield* mcpSessions.read(input.threadId);
+      const auto = family === "codey" && input.runtimePolicy.runtimeMode === "auto";
+      const mcpSession = auto ? undefined : yield* mcpSessions.read(input.threadId);
+      const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs, family);
+      if (!resolvedLaunchArgs.ok) return yield* protocolError(resolvedLaunchArgs.message);
+      if (
+        auto &&
+        (resolvedLaunchArgs.args.length > 0 ||
+          options.environment.CODEY_CODING_AGENT_DIR ||
+          options.environment.CODEY_CODING_AGENT_SESSION_DIR ||
+          options.environment.PI_CODING_AGENT_DIR ||
+          options.environment.PI_CODING_AGENT_SESSION_DIR)
+      ) {
+        return yield* protocolError(
+          "Codey Auto requires the default Codey home and no custom launch arguments.",
+        );
+      }
+      if (
+        auto &&
+        (input.runtimePolicy.sandboxPolicy !== undefined ||
+          input.runtimePolicy.approvalPolicy !== undefined)
+      ) {
+        return yield* protocolError(
+          "Codey Auto cannot honor the additional workspace or approval policy.",
+        );
+      }
+      const agentHome =
+        options.environment.HOME || options.environment.USERPROFILE || NodeOS.homedir();
+      const canonicalHome =
+        family === "codey"
+          ? yield* fileSystem.realPath(agentHome).pipe(Effect.orElseSucceed(() => agentHome))
+          : agentHome;
+      const canonicalCwd = auto
+        ? yield* fileSystem
+            .realPath(cwd)
+            .pipe(
+              Effect.mapError(() => protocolError("Codey Auto could not resolve the workspace.")),
+            )
+        : cwd;
+      const store = (root: string, name: string) => path.join(root, ".codey", "agent", name);
+      const nativeStore = store(canonicalHome, "sandbox-rpc-auto");
+      const fallbackStore = store(canonicalHome, "y3-auto-supervised");
+      const workspaceKey = auto
+        ? yield* Effect.service(Digest.Digest).pipe(
+            Effect.flatMap((digest) =>
+              digest.digest(Digest.sha256, new TextEncoder().encode(canonicalCwd)),
+            ),
+            Effect.map(Hex.encode),
+            Effect.provide(Digest.layerWebCrypto),
+            Effect.orDie,
+          )
+        : "";
+      const nativeDirectory = path.join(nativeStore, workspaceKey);
+      const fallbackDirectory = path.join(fallbackStore, workspaceKey);
+      let lane: "ordinary" | "native" | "fallback" = auto ? "native" : "ordinary";
+      const validateResume = Effect.fnUntraced(function* (file: string, initial = false) {
+        if (family !== "codey") return;
+        const resolved = path.resolve(cwd, file);
+        const real = yield* fileSystem
+          .realPath(resolved)
+          .pipe(Effect.orElseSucceed(() => resolved));
+        const within = (candidate: string, directory: string) =>
+          candidate === directory || candidate.startsWith(directory + path.sep);
+        if (!auto) {
+          if (
+            [resolved, real].some((candidate) =>
+              [canonicalHome, agentHome].some(
+                (root) =>
+                  within(candidate, store(root, "sandbox-rpc-auto")) ||
+                  within(candidate, store(root, "y3-auto-supervised")),
+              ),
+            )
+          )
+            return yield* protocolError(codeyAutoResumeMessage);
+          return;
+        }
+        // Auto owns absolute session paths only. Do not promote a supervised session when Seatbelt returns.
+        if (!path.isAbsolute(file) || real !== resolved || !file.endsWith(".jsonl")) {
+          return yield* protocolError(codeyAutoResumeMessage);
+        }
+        const directory = path.dirname(resolved);
+        if (initial && directory === fallbackDirectory) lane = "fallback";
+        if (directory !== (lane === "native" ? nativeDirectory : fallbackDirectory)) {
+          return yield* protocolError(codeyAutoResumeMessage);
+        }
+      });
+      if (input.initialNativeThreadId !== undefined) {
+        yield* validateResume(input.initialNativeThreadId, true);
+      }
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -509,14 +639,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }),
           ),
         );
-      // Always inject the permission hook even without MCP credentials; otherwise Supervised becomes unrestricted.
-      const extensionPath = yield* provideCacheFs(
-        materializePiT3McpExtension(host.paths.providerStatusCacheDir),
-      );
-      const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs, family);
-      if (!resolvedLaunchArgs.ok) {
-        return yield* protocolError(resolvedLaunchArgs.message);
-      }
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -535,20 +657,39 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Spawning on a session from another cwd would skip the handoff fork in registerThread.
       const initialSessionPath =
         input.initialNativeThreadId !== undefined &&
-        (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
+        (auto || (yield* sessionHeaderNamesCwd(input.initialNativeThreadId)))
           ? input.initialNativeThreadId
           : undefined;
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
+          const extensionPath =
+            lane === "native"
+              ? undefined
+              : yield* provideCacheFs(
+                  materializePiT3McpExtension(host.paths.providerStatusCacheDir),
+                );
           const launch = buildPiRpcLaunch({
-            launchArgs: resolvedLaunchArgs.args,
+            launchArgs:
+              lane === "native"
+                ? ["--sandbox=workspace-write", "--native-auto", "--workspace", canonicalCwd]
+                : lane === "fallback"
+                  ? [
+                      "--no-mcp",
+                      "--no-extensions",
+                      "--no-skills",
+                      "--no-prompt-templates",
+                      "--session-dir",
+                      fallbackDirectory,
+                    ]
+                  : resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
             sessionPath,
-            runtimeMode: input.runtimePolicy.runtimeMode,
+            runtimeMode:
+              lane === "fallback" ? "approval-required" : input.runtimePolicy.runtimeMode,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || family,
@@ -569,7 +710,35 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             args: scopedLaunch.args,
             cwd,
             env: launch.env,
+            ...(lane === "native" ? { probeCodeyNativeAuto: true } : {}),
           });
+          if (lane === "native") {
+            const state = yield* connection.request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS);
+            const capability = recordField(state, "codeyNativeAuto");
+            if (
+              recordNumber(capability, "version") !== 1 ||
+              recordString(capability, "backend") !== "seatbelt" ||
+              recordString(capability, "policy") !== "workspace-write" ||
+              recordString(capability, "workspace") !== canonicalCwd ||
+              recordField(capability, "toolsEnabled") !== true ||
+              (sessionPath !== undefined && recordString(state, "sessionFile") !== sessionPath)
+            )
+              return yield* protocolError(
+                "The Codey binary did not confirm native Auto for this workspace. Update Codey or choose Supervised.",
+              );
+          } else if (lane === "fallback") {
+            const commands = recordField(
+              yield* connection.request({ type: "get_commands" }),
+              "commands",
+            );
+            if (
+              !Array.isArray(commands) ||
+              !commands.some(
+                (command) => recordString(command, "name") === PI_T3_SERVICE_TIER_COMMAND,
+              )
+            )
+              return yield* protocolError("Codey could not verify the Supervised approval hook.");
+          }
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
           if (trackAgent !== undefined) {
@@ -584,7 +753,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.forkIn(connectionScope),
             );
           }
-          return { connection, scope: connectionScope };
+          return { connection, scope: connectionScope, lane };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onExit((exit) =>
@@ -593,6 +762,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
       });
       let started = yield* startConnection(initialSessionPath).pipe(
+        Effect.catchTags({
+          PiRpcError: (error) => {
+            if (
+              lane !== "native" ||
+              input.initialNativeThreadId !== undefined ||
+              input.runtimePolicy.maxRuntimeMode !== undefined ||
+              !error.nativeAutoUnavailable
+            )
+              return Effect.fail(error);
+            lane = "fallback";
+            return startConnection();
+          },
+        }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.mapError(
           (cause) =>
@@ -615,8 +797,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         status: "ready",
         cwd,
         model: input.modelSelection.model,
-        capabilities: PiProviderCapabilitiesV2,
-        extensionStatuses: [],
+        capabilities:
+          started.lane === "native"
+            ? CodeyAutoCapabilities
+            : started.lane === "fallback"
+              ? {
+                  ...CodeyAutoCapabilities,
+                  runtimePolicy: PiProviderCapabilitiesV2.runtimePolicy,
+                  approvals: PiProviderCapabilitiesV2.approvals,
+                }
+              : PiProviderCapabilitiesV2,
+        extensionStatuses: started.lane === "fallback" ? [codeyAutoFallbackStatus] : [],
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -818,6 +1009,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           key === undefined ||
           key.trim().length === 0 ||
           key.length > MAX_EXTENSION_STATUS_KEY_LENGTH ||
+          (auto && key === codeyAutoFallbackStatus.key) ||
           (rawText !== undefined && typeof rawText !== "string")
         )
           return;
@@ -854,8 +1046,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const clearExtensionStatuses = Effect.fn("PiAdapter.clearExtensionStatuses")(function* () {
-        if (sessionEntity.extensionStatuses?.length === 0) return;
-        sessionEntity = { ...sessionEntity, extensionStatuses: [] };
+        const previous = sessionEntity.extensionStatuses ?? [];
+        const statuses =
+          lane === "fallback"
+            ? previous.filter(({ key }) => key === codeyAutoFallbackStatus.key)
+            : [];
+        if (previous.length === statuses.length) return;
+        sessionEntity = { ...sessionEntity, extensionStatuses: statuses };
         yield* updateProviderSession(sessionEntity.status);
       });
 
@@ -895,6 +1092,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.catchTags({
             PiRpcError: Effect.fn("PiAdapter.recoverSpawnSession")(function* (error: PiRpcError) {
               if (
+                auto ||
                 closed ||
                 stopRequested ||
                 unsolicitedActivityDetected ||
@@ -2977,6 +3175,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         boundary: PiForkBoundary,
         providerThreadCreatedAt: DateTime.Utc,
       ) {
+        yield* validateResume(sourceFile);
         const forkLaunch = buildPiRpcLaunch({
           family,
           launchArgs: resolvedLaunchArgs.args,
@@ -3137,7 +3336,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         sessionFile: string,
         providerThreadCreatedAt: DateTime.Utc,
       ) {
-        if (yield* sessionHeaderNamesCwd(sessionFile)) return sessionFile;
+        yield* validateResume(sessionFile);
+        if (auto || (yield* sessionHeaderNamesCwd(sessionFile))) return sessionFile;
         return yield* forkSessionIntoCwd(sessionFile, { type: "nothing" }, providerThreadCreatedAt);
       });
 
@@ -3146,6 +3346,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
           publish = true,
         ) {
+          if (family === "codey" && (threadInput.runtimePolicy.runtimeMode === "auto") !== auto) {
+            return yield* protocolError(codeyAutoResumeMessage);
+          }
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -3168,6 +3371,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           const existing = threadInput.existingProviderThread;
           const resumeId = existing?.nativeThreadRef?.nativeId;
+          if (resumeId != null) yield* validateResume(resumeId);
           const needsNewSession = resumeId == null && registrationAttempted;
           registrationAttempted = true;
           // This probe replaces switch_session as a resume's first request, so it keeps the lifecycle deadline.
@@ -3235,6 +3439,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (needsNewSession && nativeId === lastNativeThreadId) {
             return yield* protocolError("Pi did not create a distinct session file");
           }
+          yield* validateResume(nativeId);
           lastNativeThreadId = nativeId;
           const createdAt = yield* DateTime.now;
           const providerThread: OrchestrationV2ProviderThread =
@@ -3392,6 +3597,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           requestedTier === undefined || requestedTier === PI_STANDARD_SERVICE_TIER
             ? null
             : requestedTier;
+        if (lane === "native" && serviceTier !== null) {
+          return yield* protocolError("Codey Auto does not support custom service tiers.");
+        }
         if (serviceTier !== null || serviceTierMayBeSet) {
           serviceTierMayBeSet = true;
           const result = yield* request({
@@ -3499,6 +3707,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
+            if (family === "codey" && (turnInput.runtimePolicy.runtimeMode === "auto") !== auto) {
+              return yield* protocolError(codeyAutoResumeMessage);
+            }
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
@@ -3539,6 +3750,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 Effect.ignore,
               );
             }
+            if (
+              auto &&
+              (turnInput.message.attachments.length > 0 || /^\s*[/!@]/.test(turnInput.message.text))
+            )
+              return yield* protocolError(
+                "Codey Auto supports text prompts without slash commands or attachments.",
+              );
             // Resolve attachments before turn installation so failures cannot strand activeTurn.
             // Inject instructions through before_agent_start; wrapping user text breaks slash-command expansion.
             const compactCommand = continuation
@@ -3701,6 +3919,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ),
         steerTurn: Effect.fn("PiAdapter.steerTurn")(
           function* (steerInput: ProviderAdapter.ProviderAdapterV2SteerInput) {
+            if (auto)
+              return yield* protocolError("Codey Auto does not support steering an active turn.");
             const turn = threadState?.activeTurn ?? null;
             if (turn === null || turn.providerTurn.id !== steerInput.providerTurnId) {
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
@@ -3860,7 +4080,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              !auto &&
+              pending.method === "confirm" &&
+              requestInput.decision === "acceptForSession"
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;
@@ -3970,6 +4194,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ),
         rollbackThread: Effect.fn("PiAdapter.rollbackThread")(
           function* (rollbackInput) {
+            if (auto) return yield* protocolError("Codey Auto does not support rollback.");
             if (registrationInProgress)
               return yield* protocolError("Cannot roll back a Pi thread during registration");
             // A fresh runtime (restart or idle release) must load the persisted session before forking.
@@ -4377,6 +4602,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ),
         forkThread: Effect.fn("PiAdapter.forkThread")(
           function* (forkInput) {
+            if (auto) return yield* protocolError("Codey Auto does not support forking.");
             if (threadState?.activeTurn != null) {
               return yield* protocolError("Cannot fork while a Pi turn is active");
             }

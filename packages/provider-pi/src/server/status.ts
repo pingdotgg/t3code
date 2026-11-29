@@ -60,7 +60,10 @@ const piPresentation = (family: PiFamily) =>
   ({
     displayName: PI_FAMILY[family].label,
     showInteractionModeToggle: false,
-    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+    supportedRuntimeModes:
+      family === "codey"
+        ? (["approval-required", "auto-accept-edits", "auto", "full-access"] as const)
+        : (["approval-required", "auto-accept-edits", "full-access"] as const),
     reportsContextWindow: true,
   }) as const;
 

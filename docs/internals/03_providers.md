@@ -72,6 +72,30 @@ and permission claims match what the protocol can enforce.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
 
+## Native Codey Auto
+
+Choose **Codey** and **Auto** in the thread's existing Permissions menu. Auto needs a Codey
+installation that implements native Auto RPC v1, the default Codey agent and session directories,
+and a valid project working directory. A macOS Seatbelt worker runs the model's file tools and Bash
+with workspace writes, protected paths, and offline tools. The adapter does not inject T3 MCP into
+this session. Attachments, slash commands, steering, native forks, and rollback are unavailable.
+
+When Codey reports that Seatbelt is unavailable at startup, a fresh Auto thread can use Supervised
+approvals instead. The chat displays this fallback, and each approved action requires its own
+decision. This fallback does not use an operating-system sandbox. Other startup errors, explicit
+managed approval or sandbox policies, and an existing Seatbelt Auto thread never trigger fallback.
+Use the thread's original mode and workspace to restore it. Start a new thread to switch between
+ordinary Codey and Auto. An Auto thread created with the Supervised fallback retains that policy
+after restart, including if Seatbelt becomes available. Pi and the other Codey permission modes
+keep their existing behavior.
+
+Run the native-adapter smoke test with an isolated HOME and a loopback model by passing absolute
+paths to pinned Codey and stock Pi binaries:
+
+```sh
+node packages/provider-pi/scripts/codey-auto.integration.ts /path/to/codey /path/to/pi
+```
+
 ## Model manifest
 
 The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifest.json) enables

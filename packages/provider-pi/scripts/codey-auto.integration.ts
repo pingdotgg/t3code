@@ -1,0 +1,346 @@
+// Run with Node and the absolute path to a pinned Codey installation.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  MessageId,
+  NodeId,
+  type OrchestrationV2ProviderThread,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import { CodeyDriver, PiDriver } from "../src/server/driver.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+
+const [codey, stockPi] = process.argv.slice(2);
+NodeAssert.ok(codey && stockPi, "Pass the absolute Codey and stock Pi entry point paths.");
+const home = await NodeFSP.realpath(
+  await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "y3-codey-fixture-")),
+);
+const workspace = NodePath.join(home, "project");
+const platform = Effect.runSync(HostProcess.Platform);
+const native = platform === "darwin";
+const requests: Array<Record<string, unknown>> = [];
+const server = NodeHttp.createServer(async (req, res) => {
+  if (req.method !== "POST") {
+    res.writeHead(404).end();
+    return;
+  }
+  let data = "";
+  for await (const chunk of req) data += chunk;
+  const body = JSON.parse(data);
+  requests.push(body);
+  const slow = JSON.stringify(body.messages.at(-1)).includes("CODEY_CANCEL");
+  const tryWrite = JSON.stringify(body.messages.at(-1)).includes("CODEY_WRITE");
+  const send = (delta: Record<string, unknown>, finish_reason: string | null) => {
+    res.write(
+      `data: ${JSON.stringify({
+        id: "fixture",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: body.model,
+        choices: [{ index: 0, delta, finish_reason }],
+      })}\n\n`,
+    );
+  };
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (tryWrite) {
+    send(
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            index: 0,
+            id: "blocked-write",
+            type: "function",
+            function: {
+              name: "write",
+              arguments: JSON.stringify({ path: "auto-fixture.txt", content: "fixture write" }),
+            },
+          },
+        ],
+      },
+      null,
+    );
+    send({}, "tool_calls");
+    res.end("data: [DONE]\n\n");
+    return;
+  }
+  send({ role: "assistant", content: slow ? "CANCEL_STARTED" : "Y3_CODEY_STREAM_OK" }, null);
+  if (!slow) {
+    send({}, "stop");
+    res.end("data: [DONE]\n\n");
+  }
+});
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const address = server.address();
+NodeAssert.ok(address && typeof address !== "string");
+const modelConfig = (id: string) =>
+  JSON.stringify({
+    providers: {
+      fixture: {
+        api: "openai-completions",
+        apiKey: "synthetic-test-key",
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        models: [{ id, reasoning: true, compat: { supportsReasoningEffort: true } }],
+      },
+    },
+  });
+const codeyDir = NodePath.join(home, ".codey", "agent");
+const piDir = NodePath.join(home, ".pi", "agent");
+for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
+const piModels = modelConfig("pi-only");
+await NodeFSP.writeFile(NodePath.join(codeyDir, "models.json"), modelConfig("codey-only"));
+await NodeFSP.writeFile(NodePath.join(piDir, "models.json"), piModels);
+
+const threadId = ThreadId.make("codey-fixture");
+const providerSessionId = ProviderSessionId.make("codey-session");
+const instanceId = ProviderInstanceId.make("codey");
+const selection = {
+  instanceId,
+  model: "fixture/codey-only",
+  options: [{ id: "thinking", value: "high" }],
+};
+const policy = {
+  runtimeMode: "auto",
+  interactionMode: "default",
+  cwd: workspace,
+} as const;
+const procEnv = [
+  { name: "HOME", value: home, sensitive: false },
+  { name: "PATH", value: process.env.PATH ?? "/usr/bin:/bin", sensitive: false },
+];
+const layers = Layer.mergeAll(
+  TestProviderHost.layer({ cwd: workspace, runBackgroundWork: false }),
+  IdAllocator.layer,
+  McpProviderSessions.layer,
+  ProviderContinuationRequests.layer,
+  ProviderLatestVersions.layer,
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make(() => Effect.die("Unexpected background HTTP request")),
+  ),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+const fixtureFile = NodePath.join(workspace, "auto-fixture.txt");
+const program = Effect.gen(function* () {
+  const driverOptions = { instanceId, environment: procEnv, enabled: true };
+  const instance = yield* CodeyDriver.create({
+    ...driverOptions,
+    config: { ...CodeyDriver.defaultConfig(), binaryPath: codey },
+  });
+  const status = yield* instance.snapshot.refresh;
+  NodeAssert.equal(status.status, "ready", status.message);
+  NodeAssert.equal(status.driver, "codey");
+  NodeAssert.ok(status.supportedRuntimeModes?.includes("auto"));
+  NodeAssert.ok(status.models.some((model) => model.slug === "fixture/codey-only"));
+  NodeAssert.equal(requests.length, 0);
+
+  const opening = { threadId, providerSessionId, modelSelection: selection, runtimePolicy: policy };
+  const failed = yield* Effect.scoped(
+    instance.orchestrationAdapter.openSession({
+      ...opening,
+      runtimePolicy: { ...policy, sandboxPolicy: { type: "readOnly" } },
+    }),
+  ).pipe(Effect.result);
+  NodeAssert.equal(failed._tag, "Failure");
+  const turn = Effect.fnUntraced(function* (
+    runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    providerThread: OrchestrationV2ProviderThread,
+    ordinal: number,
+    text: string,
+    cancel = false,
+    expectApproval = false,
+  ) {
+    let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
+    let visible = false;
+    let approvalId: string | undefined;
+    let approvalSettled = false;
+    const events = yield* runtime.events.pipe(
+      Stream.runForEachWhile((event) =>
+        Effect.gen(function* () {
+          NodeAssert.equal(event.driver, "codey");
+          if (event.type === "provider_turn.updated") providerTurnId = event.providerTurn.id;
+          if (
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            event.message.text.includes(cancel ? "CANCEL_STARTED" : "Y3_CODEY_STREAM_OK")
+          ) {
+            if (!visible && cancel) {
+              NodeAssert.ok(providerTurnId);
+              yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            }
+            visible = true;
+          }
+          if (event.type === "runtime_request.updated") {
+            if (event.runtimeRequest.status === "pending") {
+              NodeAssert.ok(expectApproval && !native && providerTurnId);
+              approvalId = event.runtimeRequest.id;
+              yield* Effect.tryPromise(() =>
+                NodeAssert.rejects(NodeFSP.stat(fixtureFile), { code: "ENOENT" }),
+              );
+              yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            } else if (event.runtimeRequest.id === approvalId) approvalSettled = true;
+          }
+          if (event.type !== "turn.terminal") return true;
+          if (expectApproval) {
+            NodeAssert.ok(approvalId && approvalSettled);
+            NodeAssert.equal(event.status, "interrupted");
+            return false;
+          }
+          NodeAssert.ok(visible);
+          NodeAssert.equal(event.status, cancel ? "interrupted" : "completed");
+          return false;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const now = yield* DateTime.now;
+    const runId = RunId.make(`codey-run-${ordinal}`);
+    yield* runtime.startTurn({
+      appThread: {
+        id: threadId,
+        title: "Dottie - Native Codey",
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make("codey-fixture-project"),
+        providerInstanceId: instanceId,
+        modelSelection: selection,
+        runtimeMode: policy.runtimeMode,
+        interactionMode: policy.interactionMode,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+      threadId,
+      runId,
+      runOrdinal: ordinal,
+      providerTurnOrdinal: ordinal,
+      attemptId: RunAttemptId.make(`attempt:${runId}`),
+      rootNodeId: NodeId.make(`node:${runId}`),
+      providerThread,
+      message: {
+        messageId: MessageId.make(`message:${runId}`),
+        text,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+      modelSelection: selection,
+      runtimePolicy: policy,
+    });
+    yield* Fiber.join(events);
+  });
+  const saved = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const runtime = yield* instance.orchestrationAdapter.openSession(opening);
+      const thread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: selection,
+        runtimePolicy: policy,
+      });
+      NodeAssert.equal(runtime.providerSession.driver, "codey");
+      NodeAssert.equal(
+        runtime.providerSession.capabilities.runtimePolicy.enforcement,
+        native ? "native" : "client-boundary",
+      );
+      const notice = runtime.providerSession.extensionStatuses?.find(
+        (item) => item.key === "codey-auto",
+      );
+      NodeAssert.equal(Boolean(notice), !native);
+      NodeAssert.ok(
+        thread.nativeThreadRef?.nativeId?.includes(
+          native ? "/sandbox-rpc-auto/" : "/y3-auto-supervised/",
+        ),
+      );
+      yield* turn(runtime, thread, 1, "CODEY_FIRST");
+      yield* turn(runtime, thread, 2, "CODEY_WRITE", false, !native);
+      return thread;
+    }),
+  );
+  const sessionPath = saved.nativeThreadRef?.nativeId;
+  NodeAssert.ok(sessionPath);
+  const other = yield* Effect.scoped(
+    instance.orchestrationAdapter.openSession({
+      ...opening,
+      runtimePolicy: { ...policy, runtimeMode: "approval-required" },
+      initialNativeThreadId: sessionPath,
+    }),
+  ).pipe(Effect.result);
+  NodeAssert.equal(other._tag, "Failure");
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const runtime = yield* instance.orchestrationAdapter.openSession({
+        ...opening,
+        initialNativeThreadId: sessionPath,
+      });
+      const thread = yield* runtime.resumeThread({ providerThread: saved });
+      NodeAssert.equal(thread.nativeThreadRef?.nativeId, sessionPath);
+      yield* turn(runtime, thread, 3, "CODEY_RESUMED");
+      yield* turn(runtime, thread, 4, "CODEY_CANCEL", true);
+    }),
+  );
+  NodeAssert.ok(
+    requests.some(
+      (request) =>
+        JSON.stringify(request.messages).includes("CODEY_FIRST") &&
+        JSON.stringify(request.messages).includes("CODEY_RESUMED"),
+    ),
+  );
+  NodeAssert.equal(requests[0]?.model, "codey-only");
+  NodeAssert.equal(requests[0]?.reasoning_effort, "high");
+
+  const pi = yield* PiDriver.create({
+    ...driverOptions,
+    instanceId: ProviderInstanceId.make("pi"),
+    config: { ...PiDriver.defaultConfig(), binaryPath: stockPi },
+  });
+  const stock = yield* pi.snapshot.refresh;
+  NodeAssert.equal(stock.driver, "pi");
+  NodeAssert.ok(!stock.supportedRuntimeModes?.includes("auto"));
+  NodeAssert.ok(stock.models.some((model) => model.slug === "fixture/pi-only"));
+});
+
+try {
+  await Effect.runPromise(
+    program.pipe(Effect.scoped, Effect.provide(layers), Effect.timeout("120 seconds")),
+  );
+  NodeAssert.equal(await NodeFSP.readFile(NodePath.join(piDir, "models.json"), "utf8"), piModels);
+  if (native) NodeAssert.equal(await NodeFSP.readFile(fixtureFile, "utf8"), "fixture write");
+  else await NodeAssert.rejects(NodeFSP.stat(fixtureFile), { code: "ENOENT" });
+  console.log(
+    `PASS: native Y3 adapter on ${platform}, discovery, ${native ? "Seatbelt write" : "visible Supervised fallback and approval cancellation"}, streaming, cold resume, ordinary-mode rejection and stock Pi isolation.`,
+  );
+} finally {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await NodeFSP.rm(home, { recursive: true, force: true });
+}
