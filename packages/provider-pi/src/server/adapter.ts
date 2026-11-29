@@ -672,7 +672,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs:
               lane === "native"
-                ? ["--sandbox=workspace-write", "--native-auto", "--workspace", canonicalCwd]
+                ? [
+                    "--sandbox=workspace-write",
+                    "--native-auto",
+                    "--no-extensions",
+                    "--workspace",
+                    canonicalCwd,
+                  ]
                 : lane === "fallback"
                   ? [
                       "--no-mcp",
@@ -2162,6 +2168,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
+                ...(lane === "fallback"
+                  ? {
+                      options: [
+                        { decision: "accept", label: "Allow once" },
+                        { decision: "decline", label: "Decline" },
+                      ],
+                    }
+                  : {}),
               }
             : {
                 ...itemBase,
@@ -4046,6 +4060,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (pending === undefined) {
               return yield* protocolError(
                 `No pending Pi extension request ${requestInput.requestId}`,
+              );
+            }
+            if (lane === "fallback" && requestInput.decision === "acceptForSession") {
+              return yield* protocolError(
+                "Codey Auto's Supervised fallback only supports one-time approval.",
               );
             }
             const answeredAt = yield* DateTime.now;

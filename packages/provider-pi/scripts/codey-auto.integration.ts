@@ -50,7 +50,9 @@ const server = NodeHttp.createServer(async (req, res) => {
   const body = JSON.parse(data);
   requests.push(body);
   const slow = JSON.stringify(body.messages.at(-1)).includes("CODEY_CANCEL");
-  const tryWrite = JSON.stringify(body.messages.at(-1)).includes("CODEY_WRITE");
+  const lastMessage = JSON.stringify(body.messages.at(-1));
+  const tryWrite = lastMessage.includes("CODEY_WRITE");
+  const tryBash = lastMessage.includes("CODEY_BASH");
   const send = (delta: Record<string, unknown>, finish_reason: string | null) => {
     res.write(
       `data: ${JSON.stringify({
@@ -63,7 +65,7 @@ const server = NodeHttp.createServer(async (req, res) => {
     );
   };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
-  if (tryWrite) {
+  if (tryWrite || tryBash) {
     send(
       {
         role: "assistant",
@@ -73,8 +75,12 @@ const server = NodeHttp.createServer(async (req, res) => {
             id: "blocked-write",
             type: "function",
             function: {
-              name: "write",
-              arguments: JSON.stringify({ path: "auto-fixture.txt", content: "fixture write" }),
+              name: tryBash ? "bash" : "write",
+              arguments: JSON.stringify(
+                tryBash
+                  ? { command: "printf 'fixture shell' > auto-shell.txt" }
+                  : { path: "auto-fixture.txt", content: "fixture write" },
+              ),
             },
           },
         ],
@@ -173,7 +179,7 @@ const program = Effect.gen(function* () {
   ) {
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
-    let approvalId: string | undefined;
+    let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
     const events = yield* runtime.events.pipe(
       Stream.runForEachWhile((event) =>
@@ -198,8 +204,27 @@ const program = Effect.gen(function* () {
               yield* Effect.tryPromise(() =>
                 NodeAssert.rejects(NodeFSP.stat(fixtureFile), { code: "ENOENT" }),
               );
-              yield* runtime.interruptTurn({ providerTurnId, providerThread });
             } else if (event.runtimeRequest.id === approvalId) approvalSettled = true;
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.requestId === approvalId &&
+            event.turnItem.status === "waiting"
+          ) {
+            NodeAssert.ok(approvalId && providerTurnId);
+            NodeAssert.deepEqual(
+              event.turnItem.options?.map(({ decision }) => decision),
+              ["accept", "decline"],
+            );
+            const persistent = yield* runtime
+              .respondToRuntimeRequest({
+                requestId: approvalId,
+                decision: "acceptForSession",
+              })
+              .pipe(Effect.result);
+            NodeAssert.equal(persistent._tag, "Failure");
+            yield* runtime.interruptTurn({ providerTurnId, providerThread });
           }
           if (event.type !== "turn.terminal") return true;
           if (expectApproval) {
@@ -283,6 +308,7 @@ const program = Effect.gen(function* () {
       );
       yield* turn(runtime, thread, 1, "CODEY_FIRST");
       yield* turn(runtime, thread, 2, "CODEY_WRITE", false, !native);
+      yield* turn(runtime, thread, 3, "CODEY_BASH", false, !native);
       return thread;
     }),
   );
@@ -296,6 +322,16 @@ const program = Effect.gen(function* () {
     }),
   ).pipe(Effect.result);
   NodeAssert.equal(other._tag, "Failure");
+  const foreignWorkspace = NodePath.join(home, "foreign-workspace");
+  yield* Effect.tryPromise(() => NodeFSP.mkdir(foreignWorkspace));
+  const foreign = yield* Effect.scoped(
+    instance.orchestrationAdapter.openSession({
+      ...opening,
+      runtimePolicy: { ...policy, cwd: foreignWorkspace },
+      initialNativeThreadId: sessionPath,
+    }),
+  ).pipe(Effect.result);
+  NodeAssert.equal(foreign._tag, "Failure");
   yield* Effect.scoped(
     Effect.gen(function* () {
       const runtime = yield* instance.orchestrationAdapter.openSession({
@@ -304,8 +340,8 @@ const program = Effect.gen(function* () {
       });
       const thread = yield* runtime.resumeThread({ providerThread: saved });
       NodeAssert.equal(thread.nativeThreadRef?.nativeId, sessionPath);
-      yield* turn(runtime, thread, 3, "CODEY_RESUMED");
-      yield* turn(runtime, thread, 4, "CODEY_CANCEL", true);
+      yield* turn(runtime, thread, 4, "CODEY_RESUMED");
+      yield* turn(runtime, thread, 5, "CODEY_CANCEL", true);
     }),
   );
   NodeAssert.ok(
@@ -334,8 +370,15 @@ try {
     program.pipe(Effect.scoped, Effect.provide(layers), Effect.timeout("120 seconds")),
   );
   NodeAssert.equal(await NodeFSP.readFile(NodePath.join(piDir, "models.json"), "utf8"), piModels);
-  if (native) NodeAssert.equal(await NodeFSP.readFile(fixtureFile, "utf8"), "fixture write");
-  else await NodeAssert.rejects(NodeFSP.stat(fixtureFile), { code: "ENOENT" });
+  const shellFile = NodePath.join(workspace, "auto-shell.txt");
+  if (native) {
+    NodeAssert.equal(await NodeFSP.readFile(fixtureFile, "utf8"), "fixture write");
+    NodeAssert.equal(await NodeFSP.readFile(shellFile, "utf8"), "fixture shell");
+  } else {
+    for (const file of [fixtureFile, shellFile]) {
+      await NodeAssert.rejects(NodeFSP.stat(file), { code: "ENOENT" });
+    }
+  }
   console.log(
     `PASS: native Y3 adapter on ${platform}, discovery, ${native ? "Seatbelt write" : "visible Supervised fallback and approval cancellation"}, streaming, cold resume, ordinary-mode rejection and stock Pi isolation.`,
   );
