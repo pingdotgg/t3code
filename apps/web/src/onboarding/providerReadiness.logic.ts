@@ -18,8 +18,9 @@ function quoteProviderBinary(
   fallback: string,
   platform: ExecutionEnvironmentPlatformOs,
 ): string {
-  // A control character typed into the PTY could cancel the quote or run before Enter.
-  if (/[\x00-\x1f\x7f]/.test(binaryPath)) return fallback;
+  // A control character typed into the PTY could cancel the quote or run before Enter, and
+  // PowerShell also ends a single-quoted string at curly quotes.
+  if (/[\x00-\x1f\x7f\u2018-\u201b]/.test(binaryPath)) return fallback;
   if (
     SAFE_SHELL_BINARY_PATTERN.test(binaryPath) &&
     (platform === "windows" || !binaryPath.includes("\\"))

@@ -197,9 +197,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
   // Provider setup opens its install terminal.
-  const installCommand = status.enabled
-    ? resolveProviderInstallCommand(status, environmentOs)
-    : null;
+  const installCommand = resolveProviderInstallCommand(status, environmentOs);
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">

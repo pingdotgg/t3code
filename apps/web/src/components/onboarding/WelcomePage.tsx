@@ -744,7 +744,7 @@ function AgentsSection({
       {isPrimary ? <CliPathSetup /> : null}
       {terminalSession !== null ? (
         <ProviderInstallTerminal
-          key={`${terminalSession.environmentId}:${terminalSession.providerInstanceId}:${terminalSession.driver}`}
+          key={`${terminalSession.environmentId}:${terminalSession.providerInstanceId}:${terminalSession.driver}:${terminalSession.signIn}`}
           session={terminalSession}
           onCommandFinished={() =>
             void refreshProviders({

@@ -56,9 +56,15 @@ const INSTALL_COMMANDS: Readonly<Record<string, InstallCommands>> = {
  * when T3 installs it in-app instead, or when the vendor publishes no installer for that OS.
  */
 export function resolveProviderInstallCommand(
-  provider: Pick<ServerProvider, "driver" | "installed" | "setup">,
+  provider: Pick<
+    ServerProvider,
+    "availability" | "driver" | "enabled" | "installed" | "setup" | "status"
+  >,
   platform: ExecutionEnvironmentPlatformOs | null | undefined,
 ): string | null {
+  // Disabled and unavailable snapshots report installed: false without having checked.
+  if (!provider.enabled || provider.status === "disabled") return null;
+  if (provider.availability === "unavailable") return null;
   if (provider.installed || provider.setup?.canInstall) return null;
   // Driver kinds come from the server, so names like "constructor" must not hit Object.prototype.
   if (!Object.hasOwn(INSTALL_COMMANDS, provider.driver)) return null;

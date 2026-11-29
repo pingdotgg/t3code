@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ServerConfig, ServerProvider } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AuthTerminalOperateScope, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { TerminalIcon, XIcon } from "lucide-react";
@@ -99,7 +100,8 @@ export function ProviderInstallTerminal({
     threadId: PROVIDER_SETUP_THREAD_ID,
   }).includes(terminalId);
   const commandStartedRef = useRef(false);
-  // Three lines fit the typed command; the installer's output gets room once it runs.
+  // Three lines fit the typed command; the installer's output gets room once it runs. Enter also
+  // counts, since PowerShell runs `irm | iex` in-process and never reports a subprocess.
   const [expanded, setExpanded] = useState(false);
   if (commandRunning && !expanded) setExpanded(true);
   const handleCommandFinished = useEffectEvent(onCommandFinished);
@@ -203,9 +205,12 @@ export function ProviderInstallTerminal({
       <div
         data-thread-terminal-drawer
         className={cn(
-          "relative overflow-hidden rounded-md border border-border bg-background pr-7 text-foreground",
+          "relative overflow-hidden rounded-md border border-border bg-(--terminal-background) pr-8 text-foreground sm:pr-7",
           expanded ? "h-44" : "h-16",
         )}
+        onKeyDownCapture={(event) => {
+          if (event.key === "Enter") setExpanded(true);
+        }}
       >
         {terminalReady ? (
           <TerminalViewport
@@ -235,7 +240,7 @@ export function ProviderInstallTerminal({
       {notice ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0">{notice}</span>
-          {setupState === "openFailed" ? (
+          {setupState === "openFailed" && canOperateTerminal ? (
             <Button
               size="xs"
               variant="ghost"
@@ -275,8 +280,6 @@ export function ProviderInstallAction({
     reportFailure: false,
   });
   const [session, setSession] = useState<ProviderTerminalSession | null>(null);
-  // A revoked grant ends the session, so a later grant cannot reopen it without a click.
-  if (!canOperateTerminal && session !== null) setSession(null);
   const command =
     serverConfig === null
       ? null
@@ -287,12 +290,13 @@ export function ProviderInstallAction({
   const refresh = () =>
     void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
 
-  if (!canOperateTerminal) {
+  // An open terminal stays put when access is revoked, so its × can still close the shell later.
+  if (!canOperateTerminal && session === null) {
     return children({
       control: null,
       panel:
         command === null ? null : (
-          <div className="grid max-w-xl gap-1.5 pb-2 text-xs">
+          <div className="mt-2 grid max-w-xl gap-1.5 pb-2 text-xs">
             <p className="text-muted-foreground">
               <T>Install it on this environment with:</T>
             </p>
@@ -305,7 +309,7 @@ export function ProviderInstallAction({
     control:
       command !== null ? (
         <ProviderTerminalAction
-          name={provider.displayName?.trim() || provider.driver}
+          name={resolveProviderInstanceDisplayName(provider)}
           signIn={false}
           disabled={session !== null}
           onClick={() => {
