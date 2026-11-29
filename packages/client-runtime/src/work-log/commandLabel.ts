@@ -239,11 +239,17 @@ function shellCommandArgumentIndex(
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
     if (option === "--" || !/^[-+]/.test(option)) return null;
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || SHELL_OPTION_BUNDLE_WITH_VALUE.test(option)) {
+    // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
+    const attachesName = shell === "zsh" || shell === "ksh";
+    const takesValue = attachesName
+      ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
+      : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
+    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
       index += 1;
       continue;
     }
-    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(option)) {
+    const flags = attachesName ? option.split("o", 1)[0]! : option;
+    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags)) {
       // fish takes the next token as the script even when it is `--`.
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
     }
