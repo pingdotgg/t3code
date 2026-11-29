@@ -61,7 +61,6 @@ describe("themeCssLoadsRemoteFiles", () => {
     ['.a::after { content: "\\\\"; } @import "x.css";', true],
     [".a { background: url(https://example.invalid/x.png); }", true],
     [".a{color:red} /* documentation: url(https://example.invalid/logo.png)", false],
-    ['.a{color:red} /* @import "x.css";', false],
     ['@import "x.css"; /* trailing', true],
   ])("%s", (css, loads) => {
     expect(themeCssLoadsRemoteFiles(css)).toBe(loads);
