@@ -895,7 +895,6 @@ export function BranchToolbarBranchSelector({
     if (itemValue === checkoutPullRequestItemValue && prReference && onCheckoutPullRequestRequest) {
       beginBranchPick();
       handleOpenChange(false);
-      onComposerFocusRequest?.();
       onCheckoutPullRequestRequest(prReference);
     } else if (
       canChangeThreadBranch &&

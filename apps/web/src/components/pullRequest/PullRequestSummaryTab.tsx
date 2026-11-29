@@ -129,7 +129,7 @@ function CommentIdentity({
 }) {
   const actor = comment.author;
   const profileUrl = actor
-    ? sourceControlClients.get(detail.provider).authorProfileUrl(actor.login, detail.url)
+    ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
     : null;
   return (
     <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-meta">
@@ -887,7 +887,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           actor={actor}
           profileUrl={
             actor
-              ? sourceControlClients.get(detail.provider).authorProfileUrl(actor.login, detail.url)
+              ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
               : null
           }
           createdAt={comment.createdAt}
