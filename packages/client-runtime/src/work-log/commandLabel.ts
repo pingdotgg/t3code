@@ -933,7 +933,13 @@ function staticProgramName(value: string): string | null {
 function leadingPowerShellLiteral(command: string): string | null {
   const input = command.trimStart();
   const quote = input[0];
-  if (quote !== '"' && quote !== "'") return staticProgramName(input.match(/^\S+/u)?.[0] ?? "");
+  if (quote !== '"' && quote !== "'") {
+    const token = input.match(/^\S+/u)?.[0] ?? "";
+    // Quotes (including PowerShell's typographic ones), escapes and subexpressions
+    // can hide a delimiter, so only cut at a delimiter that comes before any of them.
+    const stop = token.match(/[;|&'"`$({‘’‚‛“”„]/u);
+    return staticProgramName(stop && /[;|&]/u.test(stop[0]) ? token.slice(0, stop.index) : token);
+  }
 
   let value = "";
   for (let index = 1; index < input.length; index += 1) {
