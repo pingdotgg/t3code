@@ -20,6 +20,16 @@ test(
     await browser.evaluate(() => {
       const target = document.createElement("textarea");
       target.id = "streamed-paste-target";
+      // Hashes the paste without inserting it: laying out a 1.2M-line paste stalls the page.
+      target.addEventListener("paste", (event) => {
+        event.preventDefault();
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        Object.assign(window, {
+          pastedDigest: crypto.subtle
+            .digest("SHA-256", new TextEncoder().encode(text))
+            .then((digest) => Array.from(new Uint8Array(digest)).join(",")),
+        });
+      });
       document.body.append(target);
       return null;
     });
@@ -57,21 +67,15 @@ test(
 
       const pasted = async () => {
         await browser.evaluate(() => {
-          const target = document.querySelector<HTMLTextAreaElement>("#streamed-paste-target")!;
-          target.value = "";
-          target.focus();
+          document.querySelector<HTMLTextAreaElement>("#streamed-paste-target")!.focus();
           return null;
         });
         await browser.keyboard.press("ControlOrMeta+v");
-        return browser.evaluate(async () => {
-          const text = document.querySelector<HTMLTextAreaElement>("#streamed-paste-target")!.value;
-          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-          return Array.from(new Uint8Array(digest));
-        });
+        return browser.evaluate(() => (window as { pastedDigest?: Promise<string> }).pastedDigest);
       };
       await app.screenshot(`pasted-${name}`);
       const expected = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
-      await expect.poll(pasted).toEqual(Array.from(new Uint8Array(expected)));
+      await expect.poll(pasted).toBe(Array.from(new Uint8Array(expected)).join(","));
     }
   },
 );
