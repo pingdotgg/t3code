@@ -774,7 +774,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
                   <NativeReviewDiffView
                     collapsable={false}
                     testID="review-native-diff-view"
-                    loadingFallback={<ContentStatus loading detail={gt("Loading diff…")} />}
+                    loadingFallback={
+                      <View style={contentStatusContainerStyle}>
+                        <ContentStatus loading detail={gt("Loading diff…")} />
+                      </View>
+                    }
                     refreshing={
                       isPullRefreshing || isSelectedSectionPending || areFilePatchesPending
                     }
