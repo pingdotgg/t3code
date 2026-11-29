@@ -337,9 +337,11 @@ it.effect("notifies the checkpoint worker once per 50 ms window, including the t
       assert.equal(notifications.mock.calls.length, 0);
       vi.advanceTimersByTime(49);
       assert.equal(notifications.mock.calls.length, 0);
+      // A reply at 49 ms must not push the deadline out: a debounced timer would fire at 99 ms.
+      yield* sql`UPDATE counters SET value = 20 WHERE id = 1`;
       vi.advanceTimersByTime(1);
       assert.equal(notifications.mock.calls.length, 1);
-      yield* sql`UPDATE counters SET value = 20 WHERE id = 1`;
+      yield* sql`UPDATE counters SET value = 21 WHERE id = 1`;
       vi.advanceTimersByTime(50);
       assert.equal(notifications.mock.calls.length, 2);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
