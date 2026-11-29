@@ -538,10 +538,7 @@ export interface ChatComposerProps {
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: {
-      focusComposer?: boolean;
-      modelOptions?: ReadonlyArray<import("@t3tools/contracts").ProviderOptionSelection>;
-    },
+    options?: { focusComposer?: boolean },
   ) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
