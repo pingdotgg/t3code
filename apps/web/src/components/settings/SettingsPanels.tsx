@@ -572,6 +572,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.continuationPrompt !== DEFAULT_UNIFIED_SETTINGS.continuationPrompt
       ? ["Continuation message"]
       : []),
+    ...(settings.startNewChatsInPotetoMode !== DEFAULT_UNIFIED_SETTINGS.startNewChatsInPotetoMode
+      ? [gt("Start new chats in poteto-mode")]
+      : []),
     ...(!Equal.equals(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt("Snooze options")]
       : []),
@@ -756,6 +759,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       autoPickProviderAccounts: DEFAULT_UNIFIED_SETTINGS.autoPickProviderAccounts,
       autoSwitchCloudAccounts: DEFAULT_UNIFIED_SETTINGS.autoSwitchCloudAccounts,
       continuationPrompt: DEFAULT_UNIFIED_SETTINGS.continuationPrompt,
+      startNewChatsInPotetoMode: DEFAULT_UNIFIED_SETTINGS.startNewChatsInPotetoMode,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -2013,6 +2017,27 @@ export function ThreadsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="new-chats" title={gt("New chats")}>
+        <SettingsRow
+          serverScoped
+          {...setting("start-new-chats-in-poteto-mode")}
+          description={gt(
+            "Run /poteto-mode from the first turn of every chat you start. A message that starts with its own skill or command is sent as typed.",
+          )}
+          settingKeys={["startNewChatsInPotetoMode"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["startNewChatsInPotetoMode"]}
+              checked={settings.startNewChatsInPotetoMode}
+              onCheckedChange={(checked) =>
+                updateSettings({ startNewChatsInPotetoMode: Boolean(checked) })
+              }
+              aria-label={gt("Start new chats in poteto-mode")}
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="new-projects" title={gt("New projects")}>
         <SettingsRow
           serverScoped

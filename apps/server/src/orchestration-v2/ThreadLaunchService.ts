@@ -285,6 +285,19 @@ export class ThreadLaunchService extends Context.Service<
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
+/** A message that already leads with a skill or command keeps it as its first word. */
+function potetoModeText(text: string): string {
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("/") || trimmed.startsWith("$")) return text;
+  return trimmed.length === 0 ? "/poteto-mode" : `/poteto-mode ${text}`;
+}
+
+const startedByPerson = (input: ThreadLaunchInput) =>
+  input.createdBy === "user" &&
+  (input.creationSource === "web" || input.creationSource === "mobile") &&
+  input.importedNativeThread === undefined &&
+  input.initialMessage?.scheduledTaskId === undefined;
+
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
     const cause = error.cause;
@@ -1568,7 +1581,16 @@ const make = Effect.gen(function* () {
                   (yield* ids.allocate
                     .message({ threadId: candidateThreadId, ordinal: 1 })
                     .pipe(Effect.mapError(mapError(input, "dispatch-message", candidateThreadId)))),
-                text: input.initialMessage.text,
+                text: startedByPerson(input)
+                  ? yield* serverSettings.getSettings.pipe(
+                      Effect.map((settings) =>
+                        settings.startNewChatsInPotetoMode
+                          ? potetoModeText(input.initialMessage!.text)
+                          : input.initialMessage!.text,
+                      ),
+                      Effect.orElseSucceed(() => input.initialMessage!.text),
+                    )
+                  : input.initialMessage.text,
                 ...(input.initialMessage.scheduledTaskId === undefined
                   ? {}
                   : { scheduledTaskId: input.initialMessage.scheduledTaskId }),

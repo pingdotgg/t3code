@@ -1586,6 +1586,11 @@ export const ServerSettings = Schema.Struct({
   continuationPrompt: TrimmedNonEmptyString.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CONTINUATION_PROMPT)),
   ),
+  /**
+   * While on, the first message of a chat a person starts leads with `/poteto-mode`. A message that
+   * already leads with a skill or command is sent as typed.
+   */
+  startNewChatsInPotetoMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2062,6 +2067,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoSwitchCloudAccounts: Schema.optionalKey(Schema.Boolean),
   autoPickProviderAccounts: Schema.optionalKey(Schema.Boolean),
   continuationPrompt: Schema.optionalKey(TrimmedNonEmptyString),
+  startNewChatsInPotetoMode: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
