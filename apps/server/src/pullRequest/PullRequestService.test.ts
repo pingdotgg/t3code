@@ -456,6 +456,15 @@ it.effect(
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
+      // A pull request named by one of the tracked repositories finds its host.
+      const target = yield* resolveTarget(
+        { repository: "acme/api", number: 2 },
+        yield* service.addressedProject("p1" as ProjectId),
+      ).pipe(Effect.result);
+      assert.deepStrictEqual(
+        target._tag === "Success" ? target.success.url : target.failure.message,
+        "https://github.com/acme/api/pull/2",
+      );
     }),
 );
 
