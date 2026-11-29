@@ -1062,7 +1062,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
-  const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
+  const outputImages = expanded ? turnItemOutputImages(shownItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const fetchedOutput =
     !expanded || streamsOutput
@@ -1078,7 +1078,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               ? fetchedDetail.data
                 ? gt("Output is no longer available.")
                 : gt("Loading output…")
-              : null;
+              : turnItemOutputText(shownItem);
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">

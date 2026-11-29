@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  turnItemHasDetail,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -245,5 +250,26 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+});
+
+describe("dynamic tool detail", () => {
+  it("expands a call without arguments when its fetched result has text", () => {
+    const item = toolItem({ type: "text", text: "service ready" });
+    expect(turnItemOutputText(item)).toBe("service ready");
+    expect(turnItemHasDetail(item)).toBe(true);
+  });
+
+  it("expands a call without arguments when its fetched result is an image", () => {
+    const item = toolItem([{ type: "image", mimeType: "image/png" }]);
+    expect(turnItemHasDetail(item)).toBe(true);
+    expect(turnItemOutputImages(item)).toEqual([
+      { _tag: "tool-output-image", threadId: item.threadId, itemId: item.id, index: 0 },
+    ]);
+  });
+
+  it("keeps a call with no arguments and no result closed", () => {
+    expect(turnItemHasDetail(toolItem(undefined))).toBe(false);
+    expect(turnItemHasDetail(toolItem({ type: "text", text: "  " }))).toBe(false);
   });
 });
