@@ -181,7 +181,9 @@ async function odfHtml(
       "text:bibliography-source",
       "table:covered-table-cell",
     ].includes(node.name) ||
-    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none")
+    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
+    // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+    node.attrs["drawooo:display"]?.trim() === "none"
   )
     return "";
   const childImageAlt =
