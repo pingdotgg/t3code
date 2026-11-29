@@ -162,9 +162,7 @@ export function providersWithLimits(
 export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
-    readonly entry: {
-      readonly target: { readonly label: string; readonly _tag?: string | undefined };
-    };
+    readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
@@ -337,15 +335,10 @@ export function collectLimitAccounts(
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const preferredId =
-    preferredEnvironmentId ??
-    [...presentations].find(
-      ([, presentation]) => presentation.entry.target._tag === "PrimaryConnectionTarget",
-    )?.[0] ??
-    null;
-  const orderedPresentations = [...presentations].sort(
-    ([leftId], [rightId]) => Number(rightId === preferredId) - Number(leftId === preferredId),
-  );
+  const onPreferred = (account: LimitAccount) =>
+    account.environments.some(
+      (environment) => environment.environmentId === preferredEnvironmentId,
+    );
   const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
@@ -377,11 +370,14 @@ export function collectLimitAccounts(
       accounts.set(key, next);
       return;
     }
-    const keepPreferred =
-      preferredId !== null &&
-      previous.environments.some((environment) => environment.environmentId === preferredId) &&
-      next.environments.length > 0 &&
-      !next.environments.some((environment) => environment.environmentId === preferredId);
+    // This machine's instance names and colors a merged account, even when it set neither.
+    const identity = onPreferred(previous)
+      ? next.environments.length > 0
+        ? previous
+        : null
+      : onPreferred(next)
+        ? next
+        : null;
     const fresher = Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
     const environments = [
       ...previous.environments,
@@ -396,8 +392,8 @@ export function collectLimitAccounts(
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
     );
-    const displayName = keepPreferred
-      ? previous.displayName
+    const displayName = identity
+      ? identity.displayName
       : (previous.displayName ?? next.displayName);
     accounts.set(key, {
       ...previous,
@@ -407,9 +403,7 @@ export function collectLimitAccounts(
           ? null
           : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
-      accentColor: keepPreferred
-        ? previous.accentColor
-        : (previous.accentColor ?? next.accentColor),
+      accentColor: identity ? identity.accentColor : (previous.accentColor ?? next.accentColor),
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -424,7 +418,7 @@ export function collectLimitAccounts(
     });
   };
   const resolveKey = limitAccountKeyResolver(presentations);
-  for (const [environmentId, presentation] of orderedPresentations) {
+  for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
@@ -443,7 +437,7 @@ export function collectLimitAccounts(
     }
   }
   const labelEnvironment = presentations.size > 1;
-  for (const [environmentId, presentation] of orderedPresentations) {
+  for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`

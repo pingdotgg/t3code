@@ -292,135 +292,48 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
-  it("prefers the primary environment's name and color over an earlier remote entry", () => {
-    const mac = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude - Mac",
-      accentColor: "#ef4444",
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: {
-        checkedAt: "2026-09-03T11:30:00.000Z",
-        windows: [{ ...window, usedPercent: 55 }],
-      },
-    });
-    const mainPc = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude - Main PC",
-      accentColor: "#16a34a",
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: {
-        checkedAt,
-        windows: [{ ...window, usedPercent: 40 }],
-      },
-    });
-    const [primaryAccount] = collectLimitAccounts(
-      new Map([
-        [
-          EnvironmentId.make("env-mac"),
-          {
-            entry: { target: { _tag: "RelayConnectionTarget", label: "MacBook Air" } },
-            serverConfig: { providers: [mac] },
-          },
-        ],
-        [
-          EnvironmentId.make("env-pc"),
-          {
-            entry: { target: { _tag: "PrimaryConnectionTarget", label: "Main PC" } },
-            serverConfig: { providers: [mainPc] },
-          },
-        ],
-      ]),
-    );
-    expect(primaryAccount).toMatchObject({
-      displayName: "Claude - Main PC",
-      accentColor: "#16a34a",
-      environments: [
-        { environmentId: "env-pc", label: "Main PC" },
-        { environmentId: "env-mac", label: "MacBook Air" },
-      ],
-    });
-    expect(primaryAccount?.limits.windows[0]?.usedPercent).toBe(55);
-  });
+  it("names and colors a merged account after this machine's instance", () => {
+    const instance = (
+      displayName: string | undefined,
+      accentColor: string | undefined,
+      usedPercent: number,
+      at: string,
+    ) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        displayName,
+        accentColor,
+        auth: { status: "authenticated", email: "same@example.com" },
+        usageLimits: { checkedAt: at, windows: [{ ...window, usedPercent }] },
+      });
+    const accountFor = (local: ServerProvider) =>
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-mac"),
+            {
+              entry: { target: { label: "MacBook Air" } },
+              serverConfig: {
+                providers: [instance("Claude - Mac", "#ef4444", 55, "2026-09-03T11:30:00.000Z")],
+              },
+            },
+          ],
+          [
+            EnvironmentId.make("env-pc"),
+            { entry: { target: { label: "Main PC" } }, serverConfig: { providers: [local] } },
+          ],
+        ]),
+        EnvironmentId.make("env-pc"),
+      )[0];
 
-  it("keeps an uncolored default primary instance from inheriting a remote machine's name or color", () => {
-    const mac = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude - Mac",
-      accentColor: "#ef4444",
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 55 }] },
-    });
-    const localDefault = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: undefined,
-      accentColor: undefined,
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 40 }] },
-    });
-    const [account] = collectLimitAccounts(
-      new Map([
-        [
-          EnvironmentId.make("env-mac"),
-          {
-            entry: { target: { _tag: "RelayConnectionTarget", label: "MacBook Air" } },
-            serverConfig: { providers: [mac] },
-          },
-        ],
-        [
-          EnvironmentId.make("env-pc"),
-          {
-            entry: { target: { _tag: "PrimaryConnectionTarget", label: "Main PC" } },
-            serverConfig: { providers: [localDefault] },
-          },
-        ],
-      ]),
-    );
-    expect(account?.displayName).toBeNull();
-    expect(account?.accentColor).toBeUndefined();
-  });
+    const named = accountFor(instance("Claude - Main PC", "#16a34a", 40, checkedAt));
+    expect(named).toMatchObject({ displayName: "Claude - Main PC", accentColor: "#16a34a" });
+    expect(named?.limits.windows[0]?.usedPercent).toBe(55);
 
-  it("prefers an explicit preferredEnvironmentId when no entry is PrimaryConnectionTarget", () => {
-    const mac = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude - Mac",
-      accentColor: "#ef4444",
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 55 }] },
-    });
-    const mainPc = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude - Main PC",
-      accentColor: "#16a34a",
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 40 }] },
-    });
-    const [account] = collectLimitAccounts(
-      new Map([
-        [
-          EnvironmentId.make("env-mac"),
-          {
-            entry: { target: { _tag: "RelayConnectionTarget", label: "MacBook Air" } },
-            serverConfig: { providers: [mac] },
-          },
-        ],
-        [
-          EnvironmentId.make("env-host"),
-          {
-            entry: { target: { _tag: "BearerConnectionTarget", label: "Main PC" } },
-            serverConfig: { providers: [mainPc] },
-          },
-        ],
-      ]),
-      EnvironmentId.make("env-host"),
-    );
-    expect(account?.displayName).toBe("Claude - Main PC");
-    expect(account?.accentColor).toBe("#16a34a");
+    const unnamed = accountFor(instance(undefined, undefined, 40, checkedAt));
+    expect(unnamed?.displayName).toBeNull();
+    expect(unnamed?.accentColor).toBeUndefined();
   });
 
   it("uses the freshest reported plan even when the newest quota has no plan", () => {
