@@ -148,6 +148,10 @@ const TEXT_RULES: ReadonlyArray<readonly [string, string]> = [
   ["/.t3/", "/.simplycode/"],
   ['".t3"', '".simplycode"'],
   ["'.t3'", "'.simplycode'"],
+  ['$HOME/.t3"', '$HOME/.simplycode"'],
+  ["readlink .t3)", "readlink .simplycode)"],
+  ['".t3/', '".simplycode/'],
+  ["/.t3`", "/.simplycode`"],
   // Install entry points and any remaining t3.codes links -> this repository.
   ["https://t3.codes/install.sh", `${FORK_RAW_URL}/scripts/install.sh`],
   ["https://t3.codes/install.ps1", `${FORK_RAW_URL}/scripts/install.ps1`],
