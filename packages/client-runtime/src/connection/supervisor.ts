@@ -376,12 +376,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.runForEach((reported) =>
+      Stream.map((reported) => ({ reported, fingerprint: JSON.stringify(reported) })),
+      Stream.runForEach(({ reported, fingerprint }) =>
         Effect.gen(function* () {
-          const fingerprint = JSON.stringify(reported);
           if (fingerprint === handled) return;
           const updated = yield* learn({ activeRoute, reported }).pipe(
-            Effect.catch(() => Effect.succeed(undefined)),
+            Effect.orElseSucceed(() => undefined),
           );
           handled = updated === undefined ? undefined : fingerprint;
           if (updated === undefined) return;
