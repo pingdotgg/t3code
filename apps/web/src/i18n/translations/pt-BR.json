@@ -8967,7 +8967,7 @@
   "f0e853acd2006d53": "Ambientes vinculados",
   "ef10c2dff987f3ea": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
   "2dadb2359422121c": "Workflows",
-  "6de0a60bc4a2e272": "Sugira uma mensagem após uma resposta do Claude, Codex 0.165+ ou OpenCode 2. Pressione Tab para usá-la. Cada sugestão requer uma solicitação extra ao modelo. Reinicie as conversas abertas do Claude para aplicar a configuração.",
+  "83fea72f9e2da17b": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude, do Codex ou do OpenCode 2. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "d4b2a2ec812aafb0": "Sugerir próximo prompt",
   "298c7150a7621c80": "Hosts de dispositivos Simlock",
   "67937aa49179285e": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",

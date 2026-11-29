@@ -8976,7 +8976,7 @@
   "f0e853acd2006d53": "Powiązane środowiska",
   "ef10c2dff987f3ea": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
   "2dadb2359422121c": "Przepływy pracy",
-  "6de0a60bc4a2e272": "Po odpowiedzi Claude, Codex 0.165+ lub OpenCode 2 zaproponuj następną wiadomość. Naciśnij Tab, aby ją wstawić. Każda sugestia wymaga dodatkowego zapytania do modelu. Uruchom ponownie otwarte wątki Claude, aby zastosować ustawienie.",
+  "83fea72f9e2da17b": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze Claude, Codex lub OpenCode 2. Tab ją wpisuje. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Wymaga Codex 0.165+. Wątki Claude aktualizują się po restarcie.",
   "d4b2a2ec812aafb0": "Proponuj następny prompt",
   "298c7150a7621c80": "Hosty urządzeń Simlock",
   "67937aa49179285e": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",

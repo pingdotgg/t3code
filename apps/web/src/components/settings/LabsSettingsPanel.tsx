@@ -300,7 +300,7 @@ function PromptSuggestionsRow() {
       {...searchableSetting("prompt-suggestions-beta")}
       settingKeys={["promptSuggestionsEnabled"]}
       description={gt(
-        "Suggest a message after a Claude, Codex 0.165+, or OpenCode 2 turn. Press Tab to use it. Each suggestion uses an extra model request. Restart open Claude threads to apply this setting.",
+        "Show a predicted next message in the empty composer after a Claude, Codex, or OpenCode 2 turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
       )}
       control={
         <ScopedSwitch

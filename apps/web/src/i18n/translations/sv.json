@@ -8975,7 +8975,7 @@
   "f0e853acd2006d53": "Länkade miljöer",
   "ef10c2dff987f3ea": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "2dadb2359422121c": "Arbetsflöden",
-  "6de0a60bc4a2e272": "Föreslå ett meddelande efter ett svar från Claude, Codex 0.165+ eller OpenCode 2. Tryck på Tab för att använda det. Varje förslag kräver en extra förfrågan till modellen. Starta om öppna Claude-trådar för att använda inställningen.",
+  "83fea72f9e2da17b": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude, Codex eller OpenCode 2. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "d4b2a2ec812aafb0": "Föreslå nästa prompt",
   "298c7150a7621c80": "Simlock-enhetsvärdar",
   "67937aa49179285e": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
