@@ -543,6 +543,8 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.memory.forget": "stays in the app: 6 (deleting or archiving)",
   "kin.memory.restore":
     "not reached yet: forgetting ends the sharing approval and search_memory only reads current lines",
+  "kin.memory.readRules": "stays in the app: 5 (host, company sections and settings)",
+  "kin.memory.saveRules": "stays in the app: 5 (host, company sections and settings)",
   "kin.memory.setTeamMemory": "stays in the app: 5 (host, company sections and settings)",
   "kin.work.summary": "not a person action (screens only: Tasks screen counts)",
   "kin.work.list": ["list_tasks", "list_my_tasks", "list_invoices", "list_entries"],

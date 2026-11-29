@@ -227,6 +227,8 @@ export const memory = Layer.succeed(
     ensureCheckouts: () => Effect.die("Unused"),
     prepareWakeup: () => Effect.die("Unused"),
     readIndex: () => Effect.die("Unused"),
+    rememberPublished: () => Effect.die("Unused"),
+    readRulesBook: () => Effect.die("Unused"),
     readRules: () => Effect.die("Unused"),
     // A reminder asked for in fixture-room, which only some tests create.
     query: () =>

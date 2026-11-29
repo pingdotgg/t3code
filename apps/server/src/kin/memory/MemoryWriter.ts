@@ -11,6 +11,11 @@ import { isCheckoutPath } from "./checkoutPaths.ts";
 import * as MemoryCache from "./MemoryCache.ts";
 import {
   KinChatError,
+  KinMemoryRulesChanged,
+  type KinMemoryRulesPairAgain,
+  KinMemoryRulesTooLarge,
+  type KinMemoryRules,
+  type KinMemorySaveRulesInput,
   MemoryItemFrontMatter,
   type KinAgentId,
   type KinChatId,
@@ -44,6 +49,7 @@ import {
   MemoryNotFound,
   MemoryDuplicateId,
   shadowBranch,
+  maxBlobBytes,
 } from "./Memory.ts";
 import {
   changedKeys,
@@ -237,6 +243,20 @@ export class MemoryWriter extends Context.Service<
       wakeupId: string,
       outcome: "completed" | "failed",
     ) => Effect.Effect<{ commit: string }, Failure>;
+    readonly readRulesBook: (
+      orgId: KinOrgId,
+    ) => Effect.Effect<KinMemoryRules, Failure | KinMemoryRulesTooLarge>;
+    readonly saveRulesBook: (
+      input: KinMemorySaveRulesInput,
+      authenticate: Effect.Effect<string, KinChatError | KinMemoryRulesPairAgain>,
+    ) => Effect.Effect<
+      KinMemoryRules,
+      | Failure
+      | KinChatError
+      | KinMemoryRulesChanged
+      | KinMemoryRulesPairAgain
+      | KinMemoryRulesTooLarge
+    >;
     readonly dreamBase: (
       orgId: KinOrgId,
     ) => Effect.Effect<{ head: string; files: ReadonlyMap<string, Buffer> }, Failure>;
@@ -356,7 +376,6 @@ const make = Effect.gen(function* () {
   const unquotedHeads = new Map<string, string>();
   const recovery = yield* MemoryRecoveryHooks;
   // Shadow branches whose last push was refused; the owner hears once until a push lands.
-  const unpushedShadows = new Set<string>();
   const authority = yield* MemoryWriterAuthority;
   const hooks = yield* MemoryWriterHooks;
   const lander = yield* MemoryLander.MemoryLander;
@@ -663,6 +682,25 @@ const make = Effect.gen(function* () {
     const paths = yield* memory.ensureCheckouts(orgId);
     return paths;
   });
+  const oversizedRules = (revision: KinMemoryRules["revision"], sizeBytes: number) =>
+    new KinMemoryRulesTooLarge({
+      revision,
+      sizeBytes,
+      maxBytes: maxBlobBytes,
+      message: `The saved standing rules are ${sizeBytes} bytes, above the ${maxBlobBytes}-byte limit; replace them with a shorter rulebook.`,
+    });
+  const existingRulesCheckout = Effect.fn("MemoryWriter.existingRulesCheckout")(function* (
+    orgId: KinOrgId,
+  ) {
+    const { writer } = yield* memory.checkoutPaths(orgId);
+    if (!(yield* io(orgId, fs.exists(writer))))
+      return yield* new MemoryCheckoutInvalid({
+        orgId,
+        operation: "rules",
+        reason: "The memory repository is not available locally yet",
+      });
+    return yield* validate(orgId);
+  });
   // Every caller holds the writer lock, and the marker only changes under it.
   const refuseDuringPurge = Effect.fn("MemoryWriter.refuseDuringPurge")(function* (
     orgId: KinOrgId,
@@ -750,6 +788,7 @@ const make = Effect.gen(function* () {
     parentFiles: ReadonlyMap<string, Buffer>,
     changes: ReadonlyMap<string, Buffer>,
     message: string,
+    rulesAuthor?: string,
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -757,6 +796,12 @@ const make = Effect.gen(function* () {
         const env = {
           GIT_INDEX_FILE: `${temporary}/index`,
           ...(yield* memoryIdentity(config, app)),
+          ...(rulesAuthor === undefined
+            ? {}
+            : {
+                GIT_AUTHOR_NAME: rulesAuthor,
+                GIT_AUTHOR_EMAIL: "kin-owner@localhost",
+              }),
         };
         yield* git(orgId, writer, ["read-tree", "--empty"], env);
         const entries = yield* treeAt(orgId, writer, parent);
@@ -765,7 +810,9 @@ const make = Effect.gen(function* () {
         for (const [file, bytes] of changes) finalFiles.set(file, bytes);
         const expected = new Map<string, { mode: string; sha: string }>();
         for (const [file, bytes] of finalFiles) {
-          if (changes.has(file)) yield* safePath(orgId, writer, file, true);
+          // The separate authenticated rules method can pass only this fixed path.
+          if (changes.has(file) && !(file === "rules.md" && rulesAuthor !== undefined))
+            yield* safePath(orgId, writer, file, true);
           const input = `${temporary}/blob`;
           yield* io(orgId, fs.writeFile(input, bytes));
           const mode = changes.has(file) ? "100644" : (metadata.get(file)?.mode ?? "100644");
@@ -1234,36 +1281,8 @@ const make = Effect.gen(function* () {
               ctx.level === "L0" ? shadowBranch(ctx.agentId) : (config.defaultBranch ?? "main");
             const onMain = branch === (config.defaultBranch ?? "main");
             if (onMain && mainWrites === "refused") return yield* refuseMainWrite(orgId);
-            const viaPullRequest = onMain && mainWrites === "pull_request";
             const recorded = yield* branchHead(orgId, writer, branch);
-            const unpushedKey = `${orgId}\u0000${branch}`;
-            const push = (sha: string) =>
-              git(orgId, writer, ["push", "--", repo.repoUrl, `${sha}:refs/heads/${branch}`]).pipe(
-                Effect.tap(() => Effect.sync(() => unpushedShadows.delete(unpushedKey))),
-                // A shadow commit is already what the lead reads, so a refused push leaves it on this server only.
-                Effect.tapError(() =>
-                  onMain || unpushedShadows.has(unpushedKey)
-                    ? Effect.void
-                    : Effect.sync(() => unpushedShadows.add(unpushedKey)).pipe(
-                        Effect.andThen(
-                          recovery.notify({
-                            orgId,
-                            branch,
-                            reason: `The memory repo refused ${branch}, so this agent's shadow memory is only on this server. Kin pushes it again with the next commit; check that the memory deploy key can push kin/shadow/*`,
-                          }),
-                        ),
-                      ),
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new MemorySyncConflict({
-                      orgId,
-                      operation: "push",
-                      reason: "Push rejected; retry or reconcile remote",
-                      cause,
-                    }),
-                ),
-              );
+            const publish = lander.signal(orgId, onMain ? undefined : branch);
             return yield* Effect.gen(function* () {
               const subject = wakeupSubject(ctx);
               const fingerprintOf = () =>
@@ -1288,8 +1307,7 @@ const make = Effect.gen(function* () {
                     !body.includes(`Kin-Request: ${fingerprint}`))
                 )
                   return yield* new MemoryWriteRejected({ reason: "Different wake-up retry" });
-                if (viaPullRequest) yield* lander.signal(orgId);
-                else yield* push(recorded);
+                yield* publish;
                 return { commit: own };
               }
               if (outcome === "failed") state.files.clear();
@@ -1374,12 +1392,107 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               );
-              if (viaPullRequest) yield* lander.signal(orgId);
-              else yield* push(commit);
+              yield* publish;
               return { commit };
             }).pipe(Effect.ensuring(Effect.sync(() => finish(orgId, wakeupId))));
           }),
         ),
+      ),
+    ),
+    readRulesBook: Effect.fn("MemoryWriter.readRulesBook")((orgId) =>
+      locked(
+        orgId,
+        Effect.gen(function* () {
+          yield* existingRulesCheckout(orgId);
+          const head = yield* memory.anchor(orgId, config.defaultBranch ?? "main");
+          const { book, oversizedBytes } = yield* memory.readRulesBook(orgId, head);
+          return oversizedBytes === undefined
+            ? book
+            : yield* oversizedRules(book.revision, oversizedBytes);
+        }),
+      ),
+    ),
+    saveRulesBook: Effect.fn("MemoryWriter.saveRulesBook")((input, authenticate) =>
+      locked(
+        input.orgId,
+        Effect.gen(function* () {
+          const { orgId, revision, text } = input;
+          yield* authenticate;
+          const bytes = Buffer.from(text);
+          if (bytes.length > maxBlobBytes)
+            return yield* new KinChatError({
+              reason: "limit",
+              message: "Standing rules must be 256 KiB or smaller.",
+            });
+          if (bytes.toString("utf8") !== text)
+            return yield* new KinChatError({
+              reason: "invalid_state",
+              message: "Standing rules must be valid UTF-8 text.",
+            });
+          const { writer } = yield* existingRulesCheckout(orgId);
+          yield* refuseDuringPurge(orgId);
+          const branch = config.defaultBranch ?? "main";
+          const head = yield* branchHead(orgId, writer, branch);
+          const {
+            book: current,
+            present,
+            oversizedBytes,
+          } = yield* memory.readRulesBook(orgId, head);
+          yield* authenticate;
+          if (revision !== current.revision) {
+            if (oversizedBytes !== undefined)
+              return yield* oversizedRules(current.revision, oversizedBytes);
+            return yield* new KinMemoryRulesChanged({
+              message: "Standing rules changed since you opened them.",
+              current,
+            });
+          }
+          if (present && oversizedBytes === undefined && current.text === text) return current;
+          if (mainWrites === "refused")
+            return yield* new KinChatError({
+              reason: "invalid_state",
+              message:
+                "Standing rules can’t be saved on this host because memory has no way to publish; ask the host administrator to set up memory publishing.",
+            });
+          const findings = yield* scanner.scan({
+            orgId,
+            files: [{ path: "rules.md", content: bytes }],
+          });
+          if (findings.length > 0)
+            return yield* new KinChatError({
+              reason: "invalid_state",
+              message: "Standing rules can’t contain credentials.",
+            });
+          const author = yield* authenticate;
+          const commit = yield* writeCommit(
+            orgId,
+            writer,
+            head,
+            yield* filesAt(orgId, writer, head),
+            new Map([["rules.md", bytes]]),
+            "Update standing rules in Kin\n",
+            author,
+          );
+          const { book: result } = yield* memory.readRulesBook(orgId, commit);
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* authenticate;
+              const ref = `refs/heads/${branch}`;
+              yield* git(orgId, writer, ["update-ref", "--no-deref", ref, commit, head]);
+              yield* memory
+                .record(orgId, branch, head, commit)
+                .pipe(
+                  Effect.onError(() =>
+                    git(orgId, writer, ["update-ref", "--no-deref", ref, head, commit]).pipe(
+                      Effect.ignore,
+                    ),
+                  ),
+                );
+              yield* lander.signal(orgId);
+            }),
+          );
+          return result;
+        }),
       ),
     ),
     dreamBase: Effect.fn("MemoryWriter.dreamBase")((orgId) =>

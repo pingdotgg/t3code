@@ -373,64 +373,73 @@ it.effect("a memory write the writer refuses every night tells the owner once pe
   }).pipe(Effect.provide(daytimeServices)),
 );
 
-it.effect("background memory refusals open one silent notice in the owner's private chat", () =>
-  Effect.gen(function* () {
-    yield* seed;
-    const sql = yield* SqlClient.SqlClient;
-    const { writeEpisode } = yield* MemoryRecoveryHooks;
-    if (writeEpisode === undefined) return assert.fail("Missing memory notices");
-    yield* Effect.all(
-      [
-        writeEpisode(orgId, "deleted-quotes", "remote"),
-        writeEpisode(orgId, "deleted-quotes", "remote"),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
-    yield* writeEpisode(orgId, "deleted-quotes", "scanner");
-    yield* writeEpisode(orgId, "deleted-quotes", "remote");
-    const rows = sql<{ chatId: string; person: string; silent: number; open: number }>`SELECT
+it.effect.each(["deleted-quotes", "online-copy"] as const)(
+  "background %s refusals open one silent notice in the owner's private chat",
+  (operation) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const { writeEpisode } = yield* MemoryRecoveryHooks;
+      if (writeEpisode === undefined) return assert.fail("Missing memory notices");
+      const refusal = operation === "online-copy" ? "direct-push-refused" : "remote";
+      yield* Effect.all(
+        [writeEpisode(orgId, operation, refusal), writeEpisode(orgId, operation, refusal)],
+        { concurrency: "unbounded", discard: true },
+      );
+      if (operation === "online-copy") {
+        const rows = yield* sql<{ body: string }>`SELECT body FROM kin_messages
+        WHERE org_id = ${orgId} AND message_id LIKE 'kin-memory-write:%'`;
+        assert.deepStrictEqual(rows, [
+          {
+            body: "Memory is saved here, but the repository refused to publish it; ask the host administrator to check write access and branch protection.",
+          },
+        ]);
+      }
+      yield* writeEpisode(orgId, operation, "scanner");
+      yield* writeEpisode(orgId, operation, refusal);
+      const rows = sql<{ chatId: string; person: string; silent: number; open: number }>`SELECT
         m.chat_id AS "chatId", w.person_id AS person, m.silent,
         w.resolved_at IS NULL AS open
       FROM kin_messages m JOIN kin_waiting w
         ON w.org_id = m.org_id AND w.message_id = m.message_id
       WHERE m.org_id = ${orgId} AND m.message_id LIKE 'kin-memory-write:%'
       ORDER BY m.seq`;
-    assert.deepStrictEqual(yield* rows, [
-      { chatId: "rhea-chief", person: "rhea", silent: 1, open: 1 },
-      { chatId: "rhea-chief", person: "rhea", silent: 1, open: 1 },
-    ]);
-    const chat = yield* Chat.KinChatService;
-    const [answered] = yield* sql<{ waitingId: string }>`SELECT waiting_id AS "waitingId"
-      FROM kin_waiting WHERE org_id = ${orgId} AND message_id LIKE 'kin-memory-write:%:remote:%'`;
-    if (answered === undefined) return assert.fail("Missing owner notice");
-    yield* chat.resolveNotice({
-      orgId,
-      waitingId: KinWaitingId.make(answered.waitingId),
-      resolution: "answered",
-    });
-    yield* writeEpisode(orgId, "deleted-quotes", "remote");
-    assert.deepStrictEqual(
-      (yield* rows).map(({ open }) => open),
-      [0, 1],
-    );
-    yield* writeEpisode(orgId, "deleted-quotes", undefined);
-    assert.deepStrictEqual(
-      (yield* rows).map(({ open }) => open),
-      [0, 0],
-    );
-    yield* writeEpisode(orgId, "deleted-quotes", "remote");
-    assert.deepStrictEqual(
-      (yield* rows).map(({ open }) => open),
-      [0, 0, 1],
-    );
-  }).pipe(
-    Effect.provide(
-      OwnerNotices.layer.pipe(
-        Layer.provideMerge(services),
-        withFixtureClock(DAY_START + 13 * HOUR),
+      assert.deepStrictEqual(yield* rows, [
+        { chatId: "rhea-chief", person: "rhea", silent: 1, open: 1 },
+        { chatId: "rhea-chief", person: "rhea", silent: 1, open: 1 },
+      ]);
+      const chat = yield* Chat.KinChatService;
+      const [answered] = yield* sql<{ waitingId: string }>`SELECT waiting_id AS "waitingId"
+      FROM kin_waiting WHERE org_id = ${orgId} AND message_id LIKE ${`kin-memory-write:%:${refusal}:%`}`;
+      if (answered === undefined) return assert.fail("Missing owner notice");
+      yield* chat.resolveNotice({
+        orgId,
+        waitingId: KinWaitingId.make(answered.waitingId),
+        resolution: "answered",
+      });
+      yield* writeEpisode(orgId, operation, refusal);
+      assert.deepStrictEqual(
+        (yield* rows).map(({ open }) => open),
+        [0, 1],
+      );
+      yield* writeEpisode(orgId, operation, undefined);
+      assert.deepStrictEqual(
+        (yield* rows).map(({ open }) => open),
+        [0, 0],
+      );
+      yield* writeEpisode(orgId, operation, refusal);
+      assert.deepStrictEqual(
+        (yield* rows).map(({ open }) => open),
+        [0, 0, 1],
+      );
+    }).pipe(
+      Effect.provide(
+        OwnerNotices.layer.pipe(
+          Layer.provideMerge(services),
+          withFixtureClock(DAY_START + 13 * HOUR),
+        ),
       ),
     ),
-  ),
 );
 
 const decodeCard = Schema.decodeUnknownSync(Schema.fromJsonString(KinHostTroubleCard));

@@ -21,6 +21,8 @@ export const MEMORY_WRITE_FAILURE_WORDS = {
     "Kin couldn't send the memory changes to the online copy. What is already saved on this server goes up with the next memory change; if this stays, ask whoever looks after Kin to check the memory repository's access.",
   review:
     "GitHub didn't accept Kin's memory changes. They are kept on this server; ask whoever looks after Kin to check the memory repository's rules on GitHub.",
+  "direct-push-refused":
+    "Memory is saved here, but the repository refused to publish it; ask the host administrator to check write access and branch protection.",
   "online-conflict":
     "Kin couldn't combine the memory changes made on GitHub with the ones saved here, so both are kept apart. Ask whoever looks after Kin to settle the two in the memory repository.",
   "review-needed":

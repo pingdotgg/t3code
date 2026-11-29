@@ -268,6 +268,7 @@ type HarnessOptions = {
   readonly cacheWrites?: ReadonlyMap<number, number>;
   readonly compactsOn?: number;
   readonly prepare?: Memory.Memory["Service"]["prepareWakeup"];
+  readonly memoryChanges?: Pick<Memory.Memory["Service"], "changedItems" | "standingChange">;
   /** Reads a memory item; by default no item exists. */
   readonly readItem?: Memory.Memory["Service"]["readItemQuietly"];
   /** Each turn opens a command approval and ends only once it is answered. */
@@ -973,8 +974,15 @@ function parts(options: HarnessOptions) {
           })),
       checkoutPaths: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
       ensureCheckouts: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
+      rememberPublished: () => Effect.die("Unused"),
+      readRulesBook: () => Effect.die("Unused"),
       readRules: () => Effect.sync(() => options.standingRules?.() ?? "invented standing"),
-      standingChange: () => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at }))),
+      standingChange:
+        options.memoryChanges?.standingChange ??
+        (() => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at })))),
+      ...(options.memoryChanges?.changedItems === undefined
+        ? {}
+        : { changedItems: options.memoryChanges.changedItems }),
       readPromptSnapshot: () =>
         Effect.succeed({ rules: "rules", index: "index", items: [], bodies: new Map() }),
       readItemQuietly:
