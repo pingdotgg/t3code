@@ -192,6 +192,16 @@ describe("idleCompactionWindow", () => {
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
 
+  it("compacts a thread whose auto-compact point keeps it below 200K", () => {
+    // autoCompactWindow 203000 on a 1M window: Claude compacts at 170K.
+    const lowered = records({ cacheExpiresInMs: 60 * MINUTE_MS, usedTokens: 150_000 });
+    lowered.providerTurns = lowered.providerTurns.map((turn) => ({
+      ...turn,
+      tokenUsage: { ...turn.tokenUsage!, maxTokens: 1_000_000, autoCompactThreshold: 170_000 },
+    }));
+    expect(idleCompactionWindow(lowered, NOW_MS)).not.toBeNull();
+  });
+
   it("still compacts while a delegated child thread runs on its own", () => {
     const delegating = records({ cacheExpiresInMs: 60 * MINUTE_MS });
     delegating.turnItems = [
