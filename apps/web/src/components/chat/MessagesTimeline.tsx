@@ -5,7 +5,8 @@ import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { useLayoutPane, useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import {
   ActivityShimmerOverlay,
@@ -552,6 +553,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listState.rememberedPosition?.atEnd === false || findOpen ? null : listIdentityKey,
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
+  const paneVisible = useLayoutPane().visible;
+  const [drawnSizeEpoch, setDrawnSizeEpoch] = useState(0);
+  const sizedWhileHiddenRef = useRef(false);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -1287,6 +1291,30 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
 
+  // Undrawn (hidden pane or window), the list still sizes rows it re-renders, at that hidden
+  // layout's width, and gets no resize report. Shown again, a row back at its last reported size
+  // reports nothing and keeps the hidden size, so the shown list measures its mounted rows again.
+  const noteItemSizeChanged = useStableCallback(() => {
+    if (!paneVisible || document.visibilityState !== "visible") sizedWhileHiddenRef.current = true;
+    scheduleMinimapRefresh();
+  });
+  const remeasureRowsSizedWhileHidden = useStableCallback(() => {
+    if (!sizedWhileHiddenRef.current || !paneVisible || document.visibilityState !== "visible") {
+      return;
+    }
+    sizedWhileHiddenRef.current = false;
+    setDrawnSizeEpoch((epoch) => epoch + 1);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures rows sized while the pane was hidden before the shown pane paints
+  useLayoutEffect(() => {
+    if (paneVisible) remeasureRowsSizedWhileHidden();
+  }, [paneVisible, remeasureRowsSizedWhileHidden]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the window coming back to re-measure rows sized while it was hidden
+  useEffect(
+    () => subscribeDocumentReturn(remeasureRowsSizedWhileHidden),
+    [remeasureRowsSizedWhileHidden],
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
     if (!restoringThreadPosition) scheduleMinimapRefresh();
@@ -1811,6 +1839,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const listExtraData = {
     identity: listIdentityKey,
+    drawnSizeEpoch,
     rowCount: rows.length,
     sharedState,
     foldRevealBaseIds,
@@ -1956,7 +1985,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   maintainScrollAtEndThreshold={1}
                   immediateWebShrinks={workingHistoryCollapsing}
                   onScroll={handleScroll}
-                  onItemSizeChanged={scheduleMinimapRefresh}
+                  onItemSizeChanged={noteItemSizeChanged}
                   onMetricsChange={scheduleMinimapRefresh}
                   // Keyboard scrolling only moves the focused element; F6 and clicks land here.
                   tabIndex={-1}
