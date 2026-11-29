@@ -23,6 +23,7 @@ conn-ffi = { path = "crates/conn-ffi" }
 conn-image-cache = { path = "crates/conn-image-cache" }
 conn-mcp-client = { path = "crates/conn-mcp-client" }
 conn-orbit = { path = "crates/conn-orbit" }
+conn-panel-proto = { path = "crates/conn-panel-proto" }
 conn-process = { path = "crates/conn-process" }
 conn-state = { path = "crates/conn-state" }
 conn-theme = { path = "crates/conn-theme" }

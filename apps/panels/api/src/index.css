@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  /* Dark Ocean defaults (overridden live via window.__connPanel.setTheme) */
+  --background: #161a1e;
+  --foreground: #fbfcfd;
+  --muted: #1e2328;
+  --muted-foreground: #9b9fa4;
+  --card: #121519;
+  --card-foreground: #fbfcfd;
+  --popover: #2a2f35;
+  --popover-foreground: #fbfcfd;
+  --secondary: #262c33;
+  --secondary-foreground: #fbfcfd;
+  --border: #2b2e32;
+  --ring: #a8b7ca;
+  --primary: #b6c5d7;
+  --primary-foreground: #1b1d20;
+  --accent: #353c45;
+  --accent-foreground: #fbfcfd;
+  --destructive: #ef4444;
+  --destructive-foreground: #f87171;
+  --success: #10b981;
+  --success-foreground: #34d399;
+  --warning: #f59e0b;
+  --warning-foreground: #fbbf24;
+  --info: #3b82f6;
+  --info-foreground: #60a5fa;
+  --code-background: #0d0f12;
+  --shell-field: #25292d;
+  --shell-control: #272b2e;
+  --shell-divider: #2b2e32;
+  --radius: 0.5rem;
+  --control-radius: 0.5rem;
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-code-background: var(--code-background);
+  --color-shell-field: var(--shell-field);
+  --color-shell-control: var(--shell-control);
+  --color-shell-divider: var(--shell-divider);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-control: var(--control-radius);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.25rem;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+* {
+  border-color: var(--shell-divider);
+}
+
+/* Subtle macOS-like scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground) 28%, transparent);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}

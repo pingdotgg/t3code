@@ -41,7 +41,8 @@ use self::protocol::{
     mcp_document_src, mcp_resource_bytes, normalize_tool_result, read_html_guest_message,
     read_turn_item_tool_call, request_error_message,
 };
-use self::view::{IsolatedSurface, SecretUrl, SurfaceEvent};
+use self::view::SecretUrl;
+pub(crate) use self::view::{IsolatedSurface, SurfaceEvent};
 use super::card_face::{
     CARD_BODY_RADIUS_PX, CARD_ICON_PX, CardFace, card_colors, card_header, card_shell,
 };

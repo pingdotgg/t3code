@@ -73,7 +73,7 @@ impl fmt::Debug for SecretUrl {
 
 /// What the page tells the owner.
 #[derive(Debug)]
-pub(super) enum SurfaceEvent {
+pub(crate) enum SurfaceEvent {
     /// The host page finished loading; its script is ready for [`IsolatedSurface::run_js`].
     PageLoaded,
     /// One JSON line the host page wrote with the surface prefix. Untrusted.
@@ -83,16 +83,17 @@ pub(super) enum SurfaceEvent {
     UserInput,
 }
 
-pub(super) struct IsolatedSurface {
+pub(crate) struct IsolatedSurface {
     tokens: Tokens,
     ax_id: SharedString,
     ax_label: SharedString,
+    corner_radius_px: f32,
     prefix: String,
     /// The loopback URL of the host page. Its path is a random token, so it stays out of logs;
     /// the page holds no signed URL.
     page_url: String,
     /// Serves the host page; dropping it stops the server.
-    page_server: Option<LocalPage>,
+    _page_server: Option<LocalPage>,
     focus_handle: FocusHandle,
     view: Rc<RefCell<Option<BrowserView>>>,
     rendered_frame: Option<(u64, Arc<RenderImage>)>,
@@ -190,9 +191,10 @@ impl IsolatedSurface {
             tokens,
             ax_id: ax_id.into(),
             ax_label: ax_label.into(),
+            corner_radius_px: crate::chat::card_face::CARD_BODY_RADIUS_PX,
             prefix,
             page_url,
-            page_server,
+            _page_server: page_server,
             focus_handle: cx.focus_handle(),
             view: Rc::new(RefCell::new(None)),
             rendered_frame: None,
@@ -219,13 +221,61 @@ impl IsolatedSurface {
         surface
     }
 
-    pub(super) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
+    /// Creates an offscreen CEF surface that loads `page_url` directly (no [`LocalPage`] server,
+    /// flush square corners) for web-hosted right panels.
+    #[cfg(feature = "panel-api")]
+    pub(crate) fn new_url(
+        page_url: String,
+        ax_id: impl Into<SharedString>,
+        ax_label: impl Into<SharedString>,
+        tokens: Tokens,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let phase = if page_url.is_empty() {
+            SurfacePhase::PageUnavailable
+        } else {
+            initial_phase()
+        };
+        let mut surface = Self {
+            tokens,
+            ax_id: ax_id.into(),
+            ax_label: ax_label.into(),
+            corner_radius_px: 0.0,
+            prefix: String::new(),
+            page_url,
+            _page_server: None,
+            focus_handle: cx.focus_handle(),
+            view: Rc::new(RefCell::new(None)),
+            rendered_frame: None,
+            last_bounds: Rc::new(Cell::new(None)),
+            last_scale: Rc::new(Cell::new(window.scale_factor().max(1.0))),
+            applied_size: Rc::new(Cell::new(None)),
+            applied_hidden: Rc::new(Cell::new(None)),
+            creating_view: Rc::new(Cell::new(false)),
+            visible: Rc::new(Cell::new(true)),
+            phase,
+            polling_runtime: false,
+            wake_task: None,
+            event_task: None,
+        };
+        cx.on_release(|this: &mut Self, cx| {
+            if let Some((_, image)) = this.rendered_frame.take() {
+                cx.defer(move |cx| cx.drop_image(image, None));
+            }
+        })
+        .detach();
+        surface.start_runtime(cx);
+        surface
+    }
+
+    pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.tokens = tokens;
         cx.notify();
     }
 
     /// Hidden surfaces stop painting and mute; showing one starts the runtime if it had not.
-    pub(super) fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
         if self.visible.get() == visible {
             return;
         }
@@ -243,7 +293,7 @@ impl IsolatedSurface {
     }
 
     /// Runs `code` in the host page. The owner builds it from trusted text and JSON only.
-    pub(super) fn run_js(&self, code: &str) {
+    pub(crate) fn run_js(&self, code: &str) {
         if let Some(view) = self.view.borrow().as_ref() {
             view.execute_javascript(code);
         }
@@ -257,8 +307,8 @@ impl IsolatedSurface {
     }
 
     fn start_runtime(&mut self, cx: &mut Context<'_, Self>) {
-        // Without its server there is no page to load, so Chromium has nothing to start for.
-        if self.page_server.is_none() {
+        // Without a page URL there is nothing to load, so Chromium has nothing to start for.
+        if self.page_url.is_empty() {
             return;
         }
         if self.view.borrow().is_some() {
@@ -377,6 +427,9 @@ impl IsolatedSurface {
                         tokio::sync::mpsc::channel::<SurfaceEvent>(EVENT_QUEUE);
                     let console_tx = event_tx.clone();
                     browser_view.on_console_message(move |message| {
+                        if prefix.is_empty() {
+                            return false;
+                        }
                         let Some(rest) = message.strip_prefix(prefix.as_str()) else {
                             return false;
                         };
@@ -689,6 +742,7 @@ impl Render for IsolatedSurface {
         let visible = self.visible.clone();
         let applied_size = self.applied_size.clone();
         let applied_hidden = self.applied_hidden.clone();
+        let corner_radius_px = self.corner_radius_px;
 
         let page_canvas = canvas(
             move |bounds, window, cx| {
@@ -732,7 +786,7 @@ impl Render for IsolatedSurface {
                     let _ = window.paint_image(
                         bounds,
                         bounds,
-                        Corners::all(px(crate::chat::card_face::CARD_BODY_RADIUS_PX)),
+                        Corners::all(px(corner_radius_px)),
                         image.clone(),
                         0,
                         false,
