@@ -21,7 +21,6 @@ import {
   type RunId,
   type RuntimeMode,
   type ScheduledTaskId,
-  type ServerSettings as ServerSettingsValue,
   type GitCommandError,
   type GitManagerServiceError,
   TaskFolderError,
@@ -286,18 +285,11 @@ export class ThreadLaunchService extends Context.Service<
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
-/**
- * A person's new chat leads with `newChatPrefix` while it is on. A message that already leads with
- * a skill or command keeps it, so its own invocation stays the first word.
- */
-function newChatText(
-  text: string,
-  settings: Pick<ServerSettingsValue, "newChatPrefixEnabled" | "newChatPrefix">,
-): string {
-  if (!settings.newChatPrefixEnabled) return text;
+/** A message that already leads with a skill or command keeps it as its first word. */
+function potetoModeText(text: string): string {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("/") || trimmed.startsWith("$")) return text;
-  return trimmed.length === 0 ? settings.newChatPrefix : `${settings.newChatPrefix} ${text}`;
+  return trimmed.length === 0 ? "/poteto-mode" : `/poteto-mode ${text}`;
 }
 
 const startedByPerson = (input: ThreadLaunchInput) =>
@@ -1591,7 +1583,11 @@ const make = Effect.gen(function* () {
                     .pipe(Effect.mapError(mapError(input, "dispatch-message", candidateThreadId)))),
                 text: startedByPerson(input)
                   ? yield* serverSettings.getSettings.pipe(
-                      Effect.map((settings) => newChatText(input.initialMessage!.text, settings)),
+                      Effect.map((settings) =>
+                        settings.startNewChatsInPotetoMode
+                          ? potetoModeText(input.initialMessage!.text)
+                          : input.initialMessage!.text,
+                      ),
                       Effect.orElseSucceed(() => input.initialMessage!.text),
                     )
                   : input.initialMessage.text,

@@ -1099,8 +1099,8 @@ it.effect("keeps native maintenance commands out of steering and restart message
   }),
 );
 
-it.effect("a person's new chat leads with the new-chat prefix while it is on", () => {
-  const harness = makeHarness({ serverSettings: { newChatPrefixEnabled: true } });
+it.effect("a person's new chat starts in poteto-mode while the setting is on", () => {
+  const harness = makeHarness({ serverSettings: { startNewChatsInPotetoMode: true } });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const firstText = (input: ThreadLaunch.ThreadLaunchInput) =>

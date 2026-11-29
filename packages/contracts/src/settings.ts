@@ -1437,7 +1437,6 @@ export const StorageCleanupSettings = Schema.Struct({
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
 export const DEFAULT_CONTINUATION_PROMPT = "Continue where you left off.";
-export const DEFAULT_NEW_CHAT_PREFIX = "/poteto-mode";
 
 export const DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT = 500;
 export const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
@@ -1588,14 +1587,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CONTINUATION_PROMPT)),
   ),
   /**
-   * While on, the first message of a chat a person starts leads with `newChatPrefix`, so a skill
-   * such as `/poteto-mode` runs from the first turn. A message that already leads with a skill or
-   * command is sent as typed.
+   * While on, the first message of a chat a person starts leads with `/poteto-mode`. A message that
+   * already leads with a skill or command is sent as typed.
    */
-  newChatPrefixEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  newChatPrefix: TrimmedNonEmptyString.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_NEW_CHAT_PREFIX)),
-  ),
+  startNewChatsInPotetoMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2072,8 +2067,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoSwitchCloudAccounts: Schema.optionalKey(Schema.Boolean),
   autoPickProviderAccounts: Schema.optionalKey(Schema.Boolean),
   continuationPrompt: Schema.optionalKey(TrimmedNonEmptyString),
-  newChatPrefixEnabled: Schema.optionalKey(Schema.Boolean),
-  newChatPrefix: Schema.optionalKey(TrimmedNonEmptyString),
+  startNewChatsInPotetoMode: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
