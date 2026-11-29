@@ -409,7 +409,6 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       openFence === null &&
       fenceMatch !== null &&
       INDENTED_CODE_PATTERN.test(line) &&
-      (indentedCodeLines !== undefined || LIST_ITEM_PATTERN.test(line)) &&
       (indentedCodeLines ??= topLevelIndentedCodeLines(body)).has(index + 1)
     ) {
       markdown.push(line);

@@ -257,14 +257,9 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("lifts a video after a tab-indented list fence example", () => {
-    const segments = splitPullRequestBody("\t- ~~~\n\n   https://example.com/demo.mp4", () => []);
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
-    expect(segments[0]).toMatchObject({ text: "\t- ~~~" });
-    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
-  });
-
   it.each([
+    ["list marker", "\t- ~~~", "   "],
+    ["no list marker", "\t~~~", ""],
     ["complete example", "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~", ""],
     ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
