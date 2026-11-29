@@ -7,9 +7,17 @@ const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 
-it("defaults session carry and upkeep off and accepts bounded compaction patches", () => {
+it("kinSessionCarry is on when settings leave it out", () => {
+  expect(decodeServerSettings({}).kinSessionCarry).toBe(true);
+});
+
+it("an explicit false stays off", () => {
+  const saved = encodeServerSettings(decodeServerSettings({ kinSessionCarry: false }));
+  expect(decodeServerSettings(saved).kinSessionCarry).toBe(false);
+});
+
+it("defaults upkeep off and accepts bounded compaction patches", () => {
   expect(decodeServerSettings({})).toMatchObject({
-    kinSessionCarry: false,
     kinSessionUpkeep: false,
     kinSessionCompactAtTokens: 500_000,
   });

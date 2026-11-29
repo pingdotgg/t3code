@@ -5,7 +5,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type CarryFacts, carryFacts, decideCarry, fingerprintPrompt } from "./sessionCarry.ts";
+import {
+  CARRY_LIFETIME_MS,
+  type CarryFacts,
+  carryFacts,
+  decideCarry,
+  fingerprintPrompt,
+} from "./sessionCarry.ts";
 import { agentId, harness, orgId, seedCarry, selection, wake } from "./WakeupRunner.testkit.ts";
 import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
 
@@ -17,8 +23,8 @@ const clean: CarryFacts = {
   previousCompleted: true,
   marked: false,
   foreignRun: false,
-  gapMs: 55 * 60_000,
-  companyGapMs: 55 * 60_000,
+  gapMs: CARRY_LIFETIME_MS,
+  companyGapMs: CARRY_LIFETIME_MS,
   sameBoot: true,
   sameModel: true,
   sameInstructions: true,
@@ -41,14 +47,13 @@ describe("decides carry only when every condition holds", () => {
     ["provider", { provider: "codex", ownerThread: false }],
     ["thread", { ownerThread: false, sameChat: false }],
     ["chat", { sameChat: false, previousCompleted: false }],
-    ["ended", { previousCompleted: false, marked: true }],
-    ["marked", { marked: true, foreignRun: true }],
+    ["marked", { marked: true, previousCompleted: false }],
+    ["ended", { previousCompleted: false, foreignRun: true }],
     ["foreign_run", { foreignRun: true, gapMs: null }],
-    ["expired", { gapMs: 55 * 60_000 + 1, companyGapMs: 1_000, sameBoot: false }],
-    ["expired", { companyGapMs: 55 * 60_000 + 1, gapMs: 1_000 }],
+    ["expired", { gapMs: CARRY_LIFETIME_MS + 1, companyGapMs: 1_000, sameBoot: false }],
+    ["expired", { companyGapMs: CARRY_LIFETIME_MS + 1, gapMs: 1_000 }],
     ["expired", { companyGapMs: -1 }],
     ["expired", { companyGapMs: null }],
-    ["cost", { carriedCost: 101, freshCost: 100, sameBoot: false }],
     ["boot", { sameBoot: false, sameModel: false }],
     ["model", { sameModel: false, sameInstructions: false }],
     ["instructions", { sameInstructions: false, sameToolList: false }],
@@ -67,8 +72,37 @@ describe("decides carry only when every condition holds", () => {
     },
   );
 
+  it("a session started under the system layout starts fresh for instructions under the block layout", () => {
+    const systemStamp = { instructions: "a".repeat(64) };
+    const blockStamp = { instructions: "b".repeat(64) };
+    const nextWake = (previous: { instructions: string }) =>
+      decideCarry({
+        ...clean,
+        sameInstructions: previous.instructions === blockStamp.instructions,
+      });
+
+    expect(nextWake(systemStamp)).toEqual({ carry: false, reason: "instructions" });
+    expect(nextWake(blockStamp)).toEqual({ carry: true });
+  });
+
+  const limit = CARRY_LIFETIME_MS;
+  it.each([
+    ["wall time over", limit + 1, limit - 1, { carry: false, reason: "expired" }],
+    ["company time over", limit - 1, limit + 1, { carry: false, reason: "expired" }],
+    ["both under", limit - 1, limit - 1, { carry: true }],
+  ] as const)(
+    "a session idle past the limit by either clock starts fresh for expired (%s)",
+    (_, gapMs, companyGapMs, expected) => {
+      const facts = { ...clean, gapMs, companyGapMs };
+      expect(decideCarry(facts)).toEqual(expected);
+      expect(decideCarry({ ...facts, compactedSince: true })).toEqual(
+        expected.carry ? { carry: true, refill: true } : expected,
+      );
+    },
+  );
+
   it("carries at both inclusive limits", () => {
-    expect(decideCarry({ ...clean, carriedCost: 100, freshCost: 100 })).toEqual({ carry: true });
+    expect(decideCarry(clean)).toEqual({ carry: true });
   });
 });
 
@@ -93,8 +127,6 @@ effectIt.effect("size wins over boot and accepts the inclusive limit", () =>
       decideCarry({
         ...atLimit,
         contextTokens: 100_001,
-        carriedCost: 110,
-        freshCost: 100,
         sameBoot: false,
       }),
     ).toEqual({
@@ -153,19 +185,20 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
     const marked = yield* compare;
     expect(marked.diagnostics).toEqual({
       lane: "owner",
-      markSource: "this_wake",
+      markSource: undefined,
       endedDetail: undefined,
     });
-    expect(marked.facts.marked).toBe(true);
+    expect(marked.facts.marked).toBe(false);
     yield* sql`UPDATE kin_events SET json = json_set(json, '$.subject', json('{"approved":true}'))
       WHERE org_id = ${orgId} AND wakeup_id = ${prior!.wakeupId}`;
     expect((yield* compare).diagnostics.markSource).toBe("approved_draft");
     yield* sql`UPDATE kin_wakeups SET status = 'failed' WHERE wakeup_id = ${prior!.wakeupId}`;
     const failed = yield* compare;
     expect(failed.diagnostics.endedDetail).toBe("failed");
+    expect(failed.diagnostics.markSource).toBe("approved_draft");
     expect(decideCarry({ ...failed.facts, enabled: true })).toEqual({
       carry: false,
-      reason: "ended",
+      reason: "marked",
     });
     yield* sql`UPDATE kin_wakeups SET status = 'completed',
       carry_json = json_set(carry_json, '$.sessionStart', 'missing-session')

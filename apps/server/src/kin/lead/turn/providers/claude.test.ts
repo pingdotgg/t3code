@@ -31,7 +31,6 @@ import {
   OWNER_SEAT_NO_SUBAGENTS,
   OWNER_SEAT_OFF,
 } from "./claude.ts";
-import { cacheWeights } from "./provider.ts";
 import { captureClaudeOptions } from "./claude.testkit.ts";
 import { BILLS_SEAT_INSTRUCTIONS, kinInstructions, REVIEW_SEAT_INSTRUCTIONS } from "../session.ts";
 import { KinSessionContext } from "../sessionContext.ts";
@@ -238,23 +237,6 @@ it.effect("every seat's options match Kin byte for byte", () =>
     ),
   ),
 );
-
-it("weights only priced Claude models, in units of plain input", () => {
-  const haiku = { input: 1, read: 0.1, write5m: 1.25, write1h: 2, output: 5 };
-  const high = { ...haiku, read: 0.05 };
-  for (const [driver, model, expected] of [
-    ["claudeAgent", "claude-haiku-5-5", haiku],
-    ["claudeAgent", "claude-opus-5-5", high],
-    ["claudeAgent", "claude-sonnet-5-5", high],
-    ["claudeAgent", "claude-sonnet-4-6", undefined],
-    ["claudeAgent", "claude-haiku-5-5-custom", undefined],
-    ["codex", "claude-haiku-5-5", undefined],
-    ["acpRegistry", "claude-haiku-5-5", undefined],
-    ["unknown", "claude-haiku-5-5", undefined],
-  ] as const) {
-    expect(cacheWeights(driver, model), `${driver}/${model}`).toEqual(expected);
-  }
-});
 
 it.effect("an enabled owner seat without KinSessionContext logs one error and still opens", () => {
   const errors: string[] = [];
