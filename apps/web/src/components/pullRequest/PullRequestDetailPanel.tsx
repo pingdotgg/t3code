@@ -640,9 +640,11 @@ export function PullRequestDetailPanel({
   });
   const backgroundThread = use(BackgroundThreadContext);
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!shortcutsEnabled || event.defaultPrevented || isCommandPaletteOpen()) return;
-    if (backgroundThread) return;
-    if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
+    if (
+      event.defaultPrevented ||
+      isCommandPaletteOpen() ||
+      (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
+    )
       return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
