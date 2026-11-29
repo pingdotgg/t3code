@@ -368,6 +368,19 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
       });
       if (platform === "win32") {
         yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
+          // The readiness wait must be cancellable by its deadline even during a locked open.
+          Effect.interruptible,
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () =>
+              Effect.fail(
+                new PtyAdapter.PtySpawnError({
+                  adapter: "node-pty",
+                  shell: input.shell,
+                  cause: new Error("Windows PTY timed out waiting for its PID."),
+                }),
+              ),
+          }),
           Effect.onError(() =>
             Effect.sync(() => ptyProcess.process.disposeExitSubscription()).pipe(
               Effect.andThen(killStartingWindowsPty(ptyProcess.nativeProcess)),
