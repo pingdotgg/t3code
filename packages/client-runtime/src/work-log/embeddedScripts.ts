@@ -160,6 +160,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-c", "-command"),
     valueOptions: new Set(["-executionpolicy", "-workingdirectory", "-windowstyle"]),
     scriptFileOptions: new Set(["-f", "-file", "-encodedcommand"]),
+    stdinScriptFile: true,
     stdin: "never",
     ignoreCase: true,
   },
@@ -368,7 +369,7 @@ function commandScripts(
       scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, script.start) });
     }
     readsStdinScript =
-      interpreter.stdin !== "never" &&
+      (interpreter.stdin !== "never" || found.useStdin === true) &&
       (found.useStdin || (found.scripts.length === 0 && !found.scriptFromFile));
   }
 
@@ -428,10 +429,10 @@ function interpreterArgs(
       const at = interpreter.shortFlags?.exec(flag)?.[0].length;
       if (at && at < flag.length) [name, value] = [`-${flag[at]}`, flag.slice(at + 1) || undefined];
       if (interpreter.scriptFileOptions?.has(name)) {
-        if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
         const file = value ?? args[index + 1]?.value;
-        if (file === undefined) return { scripts, scriptFromFile: true };
         if (interpreter.stdinScriptFile && file === "-") useStdin = true;
+        if (!interpreter.repeatable) return { scripts, scriptFromFile: true, useStdin };
+        if (file === undefined) return { scripts, scriptFromFile: true };
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
         if (value === undefined) index += 1;
@@ -453,6 +454,12 @@ function interpreterArgs(
       }
       if (interpreter.inline(name)) {
         const next = args[index + 1];
+        // pwsh's `-Command -` reads the script from stdin.
+        if (interpreter.language === "powershell" && (value ?? next?.value) === "-") {
+          useStdin = true;
+          if (value === undefined) index += 1;
+          continue;
+        }
         if (value !== undefined) scripts.push({ word: arg, start: flag.length - value.length });
         else if (next) scripts.push(whole(next));
         else return { scripts, scriptFromFile: true };
