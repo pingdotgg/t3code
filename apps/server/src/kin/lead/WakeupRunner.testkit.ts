@@ -166,7 +166,12 @@ export const toolCall = Effect.fn("test.toolCall")(function* (
     );
 });
 // A human message in the lead's lane, the chat its notices and replies go to.
-export const laneMessage = (id: string, chatId = "owner-chat") =>
+export const laneMessage = (
+  id: string,
+  chatId = "owner-chat",
+  personId = "owner",
+  memberId = "owner-member",
+) =>
   decodeEvent({
     _tag: "chat.message",
     orgId,
@@ -174,7 +179,7 @@ export const laneMessage = (id: string, chatId = "owner-chat") =>
     eventId: id,
     receivedAt: "2026-11-08T00:00:00.000Z",
     dedupeKey: id,
-    provenance: { _tag: "human", personId: "owner", memberId: "owner-member" },
+    provenance: { _tag: "human", personId, memberId },
     chatId,
     messageId: id,
   });
@@ -201,7 +206,7 @@ export const ownerSays = Effect.fn("test.ownerSays")(function* (id: string, chat
     VALUES (${id}, 'org', ${chatId},
       (SELECT COALESCE(MAX(seq), 0) + 1 FROM kin_messages WHERE chat_id = ${chatId}), 'human', 'owner',
       ${`${chatId}-owner`}, 'owner', 'text', 'Invented question', '[]', 'posted', ${at})`;
-  return laneMessage(id, chatId);
+  return laneMessage(id, chatId, "owner", `${chatId}-owner`);
 });
 export const wake = Effect.fn("test.wake")(function* (id: string, chatId = "direct") {
   yield* (yield* KinEventQueue.KinEventQueue).enqueue(yield* ownerSays(id, chatId));
@@ -912,9 +917,11 @@ function parts(options: HarnessOptions) {
                 ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
                 : full,
               message: "Tidewater message",
+              confinedDelta: () => sections.header,
               standing: "Tidewater standing",
               standingRules: options.standingRules?.() ?? "invented standing",
               standingKey: "tidewater",
+              confinedStandingKey: (options.standingParts?.() ?? ["Tidewater standing"]).join("\n"),
               sections,
               index,
               delta:

@@ -50,7 +50,7 @@ import {
   ownerLevelPeople,
 } from "../people/KinAccess.ts";
 import { liveReactions, reactionAnswer } from "../chat/reactions.ts";
-import { historyFloor } from "../chat/sharing.ts";
+import { historyFloor, isAgentHandoff } from "../chat/sharing.ts";
 
 import { githubTriggerText } from "../github/eventPrompt.ts";
 import {
@@ -1903,6 +1903,7 @@ export class KinLeadPrompt extends Context.Service<
             (message) =>
               message.seq >= from &&
               message.status === "posted" &&
+              (ownerOnly || !isAgentHandoff(message)) &&
               (message.author._tag !== "system" ||
                 isOutcomeLine(message.messageId) ||
                 (continued && ownerOnly && message.messageId.startsWith("bills:"))) &&
@@ -2595,16 +2596,21 @@ export class KinLeadPrompt extends Context.Service<
                       ? []
                       : [sharedPart("header", "Nobody is waiting on this turn.")]),
               ]),
-          ...(speaking === undefined || inTeamRoom ? [] : [sharedPart("header", speaking)]),
+          ...(speaking === undefined || inTeamRoom
+            ? []
+            : [{ ...sharedPart("header", speaking), transient: true }]),
           ...(hasSpeaker ? mailboxLine : []),
-          sharedPart(
-            "header",
-            `Owner time: ${ownerClock(now, timeZone)}${
-              timeZone === undefined
-                ? ` (UTC; ${zone._tag === "invalid" ? "invalid owner timezone" : "owner timezone unavailable"})`
-                : ` (${encoded(timeZone)})`
-            }`,
-          ),
+          {
+            ...sharedPart(
+              "header",
+              `Owner time: ${ownerClock(now, timeZone)}${
+                timeZone === undefined
+                  ? ` (UTC; ${zone._tag === "invalid" ? "invalid owner timezone" : "owner timezone unavailable"})`
+                  : ` (${encoded(timeZone)})`
+              }`,
+            ),
+            transient: true,
+          },
           // An outside review's trigger says what its turn may do; this line is for a chat others read.
           ...(ownerOnly ? [] : [sharedPart("header", SHARED_TURN_LINE)]),
           ...(Number.isFinite(budgetLeft) && budgetLeft <= BUDGET_LOW_PERCENT
@@ -3539,6 +3545,7 @@ type Part = {
   // What the standing fingerprint hashes: the line without facts that ride seatNow.
   readonly key?: string;
   readonly legacyText?: string | null;
+  readonly transient?: boolean;
 } & (
   | { readonly place: "standing" | "message" }
   | {
@@ -3788,6 +3795,7 @@ const renderSession = (
   const message: string[] = [];
   const deltaParts = new Map<DeltaSection, string[]>();
   let index = "";
+  const confinedHeader: string[] = [];
   let recentChatSeqs: ReadonlyArray<number> | undefined;
   let recentChatChangeSeqs: ReadonlyArray<number> | undefined;
   const addPart = (part: Part) => {
@@ -3823,6 +3831,8 @@ const renderSession = (
     const changing = header.filter((line) => line.place === "delta").map((line) => line.text);
     if (fixed.length > 0) addPart(sharedPart("standing", fixed.join("\n")));
     if (changing.length > 0) addPart(sharedPart("header", changing.join("\n")));
+    for (const line of header)
+      if (line.place === "delta" && !line.transient) confinedHeader.push(line.text);
   }
 
   const sections = Object.fromEntries(
@@ -3843,12 +3853,35 @@ const renderSession = (
     prior,
   );
 
+  const standingKey = NodeCrypto.createHash("sha256")
+    .update(standingWithoutIndex.join("\n\n"))
+    .digest("hex");
   return {
+    confinedStandingKey: NodeCrypto.createHash("sha256")
+      .update(
+        JSON.stringify([
+          standingKey,
+          confinedHeader,
+          Object.entries(snapshotSignatures({ sections, index }).sections).filter(
+            ([section]) => section !== "header" && section !== "recentChat",
+          ),
+        ]),
+      )
+      .digest("hex"),
+    confinedDelta: (saved: SessionDeltaSnapshot) => {
+      const recent = sections.recentChat;
+      return [
+        sections.header,
+        recent === undefined
+          ? undefined
+          : newRecentChatLines(recent, undefined, recentChatSeqs, recentChatChangeSeqs, saved),
+      ]
+        .filter((part) => part !== undefined)
+        .join("\n\n");
+    },
     full: renderFull(parts, ownerOnly),
     standing: standing.join("\n\n"),
-    standingKey: NodeCrypto.createHash("sha256")
-      .update(standingWithoutIndex.join("\n\n"))
-      .digest("hex"),
+    standingKey,
     index,
     sections,
     delta,

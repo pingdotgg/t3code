@@ -1149,6 +1149,85 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "a confined addition is a subset of its fresh briefing; hidden definitions do not enter it",
+  () =>
+    Effect.gen(function* () {
+      const repo = yield* Chat.KinChatRepository;
+      const { sharedInput } = yield* richPromptFixture;
+      const sql = yield* SqlClient.SqlClient;
+      const prompt = yield* KinLeadPrompt;
+      const def = {
+        noun: "dispatch",
+        stateLabels: {},
+        states: ["open", "done", "dropped"],
+        defaultState: "open",
+        categories: [],
+        fields: [],
+        sensitive: false,
+        amount: false,
+        currency: "INR",
+      };
+      yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in, created_at, definition_json)
+      VALUES (${orgId}, 'dispatch', 'Invented hidden list', 'DX', 0, 0, ${JSON.stringify(def)})`;
+      yield* KinShell.set(orgId, personId, 0, [{ id: "list:dispatch", on: true }]);
+      const first = yield* sharedInput("confined-first");
+      const saved = {
+        ...(yield* prompt.buildSession(first)),
+        ...(yield* readCursor(orgId, chatId, null)),
+        heldChatChanges: [],
+      };
+      yield* sql`UPDATE kin_registers SET name = 'Invented changed hidden list' WHERE register_id = 'dispatch'`;
+      yield* repo.insertMessage({
+        audience: "chat",
+        orgId,
+        chatId,
+        messageId: KinMessageId.make("confined-new-line"),
+        author: { _tag: "human", personId: teammateId, memberId: teammateMember },
+        kind: "text",
+        body: "Invented new dispatch line",
+        intent: null,
+        mentions: [],
+        replyTo: null,
+        widgetId: null,
+        floorRunId: null,
+        status: "posted",
+        sentBy: null,
+        createdAt: timestamp,
+        editedAt: null,
+        clientMessageId: null,
+      });
+      yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+      author_agent_id, author_owner_person_id, author_thread_id, author_member_id, author_role,
+      kind, body, mentions_json, status, created_at)
+      VALUES ('kin-handoff-back:private', ${orgId}, ${chatId},
+        (SELECT last_seq + 1 FROM kin_chats WHERE chat_id = ${chatId}), 'agent', ${agentId}, ${personId},
+        'fixture-thread', 'lead-member', 'member', 'text', 'Invented hidden hand-off', '[]', 'posted', ${timestamp})`;
+      yield* sql`UPDATE kin_chats SET last_seq = last_seq + 1 WHERE chat_id = ${chatId}`;
+      const next = yield* sharedInput("confined-second");
+      const full = yield* prompt.build(next);
+      const current = yield* prompt.buildSession(next);
+      const addition = current.confinedDelta(saved);
+      expect(current.confinedStandingKey).toBe(saved.confinedStandingKey);
+      expect(addition).toContain("Owner time:");
+      expect(addition).toContain("Invented new dispatch line");
+      expect(current.message).toContain("Invented teammate question");
+      for (const line of [addition, current.message].join("\n").split("\n").filter(Boolean))
+        expect(full.split("\n")).toContain(line);
+      for (const text of [full, addition, current.message]) {
+        expect(text).not.toContain("Invented changed hidden list");
+        expect(text).not.toContain("Invented hidden hand-off");
+        expect(text).not.toContain(PROMPT_HEADINGS.standingRuleChanges);
+        expect(text).not.toContain(CARRIED_TURN_NOTE);
+      }
+      const open = JSON.stringify({ ...def, sensitive: false, team: true, teamSince: 0 });
+      yield* sql`UPDATE kin_registers SET definition_json = ${open} WHERE register_id = 'dispatch'`;
+      const shown = yield* prompt.buildSession(next);
+      expect(shown.full).toContain("Invented changed hidden list");
+      expect(shown.confinedStandingKey).not.toBe(saved.confinedStandingKey);
+    }).pipe(Effect.provide(layer)),
+);
+
 const originalIndexAt = "2026-11-20T14:05:00.000Z";
 const rebuiltIndexAt = "2026-11-22T14:05:00.000Z";
 const datedIndexMemory = Layer.effect(

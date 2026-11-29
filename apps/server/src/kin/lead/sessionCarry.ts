@@ -22,10 +22,15 @@ import { BILLS_THREAD_PREFIX } from "./billsOnly.ts";
 import { REVIEW_THREAD_PREFIX } from "./outsideReview.ts";
 import { TRIAGE_THREAD_PREFIX } from "./outsideTriage.ts";
 
+import { confinedTranscriptProven, singleChatWake } from "./sessionAudience.ts";
+
 export interface CarryFacts {
   readonly enabled: boolean;
   readonly provider: string | undefined;
   readonly ownerThread: boolean;
+  readonly confined?: boolean;
+  readonly otherChatText?: boolean;
+  readonly audienceChanged?: boolean;
   readonly sameChat: boolean;
   readonly previousCompleted: boolean;
   readonly marked: boolean;
@@ -59,39 +64,43 @@ export function decideCarry(facts: CarryFacts) {
     ? "off"
     : facts.provider !== "claudeAgent"
       ? "provider"
-      : !facts.ownerThread
+      : !facts.ownerThread && !facts.confined
         ? "thread"
         : !facts.sameChat
           ? "chat"
           : facts.marked
             ? "marked"
-            : !facts.previousCompleted
-              ? "ended"
-              : facts.foreignRun
-                ? "foreign_run"
-                : facts.contextTokens != null &&
-                    facts.compactAtTokens !== undefined &&
-                    facts.contextTokens > facts.compactAtTokens
-                  ? "size"
-                  : !facts.sameModel
-                    ? "model"
-                    : !facts.sameInstructions
-                      ? "instructions"
-                      : !facts.sameToolList
-                        ? "tool_list"
-                        : !facts.sameLead
-                          ? "lead"
-                          : !facts.sameMembers
-                            ? "members"
-                            : facts.paused
-                              ? "paused"
-                              : facts.sameStanding === false
-                                ? "standing"
-                                : facts.missed
-                                  ? "missed"
-                                  : facts.sameStanding === undefined
-                                    ? "unseen"
-                                    : undefined;
+            : facts.audienceChanged
+              ? "members"
+              : facts.otherChatText
+                ? "other_chat"
+                : !facts.previousCompleted
+                  ? "ended"
+                  : facts.foreignRun
+                    ? "foreign_run"
+                    : facts.contextTokens != null &&
+                        facts.compactAtTokens !== undefined &&
+                        facts.contextTokens > facts.compactAtTokens
+                      ? "size"
+                      : !facts.sameModel
+                        ? "model"
+                        : !facts.sameInstructions
+                          ? "instructions"
+                          : !facts.sameToolList
+                            ? "tool_list"
+                            : !facts.sameLead
+                              ? "lead"
+                              : !facts.sameMembers
+                                ? "members"
+                                : facts.paused
+                                  ? "paused"
+                                  : facts.sameStanding === false
+                                    ? "standing"
+                                    : facts.missed
+                                      ? "missed"
+                                      : facts.sameStanding === undefined
+                                        ? "unseen"
+                                        : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
   if (
@@ -202,6 +211,11 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly model: ModelSelection;
     readonly instructionsSha: string | null;
     readonly idleChat?: string;
+    readonly confined?: {
+      readonly chatId: string;
+      readonly audience: string | null;
+      readonly seenAudience?: string;
+    };
     readonly summaryAvailable?: boolean;
     readonly toolListSha: string | null;
     /** The briefing's standing parts besides the rulebook, whose edits arrive as a note. */
@@ -231,7 +245,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       l.public_intro AS intro, l.level, l.level_since AS "levelSince"
     FROM kin_leads l LEFT JOIN kin_agents a USING (org_id, agent_id)
     WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} LIMIT 1`;
-  const chat = input.idleChat ?? (yield* turnChat(wakeup))?.chatId ?? null;
+  const chat =
+    input.confined?.chatId ?? input.idleChat ?? (yield* turnChat(wakeup))?.chatId ?? null;
   const members =
     chat === null
       ? []
@@ -246,7 +261,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     model: fingerprintJson(input.model),
     instructions: input.instructionsSha,
     lead: fingerprintJson(lead ?? null),
-    members: fingerprintJson(members),
+    members: input.confined?.audience ?? fingerprintJson(members),
     standing: input.standing,
     stop: input.stopRevision,
   };
@@ -267,7 +282,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       w.standing_key AS fingerprint, w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId", w.cache_part AS "cachePart",
       w.aborted_at IS NOT NULL AS aborted,
-      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
+      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT ${input.confined?.chatId ?? null}
         THEN 1 ELSE 0 END AS ended
     FROM kin_wakeups w
     LEFT JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
@@ -413,13 +428,38 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     : input.seenStanding?.wakeupId === previous?.wakeupId
       ? input.seenStanding?.key
       : undefined;
+  const confined = input.confined;
+  const otherChatText =
+    confined !== undefined &&
+    (!(yield* singleChatWake(wakeup, confined.chatId)) ||
+      (previous !== undefined &&
+        !(yield* singleChatWake(
+          { orgId, agentId, wakeupId: previous.wakeupId },
+          confined.chatId,
+        ))));
+  const confinedProof =
+    confined === undefined ||
+    previous === undefined ||
+    (previousCursor !== undefined &&
+      (yield* confinedTranscriptProven({
+        orgId,
+        agentId,
+        wakeupId: previous.wakeupId,
+        threadId,
+        chatId: confined.chatId,
+        chatChangeSeq: previousCursor.chatChangeSeq,
+      })));
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
     ownerThread,
+    confined: confined !== undefined,
+    otherChatText,
+    audienceChanged:
+      confined?.seenAudience !== undefined && confined.seenAudience !== confined.audience,
     sameChat:
       chat !== null &&
-      chat === lead?.ownerChat &&
+      (confined !== undefined || chat === lead?.ownerChat) &&
       (priorFingerprint === undefined || chat === priorFingerprint.chat),
     previousCompleted:
       previous?.status === "completed" &&
@@ -447,12 +487,18 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     sameToolList: input.toolListSha !== null && input.toolListSha === prior?.toolListSha,
     sameLead: lead !== undefined && fingerprint.lead === priorFingerprint?.lead,
     sameMembers:
-      members.length <= FINGERPRINT_ROWS_LIMIT && fingerprint.members === priorFingerprint?.members,
+      confined === undefined
+        ? members.length <= FINGERPRINT_ROWS_LIMIT &&
+          fingerprint.members === priorFingerprint?.members
+        : confined.audience !== null &&
+          confined.audience === confined.seenAudience &&
+          confined.audience === priorFingerprint?.members,
     paused: stop?.paused === 1 || fingerprint.stop !== priorFingerprint?.stop,
     sameStanding:
       seenStanding == null || priorFingerprint?.standing == null
         ? undefined
-        : fingerprint.standing === priorFingerprint.standing &&
+        : confinedProof &&
+          fingerprint.standing === priorFingerprint.standing &&
           fingerprint.standing === seenStanding,
     missed: prior?.missed === true,
   } satisfies CarryFacts;

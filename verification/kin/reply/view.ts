@@ -201,6 +201,21 @@ export const variants = [
     what: "the audience fingerprint leaves out a co-owner's access level",
   },
   {
+    name: "join-continued-room",
+    breaks: "SessionOnlyToEntitled",
+    what: "a new member joins a continued room",
+  },
+  {
+    name: "role-demoted-mid-session",
+    breaks: "SessionOnlyToEntitled",
+    what: "a reader's role is demoted during a room session",
+  },
+  {
+    name: "visibility-widens",
+    breaks: "SessionOnlyToEntitled",
+    what: "the room's visibility widens but the old session is reused",
+  },
+  {
     name: "carry-across-chats",
     breaks: "SessionOnlyToEntitled",
     what: "two rooms of the same lead share the same session key",

@@ -627,7 +627,7 @@ PerChatPolicy == PerChat \/ Broken \in
 
 ThreadFor(chat) == IF Broken = "carry-across-chats" /\ chat \in Rooms THEN "room A" ELSE chat
 
-NoScope == [chat |-> "none", readers |-> {}, view |-> "none", seat |-> "none"]
+NoScope == [chat |-> "none", readers |-> {}, view |-> "none", seat |-> "none", roles |-> "none", visibility |-> "none"]
 NoTurn == [scope |-> NoScope, tools |-> "none", carried |-> FALSE, kind |-> "none",
            outside |-> FALSE, summaryChat |-> "none"]
 NoTranscript == [status |-> "none", scope |-> NoScope, tools |-> "none",
@@ -635,7 +635,7 @@ NoTranscript == [status |-> "none", scope |-> NoScope, tools |-> "none",
                  heat |-> "warm", summarized |-> FALSE]
 
 SessionInit == [checking |-> TRUE, slots |-> [chat \in Chats |-> NoTranscript],
-                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, sends |-> 0]
+                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, widened |-> FALSE, sends |-> 0]
 
 Scope(chat) ==
   [chat |-> chat,
@@ -648,6 +648,8 @@ Scope(chat) ==
               [] chat = "co-owner chat" /\ ~session.demoted -> "owner facts"
               [] chat \in Rooms -> "room view"
               [] OTHER -> "shared",
+   roles |-> IF chat = "room A" /\ session.demoted THEN "member" ELSE "original",
+   visibility |-> IF chat = "room A" /\ session.widened THEN "wider" ELSE "original",
    seat |-> CASE chat = "owner chat" /\ session.joinedChat # chat -> "owner"
               [] chat = "confined chat" -> "confined"
               [] OTHER -> "shared"]
@@ -678,12 +680,14 @@ OtherChatText == {"hand-off answer", "mixed chats"}
 
 Previous(chat) == session.slots[ThreadFor(chat)]
 PolicyAllows(scope) ==
-  IF PerChatPolicy THEN scope.chat \notin {"team room", "confined chat"}
+  IF PerChatPolicy THEN scope.chat \in Chats
   ELSE scope.chat = "owner chat" /\ scope.seat = "owner" /\ scope.readers = {"Rhea"}
 
 SameAudience(scope, prior) ==
-  /\ (scope.readers = prior.scope.readers \/ Broken = "carry-after-join")
+  /\ (scope.readers = prior.scope.readers \/ Broken \in {"carry-after-join", "join-continued-room"})
   /\ (scope.view = prior.scope.view \/ Broken = "carry-after-demotion")
+  /\ (scope.roles = prior.scope.roles \/ Broken = "role-demoted-mid-session")
+  /\ (scope.visibility = prior.scope.visibility \/ Broken = "visibility-widens")
 
 Entitled(scope, kind, prior) ==
   /\ PolicyAllows(scope)
@@ -785,8 +789,15 @@ JoinSessionChat ==
 DemoteSessionReader ==
   /\ SessionStep
   /\ ~session.demoted
-  /\ (Previous("co-owner chat") # NoTranscript \/ session.active.scope.chat = "co-owner chat")
-  /\ session' = [InterruptIn("co-owner chat") EXCEPT !.demoted = TRUE]
+  /\ \E chat \in {"room A", "co-owner chat"} :
+       /\ (Previous(chat) # NoTranscript \/ session.active.scope.chat = chat)
+       /\ session' = [InterruptIn(chat) EXCEPT !.demoted = TRUE]
+
+WidenSessionVisibility ==
+  /\ SessionStep
+  /\ ~session.widened /\ session.active = NoTurn
+  /\ Previous("room A").status = "completed"
+  /\ session' = [session EXCEPT !.widened = TRUE]
 
 (* A host restart leaves these completed SQLite slots unchanged. *)
 SessionOnlyToEntitled ==
@@ -807,6 +818,8 @@ SessionOnlyToEntitled ==
                     /\ request.scope.readers \subseteq prior.scope.readers
                     /\ request.scope.view = prior.scope.view
                     /\ request.scope.seat = prior.scope.seat
+                    /\ request.scope.roles = prior.scope.roles
+                    /\ request.scope.visibility = prior.scope.visibility
                     /\ request.tools = prior.tools
 
 Init == ReplyInit /\ session \in {ReplyBranch, SessionInit}
@@ -818,7 +831,7 @@ Next ==
   \/ Skip \/ RunEnds \/ Flush \/ ReplyHeldBack
   \/ Nudge \/ RunCompletes \/ RunFails \/ RunStopped \/ Restart
   \/ ClaimSession \/ ReadOutside \/ CompleteSession \/ AbortSession
-  \/ JoinSessionChat \/ DemoteSessionReader \/ AgeOwnerSession \/ CompactOwnerSession
+  \/ JoinSessionChat \/ DemoteSessionReader \/ WidenSessionVisibility \/ AgeOwnerSession \/ CompactOwnerSession
 
 Fair == WF_replyVars(Claim) /\ WF_replyVars(RunEnds) /\ WF_replyVars(Flush) /\ WF_replyVars(ReplyHeldBack)
         /\ WF_replyVars(Nudge)

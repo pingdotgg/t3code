@@ -89,7 +89,7 @@ export const readCursor = Effect.fn("KinSessionChanges.cursor")(function* (
   orgId: KinOrgId,
   chatId: string | null,
   memoryHead: string | null,
-  agentId: KinAgentId,
+  agentId?: KinAgentId,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const at = yield* Clock.currentTimeMillis;
@@ -99,7 +99,7 @@ export const readCursor = Effect.fn("KinSessionChanges.cursor")(function* (
     SELECT c.chat_id AS id, c.last_seq AS seq, c.change_seq AS "changeSeq" FROM kin_chats c
     WHERE c.org_id = ${orgId} AND (c.chat_id = ${chatId} OR EXISTS (
       SELECT 1 FROM kin_chat_members m WHERE m.org_id = c.org_id AND m.chat_id = c.chat_id
-        AND m.agent_id = ${agentId} AND m.left_at IS NULL))
+        AND m.agent_id = ${agentId ?? null} AND m.left_at IS NULL))
     ORDER BY c.chat_id LIMIT ${CHAT_CURSOR_LIMIT + 1}`;
   if (chatVersions.length > CHAT_CURSOR_LIMIT)
     return yield* new SessionChangesSourceFailed({

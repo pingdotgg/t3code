@@ -26,6 +26,7 @@ type PreparedContext = {
 const SessionSnapshot = Schema.Struct({
   sections: Schema.Record(Schema.String, Schema.String),
   standing: Schema.optionalKey(Schema.String),
+  audience: Schema.optionalKey(Schema.String),
   seen: Schema.optionalKey(SessionDefinitions),
   roster: Schema.optionalKey(SavedRoster),
   index: Schema.String,
@@ -55,16 +56,17 @@ export interface SeenSession extends SessionKey, SessionSnapshot {
 }
 
 const previousSession = Effect.fn("KinSessionContext.previous")(
-  function* (key: SessionKey) {
+  function* (key: SessionKey | (Omit<SessionKey, "threadId"> & { readonly chatId: KinChatId })) {
     const sql = yield* SqlClient.SqlClient;
     const [row] = yield* sql<
-      Omit<SeenSession, keyof SessionKey | keyof SessionSnapshot> & { snapshot: string }
+      Omit<SeenSession, "orgId" | "agentId" | keyof SessionSnapshot> & { snapshot: string }
     >`
-    SELECT chat_id AS "chatId", wakeup_id AS "wakeupId", provider_thread_id AS "providerThreadId",
+    SELECT thread_id AS "threadId", chat_id AS "chatId", wakeup_id AS "wakeupId", provider_thread_id AS "providerThreadId",
       native_session_id AS "nativeSessionId", transcript_path AS "transcriptPath",
       compaction_started_at AS "compactionStartedAt", summary, summary_at AS "summaryAt",
       snapshot_json AS snapshot
-    FROM kin_session_seen WHERE org_id = ${key.orgId} AND agent_id = ${key.agentId} AND thread_id = ${key.threadId}`;
+    FROM kin_session_seen WHERE org_id = ${key.orgId} AND agent_id = ${key.agentId}
+      AND ${"threadId" in key ? sql`thread_id = ${key.threadId}` : sql`chat_id = ${key.chatId}`}`;
     if (row === undefined) return undefined;
     const { snapshot, ...owned } = row;
     const content = decodeSnapshot(snapshot);

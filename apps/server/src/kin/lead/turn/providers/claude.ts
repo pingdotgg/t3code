@@ -411,7 +411,11 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                 }),
               ),
           });
-          if (plan.seat === "owner" && context !== undefined && !input.refresh) {
+          if (
+            (plan.seat === "owner" || (plan.seat === "confined" && plan.abilities === "lookup")) &&
+            context !== undefined &&
+            !input.refresh
+          ) {
             const home = options.env?.HOME ?? (yield* HostProcess.HomeDirectory);
             const configured = options.env?.CLAUDE_CONFIG_DIR?.trim();
             const root = configured

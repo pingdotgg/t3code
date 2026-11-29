@@ -484,6 +484,15 @@ const carryHarness = (
     { ...options, settings: { kinSessionCarry: true, ...options.settings } },
     carryServices(boot, recipes, present),
   );
+const seedCarryRoom = Effect.gen(function* () {
+  const sql = yield* seedCarry;
+  yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at, shared_at, shared_from_seq)
+    VALUES ('room', ${orgId}, 'team_group', 'Tidewater dispatch', 0, '2026-11-26', 1, 1)`;
+  yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
+    VALUES ('room-zoya', ${orgId}, 'room', 'person', 'zoya', 'member', '2026-11-26'),
+      ('room-meera', ${orgId}, 'room', 'person', 'meera', 'member', '2026-11-26')`;
+  return sql;
+});
 const carryRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{
@@ -3365,6 +3374,7 @@ describe("WakeupRunner", () => {
     "other chat",
     "failed",
     "chat only",
+    "confined room",
     "marked",
     "standing changed while idle",
     "org paused",
@@ -3379,12 +3389,13 @@ describe("WakeupRunner", () => {
     let rules = oldRule;
     let standingPart = "Owner permission is active.";
     return Effect.gen(function* () {
-      const sql = yield* seedCarry;
-      yield* wake("tidewater-first");
-      yield* wake("tidewater-work");
+      const room = scenario === "confined room";
+      const sql = room ? yield* seedCarryRoom : yield* seedCarry;
+      yield* wake("tidewater-first", room ? "room" : undefined);
+      yield* wake("tidewater-work", room ? "room" : undefined);
       const [first, last] = yield* carryRows;
       const fingerprint = "fixed-part";
-      yield* sql`INSERT INTO kin_cache_parts VALUES (${fingerprint}, ${orgId}, 'owner', ${agentId},
+      yield* sql`INSERT INTO kin_cache_parts VALUES (${fingerprint}, ${orgId}, ${room ? "confined" : "owner"}, ${agentId},
         ${selection.model}, ${last!.lastRequestAt}, ${last!.lastRequestAt})`;
       yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
         WHERE wakeup_id = ${first!.wakeupId}`;
@@ -3528,6 +3539,177 @@ describe("WakeupRunner", () => {
         provideDeterministicTestRuntime,
       );
     },
+  );
+
+  it.effect.each([
+    "same readers",
+    "joined",
+    "left",
+    "demoted",
+    "promoted",
+    "widened",
+    "narrowed",
+    "restart",
+    "off",
+  ] as const)("confined room continuation: %s", (scenario) =>
+    Effect.gen(function* () {
+      const sql = yield* seedCarryRoom;
+      yield* wake("tidewater-first", "room");
+      switch (scenario) {
+        case "joined":
+          yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, access, created_at)
+              VALUES (${orgId}, 'arjun', 'arjun', 'Arjun', 'member', '2026-11-26')`;
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
+              VALUES ('room-arjun', ${orgId}, 'room', 'person', 'arjun', 'member', '2026-11-27')`;
+          break;
+        case "left":
+          yield* sql`UPDATE kin_chat_members SET left_at = '2026-11-27' WHERE member_id = 'room-meera'`;
+          break;
+        case "demoted":
+          yield* sql`UPDATE kin_people SET access = 'member' WHERE person_id = 'meera'`;
+          break;
+        case "promoted":
+          yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = 'zoya'`;
+          break;
+        case "widened":
+          yield* sql`UPDATE kin_chats SET shared_from_seq = 0 WHERE chat_id = 'room'`;
+          break;
+        case "narrowed":
+          yield* sql`UPDATE kin_chats SET shared_from_seq = 2 WHERE chat_id = 'room'`;
+          break;
+        case "restart":
+          yield* sql`UPDATE kin_people SET sees_money = 1 WHERE person_id = 'zoya'`;
+          break;
+      }
+      const next = wake("tidewater-second", "room");
+      if (scenario === "restart")
+        yield* next.pipe(
+          Effect.provide(
+            Layer.fresh(WakeupRunner.layer).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  Layer.fresh(KinSessionContext.layer).pipe(Layer.provide(presentFixtureSession)),
+                  Layer.succeed(KinBoot, "new-boot"),
+                ),
+              ),
+            ),
+          ),
+        );
+      else yield* next;
+      const [, second] = yield* carryRows;
+      if (scenario === "same readers") assert.include(second, { reason: null, sent: "carried" });
+      else if (scenario === "off") assert.include(second, { sent: "fresh" });
+      else assert.include(second, { reason: "members", sent: "fresh" });
+    }).pipe(
+      Effect.provide(carryHarness({ settings: { kinSessionCarry: scenario !== "off" } })),
+      provideDeterministicTestRuntime,
+    ),
+  );
+
+  it.effect(
+    "teammates carry only their own chat; a co-owner seat with file tools starts fresh",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        const send = Effect.fn("test.teammateSays")(function* (
+          id: string,
+          person: string,
+          chatId: string,
+        ) {
+          const member = `${chatId}-${person}`;
+          yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+          author_person_id, author_member_id, author_role, kind, body, mentions_json, status, created_at)
+          VALUES (${id}, ${orgId}, ${chatId},
+            (SELECT COALESCE(MAX(seq), 0) + 1 FROM kin_messages WHERE chat_id = ${chatId}),
+            'human', ${person}, ${member}, 'member', 'text', 'Invented question', '[]', 'posted', '2026-11-26')`;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(
+            laneMessage(id, chatId, person, member),
+          );
+          yield* Fiber.join(yield* run());
+        });
+        yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, access, created_at)
+        VALUES (${orgId}, 'arjun', 'arjun', 'Arjun', 'member', '2026-11-26')`;
+        for (const person of ["zoya", "arjun", "meera"]) {
+          const chatId = `direct-${person}`;
+          yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, shared_at, shared_from_seq,
+          last_seq, created_at) VALUES (${chatId}, ${orgId}, 'direct', ${`${person}:lead`}, 1, 0, 0, '2026-11-26')`;
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id,
+          role, joined_at) VALUES (${`${chatId}-${person}`}, ${orgId}, ${chatId}, 'person', ${person}, 'member', '2026-11-26')`;
+        }
+        yield* send("zoya-first", "zoya", "direct-zoya");
+        yield* send("arjun-first", "arjun", "direct-arjun");
+        yield* send("zoya-second", "zoya", "direct-zoya");
+        yield* send("arjun-second", "arjun", "direct-arjun");
+        yield* send("meera-first", "meera", "direct-meera");
+        yield* send("meera-second", "meera", "direct-meera");
+        const [z1, a1, z2, a2, m1, m2] = yield* carryRows;
+        assert.notEqual(z1?.threadId, a1?.threadId);
+        assert.include(z2, { sent: "carried", threadId: z1!.threadId });
+        assert.include(a2, { sent: "carried", threadId: a1!.threadId });
+        assert.include(m1, { sent: "fresh", reason: "thread" });
+        assert.include(m2, { sent: "fresh", reason: "thread" });
+        const saved = yield* sql`SELECT chat_id FROM kin_session_seen ORDER BY chat_id`;
+        assert.deepStrictEqual(saved, [{ chat_id: "direct-arjun" }, { chat_id: "direct-zoya" }]);
+      }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
+  );
+
+  it.effect.each(["standing", "edited", "other_chat", "marked"] as const)(
+    "a confined transcript finishes when its safe briefing no longer proves it: %s",
+    (reason) => {
+      let current = "Invented team briefing";
+      let mark: Effect.Effect<void> = Effect.void;
+      return Effect.gen(function* () {
+        const sql = yield* seedCarryRoom;
+        yield* wake("tidewater-first", "room");
+        if (reason === "marked") {
+          mark = Effect.gen(function* () {
+            const [active] = yield* sql<{ wakeupId: KinWakeupId }>`SELECT wakeup_id AS "wakeupId"
+              FROM kin_wakeups WHERE status = 'running' LIMIT 1`;
+            yield* markOutside({ orgId, wakeupId: active!.wakeupId }, "file");
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+          yield* wake("tidewater-marked", "room");
+          assert.include((yield* carryRows).at(-1), { sent: "carried" });
+          assert.deepStrictEqual(yield* sql`SELECT * FROM kin_session_seen`, []);
+          mark = Effect.void;
+        }
+        if (reason === "standing") current = "Different audience-safe briefing";
+        if (reason === "edited")
+          yield* sql`UPDATE kin_messages SET edited_at = '2026-11-29', change_seq = 9 WHERE message_id = 'tidewater-first'`;
+        if (reason === "other_chat")
+          yield* sql`UPDATE kin_events SET json = json_set(json, '$.origin.chatId', 'other-direct') WHERE event_id = 'tidewater-first'`;
+        yield* wake("tidewater-second", "room");
+        assert.include((yield* carryRows).at(-1), {
+          sent: "fresh",
+          reason: reason === "edited" ? "standing" : reason,
+        });
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            standingParts: () => [current],
+            beforeTurn: () => mark,
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
+  it.effect.each([
+    ["warm large", 10_000, 0, "carried", null],
+    ["cold large", 10_000, WARM_SESSION_MS + 1, "fresh", "cold_large"],
+    ["cold small", 530, WARM_SESSION_MS + 1, "carried", null],
+  ] as const)(
+    "confined carry has no compaction or refill: %s",
+    ([_name, tokens, gap, sent, reason]) =>
+      Effect.gen(function* () {
+        const sql = yield* seedCarryRoom;
+        yield* wake("tidewater-first", "room");
+        yield* sql`UPDATE kin_wakeups SET context_tokens = ${tokens},
+        cache_measurement = '{"read":500,"written":0}' WHERE org_id = ${orgId}`;
+        if (gap !== 0) yield* TestClock.adjust(gap);
+        yield* wake("tidewater-second", "room");
+        assert.include((yield* carryRows).at(-1), { sent, reason });
+      }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
   );
 
   it.effect("a restart and three-hour gap continue a small session", () => {
@@ -3808,9 +3990,24 @@ describe("WakeupRunner", () => {
         assert.strictEqual(row?.sent, "fresh");
         assert.strictEqual(
           row?.reason,
-          seat === "codex" ? "provider" : seat === "owner_other_chat" ? "chat" : "thread",
+          seat === "codex"
+            ? "provider"
+            : seat === "owner_other_chat"
+              ? "chat"
+              : seat === "shared"
+                ? "ended"
+                : "thread",
         );
         assert.strictEqual(row?.lane, seat === "codex" ? "owner" : seat);
+        if (seat === "shared") {
+          yield* sql`UPDATE kin_registers SET name = 'Changed private dispatch list' WHERE register_id = 'dispatch'`;
+          yield* wake("tidewater-third", "other-direct");
+          assert.include((yield* carryRows).at(-1), { sent: "carried", delta: null });
+          const carried = carriedSend(yield* carryProjection).text;
+          assert.notInclude(carried, "Private dispatch rule");
+          assert.notInclude(carried, "Changed private dispatch list");
+          assert.notInclude(carried, "# Standing rules changed since your previous turn");
+        }
       }).pipe(
         Effect.provide(
           carryHarness({
