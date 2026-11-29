@@ -1258,6 +1258,37 @@ it.effect("reads a repository once when several worktrees share it", () =>
   }),
 );
 
+it.effect("reads a GitCafe repository once across escaped and plain clones", () =>
+  Effect.gen(function* () {
+    const repositories: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        { id: "p1", workspaceRoot: "/a", repository: "versecafe/ashlar" },
+        { id: "p2", workspaceRoot: "/b", repository: "%76ersecafe/ashlar" },
+      ].map((input) =>
+        project({ ...input, title: input.id, provider: "gitcafe", host: "git.cafe" }),
+      ),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitcafe"), {
+          listChangeRequests: (input) => {
+            repositories.push(input.repository);
+            return Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: true,
+            });
+          },
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(repositories, ["versecafe/ashlar"]);
+    assert.strictEqual(result.entries.length, 1);
+  }),
+);
+
 it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

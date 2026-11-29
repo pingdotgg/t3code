@@ -27,8 +27,21 @@ describe("gitCafeHosts", () => {
     });
   });
 
+  it.each(["https://git.cafe/%76ersecafe/ashlar.git", "https://git.cafe/versecafe/%61shlar%2Egit"])(
+    "decodes the escaped HTTPS repository path %s",
+    (url) => {
+      assert.deepStrictEqual(GitCafeHosts.parseGitCafeRemote(url), {
+        host: "git.cafe",
+        repository: "versecafe/ashlar",
+      });
+    },
+  );
+
   it.each([
     "https://evil.git.cafe/team/project.git",
+    "https://git.cafe/team%2Fproject.git",
+    "https://git.cafe/versecafe/ashlar.git%20",
+    "https://git.cafe/team/%E0%A4%A.git",
     "https://git.cafe/team/nested/project.git",
     "git.cafe://team/project.git",
     "team/project",
