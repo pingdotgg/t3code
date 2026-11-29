@@ -2869,7 +2869,7 @@
   "357744d0008a479d": "Inaktivera automatisk merge",
   "86522c53dd8e09d1": "Arbetar…",
   "f33696668b3a710f": "Återanslut för att merga",
-  "856d33dd50059360": "{count, plural, one {{label}, {count} stacklager till och med '#'{number}} other {{label}, {count} stacklager till och med '#'{number}}}",
+  "d686b4f94fa6c0cd": "{count, plural, one {{label}, {count} stacklager till och med '#'{number}} other {{label}, {count} stacklager till och med '#'{number}}}",
   "824af344a2f36c1b": "Merge-alternativ",
   "e1c256405d49078b": "Försök slå upp stacken igen",
   "8a764f8701428728": "Läser in detaljer för pull request",
