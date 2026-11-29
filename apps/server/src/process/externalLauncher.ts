@@ -6,6 +6,7 @@ import {
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherRevealTargetMissingError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
@@ -15,11 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  isCommandAvailable,
-  resolveSpawnCommand,
-  withPathDirectoryListings,
-} from "@t3tools/shared/shell";
+import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,18 +25,21 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
+  ExternalLauncherRevealTargetMissingError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
@@ -51,12 +51,14 @@ interface EditorLaunch {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly detached?: boolean;
+  readonly waitForExit?: boolean;
 }
 
 interface ProcessLaunch {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly options: ChildProcess.CommandOptions;
+  readonly waitForExit?: boolean;
 }
 
 interface TargetPathAndPosition {
@@ -490,7 +492,7 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 ) {
   const platform = yield* HostProcess.Platform;
   const env = yield* readBrowserLaunchEnv;
-  return buildBrowserLaunch(target, platform, env);
+  return { launch: buildBrowserLaunch(target, platform, env), env };
 });
 
 // Editors and the file manager open on the desktop session, so a boot-started
@@ -503,7 +505,7 @@ const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-  return yield* buildAvailableEditors(platform, env).pipe(withPathDirectoryListings);
+  return yield* buildAvailableEditors(platform, env);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(
@@ -594,6 +596,13 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   }
 
   if (input.reveal === true) {
+    // Explorer answers /select of a missing path by opening its default folder, not the parent.
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(target)
+      .pipe(Effect.orElseSucceed(() => true));
+    if (!exists) {
+      return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
+    }
     return yield* resolveFileManagerRevealLaunch(target, platform, env, command);
   }
 
@@ -658,7 +667,14 @@ const resolveFileManagerRevealLaunch = Effect.fn("resolveFileManagerRevealLaunch
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
   if (platform === "darwin") {
-    return { editor: "file-manager", target, command: "open", args: ["-R", target] };
+    // `open -R` reports targets Finder cannot reveal only through its exit status.
+    return {
+      editor: "file-manager",
+      target,
+      command: "open",
+      args: ["-R", target],
+      waitForExit: true,
+    };
   }
 
   if (platform === "win32") {
@@ -876,7 +892,7 @@ const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSession
   Effect.orElseSucceed((): NodeJS.ProcessEnv => ({})),
 );
 
-const launchAndUnref = Effect.fn("externalLauncher.launchAndUnref")(function* (
+const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   launch: ProcessLaunch,
   onError: (cause: unknown) => ExternalLauncherError,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
@@ -889,28 +905,57 @@ const launchAndUnref = Effect.fn("externalLauncher.launchAndUnref")(function* (
     extendEnv: false,
   });
 
+  if (launch.waitForExit) {
+    const exitCode = yield* spawner.exitCode(command).pipe(
+      Effect.mapError(onError),
+      Effect.catchDefect((cause) => Effect.fail(onError(cause))),
+    );
+    if (exitCode !== 0) {
+      return yield* onError(new Error(`${launch.command} exited with status ${exitCode}`));
+    }
+    return;
+  }
+
   yield* spawner.spawn(command).pipe(
     Effect.flatMap((handle) => handle.unref),
     Effect.asVoid,
     Effect.scoped,
     Effect.mapError(onError),
+    // Node throws a missing command's ENOTDIR (PATH ending in a file) synchronously, as a defect.
+    Effect.catchDefect((cause) => Effect.fail(onError(cause))),
   );
 });
+
+const isSpawnNotFound = (error: ExternalLauncherError) =>
+  error._tag === "ExternalLauncherBrowserSpawnError" &&
+  PlatformError.isPlatformError(error.cause) &&
+  error.cause.reason._tag === "NotFound" &&
+  error.cause.reason.method === "spawn";
 
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
-  const launch = yield* resolveBrowserLaunch(target);
-  return yield* launchAndUnref(
-    launch,
-    (cause) =>
-      new ExternalLauncherBrowserSpawnError({
-        target,
-        command: launch.command,
-        args: launch.args,
-        cause,
-      }),
-  );
+  const { launch, env } = yield* resolveBrowserLaunch(target);
+  const spawnBrowser = (command: string) =>
+    launchProcess(
+      { ...launch, command },
+      (cause) =>
+        new ExternalLauncherBrowserSpawnError({ target, command, args: launch.args, cause }),
+    );
+  const wslDefault = launch.command === resolveWslPowerShellPath();
+  const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
+  if (firstAttempt._tag === "Success") return;
+  if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
+    return yield* firstAttempt.failure;
+  }
+  // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
+  const mounted = yield* toHostDrivePath(resolvePowerShellPath(env));
+  if (mounted.startsWith("/") && mounted !== launch.command) {
+    const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
+    if (mountedAttempt._tag === "Success") return;
+    if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
+  }
+  return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
 });
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (
@@ -932,10 +977,11 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
   if (spawnCommand.shell && launch.args.some((arg) => WINDOWS_SHIM_UNSAFE_ARG_PATTERN.test(arg))) {
     return yield* new ExternalLauncherUnsupportedTargetError({ editor: launch.editor });
   }
-  yield* launchAndUnref(
+  yield* launchProcess(
     {
       command: spawnCommand.command,
       args: spawnCommand.args,
+      waitForExit: launch.waitForExit ?? false,
       options: {
         detached: launch.detached ?? true,
         shell: spawnCommand.shell,

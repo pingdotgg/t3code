@@ -1,5 +1,5 @@
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { themeEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
@@ -50,15 +50,18 @@ function readAppliedGeneration(storageKey: string): string | null {
   }
 }
 
-function writeAppliedGeneration(storageKey: string, generation: string): void {
+function writeAppliedGeneration(storageKey: string, generation: string): boolean {
   try {
     window.localStorage.setItem(storageKey, generation);
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
@@ -87,9 +90,9 @@ function adoptDefaultTheme(): void {
 }
 
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
-function adoptDefaultAppearance(): void {
-  if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+function adoptDefaultAppearance(): boolean {
+  if (typeof window === "undefined") return true;
+  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
@@ -100,13 +103,15 @@ function adoptDefaultAppearance(): void {
     appliedGeneration: readAppliedGeneration(storageKey),
     resolves: true,
   });
-  if (generation === null || defaultAppearance === "") return;
-  if (setAppearanceMode(defaultAppearance)) writeAppliedGeneration(storageKey, generation);
+  if (generation === null || defaultAppearance === "") return true;
+  return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
 }
 
 function adoptDefaults(): void {
+  // Mode first, so a newer single-appearance theme can still set its own mode
+  // and the stock theme keeps the adopted mode rather than the one before it.
+  if (!adoptDefaultAppearance()) return;
   adoptDefaultTheme();
-  adoptDefaultAppearance();
 }
 
 /**
@@ -117,7 +122,7 @@ function adoptDefaults(): void {
  */
 export function startDefaultThemeAdoption(): () => void {
   const unsubscribes = [
-    appAtomRegistry.subscribe(themeEnvironmentIdAtom, adoptDefaults),
+    appAtomRegistry.subscribe(localEnvironmentIdAtom, adoptDefaults),
     appAtomRegistry.subscribe(themeServerSettingsAtom, adoptDefaults),
     subscribeToCustomThemes(adoptDefaults),
   ];

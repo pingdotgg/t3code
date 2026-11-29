@@ -308,10 +308,16 @@ export function CustomModelEditor({
     <div
       className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
+          event.stopPropagation();
           onCancel();
         }
+        if (event.key !== "Enter" || event.repeat) return;
+        if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
+        event.preventDefault();
+        handleSave();
       }}
     >
       <div className="flex flex-col gap-1">
