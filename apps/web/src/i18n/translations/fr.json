@@ -8641,6 +8641,7 @@
   "f3d6329e49155a25": "Rouvrir le fil",
   "62430a10261a50af": "Clore le fil",
   "b4ed06cfd051c3f4": "Réveiller le fil",
+  "98d20fc35db64719": "Replanifier",
   "05c1a270adf3cba8": "Reporter",
   "8b6b79702f5776bd": "Renommer le fil",
   "3c857a9759c68dc6": "Régénération…",
@@ -8770,6 +8771,7 @@
       }
     ]
   ],
+  "d21784dd45af777c": ["Fils replanifiés : ", ["count"]],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -8822,6 +8824,7 @@
       }
     ]
   ],
+  "7f93c99245d6e109": ["Fils dont la replanification a été annulée : ", ["count"]],
   "ead08e66b5cca9e2": [
     "Désépinglage annulé pour ",
     [
@@ -8945,6 +8948,7 @@
   "397b79de870fa784": "1 fil épinglé",
   "f61766fb193b1c87": "Échec de l’annulation du désépinglage",
   "94a54b6af4ff09a7": "Échec de l’annulation de la clôture",
+  "7480840a30a5783b": "Impossible de rétablir l’heure de réveil précédente",
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
@@ -21499,6 +21503,7 @@
       }
     ]
   ],
+  "e1ff60d22c7f08f2": ["Replanifiés ", ["count"], ","],
   "926bd643c8c1d1a2": [
     [
       "count",
