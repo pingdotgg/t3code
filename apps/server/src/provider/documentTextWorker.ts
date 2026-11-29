@@ -1534,6 +1534,7 @@ function* rtfParts(
   let fallback = 0;
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
+  const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
   let footnoteDepth: number | undefined;
   for (let i = 0; i < source.length; i++) {
     const char = source[i]!;
@@ -1665,7 +1666,8 @@ function* rtfParts(
         else {
           yield* flushBytes();
           // Shape instructions are an optional destination, but a text box keeps its text there.
-          if (rest[0] === "*" && !/^\*[\r\n]*\\shpinst(?![a-z])/i.test(rest)) state.skip = true;
+          shapeInstructions.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source)) state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";

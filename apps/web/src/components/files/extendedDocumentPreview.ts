@@ -711,6 +711,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (!hidden()) encoded[encodedLength++] = value;
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
@@ -752,8 +753,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       if (next === "*") {
         // Shape instructions are an optional destination, but a text box keeps its text there.
-        if (!/^\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/i.test(source.slice(i, i + 16)))
-          state.skip = true;
+        keptOptionalDestination.lastIndex = i;
+        if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
         continue;
       }
