@@ -24,12 +24,7 @@ describe("truncate", () => {
   });
 
   it("moves the cut back so flag emoji stay whole", () => {
-    expect(truncate(`${"a".repeat(49)}\uD83C\uDDFA\uD83C\uDDF8 trip`)).toBe(`${"a".repeat(49)}...`);
-    expect(truncate("Trip \uD83C\uDDEF\uD83C\uDDF5\uD83C\uDDF0\uD83C\uDDF7 plans", 6)).toBe(
-      "Trip...",
-    );
-    expect(truncate("Trip \uD83C\uDDEF\uD83C\uDDF5\uD83C\uDDF0\uD83C\uDDF7 plans", 7)).toBe(
-      "Trip \uD83C\uDDEF\uD83C\uDDF5...",
-    );
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 });

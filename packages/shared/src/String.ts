@@ -9,6 +9,8 @@ export function truncate(text: string, maxLength = 50): string {
   while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) {
     end -= 1;
   }
+  // Regional indicators pair up from the start of their run, so an odd count
+  // before the cut means it would split a flag.
   if (/\p{RI}/u.test(characters[end] ?? "")) {
     let pairedIndicators = 0;
     while (/\p{RI}/u.test(characters[end - 1 - pairedIndicators] ?? "")) {
