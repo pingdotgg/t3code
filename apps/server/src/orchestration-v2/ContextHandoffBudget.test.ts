@@ -198,6 +198,45 @@ describe("handoff budget", () => {
     assert.include(selected.context, omitted.itemId);
   });
 
+  it("uses singular wording for one selected, omitted or unlisted item", () => {
+    const hello = message("item", "user", "Hello");
+    const selected = selectHistory({
+      messages: [hello],
+      coverage: "Provider context handoff",
+      omittedItems: 1,
+      omittedItemIds: ["prior"],
+      budget: 8_192,
+    });
+    assert.include(
+      selected.context,
+      "Selected 1 intact item; omitted 1 item. Omitted item IDs, newest last: prior.",
+    );
+    const unlisted = selectHistory({
+      messages: [hello],
+      coverage: "Provider context handoff",
+      omittedItems: 21,
+      omittedItemIds: Array.from({ length: 21 }, (_, index) => `prior-${index}`),
+      budget: 8_192,
+    });
+    assert.include(unlisted.context, " 1 older omitted item is not listed.");
+  });
+
+  it("reserves plural wording so a lone selected item still fits the budget", () => {
+    const coverage = handoffCoverage({
+      threadId: "thread",
+      coveredRunOrdinals: { from: 1, to: 1 },
+      items: [],
+    });
+    for (let idLength = 100; idLength <= 130; idLength++) {
+      const lone = message(`turn-item:message:${"i".repeat(idLength)}`, "user", "Hello");
+      for (let budget = 1_250; budget <= 1_400; budget++) {
+        const selected = selectHistory({ messages: [lone], coverage, budget });
+        if (selected.messages.length > 0)
+          assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+      }
+    }
+  });
+
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {
     const candidates = Array.from({ length: 500 }, (_, i) =>
       message(`item:${i}`, i % 2 ? "assistant" : "user", '\u0000\\"🧪界'.repeat(15)),
