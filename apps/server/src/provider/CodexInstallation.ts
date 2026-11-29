@@ -147,9 +147,7 @@ export interface CodexExecutable {
 interface CodexInstallationService {
   readonly managedDirectory: string;
   readonly resolve: () => Effect.Effect<CodexExecutable, CodexInstallationError>;
-  readonly acquire: (options?: {
-    readonly managedOnly?: boolean;
-  }) => Effect.Effect<CodexExecutable, CodexInstallationError, Scope.Scope>;
+  readonly acquire: () => Effect.Effect<CodexExecutable, CodexInstallationError, Scope.Scope>;
   readonly compatibility: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -393,12 +391,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       wrapFailure("resolve", "Codex is not installed in T3 Code. Install it to continue."),
     ),
   );
-  const acquire = Effect.fn("CodexInstallation.acquire")(function* (options?: {
-    readonly managedOnly?: boolean;
-  }) {
+  const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
     return yield* Effect.acquireRelease(
       gate.withPermit(
-        (options?.managedOnly === true ? resolveManaged() : resolve()).pipe(
+        resolve().pipe(
           Effect.tap((executable) =>
             Effect.sync(() => {
               const key = executable.managedVersionDirectory ?? executable.executablePath;
