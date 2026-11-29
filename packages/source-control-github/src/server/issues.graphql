@@ -70,6 +70,7 @@ fragment IssueDetailFields on Issue {
     }
   }
   body
+  locked
   viewerCanUpdate
   viewerCanClose
   viewerCanReopen
