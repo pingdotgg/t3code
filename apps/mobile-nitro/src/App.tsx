@@ -223,7 +223,8 @@ function TabsScreen() {
   const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
   // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
   useEffect(() => {
-    installComposeTab("New chat", "square.and.pencil", () => {
+    // Selected-state symbols per tab, in tab order: Chats fills its bubble like apps/mobile.
+    installComposeTab("New chat", "square.and.pencil", ["text.bubble.fill"], () => {
       beginNewChat();
       navigation.navigate("Tabs", { screen: "Chats", params: { screen: "NewChat" } });
     });

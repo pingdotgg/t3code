@@ -6,9 +6,8 @@ import {
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import type { ReactNode } from "react";
-import { View } from "react-nitro-renderer";
 
-import { FilterMenuChip } from "../../ui/MenuChips.tsx";
+import { ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 
 // apps/mobile's PullRequestListFilters copy and order.
@@ -250,17 +249,7 @@ export function PullRequestListFilters(props: {
   const { filters } = props;
   const { count, select, author, selectedLabelCount } = filters;
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 8,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 2,
-        paddingBottom: 10,
-      }}
-    >
+    <ChipRow>
       {props.savedViewsMenu}
       <FilterMenuChip
         label={count ? String(count) : "Filters"}
@@ -306,6 +295,6 @@ export function PullRequestListFilters(props: {
         items={filters.authorItems}
         onSelect={select}
       />
-    </View>
+    </ChipRow>
   );
 }

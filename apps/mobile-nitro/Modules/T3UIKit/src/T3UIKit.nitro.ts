@@ -97,9 +97,14 @@ export declare class T3UIKit extends HybridObject {
   /**
    * Replaces the app's UITabBar with apps/mobile's phone tab bar: a glass capsule of icon tabs
    * (each labelled with its tab title for VoiceOver) and a glass compose circle beside it that
-   * calls `onPress`.
+   * calls `onPress`. `selectedSystemImages` holds each tab's selected-state symbol, or "" for none.
    */
-  installComposeTab(title: string, systemImage: string, onPress: () => void): void;
+  installComposeTab(
+    title: string,
+    systemImage: string,
+    selectedSystemImages: string[],
+    onPress: () => void,
+  ): void;
 
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;

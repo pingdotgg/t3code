@@ -1,5 +1,6 @@
 import type { NavigationFilter } from "app-t3uikit";
-import { Text, View } from "react-nitro-renderer";
+import type { ReactNode } from "react";
+import { ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
@@ -101,25 +102,30 @@ function ButtonChip(props: { readonly chip: ChipButton }) {
   );
 }
 
+/** A sideways-scrolling row of chips, inset from the screen edges. */
+export function ChipRow(props: { readonly children: ReactNode; readonly inset?: number }) {
+  const inset = props.inset ?? 16;
+  return (
+    <ScrollView
+      layout={{ flex: undefined, flexDirection: "row", height: 34, marginTop: 4, marginBottom: 8 }}
+    >
+      <ScrollViewContent
+        layout={{ flexDirection: "row", gap: 8, paddingLeft: inset, paddingRight: inset }}
+      >
+        {props.children}
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}
+
 /** A row of filter chips, one per exclusive group or picker button. */
 export function MenuChips(props: {
   readonly groups: ReadonlyArray<FilterGroup | ChipButton>;
   /** False inside lists that already pad their rows. */
   readonly inset?: boolean;
 }) {
-  const inset = props.inset === false ? 0 : 16;
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 8,
-        paddingLeft: inset,
-        paddingRight: inset,
-        paddingTop: 4,
-        paddingBottom: 8,
-      }}
-    >
+    <ChipRow inset={props.inset === false ? 0 : 16}>
       {props.groups.map((group) =>
         "onPress" in group ? (
           <ButtonChip key={group.id} chip={group} />
@@ -127,6 +133,6 @@ export function MenuChips(props: {
           <MenuChip key={group.items[0]?.group ?? ""} group={group} />
         ),
       )}
-    </View>
+    </ChipRow>
   );
 }

@@ -63,11 +63,14 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func installComposeTab(
-    title: String, systemImage: String, onPress: any Callback<(), Void>
+    title: String, systemImage: String, selectedSystemImages: [String],
+    onPress: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        ComposeTab.install(title: title, systemImage: systemImage, onPress: onPress, attempts: 30)
+        ComposeTab.install(
+          title: title, systemImage: systemImage, selectedSystemImages: selectedSystemImages,
+          onPress: onPress, attempts: 30)
       }
     }
   }
@@ -557,7 +560,8 @@ private final class ComposeTab: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   static func install(
-    title: String, systemImage: String, onPress: any Callback<(), Void>, attempts: Int
+    title: String, systemImage: String, selectedSystemImages: [String],
+    onPress: any Callback<(), Void>, attempts: Int
   ) {
     guard let controller = findTabBarController(),
       let children = controller.viewControllers, !children.isEmpty
@@ -565,10 +569,16 @@ private final class ComposeTab: UIView {
       // The tab bar controller attaches after the first commit; try again shortly.
       if attempts > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-          install(title: title, systemImage: systemImage, onPress: onPress, attempts: attempts - 1)
+          install(
+            title: title, systemImage: systemImage, selectedSystemImages: selectedSystemImages,
+            onPress: onPress, attempts: attempts - 1)
         }
       }
       return
+    }
+    // The Duo rail's system tab bar reads selectedImage; the capsule swaps it in updateSelection.
+    for (child, name) in zip(children, selectedSystemImages) where !name.isEmpty {
+      child.tabBarItem.selectedImage = UIImage(systemName: name)
     }
     if current?.controller === controller { return }
     current?.removeFromSuperview()
@@ -631,7 +641,13 @@ private final class ComposeTab: UIView {
   private func updateSelection(animated: Bool) {
     guard let controller else { return }
     let selected = controller.selectedIndex
+    let children = controller.viewControllers ?? []
     for (index, button) in buttons.enumerated() {
+      if children.indices.contains(index) {
+        let item = children[index].tabBarItem
+        let image = index == selected ? (item?.selectedImage ?? item?.image) : item?.image
+        button.setImage(Self.tabIcon(image), for: .normal)
+      }
       button.tintColor = index == selected ? .tintColor : .label
       button.accessibilityTraits = index == selected ? [.button, .selected] : .button
     }
