@@ -38,6 +38,7 @@ import {
   type KinOpenSubscribeInput,
   type KinPulseSubscribeInput,
   type KinMemoryListInput,
+  type KinMemoryReadRulesInput,
   type KinPeopleListInput,
   type KinPeopleListDevicesInput,
   type KinAgentDefaultsInput,
@@ -313,6 +314,11 @@ export function makeKinClient<R, ER>(
     tag: "kin.memory.list",
   });
   const readMemory = kinGuardedRead(memoryRead);
+  const rulesRead = createKinRpcCommand(runtime, {
+    label: "kin:memory:rules:read",
+    tag: "kin.memory.readRules",
+  });
+  const readRules = kinGuardedRead(rulesRead);
   const budgetRead = createKinRpcCommand(runtime, {
     label: "kin:budget:read",
     tag: "kin.budget.get",
@@ -1386,6 +1392,21 @@ export function makeKinClient<R, ER>(
     memorySetTeamMemory: createKinRpcCommand(runtime, {
       label: "kin:memory:team",
       tag: "kin.memory.setTeamMemory",
+      concurrency: { mode: "singleFlight", key: ({ input }) => input.orgId },
+    }),
+    /** The standing rules every agent follows; the owner's alone, to read and to change. */
+    memoryRules: createKinQueryAtomFamily(runtime, {
+      label: "kin:memory:rules",
+      execute: Effect.fn("KinClient.memoryRules")(function* (input: KinMemoryReadRulesInput) {
+        return yield* readRules(input);
+      }),
+      staleTimeMs: 30_000,
+      refreshTrigger: kinRefreshOn("memory"),
+    }),
+    /** Saves over the revision the owner opened; its `permissionAtom` gates the page and its way in. */
+    memorySaveRules: createKinRpcCommand(runtime, {
+      label: "kin:memory:rules:save",
+      tag: "kin.memory.saveRules",
       concurrency: { mode: "singleFlight", key: ({ input }) => input.orgId },
     }),
     /** The owner's daily limit. The host announces no change to it, so a set re-reads it here. */

@@ -461,6 +461,22 @@ features:
       - apps/server/src/kin/memory/MemoryWriter.test.ts
       - apps/server/src/kin/memory/MemoryChanges.test.ts
 
+  - id: standing-rules
+    name: Standing rules, the text every agent follows
+    tab: settings
+    web: [settings, section:Standing rules]
+    phone: [SettingsKin, KinRules]
+    roles: { owner: both, co_owner: none, lead: none, member: none }
+    note: >-
+      The owner's alone, from their own signed-in device; a co-owner sees neither the page nor its
+      way in. Also in the web command palette. A save names the revision the owner opened: when the
+      rules changed meanwhile the draft stays, the current rules show above it, and only the owner's
+      next Save replaces them. Emptying them asks first. Agents use saved rules from their next turn.
+    proof:
+      - packages/client-runtime/src/kin/kinRules.test.ts
+      - apps/web/src/kin/settings/KinRulesPage.browser.test.tsx
+      - apps/server/src/kin/memory/MemoryWriter.test.ts
+
   # ── Tasks ──────────────────────────────────────────────────────────────────────────────────
   - id: tasks
     name: Tasks, with what needs you first
@@ -1912,8 +1928,6 @@ features:
 unlisted:
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
-  "rpc:kin.memory.readRules": Owner-only rulebook reader; editor client ships separately.
-  "rpc:kin.memory.saveRules": Owner-only rulebook editor; editor client ships separately.
   "web:memory": Old address; opens the Settings modal on Memory.
   "web:settings/approvals": The app's old address; opens Kin's Settings → Approvals.
   "web:settings/company": The app's old address; opens Kin's Settings → Company details.

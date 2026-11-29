@@ -7,6 +7,7 @@ import {
   FileTextIcon,
   ListChecksIcon,
   MessagesSquareIcon,
+  ScrollTextIcon,
   UserRoundPlusIcon,
   UsersIcon,
 } from "lucide-react";
@@ -62,6 +63,12 @@ export function useKinPalette(input: {
     kinNewLead === null
       ? noKinLeadPermissionAtom
       : kinClient.memorySetVisibility.permissionAtom(kinNewLead.environmentId),
+  );
+  // The owner alone, as Settings lists the page.
+  const canEditKinRules = useAtomValue(
+    kinNewLead === null
+      ? noKinLeadPermissionAtom
+      : kinClient.memorySaveRules.permissionAtom(kinNewLead.environmentId),
   );
   const canOpenKinWork = useAtomValue(
     kinNewLead === null
@@ -146,6 +153,29 @@ export function useKinPalette(input: {
       icon: <BrainIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openKinSettings(router.history, "memory");
+      },
+    });
+  }
+
+  if (kinNewLead !== null && canEditKinRules) {
+    actionItems.push({
+      kind: "action",
+      value: "action:kin-rules",
+      searchTerms: [
+        "kin",
+        "standing",
+        "rules",
+        "rulebook",
+        "agents",
+        "instructions",
+        "policy",
+        "always",
+        "never",
+      ],
+      title: "Standing rules your agents follow",
+      icon: <ScrollTextIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openKinSettings(router.history, "rules");
       },
     });
   }
