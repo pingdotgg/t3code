@@ -412,6 +412,7 @@ export const make = Effect.gen(function* () {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
+        if (reader.isAvailable && !reader.isAvailable(instance)) continue;
         const paths =
           reader.kind === "transcripts"
             ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
@@ -830,6 +831,9 @@ export const make = Effect.gen(function* () {
       scanReaders,
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
+          Effect.map((instances) =>
+            reader.isAvailable ? instances.filter(reader.isAvailable) : instances,
+          ),
           Effect.flatMap((instances) =>
             reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
           ),

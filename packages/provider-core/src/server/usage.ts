@@ -117,6 +117,8 @@ interface ProviderUsageRateModel {
 
 export type ProviderUsageReader<Config, R> =
   | (ProviderUsageRateModel & {
+      /** Restrict a shared driver's reader to the provider instances it can account for. */
+      readonly isAvailable?: (instance: ProviderUsageInstance<Config>) => boolean;
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
@@ -138,6 +140,8 @@ export type ProviderUsageReader<Config, R> =
       >;
     })
   | (ProviderUsageRateModel & {
+      /** Restrict a shared driver's reader to the provider instances it can account for. */
+      readonly isAvailable?: (instance: ProviderUsageInstance<Config>) => boolean;
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
