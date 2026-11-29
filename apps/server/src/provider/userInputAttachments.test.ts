@@ -2086,6 +2086,24 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             "xl/workbook.xml":
+              '<workbook><sheets><sheet name="Totals" r:id="a"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/totals.xml"/></Relationships>',
+            // LibreOffice Calc saves its default cell format as a custom General format.
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="General"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/></numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+            "xl/worksheets/totals.xml":
+              '<worksheet><sheetData><row><c r="A1" s="0" t="n"><v>628</v></c><c r="B1" s="1" t="n"><v>46095</v></c></row></sheetData></worksheet>',
+          },
+          expected: [],
+          exact:
+            "## Sheet: Totals\n628\t46095 [Excel numFmtId=165; format=yyyy\\-mm\\-dd; date system 1900]",
+        },
+        {
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
               '<workbook><sheets><sheet name="Repeated" r:id="a"/><sheet name="Unneeded" r:id="missing"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/repeated.xml"/></Relationships>',
