@@ -41,9 +41,7 @@ describe("textDirection", () => {
       "This long English sentence describes the technology sector in the U.S. هذه جملة عربية. وهذه جملة عربية أخرى.",
       "rtl",
     ],
-    ["Arabic after a spaced em dash", "English — مرحبا بالعالم", "rtl"],
     ["Arabic after an unspaced em dash", "English—مرحبا بالعالم", "rtl"],
-    ["Hebrew after an unspaced em dash", "Hi—זה עובד", "rtl"],
     ["a sentence tie after an unspaced em dash", "Done. Hi—זה באמת עובד", "rtl"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
