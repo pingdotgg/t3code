@@ -15,9 +15,11 @@ import {
 } from "../../themePalette";
 import {
   humanizeThemeName,
+  numberedThemeName,
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "../../vscodeThemeImport";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -357,15 +359,15 @@ function ThemeImportBody({
     preferredName?: string | null,
   ): ThemeDefinition => {
     // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
-    if (preferredName && preferredName.toLowerCase() !== theme.label.toLowerCase()) {
-      const candidate = renameTheme(theme, preferredName.slice(0, 48));
-      if (!isThemeIdTaken(candidate.id)) return candidate;
+    if (preferredName) {
+      const name = truncateThemeName(preferredName).trimEnd();
+      if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
+        const candidate = renameTheme(theme, name);
+        if (!isThemeIdTaken(candidate.id)) return candidate;
+      }
     }
     for (let copy = 1; copy < 100; copy += 1) {
-      const candidate = renameTheme(
-        theme,
-        `${theme.label.slice(0, 48 - ` (${copy})`.length)} (${copy})`,
-      );
+      const candidate = renameTheme(theme, numberedThemeName(theme.label, ` (${copy})`));
       if (!isThemeIdTaken(candidate.id)) return candidate;
     }
     throw new Error(m(msg('Too many copies of "{label}".', { label: theme.label })));
