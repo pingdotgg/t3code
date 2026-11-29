@@ -489,6 +489,88 @@ async fn desktop_first(
 /// How long a call waits for a desktop tab it asked the desktop to open.
 const DESKTOP_TAB_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+pub(super) async fn ensure_desktop_tab(
+    cx: &Cx<'_>,
+    preview: &Preview,
+    environment: &str,
+    thread: &str,
+) {
+    open_desktop_tab(cx, preview, environment, thread).await;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OpTarget<'a> {
+    pub(super) preview: &'a Preview,
+    pub(super) environment: &'a str,
+    pub(super) thread: &'a str,
+    pub(super) agent: &'a str,
+}
+
+/// Runs one preview operation against a desktop tab when present, otherwise against the server's
+/// headless browser. Returns `(value, resolved_tab_id, served_by_desktop)`.
+pub(super) async fn execute_op(
+    target: &OpTarget<'_>,
+    operation: &str,
+    input: Value,
+    tab: Option<&str>,
+    timeout_ms: Option<u64>,
+) -> Result<(Value, Option<String>, bool), ToolError> {
+    let routed = target
+        .preview
+        .relay(RelayCall {
+            environment_id: target.environment,
+            thread: target.thread,
+            agent: target.agent,
+            operation,
+            input: input.clone(),
+            tab,
+            timeout_ms,
+            update_current_tab: true,
+            desktop_default: true,
+        })
+        .await;
+    match routed {
+        Some(result) => {
+            let relayed = result.map_err(relay_failure)?;
+            if operation != "evaluate" && !relayed.value.is_object() {
+                return Err(ToolError::Preview {
+                    tag: "PreviewAutomationMalformedResponseError",
+                    message: format!(
+                        "Preview automation {operation} returned a malformed response."
+                    ),
+                });
+            }
+            Ok((relayed.value, relayed.tab, true))
+        }
+        None => {
+            let mut server_input = match input {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+            if let Some(tab_id) = tab {
+                server_input.insert("tabId".into(), json!(tab_id));
+            }
+            let args_for_error = server_input.clone();
+            let value = target
+                .preview
+                .invoke(
+                    target.thread,
+                    target.agent,
+                    operation,
+                    Value::Object(server_input),
+                )
+                .await
+                .map_err(|error| preview_failure(error, operation, &args_for_error))?;
+            let resolved_tab = value
+                .get("tabId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| tab.map(str::to_owned));
+            Ok((value, resolved_tab, false))
+        }
+    }
+}
+
 /// With a connected desktop that hosts agent tabs and no desktop tab on the thread, asks that
 /// desktop to open its Browser panel (without taking the window's focus) and waits for the tab it
 /// makes to register. Without such a desktop, nothing is sent and nothing waits: a desktop that

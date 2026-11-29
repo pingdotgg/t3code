@@ -41,6 +41,7 @@ pub(crate) fn lines() -> impl Iterator<Item = &'static str> {
         .lines()
         .chain(include_str!("source-tools.jsonl").lines())
         .chain(include_str!("addon-panel-tools.jsonl").lines())
+        .chain(include_str!("preview-run-tools.jsonl").lines())
         .filter(|line| !line.is_empty())
 }
 
@@ -65,6 +66,7 @@ pub(crate) fn offered(tool: &str, outside: bool) -> bool {
                 | "files_definition"
                 | "panel_list_tools"
                 | "panel_call_tool"
+                | "preview_run"
         ) && !OUTSIDE_HIDDEN.lines().any(|name| name == tool))
 }
 

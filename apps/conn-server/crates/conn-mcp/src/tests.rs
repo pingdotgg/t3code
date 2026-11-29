@@ -7596,3 +7596,396 @@ async fn preview_snapshot_compact_and_preview_act_type_submit_validate_and_forwa
         "invalid submit call must not reach desktop"
     );
 }
+
+async fn spawn_fake_typesafe_server(
+    responses: Vec<Value>,
+) -> (String, Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let recorded: Arc<std::sync::Mutex<Vec<(String, Value)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded_clone = Arc::clone(&recorded);
+    let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
+        responses,
+    )));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            let mut header_end = None;
+            let mut content_len = 0usize;
+            while let Ok(n) = stream.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let head = String::from_utf8_lossy(&buf[..pos]);
+                    for line in head.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(start) = header_end
+                    && buf.len() >= start + content_len
+                {
+                    break;
+                }
+            }
+            let Some(start) = header_end else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..start]).into_owned();
+            let auth = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("authorization")
+                        .then(|| v.trim().to_owned())
+                })
+                .unwrap_or_default();
+            let body_bytes = &buf[start..(start + content_len).min(buf.len())];
+            let parsed_body: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+            recorded_clone.lock().unwrap().push((auth, parsed_body));
+
+            let reply = queue
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| json!({"error": "no queued response"}));
+            let body = serde_json::to_vec(&reply).unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    (format!("http://{addr}/v1/systemone"), recorded)
+}
+
+fn spawn_scripted_preview_tab(
+    preview: conn_preview::tabs::Preview,
+    session: &'static str,
+    tab: &'static str,
+    mut feed: conn_preview::relay::DesktopFeed,
+    snapshots: Vec<Value>,
+    log: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+) {
+    tokio::spawn(async move {
+        let mut snap_idx = 0usize;
+        while let Some(event) = feed.receiver.recv().await {
+            if event["type"] != "request" {
+                continue;
+            }
+            let request = &event["request"];
+            let op = request["operation"].as_str().unwrap().to_owned();
+            let input = request["input"].clone();
+            log.lock().unwrap().push((op.clone(), input.clone()));
+            let result = match op.as_str() {
+                "evaluate" => {
+                    let expr = input["expression"].as_str().unwrap_or_default();
+                    if expr.contains("window.__connJev ||=") {
+                        snapshots
+                            .get(snap_idx)
+                            .or_else(|| snapshots.last())
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    } else if expr.contains("c.computeGuard(e)") {
+                        json!({"ok": true, "x": 180.0, "y": 95.0})
+                    } else {
+                        json!(true)
+                    }
+                }
+                "click" | "type" | "scroll" | "press" => {
+                    if op == "type" || op == "scroll" || op == "press" {
+                        if snap_idx + 1 < snapshots.len() {
+                            snap_idx += 1;
+                        }
+                    } else if op == "click" {
+                        // Advance after standalone clicks (not focus-click immediately before fill).
+                        if snap_idx > 0 && snap_idx + 1 < snapshots.len() {
+                            snap_idx += 1;
+                        }
+                    }
+                    json!({"ok": true})
+                }
+                _ => json!({
+                    "available": true, "visible": true, "tabId": tab,
+                    "url": "https://example.test", "title": "Example", "loading": false,
+                    "control": {"owner": "unclaimed", "ownedByCaller": true, "generation": 0},
+                }),
+            };
+            preview.desktop_respond(
+                session,
+                &json!({
+                    "clientId": "desktop",
+                    "connectionId": event["connectionId"],
+                    "requestId": request["requestId"],
+                    "ok": true,
+                    "result": result,
+                }),
+            );
+        }
+    });
+}
+
+#[tokio::test]
+async fn preview_run_end_to_end_flows_and_guards() {
+    use crate::tools::preview_run::{JevConfig, override_test_config};
+    use conn_source_control::Secret;
+
+    let f = fixture("preview-run");
+    let mut outside = Client::open(&f.service, client(true)).await;
+    not_offered(&mut outside, "preview_run", json!({"goal": "click"})).await;
+
+    let launched = outside
+        .ok(
+            "conn_thread_launch",
+            json!({
+                "projectId": project_id(),
+                "message": "hang",
+                "title": "Preview run",
+                "runtimeMode": "full-access"
+            }),
+        )
+        .await;
+    let thread = launched["threadId"].as_str().unwrap().to_owned();
+    let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
+    let preview = f.service.config.features.preview.clone().unwrap();
+    let env_id = f.service.config.environment_id.clone();
+
+    // 1. Validation & missing TYPESAFE_API_KEY guard.
+    {
+        let _guard = override_test_config(None);
+        let bad_goal = agent
+            .request(
+                "tools/call",
+                json!({"name": "preview_run", "arguments": {"goal": "   "}}),
+            )
+            .await;
+        assert!(
+            bad_goal.get("error").is_some(),
+            "blank goal rejected: {bad_goal}"
+        );
+
+        let missing_key = agent
+            .request(
+                "tools/call",
+                json!({"name": "preview_run", "arguments": {"goal": "Find espresso"}}),
+            )
+            .await;
+        assert_eq!(missing_key["result"]["isError"], true, "{missing_key}");
+        assert!(
+            missing_key["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("TYPESAFE_API_KEY"),
+            "{missing_key}"
+        );
+    }
+
+    // 2. Multi-step TYPE_TEXT (with speculative `type_text_value`, zero second LLM) -> CLICK -> DONE.
+    let snap_search = json!({
+        "url": "https://shop.test/",
+        "title": "Shop",
+        "text": "Search products",
+        "w": 884,
+        "h": 1163,
+        "scroll": {"y": 0, "height": 1163},
+        "fingerprint": "fp-1",
+        "omitted_actions": 0,
+        "actions": [
+            {"id": "e1", "kind": "fill", "label": "Zoeken", "node": 1, "role": "textbox", "value": ""},
+            {"id": "e2", "kind": "click", "label": "Search", "node": 2, "role": "button", "value": ""},
+            {"id": "wait", "kind": "wait", "label": "Wait for the page to update"}
+        ]
+    });
+    let snap_typed = json!({
+        "url": "https://shop.test/",
+        "title": "Shop",
+        "text": "Search products: koffiemachine",
+        "w": 884,
+        "h": 1163,
+        "scroll": {"y": 0, "height": 1163},
+        "fingerprint": "fp-2",
+        "omitted_actions": 0,
+        "actions": [
+            {"id": "e1", "kind": "fill", "label": "Zoeken", "node": 1, "role": "textbox", "value": "koffiemachine"},
+            {"id": "e2", "kind": "click", "label": "Search", "node": 2, "role": "button", "value": ""},
+            {"id": "wait", "kind": "wait", "label": "Wait for the page to update"}
+        ]
+    });
+    let snap_results = json!({
+        "url": "https://shop.test/search?q=koffiemachine",
+        "title": "Results for koffiemachine",
+        "text": "Showing koffiemachine results",
+        "w": 884,
+        "h": 1163,
+        "scroll": {"y": 0, "height": 1163},
+        "fingerprint": "fp-3",
+        "omitted_actions": 0,
+        "actions": [
+            {"id": "e1", "kind": "click", "label": "Espresso Pro", "node": 3, "role": "link", "value": ""},
+            {"id": "wait", "kind": "wait", "label": "Wait for the page to update"}
+        ]
+    });
+
+    let (fake_url, recorded) = spawn_fake_typesafe_server(vec![
+        json!({
+            "model": "jev-1.14.0",
+            "answers": {
+                "operation": {"choice": "TYPE_TEXT", "confidence": 0.95, "probabilities": {"CLICK": 0.02, "TYPE_TEXT": 0.95, "WAIT": 0.01, "DONE": 0.01, "BLOCKED": 0.01}},
+                "type_text_target": {"choice": "1", "confidence": 1.0, "probabilities": {"1": 1.0}},
+                "type_text_value": {"choice": "v1", "confidence": 0.98, "probabilities": {"v1": 0.98, "NONE": 0.02}}
+            }
+        }),
+        json!({
+            "model": "jev-1.14.0",
+            "answers": {
+                "operation": {"choice": "CLICK", "confidence": 0.92, "probabilities": {"CLICK": 0.92, "TYPE_TEXT": 0.02, "WAIT": 0.02, "DONE": 0.02, "BLOCKED": 0.02}},
+                "click_target": {"choice": "2", "confidence": 0.99, "probabilities": {"2": 1.0}}
+            }
+        }),
+        json!({
+            "model": "jev-1.14.0",
+            "answers": {
+                "operation": {"choice": "DONE", "confidence": 0.97, "probabilities": {"CLICK": 0.01, "WAIT": 0.01, "DONE": 0.97, "BLOCKED": 0.01}}
+            }
+        }),
+    ])
+    .await;
+
+    let registered = preview
+        .desktop_register(
+            "s-jev",
+            &env_id,
+            &desktop_binding(&env_id, &thread, "desk-jev-1"),
+            conn_preview::relay::SecretAccess::Allowed,
+        )
+        .unwrap();
+    let op_log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    spawn_scripted_preview_tab(
+        preview.clone(),
+        "s-jev",
+        "desk-jev-1",
+        preview.desktop_requests("s-jev", &registered).unwrap(),
+        vec![snap_search.clone(), snap_typed, snap_results],
+        Arc::clone(&op_log),
+    );
+
+    {
+        let _guard = override_test_config(Some(JevConfig {
+            url: fake_url,
+            model: "jev-latest".into(),
+            api_key: Secret::new("ts_test_secret_token"),
+        }));
+        let result = agent
+            .ok(
+                "preview_run",
+                json!({
+                    "goal": "Search for koffiemachine",
+                    "inputs": ["koffiemachine"],
+                    "tabId": "desk-jev-1"
+                }),
+            )
+            .await;
+        assert_eq!(result["status"], "done", "{result}");
+        assert_eq!(result["url"], "https://shop.test/search?q=koffiemachine");
+        assert_eq!(result["model"], "jev-1.14.0");
+        assert_eq!(
+            result["toolIcon"]["pageUrl"],
+            "https://shop.test/search?q=koffiemachine"
+        );
+        let steps = result["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 2, "{result}");
+        assert_eq!(steps[0]["operation"], "TYPE_TEXT");
+        assert_eq!(steps[0]["text"], "koffiemachine");
+        assert_eq!(steps[0]["pageChanged"], true);
+        assert_eq!(steps[1]["operation"], "CLICK");
+        assert_eq!(steps[1]["action"], "Search");
+    }
+
+    // Verify Bearer header & speculative `type_text_value` head reached TypeSafe.
+    {
+        let reqs = recorded.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0].0, "Bearer ts_test_secret_token");
+        assert_eq!(
+            reqs[0].1["questions"]["type_text_value"]["criteria"]["v1"],
+            "koffiemachine"
+        );
+    }
+    // Verify desktop tab received click + clear-type for TYPE_TEXT and click for Search.
+    {
+        let ops = op_log.lock().unwrap();
+        let typed = ops
+            .iter()
+            .find(|(op, _)| op == "type")
+            .expect("type op executed");
+        assert_eq!(typed.1["text"], "koffiemachine");
+        assert_eq!(typed.1["clear"], true);
+    }
+
+    // 3. `needs_text` clean pause when Jev chooses TYPE_TEXT with no supplied inputs.
+    let (fake_url_needs, _) = spawn_fake_typesafe_server(vec![json!({
+        "model": "jev-1.14.0",
+        "answers": {
+            "operation": {"choice": "TYPE_TEXT", "confidence": 0.91, "probabilities": {"CLICK": 0.03, "TYPE_TEXT": 0.91, "WAIT": 0.02, "DONE": 0.02, "BLOCKED": 0.02}},
+            "type_text_target": {"choice": "1", "confidence": 1.0, "probabilities": {"1": 1.0}}
+        }
+    })])
+    .await;
+    let reg2 = preview
+        .desktop_register(
+            "s-jev-2",
+            &env_id,
+            &desktop_binding(&env_id, &thread, "desk-jev-2"),
+            conn_preview::relay::SecretAccess::Allowed,
+        )
+        .unwrap();
+    let op_log2 = Arc::new(std::sync::Mutex::new(Vec::new()));
+    spawn_scripted_preview_tab(
+        preview.clone(),
+        "s-jev-2",
+        "desk-jev-2",
+        preview.desktop_requests("s-jev-2", &reg2).unwrap(),
+        vec![snap_search],
+        Arc::clone(&op_log2),
+    );
+    {
+        let _guard = override_test_config(Some(JevConfig {
+            url: fake_url_needs,
+            model: "jev-latest".into(),
+            api_key: Secret::new("ts_test_secret_token"),
+        }));
+        let result = agent
+            .ok(
+                "preview_run",
+                json!({
+                    "goal": "Search for something",
+                    "tabId": "desk-jev-2"
+                }),
+            )
+            .await;
+        assert_eq!(result["status"], "needs_text", "{result}");
+        assert_eq!(result["field"]["label"], "Zoeken");
+        assert_eq!(result["field"]["role"], "textbox");
+        assert!(
+            !op_log2.lock().unwrap().iter().any(|(op, _)| op == "type"),
+            "must not type when value is missing"
+        );
+    }
+}

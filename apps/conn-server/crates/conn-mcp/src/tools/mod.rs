@@ -27,6 +27,7 @@ mod manage;
 mod message;
 mod panels;
 mod preview;
+pub(crate) mod preview_run;
 mod projects;
 mod pull_request_forge;
 mod pull_requests;
@@ -104,6 +105,7 @@ pub(crate) const HANDLED: &[&str] = &[
     "device_close",
     "preview_snapshot",
     "preview_act",
+    "preview_run",
     "preview_wait_for",
     "preview_recording_start",
     "preview_recording_stop",
@@ -306,6 +308,7 @@ async fn call_in(cx: &Cx<'_>, name: &str, args: Args) -> ToolResult {
         | "preview_wait_for"
         | "preview_recording_start"
         | "preview_recording_stop" => preview::call(cx, name, &args).await,
+        "preview_run" => preview_run::run(cx, &args).await,
         "device_list" | "device_open" | "device_screenshot" | "device_close" => {
             devices::call(cx, name, &args).await
         }
