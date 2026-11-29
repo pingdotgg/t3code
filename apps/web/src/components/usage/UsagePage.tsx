@@ -344,7 +344,7 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
-  const connectedLimitsEnvironments = [...presentations]
+  const connectedLimitsEnvironmentIds = [...presentations]
     .filter(
       ([environmentId, presentation]) =>
         presentation.connection.phase === "connected" &&
@@ -352,14 +352,14 @@ export function UsagePage() {
         (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
     )
     .map(([environmentId]) => environmentId)
-    .sort()
-    .join(",");
+    .sort();
+  const connectedLimitsEnvironments = JSON.stringify(connectedLimitsEnvironmentIds);
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
   useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
+    if (showingLimits && connectedLimitsEnvironments !== "[]") autoRefreshLimits();
   }, [showingLimits, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);

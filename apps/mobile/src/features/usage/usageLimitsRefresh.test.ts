@@ -38,6 +38,7 @@ vi.mock("../../state/server", async () => {
 
 import {
   environmentIdsKey,
+  limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
@@ -112,4 +113,26 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([a]);
   await refreshEnvironmentLimits(registry, a);
   expect(failures([a])).toEqual([]);
+});
+
+it("keeps an environment id containing a comma as one environment", async () => {
+  const id = EnvironmentId.make("lab,west");
+  const requested: string[] = [];
+  const firstRequest = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<RefreshResult>();
+  const { registry, failures } = setup((environmentId) => {
+    requested.push(environmentId);
+    firstRequest.resolve();
+    return pending.promise;
+  });
+  registry.mount(limitsAutoRefreshSetAtom(environmentIdsKey([id])));
+  await firstRequest.promise;
+  expect(requested).toEqual(["lab,west"]);
+
+  pending.resolve(failure);
+  await refreshEnvironmentLimits(registry, id);
+  expect(failures([id])).toEqual([id]);
+  expect(environmentIdsKey([id])).not.toBe(
+    environmentIdsKey([EnvironmentId.make("lab"), EnvironmentId.make("west")]),
+  );
 });
