@@ -19,6 +19,7 @@ import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageCopy } from "../chat/ChatMarkdownMedia";
+import { MarkdownDetails } from "../chat/MarkdownDetails";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { splitPullRequestBody, type PullRequestBodySegment } from "./pullRequestMarkdown.logic";
 
@@ -142,6 +143,37 @@ function PullRequestBodySegmentView({
           </div>
         ))}
       </div>
+    );
+  }
+  if (segment.kind === "details") {
+    return (
+      <MarkdownDetails open={segment.open}>
+        {segment.summary === null ? null : (
+          <summary>
+            <ChatMarkdown
+              text={segment.summary}
+              cwd={cwd}
+              threadRef={threadRef}
+              pullRequestPanelRef={threadRef ?? listPanelRef}
+              environmentId={environmentId}
+              {...(context ? { extensions: context.extensions } : {})}
+            />
+          </summary>
+        )}
+        <div className="space-y-3">
+          {segment.segments.map((innerSegment) => (
+            <PullRequestBodySegmentView
+              key={innerSegment.id}
+              segment={innerSegment}
+              cwd={cwd}
+              environmentId={environmentId}
+              threadRef={threadRef}
+              lineBreaks={lineBreaks}
+              onTaskListChange={onTaskListChange}
+            />
+          ))}
+        </div>
+      </MarkdownDetails>
     );
   }
   const hostMedia =

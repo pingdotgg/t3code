@@ -759,3 +759,26 @@ describe("media inside <details>", () => {
     expect(foldsStayWhole(split(body))).toBe(true);
   });
 });
+
+describe("folds holding media", () => {
+  it("lifts the media into the fold with the rest of its content", () => {
+    const body =
+      "<details open><summary><b>Videos</b></summary>\n\nCaption\n\nhttps://example.com/a.mp4\n\n- [ ] checked\n\n</details>\n\nAfter";
+    const [fold, after] = split(body);
+    expect(fold).toMatchObject({ kind: "details", open: true, summary: "<b>Videos</b>" });
+    const inner = fold?.kind === "details" ? fold.segments : [];
+    expect(inner.map((segment) => segment.kind)).toEqual(["markdown", "attachment", "markdown"]);
+    const task = inner[2];
+    expect(task?.kind === "markdown" && body.slice(task.sourceOffset).startsWith("- [ ]")).toBe(
+      true,
+    );
+    expect(after).toMatchObject({ kind: "markdown", text: "After" });
+  });
+
+  it("leaves a fold without media as markdown", () => {
+    const body = "<details>\n<summary>Log</summary>\n\nText\n\n</details>";
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+  });
+});

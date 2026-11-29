@@ -87,3 +87,18 @@ it("loads the body's host media in the pull request's repository, not the checko
     ),
   );
 });
+
+it("keeps a video inside its fold, which hides it when collapsed", async () => {
+  await using screen = await renderBody("github", {
+    text: '<details open>\n<summary>Videos</summary>\n\nCaption\n\n<video src="https://example.com/a.mp4"></video>\n\n</details>\n\nAfter',
+  });
+  const panel = screen.container.querySelector("[data-markdown-details-content]");
+  await vi.waitFor(() => expect(panel?.querySelector("video")).not.toBeNull());
+  expect(panel?.textContent).toContain("Caption");
+  expect(panel?.textContent).not.toContain("After");
+  await screen.getByRole("button", { name: "Videos" }).click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-markdown-details-content]")).toBeNull(),
+  );
+  expect(screen.container.querySelector("video")).toBeNull();
+});

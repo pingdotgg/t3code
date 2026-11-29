@@ -28,6 +28,14 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "table";
       readonly rows: ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "details";
+      readonly open: boolean;
+      /** The markup inside `<summary>`, or null when the fold has none. */
+      readonly summary: string | null;
+      readonly segments: ReadonlyArray<PullRequestBodySegment>;
     };
 
 type PullRequestBodyTableCell = {
@@ -97,6 +105,15 @@ const TABLE_CLOSE_PATTERN = /<\/table\s*>/giu;
  */
 const TABLE_STRUCTURE_TAG_PATTERN =
   /<(\/?)(table|thead|tbody|tfoot|tr|td|th)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
+const DETAILS_START_PATTERN = /^ {0,3}<details(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/iu;
+const DETAILS_OPEN_PATTERN = /<details(?=[\s/>])/giu;
+const DETAILS_CLOSE_PATTERN = /<\/details\s*>/giu;
+const DETAILS_END_LINE_PATTERN = /^\s*<\/details\s*>\s*$/iu;
+const SUMMARY_START_PATTERN = /^\s*<summary(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/iu;
+const SUMMARY_END_PATTERN = /<\/summary\s*>/iu;
+/** Each nested fold re-reads its lines once, so the depth bounds the work. */
+const DETAILS_MAX_DEPTH = 4;
+
 /** Rows are laid out independently, so a spanning cell would shift the cells after it. */
 const CELL_SPAN_PATTERN = /\b(?:col|row)span\b/iu;
 
@@ -277,6 +294,52 @@ function mediaTableAt(
 }
 
 /**
+ * The `<details>` opening at `start`, through its matching close, when media in it is lifted out:
+ * each markdown segment renders as its own document, so the fold has to hold its segments or it
+ * closes at the first one. `end` is the last line looked at, as for tables.
+ */
+function mediaDetailsAt(
+  lines: ReadonlyArray<string>,
+  start: number,
+  startOffset: number,
+  depth: number,
+): {
+  end: number;
+  segment: Omit<Extract<PullRequestBodySegment, { kind: "details" }>, "id"> | null;
+} {
+  let open = 0;
+  let end = start;
+  for (; end < lines.length; end += 1) {
+    const line = lines[end]!;
+    open +=
+      (line.match(DETAILS_OPEN_PATTERN)?.length ?? 0) -
+      (line.match(DETAILS_CLOSE_PATTERN)?.length ?? 0);
+    if (open <= 0) break;
+  }
+  if (end === lines.length) return { end: end - 1, segment: null };
+  if (end === start || !DETAILS_END_LINE_PATTERN.test(lines[end]!)) return { end, segment: null };
+  const tag = DETAILS_START_PATTERN.exec(lines[start]!)!;
+  let inner = lines.slice(start, end).join("\n").slice(tag[0].length);
+  let innerOffset = startOffset + tag[0].length;
+  let summary: string | null = null;
+  const summaryStart = SUMMARY_START_PATTERN.exec(inner);
+  const summaryEnd = summaryStart && SUMMARY_END_PATTERN.exec(inner.slice(summaryStart[0].length));
+  if (summaryStart && summaryEnd) {
+    const contentEnd = summaryStart[0].length + summaryEnd.index;
+    summary = inner.slice(summaryStart[0].length, contentEnd).trim() || null;
+    const contentStart = contentEnd + summaryEnd[0].length;
+    inner = inner.slice(contentStart);
+    innerOffset += contentStart;
+  }
+  const segments = splitBodyAt(inner, innerOffset, depth + 1);
+  if (!segments.some((segment) => segment.kind !== "markdown")) return { end, segment: null };
+  const isOpen = [...tag[1]!.matchAll(HTML_ATTRIBUTE_PATTERN)].some(
+    (attribute) => attribute[1]!.toLowerCase() === "open",
+  );
+  return { end, segment: { kind: "details", open: isOpen, summary, segments } };
+}
+
+/**
  * Each markdown segment renders as its own document, so it leads with the body's definitions.
  * Leading, they win over a later redefinition in the segment, as the first one does in the body.
  */
@@ -285,6 +348,12 @@ function withDefinitions(
   definitions: string,
 ): PullRequestBodySegment {
   if (segment.kind === "attachment") return segment;
+  if (segment.kind === "details") {
+    return {
+      ...segment,
+      segments: segment.segments.map((inner) => withDefinitions(inner, definitions)),
+    };
+  }
   if (segment.kind === "table") {
     return {
       ...segment,
@@ -318,6 +387,7 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   let count = 0;
   for (const segment of segments) {
     if (segment.kind === "markdown") count += segment.text.includes("[") ? 1 : 0;
+    else if (segment.kind === "details") count += segmentsWithReferences(segment.segments);
     else if (segment.kind === "table") {
       for (const cells of segment.rows)
         for (const cell of cells) count += segmentsWithReferences(cell.segments);
@@ -353,7 +423,11 @@ export function splitPullRequestBody(
 }
 
 /** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
-function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
+function splitBodyAt(
+  body: string,
+  baseOffset: number,
+  detailsDepth = 0,
+): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
   let markdownStart = 0;
@@ -385,6 +459,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let prose: ReadonlySet<number> | undefined;
   let tableScannedThrough = -1;
+  let detailsScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
@@ -458,6 +533,21 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       openComment = !line.includes("-->");
       markdown.push(line);
       continue;
+    }
+
+    if (
+      detailsDepth < DETAILS_MAX_DEPTH &&
+      index > detailsScannedThrough &&
+      DETAILS_START_PATTERN.test(line)
+    ) {
+      const details = mediaDetailsAt(lines, index, lineStart, detailsDepth);
+      detailsScannedThrough = details.end;
+      if (details.segment !== null) {
+        flushMarkdown();
+        segments.push({ id: `details:${segments.length}`, ...details.segment });
+        for (; index < details.end; index += 1) lineStart += lines[index]!.length + 1;
+        continue;
+      }
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {

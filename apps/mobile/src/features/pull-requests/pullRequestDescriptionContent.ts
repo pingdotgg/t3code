@@ -46,6 +46,10 @@ export function pullRequestDescriptionContent(
       segment.rows.flat().forEach((cell) => cell.segments.forEach(collect));
       return;
     }
+    if (segment.kind === "details") {
+      segment.segments.forEach(collect);
+      return;
+    }
     if (segment.kind === "attachment" && !attachments.has(segment.url)) {
       const name = mediaReferenceFileName({ kind: "url", url: segment.url });
       attachments.set(segment.url, {

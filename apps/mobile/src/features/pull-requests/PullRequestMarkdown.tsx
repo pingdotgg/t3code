@@ -199,6 +199,29 @@ function PullRequestBodySegmentView(props: {
       />
     );
   }
+  if (segment.kind === "details") {
+    // The description has no folds on mobile: the summary leads the content, as it does in prose.
+    return (
+      <View style={{ gap: 12 }}>
+        {segment.summary === null ? null : (
+          <PullRequestBodySegmentView
+            {...props}
+            onTaskListChange={undefined}
+            segment={{
+              id: segment.id,
+              kind: "markdown",
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- the author's markup, not app copy
+              text: `<summary>${segment.summary}</summary>`,
+              sourceOffset: 0,
+            }}
+          />
+        )}
+        {segment.segments.map((innerSegment) => (
+          <PullRequestBodySegmentView key={innerSegment.id} {...props} segment={innerSegment} />
+        ))}
+      </View>
+    );
+  }
   if (segment.kind === "attachment") {
     return (
       <PullRequestMedia
