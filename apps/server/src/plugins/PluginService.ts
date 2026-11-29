@@ -25,6 +25,7 @@ import {
   type PluginRegistryEntry,
   OrchestrationV2DomainEvent,
   ThreadId,
+  REQUIRED_BUILTIN_PLUGIN_IDS,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -47,7 +48,11 @@ import {
   type ProviderDriverContribution,
 } from "../provider/ProviderDriverCatalog.ts";
 import { PluginCatalog, fingerprintPluginFiles } from "./PluginCatalog.ts";
-import { createPluginAuthoringGuide } from "./PluginAuthoring.ts";
+import {
+  createPluginAuthoringGuide,
+  loadAuthoringCatalog,
+  searchAuthoringCatalog,
+} from "./PluginAuthoring.ts";
 import { EventSinkV2, type EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
 import { startPluginEventSubscriptions, type PluginEventSubscription } from "./PluginEvents.ts";
 import { compilePluginEntries } from "@t3tools/shared/pluginCompiler";
@@ -193,16 +198,6 @@ const MAX_PLUGIN_ENTRIES = 2000;
 const MAX_PLUGIN_BYTES = 16 * 1024 * 1024;
 const MAX_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 /** These implementations remain replaceable, but the host needs them to manage and recover plugins. */
-const REQUIRED_HOST_PLUGINS = new Set([
-  "t3.persistence",
-  "t3.auth",
-  "t3.http",
-  "t3.server",
-  "t3.client",
-  "t3.desktop",
-  "t3.mobile",
-]);
-
 /** Bound discovery and reject symlinks before reading a copied generation. */
 async function filesIn(root: string): Promise<ReadonlyArray<string>> {
   const files: string[] = [];
@@ -1141,7 +1136,7 @@ const make = Effect.gen(function* () {
     lock.withPermits(1)(
       Effect.gen(function* () {
         yield* authorize;
-        if (!input.enabled && REQUIRED_HOST_PLUGINS.has(input.id))
+        if (!input.enabled && REQUIRED_BUILTIN_PLUGIN_IDS.has(input.id))
           return yield* new PluginError({
             id: input.id,
             message:
@@ -1322,7 +1317,18 @@ const make = Effect.gen(function* () {
     list,
     authoringGuide: Effect.fn("PluginService.authoringGuide")(
       (input: PluginAuthoringGuideInput = {}) =>
-        Effect.sync(() => createPluginAuthoringGuide(input, root, kernel.list())),
+        input.topic === "catalog"
+          ? Effect.promise(loadAuthoringCatalog).pipe(
+              Effect.map((file) =>
+                createPluginAuthoringGuide(
+                  input,
+                  root,
+                  kernel.list(),
+                  searchAuthoringCatalog(file, input.query ?? ""),
+                ),
+              ),
+            )
+          : Effect.sync(() => createPluginAuthoringGuide(input, root, kernel.list())),
     ),
     registryList: Effect.fn("PluginService.registryList")((input?: PluginRegistryListInput) =>
       catalog.list(input),

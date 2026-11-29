@@ -1,6 +1,14 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { use, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  use,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
 
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
@@ -14,6 +22,12 @@ export const AssistantCitationCommentEditor = definePluginComponent(
   PluginOriginalAssistantCitationCommentEditor,
 );
 
+/** Lets the popover finish a running dictation, instead of discarding it, when it is dismissed. */
+export type AssistantCitationCommentDictation = {
+  /** False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed. */
+  finish: (settle: (comment: string) => void) => boolean;
+};
+
 function PluginOriginalAssistantCitationCommentEditor({
   citation,
   inputRef,
@@ -22,6 +36,7 @@ function PluginOriginalAssistantCitationCommentEditor({
   onCancel,
   onDraftChange,
   onVoiceSetupOpenChange,
+  dictationRef,
 }: {
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -30,6 +45,7 @@ function PluginOriginalAssistantCitationCommentEditor({
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
   onVoiceSetupOpenChange?: (open: boolean) => void;
+  dictationRef?: Ref<AssistantCitationCommentDictation>;
 }) {
   const gt = useGT();
   const [comment, setComment] = useState(citation.comment ?? "");
@@ -61,6 +77,13 @@ function PluginOriginalAssistantCitationCommentEditor({
     onVoiceSetupOpenChange?.(setupOpen);
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
+  useImperativeHandle(dictationRef, () => ({
+    finish: (settle) => {
+      if (!speech.blocksSubmission || speech.preparing) return false;
+      speech.submitAfterDictation(settle);
+      return true;
+    },
+  }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const submit = () => {
     speech.submitAfterDictation((text) => {

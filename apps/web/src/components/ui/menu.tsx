@@ -7,6 +7,7 @@ import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
+import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { definePluginComponent } from "~/plugins/features";
 
 const MenuTrigger = definePluginComponent(
@@ -69,9 +70,16 @@ const MenuSubPopup = definePluginComponent(
   "component:components/ui/menu/MenuSubPopup",
   PluginOriginalMenuSubPopup,
 );
-
-const PluginOriginalMenu = MenuPrimitive.Root;
 const Menu = definePluginComponent("component:components/ui/menu/Menu", PluginOriginalMenu);
+
+function PluginOriginalMenu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <MenuPrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}
 
 function PluginOriginalMenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
   return (
@@ -105,6 +113,8 @@ function PluginOriginalMenuPopup({
 }) {
   return (
     <MenuPrimitive.Portal keepMounted={keepMounted}>
+      {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
+      {keepMounted ? null : <OpenPopupRegistration />}
       <MenuPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -165,7 +175,9 @@ function MenuSearchInput({
           unstyled
           onKeyDown={(event) => {
             // Menu typeahead would otherwise take the letters; arrows still reach the items.
-            if (event.key !== "ArrowDown" && event.key !== "Escape") event.stopPropagation();
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Escape") {
+              event.stopPropagation();
+            }
             onKeyDown?.(event);
           }}
         />

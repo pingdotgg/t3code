@@ -60,7 +60,6 @@ function BuiltinConversationTimeline({
         latestRun={null}
         turnDiffSummaries={empty}
         routeThreadKey={`conversation:${environmentId}:${conversationId}`}
-        onOpenTurnDiff={noop}
         onOpenThread={noop}
         onForkFromRun={async () => {}}
         supportsConversationRollback={false}

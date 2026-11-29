@@ -30,9 +30,12 @@ environment keeps its previous working generation active and shows the load erro
 an extension to remove its contributions. Existing custom panel tabs remain available to
 close or reopen after the extension is enabled again.
 
-Bundled interface features can also be disabled or replaced. If disabling a feature hides
-navigation or settings, open **Plugin recovery** or press **Ctrl/Command+Alt+P** to restore
-it. Recovery stays available independently of interface plugins.
+Bundled features are listed under **Built-in** and can also be disabled or replaced. Each
+one's **Details** says what it provides and what stops working while it is disabled, and
+T3 Code asks before turning one off. Features the environment needs to run, connect clients,
+and manage plugins cannot be disabled. If disabling a feature hides navigation or settings,
+open **Plugin recovery** or press **Ctrl/Command+Alt+P** to restore it. Recovery stays
+available independently of interface plugins.
 
 Extensions can change interface features, add panels, and run commands on the environment.
 Run only code you trust. Server extensions execute with the server process's filesystem and

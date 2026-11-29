@@ -34,7 +34,7 @@ export const PluginsToolkit = Toolkit.make(
   Tool.make("plugins_authoring_guide", {
     ...shared,
     description:
-      "Read before creating a plugin or changing T3 Code itself. Returns this environment's plugin directory, UI and service APIs, composition rules and live service keys. Pass `topic` and your plugin `id` for starter files.",
+      'Read before creating a plugin or changing T3 Code itself. Returns this environment\'s plugin directory, UI and service APIs, composition rules and live service keys. Pass `topic` and your plugin `id` for starter files; topic "catalog" with a `query` finds existing components, their props and the app data modules.',
     parameters: PluginAuthoringGuideInput,
     success: PluginAuthoringGuide,
   }).annotate(Tool.Readonly, true),

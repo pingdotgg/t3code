@@ -1,14 +1,16 @@
 import { defineNativePluginFeature } from "../../plugins/features";
 import { useAtomValue } from "@effect/atom-react";
+import { builtinPluginCopy } from "@t3tools/client-runtime/builtin-plugin-copy";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { nativePluginAtoms } from "../../plugins/state";
@@ -70,6 +72,7 @@ function BuiltinEnvironmentPlugins({
   readonly label: string;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [query, setQuery] = useState("");
   const snapshot = useAtomValue(nativePluginAtoms.snapshotAtom(environmentId));
   const catalog = useAtomValue(nativePluginAtoms.catalog({ environmentId, input: {} }));
@@ -116,36 +119,52 @@ function BuiltinEnvironmentPlugins({
         }
       />
       {AsyncResult.isSuccess(snapshot) ? (
-        snapshot.value.plugins.map((plugin) => (
-          <View key={plugin.manifest.id}>
-            <SettingsSwitchRow
-              icon="square.grid.2x2"
-              label={plugin.manifest.name}
-              subtitle={
-                plugin.source === "builtin"
-                  ? gt("Bundled feature")
-                  : `${plugin.manifest.version} · ${plugin.status}`
-              }
-              value={plugin.enabled}
-              disabled={
-                pending !== null ||
-                (plugin.source === "builtin" && !plugin.manifest.id.startsWith("t3.provider."))
-              }
-              onValueChange={(enabled) =>
-                void run(plugin.manifest.id, async () => {
-                  const result = await setEnabled({
-                    environmentId,
-                    input: { id: plugin.manifest.id, enabled },
-                  });
-                  if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
-                })
-              }
-            />
-            {plugin.error ? (
-              <Text className="px-4 pb-4 text-sm text-danger-foreground">{plugin.error}</Text>
-            ) : null}
-          </View>
-        ))
+        snapshot.value.plugins.map((plugin) => {
+          const builtin =
+            plugin.source === "builtin"
+              ? builtinPluginCopy(plugin.manifest.id, plugin.manifest.name, messages)
+              : undefined;
+          const update = (enabled: boolean) =>
+            void run(plugin.manifest.id, async () => {
+              const result = await setEnabled({
+                environmentId,
+                input: { id: plugin.manifest.id, enabled },
+              });
+              if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+            });
+          return (
+            <View key={plugin.manifest.id}>
+              <SettingsSwitchRow
+                icon="square.grid.2x2"
+                label={plugin.manifest.name}
+                subtitle={
+                  plugin.source === "builtin"
+                    ? (builtin?.description ?? gt("Bundled feature"))
+                    : `${plugin.manifest.version} · ${plugin.status}`
+                }
+                value={plugin.enabled}
+                disabled={
+                  pending !== null ||
+                  (plugin.source === "builtin" && !plugin.manifest.id.startsWith("t3.provider."))
+                }
+                onValueChange={(enabled) =>
+                  !enabled && builtin
+                    ? Dialog.confirm({
+                        title: gt("Disable {name}?", { name: plugin.manifest.name }),
+                        message: builtin.whenDisabled,
+                        confirmText: gt("Disable", { $context: "verb, turns a plugin off" }),
+                        destructive: true,
+                        onConfirm: () => update(false),
+                      })
+                    : update(enabled)
+                }
+              />
+              {plugin.error ? (
+                <Text className="px-4 pb-4 text-sm text-danger-foreground">{plugin.error}</Text>
+              ) : null}
+            </View>
+          );
+        })
       ) : (
         <Text className="p-4 text-base text-foreground-muted">
           {AsyncResult.isFailure(snapshot) ? (

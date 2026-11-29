@@ -1,6 +1,9 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn } from "~/lib/utils";
+
+import { renderClosingPositioner } from "./closing-positioner";
+import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { definePluginComponent } from "~/plugins/features";
 
 const PopoverTrigger = definePluginComponent(
@@ -19,16 +22,21 @@ const PopoverTitle = definePluginComponent(
   "component:components/ui/popover/PopoverTitle",
   PluginOriginalPopoverTitle,
 );
-
-import { renderClosingPositioner } from "./closing-positioner";
-
-const PopoverCreateHandle = PopoverPrimitive.createHandle;
-
-const PluginOriginalPopover = PopoverPrimitive.Root;
 const Popover = definePluginComponent(
   "component:components/ui/popover/Popover",
   PluginOriginalPopover,
 );
+
+const PopoverCreateHandle = PopoverPrimitive.createHandle;
+
+function PluginOriginalPopover<Payload = unknown>(props: PopoverPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <PopoverPrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}
 
 function PluginOriginalPopoverTrigger({
   className,
@@ -90,6 +98,8 @@ function PluginOriginalPopoverPopup({
   const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
   return (
     <PopoverPrimitive.Portal keepMounted={keepMounted}>
+      {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
+      {keepMounted ? null : <OpenPopupRegistration />}
       {touchBackdrop ? (
         // On touch, the backdrop consumes outside taps so closing cannot also activate the control beneath.
         <PopoverPrimitive.Backdrop

@@ -355,7 +355,7 @@ function BuiltinEnvironmentDetail({ environmentId }: { readonly environmentId: E
                           return;
                         const result = await refreshProviders({
                           environmentId,
-                          input: { reloadSecrets: true },
+                          input: { refreshModels: true, reloadSecrets: true },
                         });
                         if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
                         setNotice(gt("Provider status refreshed."));

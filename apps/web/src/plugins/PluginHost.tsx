@@ -38,6 +38,7 @@ import {
 import { pluginEnvironment, usePluginSnapshot } from "./state";
 import type { BuiltinRendererApi } from "./api";
 import { pluginUi, type PluginUiApi } from "./ui";
+import { pluginData, pluginModules } from "./data";
 import { isPluginTrusted, pluginTrustOrigin, subscribePluginTrust } from "./trust";
 import { openPluginPanel, pluginPanels, type PluginPanelDescription } from "./panels";
 import { builtinClientPlugins } from "./builtin";
@@ -309,6 +310,15 @@ export function createClientPluginRuntime(environmentId: EnvironmentId, httpBase
         manifest: plugin.manifest,
         builtin: builtinRenderer,
         ui: pluginUi,
+        data: pluginData,
+        modules: {
+          ids: pluginModules.ids,
+          load: (moduleId) => {
+            if (!plugin.manifest.permissions?.includes("client:services"))
+              return Promise.reject(new Error("App modules require client:services permission."));
+            return pluginModules.load(moduleId);
+          },
+        },
         features: () =>
           pluginFeatures
             .snapshot()
