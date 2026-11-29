@@ -706,15 +706,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   // Like ripgrep and fff, a `.ignore` that re-includes a path overrules Git's ignore rules for it.
+  // Git grep's standard excludes skip such a path, so content searches grep it in a second pass.
+  let reincludedPaths: ReadonlyArray<string> = [];
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
+    const reincluded: string[] = [];
     for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
+      } else {
+        reincluded.push(relativePath);
       }
     }
+    reincludedPaths = reincluded;
     return ignored;
   });
   let ignoredPaths = yield* loadIgnoredPaths();
@@ -770,8 +776,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly wholeWord: boolean;
     },
   ) {
-    return yield* vcsProcess
-      .run({
+    const grep = (extraArgs: ReadonlyArray<string>, pathspecs: ReadonlyArray<string>) =>
+      vcsProcess.run({
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
         args: [
@@ -787,6 +793,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "submodule.recurse=false",
           "grep",
           "--untracked",
+          ...extraArgs,
           "--no-color",
           "-I",
           "-n",
@@ -799,6 +806,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           options.regexMode ? "-P" : "-F",
           "-e",
           pattern,
+          ...(pathspecs.length > 0 ? ["--", ...pathspecs] : []),
         ],
         cwd,
         allowNonZeroExit: true,
@@ -807,8 +815,23 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         maxOutputBytes: GIT_GREP_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
         appendTruncationMarker: false,
-      })
-      .pipe(Effect.option);
+      });
+    return yield* Effect.gen(function* () {
+      const main = yield* grep([], []);
+      // A truncated first pass ends mid-record, so nothing can follow it.
+      if (reincludedPaths.length === 0 || main.exitCode > 1 || main.stdoutTruncated) return main;
+      const reincluded = yield* grep(
+        ["--no-exclude-standard"],
+        reincludedPaths.map((relativePath) => `:(literal)${relativePath}`),
+      );
+      if (reincluded.exitCode > 1) return reincluded;
+      return {
+        ...main,
+        exitCode: Math.min(main.exitCode, reincluded.exitCode),
+        stdout: main.stdout + reincluded.stdout,
+        stdoutTruncated: reincluded.stdoutTruncated,
+      };
+    }).pipe(Effect.option);
   });
 
   // fff leaves out what `.ignore` files exclude, which git cannot evaluate; the nearest
