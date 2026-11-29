@@ -46,6 +46,7 @@ import {
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
   threadHasUnseenCompletion,
+  threadHasUnseenStop,
   type ThreadListV2ListItem,
 } from "./threadListV2";
 
@@ -241,8 +242,25 @@ describe("resolveThreadListV2Status", () => {
       );
 
       expect(threadHasUnseenCompletion(thread)).toBe(false);
+      expect(threadHasUnseenStop(thread)).toBe(true);
     },
   );
+
+  it("shows a stop only until the thread is opened, and never for a finished run", () => {
+    const stopped = (lastVisitedAt: string, status: "interrupted" | "completed") =>
+      presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          latestRunId: RunId.make("run-stop-seen"),
+          status,
+          latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+          lastVisitedAt: DateTime.makeUnsafe(lastVisitedAt),
+        }),
+      );
+
+    expect(threadHasUnseenStop(stopped("2026-06-02T00:01:00.000Z", "interrupted"))).toBe(false);
+    expect(threadHasUnseenStop(stopped("2026-06-01T23:59:00.000Z", "completed"))).toBe(false);
+  });
 });
 
 describe("threadListV2RowAccessibilityLabel", () => {

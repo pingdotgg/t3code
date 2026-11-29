@@ -776,11 +776,10 @@ export function resolveThreadLastVisitedAt(
   return serverLastVisitedAt ?? undefined;
 }
 
-export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
+function hasUnseenRunEnd(thread: ThreadStatusInput, stopped: boolean): boolean {
   if (!thread.latestRun?.completedAt) return false;
-  if (thread.latestRun.status === "interrupted" || thread.latestRun.status === "cancelled") {
-    return false;
-  }
+  const status = thread.latestRun.status;
+  if ((status === "interrupted" || status === "cancelled") !== stopped) return false;
   const completedAt = Date.parse(thread.latestRun.completedAt);
   if (Number.isNaN(completedAt)) return false;
   if (!thread.lastVisitedAt) return false;
@@ -788,6 +787,15 @@ export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
   const lastVisitedAt = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAt)) return true;
   return completedAt > lastVisitedAt;
+}
+
+export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
+  return hasUnseenRunEnd(thread, false);
+}
+
+/** A run that was interrupted or cancelled since the last visit: a kill, restart or failover, never Done. */
+export function hasUnseenStop(thread: ThreadStatusInput): boolean {
+  return hasUnseenRunEnd(thread, true);
 }
 
 // Suppress trailing double-click navigation; keyboard and synthetic clicks use detail 0.

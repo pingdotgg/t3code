@@ -242,19 +242,33 @@ export function threadListV2LayoutTime(input: {
 export const THREAD_LIST_V2_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_V2_SETTLED_PAGE_COUNT = 25;
 
-export function threadHasUnseenCompletion(
+function threadHasUnseenRunEnd(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
+  stopped: boolean,
 ): boolean {
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
   const status = thread.latestRun?.status;
-  if (status === "interrupted" || status === "cancelled") return false;
+  if ((status === "interrupted" || status === "cancelled") !== stopped) return false;
   const completedAtMs = Date.parse(completedAt);
   if (Number.isNaN(completedAtMs)) return false;
   if (!thread.lastVisitedAt) return false;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;
+}
+
+export function threadHasUnseenCompletion(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
+): boolean {
+  return threadHasUnseenRunEnd(thread, false);
+}
+
+/** A run that was interrupted or cancelled since the last visit: a kill, restart or failover, never Done. */
+export function threadHasUnseenStop(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
+): boolean {
+  return threadHasUnseenRunEnd(thread, true);
 }
 
 export function resolveThreadListV2WokeAt(

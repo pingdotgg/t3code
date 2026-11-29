@@ -12212,6 +12212,7 @@
   "37ffec8201f153c1": "Failed",
   "984b361806ce8d25": "Woke",
   "c6e8abc00ae470d2": "Done",
+  "4819b806943650d4": "Stopped",
   "08c567d8e77bbe94": "Started by {author}",
   "353b08f4363dbb2c": "Pending",
   "f31a95961de19433": "Issue {key}: {title}, {state}",
