@@ -130,9 +130,16 @@ describe("mobile PR project choices", () => {
   });
 
   it("keeps same-named repositories and unknown identities separate and excludes Scratch", () => {
+    const fork = project("fork", "server", "github.com/other/repo");
     const projects = [
       project("main", "laptop", "github.com/org/repo"),
-      project("fork", "server", "github.com/other/repo"),
+      {
+        ...fork,
+        repositoryIdentity: {
+          ...fork.repositoryIdentity!,
+          origin: { canonicalKey: "github.com/org/repo" },
+        },
+      },
       project("enterprise", "server", "git.example.com/org/repo"),
       project("unknown", "laptop", null),
       project("unknown", "server", null),

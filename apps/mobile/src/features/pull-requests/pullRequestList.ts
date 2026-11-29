@@ -32,7 +32,14 @@ export const DEFAULT_PR_LIST_CONTROLS: PullRequestListControls = {
 
 export function pullRequestProjectGroups(projects: readonly EnvironmentProject[]) {
   const groups = buildProjectGroups({
-    projects: projects.filter((project) => !project.isScratch),
+    projects: projects
+      .filter((project) => !project.isScratch)
+      .map((project) => {
+        if (!project.repositoryIdentity?.origin) return project;
+        // The list queries each checkout's PR repository. A fork has its own PRs.
+        const { origin: _origin, ...repositoryIdentity } = project.repositoryIdentity;
+        return { ...project, repositoryIdentity };
+      }),
     settings: {
       sidebarProjectGroupingMode: "repository",
       sidebarProjectGroupingOverrides: {},
