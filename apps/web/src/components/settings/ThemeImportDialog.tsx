@@ -496,6 +496,11 @@ function ThemeImportBody({
     else if (!error) onClose();
   };
 
+  const handleJsonChange = (nextJson: string) => {
+    setJson(nextJson);
+    setError(null);
+  };
+
   const handleSubmit = () => {
     if (pending.jsonError) {
       setError(pending.jsonError);
@@ -657,7 +662,7 @@ function ThemeImportBody({
               <label className="text-meta text-muted-foreground" htmlFor="theme-json-editor">
                 <T>Theme JSON</T>
               </label>
-              <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
+              <ThemeJsonEditor id="theme-json-editor" onChange={handleJsonChange} value={json} />
             </div>
           </>
         )}

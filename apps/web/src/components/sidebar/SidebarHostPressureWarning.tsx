@@ -146,6 +146,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
 
 /** Overload covers both CPU and storage stalls, which share one title. */
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
@@ -206,7 +208,9 @@ function KindExplanations(props: {
   const gt = useGT();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
-      <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      {startsTitleGroup(props.kinds, index) ? (
+        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      ) : null}
       <p className="mt-1 max-w-64 text-caption text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure)}
       </p>
@@ -228,8 +232,8 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
           <p className="truncate text-meta">{entry.label}</p>
           {kinds.length > 1 ? (
             <ul className="mt-0.5 text-caption text-muted-foreground">
-              {entry.kinds.map((kind) => (
-                <li key={kind}>{kindTitle(gt, kind, null)}</li>
+              {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].map((title) => (
+                <li key={title}>{title}</li>
               ))}
             </ul>
           ) : null}

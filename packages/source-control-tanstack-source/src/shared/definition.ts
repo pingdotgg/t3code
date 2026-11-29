@@ -126,7 +126,7 @@ export const definition = defineSourceControl({
   checkoutCommand: ({ number }) => `src pr checkout ${number}`,
   changeRequestCloseCommand: /\bsrc\s+pr\s+(?:merge|close)\b/u,
   changeRequestCreateCommand: /\bsrc\s+pr\s+(?:create|new)\b/u,
-  authorProfileUrl: (login) =>
+  authorProfileUrl: ({ login }) =>
     login.endsWith("[bot]")
       ? null
       : `https://${TANSTACK_SOURCE_HOST}/@${encodeURIComponent(login)}`,
