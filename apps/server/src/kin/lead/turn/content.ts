@@ -22,9 +22,15 @@ import { PDF_PAGE_IMAGES, type PageBudget, renderPdfPages } from "./pdfPageImage
 
 /** About 50k tokens across a turn's documents: a long contract, not a book. */
 export const TURN_TEXT_CHARS = 200_000;
-// A file's own "[Text of" or "[End of", anywhere in it, as "(…)": only Kin's lines open or close its text.
+// Neutralize a file's own frame markers without adding characters that skew the cut count.
 const FRAME_MARKER =
-  /[[\uff3b]([\t \p{Zs}\p{Cf}]*(?:text|end)[\t \p{Zs}\p{Cf}]+of\b[^\]\uff3d\n\r\u0085\u2028\u2029]*)[\]\uff3d]?/giu;
+  /[[\uff3b]([\t \p{Zs}\p{Cf}]*(?:text|end)[\t \p{Zs}\p{Cf}]+of\b[^\]\uff3d\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]*)([\]\uff3d])?/giu;
+/** Kin starts none of its own lines with this, and every line of a file's text starts with it. */
+export const FILE_LINE = "\u2502 ";
+// Every character Unicode ends a line at: each one starts a new margined line.
+const LINE_BREAK = /\r\n|[\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]/gu;
+/** A file name inside Kin's own one-line notes, its line breaks and control characters as spaces. */
+const oneLine = (name: string) => name.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
 
 /**
  * A turn's own files, newest kept: past 20 images a request's images shrink on Claude, and its
@@ -114,7 +120,7 @@ export class KinTurnContent extends Context.Service<
         const image: ChatImageAttachment = {
           type: "image",
           id,
-          name: pageName(pdf.name, page, total),
+          name: pageName(oneLine(pdf.name), page, total),
           mimeType: "image/jpeg",
           sizeBytes: jpeg.byteLength,
         };
@@ -146,14 +152,58 @@ export class KinTurnContent extends Context.Service<
           };
           let chars = TURN_TEXT_CHARS;
           let fileShown = false;
+          // Margins, line breaks and page marks count against the budget; the cut counts the file's own.
           // Only a PDF's text is a bill bills_add could read; a spreadsheet or note is not.
-          const quoted = (name: string, body: string, heading: string, pdf = false) => {
-            const shown = body.replace(FRAME_MARKER, "($1)");
-            const cut = shown.length > chars;
-            const kept = shown.slice(0, chars);
-            chars -= kept.length;
-            if (pdf) fileShown ||= kept.trim() !== "";
-            return `[${heading}${cut ? `, cut at ${kept.length} characters` : ""}]\n${kept}\n[End of "${name}"]`;
+          const quoted = (
+            name: string,
+            heading: string,
+            parts: ReadonlyArray<{ readonly mark?: string; readonly text: string }>,
+            pdf = false,
+          ) => {
+            const shown: Array<string> = [];
+            let kept = 0;
+            let cut = false;
+            const fits = (line: string, separator = shown.length > 0 ? "\n" : "") => {
+              const cost = separator.length + line.length;
+              if (cost > chars) return false;
+              chars -= cost;
+              shown.push(separator + line);
+              return true;
+            };
+            for (const { mark, text } of parts) {
+              if (mark !== undefined && !fits(mark)) {
+                cut = true;
+                break;
+              }
+              const body = text.replace(
+                FRAME_MARKER,
+                (_, middle: string, end: string | undefined) => `(${middle}${end ? ")" : ""}`,
+              );
+              const lines = body.split(LINE_BREAK);
+              const breaks = body.match(LINE_BREAK) ?? [];
+              for (const [index, line] of lines.entries()) {
+                const before = breaks[index - 1];
+                const separator = before ?? (shown.length > 0 ? "\n" : "");
+                if (fits(`${FILE_LINE}${line}`, separator)) {
+                  kept += (before?.length ?? 0) + line.length;
+                  if (pdf) fileShown ||= line.trim() !== "";
+                  continue;
+                }
+                let room = chars - separator.length - FILE_LINE.length;
+                const last = line.charCodeAt(room - 1);
+                if (last >= 0xd800 && last <= 0xdbff) room -= 1;
+                if (room > 0) {
+                  const part = line.slice(0, room);
+                  fits(`${FILE_LINE}${part}`, separator);
+                  kept += (before?.length ?? 0) + part.length;
+                  if (pdf) fileShown ||= part.trim() !== "";
+                }
+                cut = true;
+                break;
+              }
+              if (cut) break;
+            }
+            return `[${heading}${cut ? `, cut at ${kept} characters` : ""}]\n${shown.join("")}\n[End of "${name}"]`;
           };
           const lines: Array<string> =
             left === 0
@@ -164,15 +214,20 @@ export class KinTurnContent extends Context.Service<
           const pages: Array<ChatAttachment> = [];
           for (const { file: attachment, unavailable } of kept) {
             if (!unavailable && shownAsPicture(attachment)) continue;
+            const name = oneLine(attachment.name);
             const file = resolveAttachmentPath({ attachmentsDir, attachment });
-            const named = `[Attached ${attachment.type} "${attachment.name}"`;
+            const named = `[Attached ${attachment.type} "${name}"`;
             if (unavailable || file === null || !(yield* fs.exists(file))) {
               lines.push(`${named} is unavailable.]`);
               continue;
             }
             lines.push(`${named} is saved at: ${file}]`);
             if (isPdf(attachment)) {
-              const bytes = yield* fs.readFile(file);
+              const bytes = yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => undefined));
+              if (bytes === undefined) {
+                lines.push(`[Kin couldn't read the PDF "${name}".]`);
+                continue;
+              }
               const read: PdfRead = yield* Effect.promise(() =>
                 readPdfPages(bytes).catch(() => ({
                   _tag: "unreadable" as const,
@@ -197,19 +252,17 @@ export class KinTurnContent extends Context.Service<
               if (hasText)
                 lines.push(
                   quoted(
-                    attachment.name,
-                    read.map((page, index) => `--- Page ${index + 1} ---\n${page}`).join("\n"),
-                    `Text of "${attachment.name}", ${read.length} pages`,
+                    name,
+                    `Text of "${name}", ${read.length} pages`,
+                    read.map((text, index) => ({ mark: `--- Page ${index + 1} ---`, text })),
                     true,
                   ),
                 );
               else if (read._tag === "scanned" && images.length > 0)
-                lines.push(
-                  `[The PDF "${attachment.name}" has no text layer: read it from its pages.]`,
-                );
+                lines.push(`[The PDF "${name}" has no text layer: read it from its pages.]`);
               else
                 lines.push(
-                  `[Kin couldn't read the PDF "${attachment.name}": ${
+                  `[Kin couldn't read the PDF "${name}": ${
                     read._tag === "scanned"
                       ? "it is scanned pages with no text layer, and they couldn't be drawn here. Ask for photos of the pages."
                       : read._tag === "unreadable"
@@ -217,15 +270,15 @@ export class KinTurnContent extends Context.Service<
                         : "it is password-protected."
                   }]`,
                 );
-              if (images.length > 0) lines.push(pagesNamed(attachment.name, images.length, total));
+              if (images.length > 0) lines.push(pagesNamed(name, images.length, total));
               if (drawn !== undefined && images.length < total)
                 lines.push(
-                  `[${images.length + 1 === total ? `Page ${total}` : `Pages ${images.length + 1} to ${total}`} of "${attachment.name}" were left out as images${hasText ? " (their text is above)" : ""}. To see them, ask for those pages as their own file.]`,
+                  `[${images.length + 1 === total ? `Page ${total}` : `Pages ${images.length + 1} to ${total}`} of "${name}" were left out as images${hasText ? " (their text is above)" : ""}. To see them, ask for those pages as their own file.]`,
                 );
               continue;
             }
             if (isAudio(attachment)) {
-              lines.push(`[There is no transcript of "${attachment.name}": you can't hear it.]`);
+              lines.push(`[There is no transcript of "${name}": you can't hear it.]`);
               continue;
             }
             // T3's own extraction, the text the owner's chat could already open, now in every chat.
@@ -235,7 +288,7 @@ export class KinTurnContent extends Context.Service<
                 ? undefined
                 : yield* fs.readFileString(extracted).pipe(Effect.orElseSucceed(() => undefined));
             if (text !== undefined && text.trim() !== "")
-              lines.push(quoted(attachment.name, text, `Text of "${attachment.name}"`));
+              lines.push(quoted(name, `Text of "${name}"`, [{ text }]));
           }
           return {
             text: [input.text, ...lines].join("\n\n"),
@@ -244,13 +297,13 @@ export class KinTurnContent extends Context.Service<
           };
         },
         // A file Kin can't prepare leaves the turn its text and the files that fit, never stops it.
-        (effect, input, kept, own) =>
+        (effect, input, _kept, own) =>
           effect.pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Kin couldn't prepare a turn's attachments", { cause }).pipe(
                 Effect.as({
                   text: input.text,
-                  attachments: input.billPhotos ? kept.map(({ file }) => file) : own,
+                  attachments: own,
                 }),
               ),
             ),
@@ -299,7 +352,7 @@ export class KinTurnContent extends Context.Service<
           // The copy's path is all a provider names; tools take the original's id and bytes.
           if (file !== undefined && file.id !== source.id)
             copies.push(
-              `[The attached image "${source.name}" is a copy of file ${source.id}, whose original is saved at: ${resolveAttachmentPath({ attachmentsDir, attachment: source })}]`,
+              `[The attached image "${oneLine(source.name)}" is a copy of file ${source.id}, whose original is saved at: ${resolveAttachmentPath({ attachmentsDir, attachment: source })}]`,
             );
         }
         kept.reverse();
@@ -307,7 +360,14 @@ export class KinTurnContent extends Context.Service<
           !unavailable && shownAsPicture(file) ? [file] : [],
         );
         const text = [input.text, ...copies.reverse()].join("\n\n");
-        return yield* prepareFiles({ ...input, text }, kept, own, files.length - kept.length);
+        const prepared = yield* prepareFiles({ ...input, text }, kept, own, files.length - kept.length);
+        return {
+          ...prepared,
+          attachments: prepared.attachments.map((attachment) => {
+            const name = oneLine(attachment.name);
+            return name === attachment.name ? attachment : { ...attachment, name };
+          }),
+        };
       });
       return KinTurnContent.of({ prepare });
     }),
