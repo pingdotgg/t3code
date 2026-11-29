@@ -9,7 +9,7 @@ import {
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import {
   makeProviderTextDeltaCoalescer,
-  providerTextAppendedFrom,
+  providerTextAppended,
 } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
@@ -4346,7 +4346,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   nativeItemRef,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
-                ...providerTextAppendedFrom(update),
+                ...providerTextAppended(update),
               });
             }),
         });
@@ -4447,7 +4447,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
-                ...providerTextAppendedFrom(update),
+                ...providerTextAppended(update),
               });
               if (finalAnswerItem && update.completed) {
                 imageTurn(update.turnId).answer = { id: update.itemId, text: update.text };

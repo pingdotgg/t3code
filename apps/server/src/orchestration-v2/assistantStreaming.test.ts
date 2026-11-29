@@ -2,7 +2,15 @@ import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, describe, expect, it, vi } from "vite-plus/test";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import {
+  makeProviderTextDeltaCoalescer,
+  providerTextAppended,
+} from "./Adapters/ProviderTextDeltaCoalescer.ts";
 import { makeAssistantStreamingFilter, splitBufferedAssistantText } from "./assistantStreaming.ts";
+import { snapshotCharactersRead } from "./assistantStreaming.testkit.ts";
 
 describe("V2 assistant streaming", () => {
   it("keeps code fences intact", () => {
@@ -267,33 +275,100 @@ it("scans each streamed line once while a long code fence is still open", () => 
   assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
 });
 
-// What the adapters emit: `appendedFrom` on a snapshot that only extends the one before it.
+// What the adapters emit: `appendedText` on a snapshot that only extends the one before it.
 const streamOf = (texts: ReadonlyArray<string>, marked: boolean) =>
   texts.map((text, index) => {
     const previous = texts[index - 1] ?? "";
     return {
       ...snapshot("m", text, true),
-      ...(marked && text.startsWith(previous) ? { appendedFrom: previous.length } : {}),
+      ...(marked && text.startsWith(previous) ? { appendedText: text.slice(previous.length) } : {}),
     };
   });
 
-it("reads only the new text of a long reply whose snapshots are marked as appends", () => {
+it("reads only the new text of a long reply whose snapshots say what they appended", () => {
   const texts = ["Intro\n\n"];
   for (let chunk = 1; chunk < 2_000; chunk++) texts.push(texts[chunk - 1] + "a".repeat(64));
-  const events = streamOf(texts, true);
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const startsWith = vi.spyOn(String.prototype, "startsWith");
-  let compared = 0;
-  try {
-    for (const [index, event] of events.entries()) {
-      assert.equal(shown(filter.filter(event, index * 50)), index === 0 ? "Intro\n\n" : null);
+  const answer = texts.at(-1)!.length;
+  const read = (marked: boolean) => {
+    const events = streamOf(texts, marked);
+    const filter = makeAssistantStreamingFilter("paragraph", 800);
+    return snapshotCharactersRead(events, () => {
+      for (const [index, event] of events.entries()) {
+        assert.equal(shown(filter.filter(event, index * 50)), index === 0 ? "Intro\n\n" : null);
+      }
+    });
+  };
+  // Without the appended text every update past the 400 ms pacing reads the whole text so far.
+  expect(read(false)).toBeGreaterThan(100 * answer);
+  expect(read(true)).toBeLessThan(answer);
+});
+
+effectIt.effect("reads a long Codex or Claude item once from its coalescer to delivery", () =>
+  Effect.gen(function* () {
+    // The adapters put a flush's whole text and its appended text on the event, like this.
+    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const coalescer = yield* makeProviderTextDeltaCoalescer({
+      flushIntervalMs: 50,
+      emit: (update) =>
+        Effect.sync(() => {
+          events.push({
+            ...snapshot("m", update.snapshot, !update.completed),
+            ...providerTextAppended(update),
+          });
+        }),
+    });
+    const delta = "a".repeat(64);
+    const chunks = 1_000;
+    yield* coalescer.append({ turnId: "turn", itemId: "item", delta: "Intro\n\n" });
+    yield* TestClock.adjust("50 millis");
+    for (let index = 0; index < chunks; index += 1) {
+      yield* coalescer.append({ turnId: "turn", itemId: "item", delta });
+      yield* TestClock.adjust("50 millis");
     }
-    for (const [prefix] of startsWith.mock.calls) compared += String(prefix).length;
-  } finally {
-    startsWith.mockRestore();
-  }
-  // Unmarked, the same stream compares the whole text so far on every delivery attempt: 16 MB.
-  expect(compared).toBeLessThan(texts.at(-1)!.length);
+    yield* coalescer.complete({ turnId: "turn", itemId: "item" });
+    assert.equal(events.length, chunks + 2);
+
+    const filter = makeAssistantStreamingFilter("paragraph", 800);
+    const delivered: Array<string | null> = [];
+    const read = snapshotCharactersRead(events, () => {
+      for (const [index, event] of events.entries()) {
+        delivered.push(shown(filter.filter(event, index * 50)));
+      }
+    });
+    const answer = `Intro\n\n${delta.repeat(chunks)}`;
+    assert.deepEqual(
+      delivered.filter((text) => text !== null),
+      ["Intro\n\n", answer],
+    );
+    // The first paragraph is read to deliver it; no held update reads the text behind it.
+    assert.isBelow(read, answer.length);
+  }),
+);
+
+it.each([
+  ["- x", "A\nB\n"],
+  ["- ", ""],
+  ["-x", ""],
+  ["12. x", "A\nB\n"],
+  ["12.x", ""],
+  ["123456789) y", "A\nB\n"],
+  ["1234567890. x", ""],
+  ["  *\tz", "A\nB\n"],
+  ["\t+  ", ""],
+  ["a - x", ""],
+])("ends the text before a partial line %j only when it starts a list item", (partial, ready) => {
+  assert.equal(splitBufferedAssistantText(`A\nB\n${partial}`).ready, ready);
+  // The same line arriving one character at a time.
+  const text = `A\nB\n${partial}`;
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const events = streamOf(
+    Array.from(text, (_, index) => text.slice(0, index + 1)),
+    true,
+  );
+  const last = events
+    .map((event, index) => shown(filter.filter(event, index * 500)))
+    .findLast(Boolean);
+  assert.equal(last ?? "", ready);
 });
 
 it.each([
@@ -316,6 +391,12 @@ it.each([
       "Uno\n\n",
       "Uno\n\nDos\n\n",
     ],
+  },
+  {
+    name: "a list item arriving a character at a time",
+    texts: Array.from("A\nB\n  12. item\nmore\n\n- x", (_, index) =>
+      "A\nB\n  12. item\nmore\n\n- x".slice(0, index + 1),
+    ),
   },
   {
     name: "a line ending split across snapshots",

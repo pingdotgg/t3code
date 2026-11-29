@@ -99,12 +99,12 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
 
 /**
- * On a streaming text snapshot: the text is the item's previous snapshot, which had this length,
- * plus appended text. A consumer whose last snapshot of the item has that length can read only
- * the new text; with another length it missed one, and without this it has to compare the whole
- * text to learn the same.
+ * On a streaming text snapshot: the text is the item's previous snapshot plus this appended text.
+ * A consumer whose last snapshot of the item is that much shorter can read this instead of the
+ * whole text, which costs a copy of everything so far each time. With another length it missed a
+ * snapshot, and without this it has to compare the whole text to learn the same.
  */
-const StreamedTextAppendedFrom = Schema.optional(Schema.Number);
+const StreamedTextAppended = Schema.optional(Schema.String);
 
 export const ProviderAdapterV2Event = Schema.Union([
   Schema.Struct({
@@ -161,13 +161,13 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("message.updated"),
     driver: ProviderDriverKind,
     message: OrchestrationV2ConversationMessage,
-    appendedFrom: StreamedTextAppendedFrom,
+    appendedText: StreamedTextAppended,
   }),
   Schema.Struct({
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
-    appendedFrom: StreamedTextAppendedFrom,
+    appendedText: StreamedTextAppended,
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),

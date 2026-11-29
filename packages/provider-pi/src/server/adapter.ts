@@ -330,9 +330,8 @@ interface PiStreamItemState {
   completed: boolean;
   flushScheduled: boolean;
   published: boolean;
-  // Length of the last emitted text while every change since has appended to it; null once the
-  // text was replaced, until the next emission.
-  sentLength: number | null;
+  // Text appended since the last emission; null once the text was replaced, until the next one.
+  unsent: string | null;
   readonly startedAt: DateTime.Utc;
 }
 
@@ -1252,9 +1251,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           streaming: boolean,
         ) {
           item.published = true;
-          const appendedFrom =
-            !streaming || item.sentLength === null ? {} : { appendedFrom: item.sentLength };
-          item.sentLength = item.text.length;
+          const appended = !streaming || item.unsent === null ? {} : { appendedText: item.unsent };
+          item.unsent = "";
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
           yield* emitItemNode(
@@ -1283,7 +1281,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 text: item.text,
                 streaming,
               },
-              ...appendedFrom,
+              ...appended,
             });
             yield* emit({
               type: "message.updated",
@@ -1305,7 +1303,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 createdAt: item.startedAt,
                 updatedAt: emittedAt,
               },
-              ...appendedFrom,
+              ...appended,
             });
             return;
           }
@@ -1321,7 +1319,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               text: item.text,
               streaming,
             },
-            ...appendedFrom,
+            ...appended,
           });
         });
 
@@ -1363,7 +1361,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           completed: false,
           flushScheduled: false,
           published: false,
-          sentLength: 0,
+          unsent: "",
           startedAt,
         };
         turn.streamItems.set(nativeItemId, item);
@@ -2398,7 +2396,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               const restarted = turn.streamItems.get(streamItemId(turn, contentIndex));
               if (restarted !== undefined && !restarted.completed) {
                 restarted.text = "";
-                restarted.sentLength = null;
+                restarted.unsent = null;
               }
               return;
             }
@@ -2408,7 +2406,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 deltaType === "text_delta" ? "assistant_message" : "reasoning",
                 contentIndex,
               );
-              item.text += recordString(delta, "delta") ?? "";
+              const appended = recordString(delta, "delta") ?? "";
+              item.text += appended;
+              if (item.unsent !== null) item.unsent += appended;
               yield* scheduleStreamFlush(turn, item);
               return;
             }

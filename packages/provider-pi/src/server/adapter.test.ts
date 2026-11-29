@@ -6872,7 +6872,7 @@ describe("PiAdapterV2", () => {
   );
 
   // Streamed text is published on a real timer, so this runs on the live clock.
-  it.live("marks a streamed snapshot that only extends the one before it", () =>
+  it.live("says what a streamed snapshot appended to the one before it", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const { runtime, takeEvent } = yield* openRuntime(fake);
@@ -6891,20 +6891,20 @@ describe("PiAdapterV2", () => {
         const event = yield* takeEvent(
           (event) => event.type === "message.updated" && event.message.text === wanted,
         );
-        return event.type === "message.updated" ? (event.appendedFrom ?? null) : null;
+        return event.type === "message.updated" ? (event.appendedText ?? null) : null;
       });
       yield* text({ type: "text_start" });
       yield* text({ type: "text_delta", delta: "Intro\n\n" });
-      assert.equal(yield* snapshot("Intro\n\n"), 0);
+      assert.equal(yield* snapshot("Intro\n\n"), "Intro\n\n");
       yield* text({ type: "text_delta", delta: "more" });
       yield* text({ type: "text_delta", delta: " text" });
-      assert.equal(yield* snapshot("Intro\n\nmore text"), "Intro\n\n".length);
+      assert.equal(yield* snapshot("Intro\n\nmore text"), "more text");
       // A block started again is not an append, so a consumer has to read it whole.
       yield* text({ type: "text_start" });
       yield* text({ type: "text_delta", delta: "Rewritten" });
       assert.equal(yield* snapshot("Rewritten"), null);
       yield* text({ type: "text_delta", delta: " reply" });
-      assert.equal(yield* snapshot("Rewritten reply"), "Rewritten".length);
+      assert.equal(yield* snapshot("Rewritten reply"), " reply");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

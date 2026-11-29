@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import {
   makeProviderTextDeltaCoalescer,
-  providerTextAppendedFrom,
+  providerTextAppended,
 } from "./ProviderTextDeltaCoalescer.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
@@ -10111,7 +10111,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: update.completed ? now : null,
                   updatedAt: now,
                 },
-                ...providerTextAppendedFrom(update),
+                ...providerTextAppended(update),
               });
             }),
         });
@@ -10125,10 +10125,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
           readonly finalAnswer?: boolean;
-          readonly appendedFrom?: number;
+          readonly appendedText?: string;
         }) {
-          const appendedFrom =
-            input.appendedFrom === undefined ? {} : { appendedFrom: input.appendedFrom };
+          const appended =
+            input.appendedText === undefined ? {} : { appendedText: input.appendedText };
           const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
           const artifacts = buildAssistantArtifacts({
             idAllocator,
@@ -10154,13 +10154,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 type: "message.updated",
                 driver: CLAUDE_PROVIDER,
                 message: artifacts.message,
-                ...appendedFrom,
+                ...appended,
               }),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
-                ...appendedFrom,
+                ...appended,
               }),
             ],
             { concurrency: 1 },
@@ -10185,7 +10185,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,
                 completedAt: yield* DateTime.now,
-                ...providerTextAppendedFrom(update),
+                ...providerTextAppended(update),
               });
             }),
         });

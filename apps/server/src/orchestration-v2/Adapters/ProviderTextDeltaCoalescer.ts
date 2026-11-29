@@ -14,9 +14,9 @@ export interface ProviderTextDeltaUpdate {
   readonly completed: boolean;
 }
 
-/** The `appendedFrom` of the provider event that carries a streaming update's snapshot. */
-export const providerTextAppendedFrom = (update: ProviderTextDeltaUpdate) =>
-  update.completed ? {} : { appendedFrom: update.snapshot.length - update.text.length };
+/** The `appendedText` of the provider event that carries a streaming update's snapshot. */
+export const providerTextAppended = (update: ProviderTextDeltaUpdate) =>
+  update.completed ? {} : { appendedText: update.text };
 
 export interface ProviderTextDeltaCoalescer {
   readonly append: (input: {
