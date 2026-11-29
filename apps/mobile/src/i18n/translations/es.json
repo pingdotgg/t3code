@@ -5769,5 +5769,9 @@
   "5d9bc70d1cb3b596": "{count} máquinas casi no tienen espacio en disco",
   "7bb6d3c4fe5cea0f": "{count} máquinas están sobrecargadas",
   "b48a4b390016a4f0": "Usa {usage} mientras la memoria ralentiza los agentes. Detenerlo ayuda al resto.",
-  "0d23483df1d6fc87": "Usa {usage} mientras esta máquina está sobrecargada. Detenerlo ayuda al resto."
+  "0d23483df1d6fc87": "Usa {usage} mientras esta máquina está sobrecargada. Detenerlo ayuda al resto.",
+  "8d712e3b01096e79": "Detalles",
+  "2c53eb892bac43e3": "Hasta que se resuelva",
+  "e8ee3c10be8c2336": "1 hora",
+  "cf52a36d7e3addbc": "Descartar aviso"
 }
