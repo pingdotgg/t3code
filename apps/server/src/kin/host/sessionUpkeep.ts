@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { Fragment } from "effect/sql/Statement";
 
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -22,6 +23,8 @@ import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 const EVERY_MS = 5 * MINUTE_MS;
 const PING_AT = 50 * MINUTE_MS;
 const LOOKBACK = 14 * DAY_MS;
+// At about 1/40 of a rewrite per hit, three windows cover ordinary pauses for about $0.02 on Opus.
+const STARTUP_WINDOWS = 3;
 
 const UsageJson = Schema.fromJsonString(PingUsage);
 const encodeUsage = Schema.encodeEffect(UsageJson);
@@ -35,7 +38,7 @@ interface Candidate extends CachePart {
 
 interface Due extends Candidate {
   readonly idleMinutes: number;
-  readonly share: number;
+  readonly share: number | null;
   readonly coldRead: number;
 }
 
@@ -44,51 +47,86 @@ type SendPing = (due: Due, stillDue: Effect.Effect<boolean>) => Effect.Effect<Pi
 const costUnits = (usage: Omit<typeof PingUsage.Type, "cost">) =>
   usage.read * 0.1 + usage.written * 2 + usage.input + usage.output * 5;
 
+const oneOpening = Effect.fn("KinSessionUpkeep.oneOpening")(function* (turns: Fragment) {
+  const sql = yield* SqlClient.SqlClient;
+  const [sample] = yield* sql<{ read: number; written: number; input: number }>`
+    WITH turns AS (${turns})
+    SELECT json_extract(usage, '$.read') AS read, json_extract(usage, '$.written') AS written,
+      COALESCE(json_extract(usage, '$.input'), 0) AS input
+    FROM turns WHERE usage IS NOT NULL ORDER BY started DESC, wakeup_id DESC LIMIT 1`;
+  if (sample === undefined) return undefined;
+  // One opening cannot separate the prefix from its tail; use its larger cache bucket as size.
+  return {
+    rewrite: Math.max(sample.read, sample.written) * 2,
+    warmCost: (sample.read + sample.written) * 0.1 + sample.input,
+    coldRead: sample.read <= sample.written ? sample.read : 0,
+  };
+});
+
 const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candidate, now: number) {
   const sql = yield* SqlClient.SqlClient;
   // Pings extend cache lifetime but are not demand; they must not reset the observed idle gap.
   const idle = now - part.lastTurnAt;
   const cutoff = now - LOOKBACK;
-  const [gaps] = yield* sql<{
-    atRisk: number;
-    ended: number;
-    warmRead: number | null;
-    warmCost: number | null;
-    coldRead: number | null;
-    coldWrite: number | null;
+  const turns = sql`
+    SELECT w.cache_part AS fingerprint, w.wakeup_id, w.cache_request_started_at AS started,
+      w.last_request_at AS last, w.cache_measurement AS usage
+    FROM kin_cache_parts p JOIN kin_wakeups w
+      ON w.cache_part = p.fingerprint AND w.org_id = p.org_id AND w.agent_id = p.agent_id
+    WHERE p.org_id = ${part.orgId} AND p.agent_id = ${part.agentId} AND p.seat = ${part.seat}
+      AND w.kind = 'turn' AND w.cache_request_started_at BETWEEN ${cutoff} AND ${now}
+      AND w.last_request_at IS NOT NULL`;
+  const [demand] = yield* sql<{ atRisk: number; ended: number }>`
+    WITH turns AS (${turns}), requests AS (
+      SELECT started, MAX(last) OVER (
+        ORDER BY started, wakeup_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ) AS preceding FROM turns
+    )
+    SELECT COUNT(CASE WHEN started - preceding >= ${idle} THEN 1 END) AS "atRisk",
+      COUNT(CASE WHEN started - preceding BETWEEN ${idle} AND ${idle + PING_AT} THEN 1 END) AS ended
+    FROM requests WHERE started > preceding`;
+  if (demand === undefined) return undefined;
+  const share = demand.atRisk < 20 ? null : demand.ended / demand.atRisk;
+  // Leave room for the scheduler's jitter; another upkeep action cannot extend these windows.
+  if (share === null && idle >= STARTUP_WINDOWS * CACHE_LIFETIME_MS) return undefined;
+  const [paired] = yield* sql<{
+    warmRead: number;
+    warmCost: number;
+    coldRead: number;
+    coldWrite: number;
   }>`
-    WITH requests AS (
-      SELECT cache_request_started_at AS started, cache_measurement AS usage,
-        MAX(last_request_at) OVER (
-          ORDER BY cache_request_started_at, wakeup_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-        ) AS preceding
-      FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'turn'
-        AND cache_request_started_at BETWEEN ${cutoff} AND ${now}
-        AND last_request_at IS NOT NULL
+    WITH turns AS (${turns}), requests AS (
+      SELECT fingerprint, started, usage, MAX(last) OVER (
+        PARTITION BY fingerprint ORDER BY started, wakeup_id
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+      ) AS preceding FROM turns
     ), gaps AS (
-      SELECT started - preceding AS gap,
+      SELECT fingerprint, started, started - preceding AS gap,
         json_extract(usage, '$.read') AS read, json_extract(usage, '$.written') AS written,
         COALESCE(json_extract(usage, '$.input'), 0) AS input
-      FROM requests WHERE preceding IS NOT NULL AND started > preceding
+      FROM requests WHERE usage IS NOT NULL AND started > preceding
+    ), prices AS (
+      SELECT fingerprint, MAX(started) AS latest,
+        MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read END) AS "warmRead",
+        MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read * 0.1 + written * 2 + input END) AS "warmCost",
+        MAX(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN read END) AS "coldRead",
+        MIN(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN written END) AS "coldWrite"
+      FROM gaps GROUP BY fingerprint
     )
-    SELECT COUNT(CASE WHEN gap >= ${idle} THEN 1 END) AS "atRisk",
-      COUNT(CASE WHEN gap BETWEEN ${idle} AND ${idle + PING_AT} THEN 1 END) AS ended,
-      MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read END) AS "warmRead",
-      MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read * 0.1 + written * 2 + input END) AS "warmCost",
-      MAX(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN read END) AS "coldRead",
-      MIN(CASE WHEN gap >= ${CACHE_LIFETIME_MS} THEN written END) AS "coldWrite"
-    FROM gaps`;
-  if (
-    gaps === undefined ||
-    gaps.atRisk < 20 ||
-    gaps.warmRead === null ||
-    gaps.warmCost === null ||
-    gaps.coldRead === null ||
-    gaps.coldWrite === null
-  )
-    return undefined;
-  const rewrite = Math.min(gaps.warmRead - gaps.coldRead, gaps.coldWrite) * 2;
-  if (rewrite <= 0) return undefined;
+    SELECT "warmRead", "warmCost", "coldRead", "coldWrite" FROM prices
+    WHERE "warmRead" IS NOT NULL AND "warmCost" IS NOT NULL
+      AND "coldRead" IS NOT NULL AND "coldWrite" IS NOT NULL
+    ORDER BY (fingerprint = ${part.fingerprint}) DESC, latest DESC, fingerprint LIMIT 1`;
+  const prices =
+    paired === undefined
+      ? yield* oneOpening(turns)
+      : {
+          rewrite: Math.min(paired.warmRead - paired.coldRead, paired.coldWrite) * 2,
+          warmCost: paired.warmCost,
+          coldRead: paired.coldRead,
+        };
+  if (prices === undefined || prices.rewrite <= 0) return undefined;
+  const { rewrite, warmCost, coldRead } = prices;
   const [measured] = yield* sql<{
     tokens: string | null;
     endedAt: number;
@@ -111,6 +149,7 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
     const [previous] = yield* sql<{ status: string; tokens: string | null }>`
       SELECT status, tokens_json AS tokens FROM kin_wakeups
       WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep' AND cache_request_started_at >= ${cutoff}
+        AND COALESCE(json_extract(carry_json, '$.action'), 'ping') = 'ping'
         AND (cache_request_started_at, wakeup_id) < (${measured.requestAt}, ${measured.wakeupId})
       ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
     const prior =
@@ -122,9 +161,10 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
   // A lone miss or unpriced failure waits for a newer turn before using the warm-opening estimate.
   if (price === undefined && measured !== undefined && measured.endedAt >= part.lastTurnAt)
     return undefined;
-  const ping = price ?? gaps.warmCost + 5;
-  const share = gaps.ended / gaps.atRisk;
-  return share >= ping / rewrite ? { share, coldRead: gaps.coldRead } : undefined;
+  const ping = price ?? warmCost + 5;
+  return ping <= rewrite && (share === null || share >= ping / rewrite)
+    ? { share, coldRead }
+    : undefined;
 });
 
 export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {

@@ -59,19 +59,28 @@ const seed = Effect.fn("UpkeepTest.seed")(function* (gaps: ReadonlyArray<number>
   let atMs = now - gaps.reduce((total, gap) => total + gap, 50) * minute;
   for (const [i, gap] of [0, ...gaps].entries()) {
     atMs += gap * minute;
-    const wakeupId = KinWakeupId.make(`turn-${i}`);
-    yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at, status, event_ids, thread_id, last_request_at)
-      VALUES (${wakeupId}, ${orgId}, ${agentId}, ${model}, ${atMs}, ${atMs}, 'completed', '[]', ${threadId}, ${atMs})`;
-    yield* CacheParts.recordUse(part, {
-      wakeupId,
-      startedAt: atMs,
-      lastRequestAt: atMs,
-      freshUsage: {
-        read: gap >= 60 ? 16_000 : 31_000,
-        written: gap >= 60 ? 19_000 : 4_000,
-      },
+    yield* recordTurn(KinWakeupId.make(`turn-${i}`), atMs, part, {
+      read: gap >= 60 ? 16_000 : 31_000,
+      written: gap >= 60 ? 19_000 : 4_000,
     });
   }
+});
+
+const recordTurn = Effect.fn("UpkeepTest.recordTurn")(function* (
+  wakeupId: KinWakeupId,
+  at: number,
+  cachePart: CacheParts.CachePart,
+  freshUsage: CacheParts.CacheUsage,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at, status, event_ids, thread_id, last_request_at)
+    VALUES (${wakeupId}, ${orgId}, ${agentId}, ${model}, ${at}, ${at}, 'completed', '[]', ${threadId}, ${at})`;
+  yield* CacheParts.recordUse(cachePart, {
+    wakeupId,
+    startedAt: at,
+    lastRequestAt: at,
+    freshUsage,
+  });
 });
 
 const usage = { read: 31_000, written: 100, input: 4, output: 1, cost: 0.008 };
@@ -103,12 +112,12 @@ const run = (
   });
 
 it.effect.each([
-  ["fewer than 20 gaps", Array<number>(19).fill(65), {}, false],
+  ["fewer than 20 gaps use startup windows", Array<number>(19).fill(65), {}, true],
   ["50 minutes idle above threshold", Array<number>(20).fill(65), {}, true],
   ["changed fingerprint", Array<number>(20).fill(65), { fingerprint: "another-part" }, false],
-  ["system placement", Array<number>(20).fill(65), { placement: "system" as const }, false],
-  ["host switch off", Array<number>(20).fill(65), { enabled: false }, false],
-  ["daily use with too few observations", Array<number>(20).fill(24 * 60), {}, false],
+  ["system placement before enough history", [], { placement: "system" as const }, false],
+  ["host switch off before enough history", [], { enabled: false }, false],
+  ["daily use with too few observations", Array<number>(20).fill(24 * 60), {}, true],
   [
     "no demand in the next 50 minutes despite enough samples",
     Array<number>(20).fill(180),
@@ -125,10 +134,87 @@ it.effect.each([
 );
 
 it.effect(
+  "a first real turn gets three startup pings, then another turn restarts the windows",
+  () =>
+    Effect.gen(function* () {
+      yield* seed([]);
+      const sql = yield* SqlClient.SqlClient;
+      // Maintenance extends the cache clock but is not a ping or a predecessor.
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+        status, event_ids, kind, carry_json, last_request_at, cache_part, cache_request_started_at)
+      VALUES ('first-compaction', ${orgId}, ${agentId}, ${model}, ${now - minute},
+        ${now - minute}, 'completed', '[]', 'upkeep', '{"action":"compaction"}',
+        ${now - minute}, ${part.fingerprint}, ${now - minute})`;
+      for (let window = 0; window < 3; window++) {
+        assert.deepEqual(yield* run(), [part.fingerprint], `startup window ${window + 1}`);
+        yield* TestClock.adjust("50 minutes");
+      }
+      assert.deepEqual(yield* run(), []);
+      assert.deepEqual(yield* sql`SELECT last_turn_at FROM kin_cache_parts`, [
+        { last_turn_at: now - 50 * minute },
+      ]);
+      const realAt = now + 150 * minute;
+      yield* recordTurn(KinWakeupId.make("turn-after-startup"), realAt, part, usage);
+      yield* TestClock.adjust("50 minutes");
+      assert.deepEqual(yield* run(), [part.fingerprint]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("maintenance does not open a late startup window", () =>
+  Effect.gen(function* () {
+    yield* seed([]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE kin_cache_parts SET last_request_at = ${now + 130 * minute}`;
+    yield* TestClock.adjust("180 minutes");
+    assert.deepEqual(yield* run(), []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  ["regular returns", "owner", 65, true],
+  ["rare returns", "owner", 180, false],
+  ["a different seat does not supply the demand", "confined", 180, true],
+] as const)("a new fingerprint follows the seat history: %s", ([, seat, gap, due]) =>
+  Effect.gen(function* () {
+    yield* seed([10, ...Array<number>(20).fill(gap)]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE kin_cache_parts SET seat = ${seat} WHERE fingerprint = ${part.fingerprint}`;
+    const releasePart = { ...part, fingerprint: "release-part" };
+    yield* recordTurn(KinWakeupId.make("first-after-release"), now, releasePart, miss);
+    yield* TestClock.adjust("50 minutes");
+    assert.deepEqual(
+      yield* run({ fingerprint: releasePart.fingerprint }),
+      due ? [releasePart.fingerprint] : [],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a new part waits after one measured miss and two misses stop across a newer turn", () =>
+  Effect.gen(function* () {
+    yield* seed([]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE kin_wakeups SET cache_measurement = ${JSON.stringify(miss)} WHERE wakeup_id = 'turn-0'`;
+    assert.deepEqual(yield* run({ outcome: { status: "completed", usage: miss } }), [
+      part.fingerprint,
+    ]);
+    yield* TestClock.adjust("50 minutes");
+    assert.deepEqual(yield* run(), [], "a lone miss waits");
+    yield* recordTurn(KinWakeupId.make("turn-after-miss"), now + 50 * minute, part, miss);
+    yield* TestClock.adjust("50 minutes");
+    assert.deepEqual(yield* run({ outcome: { status: "completed", usage: miss } }), [
+      part.fingerprint,
+    ]);
+    yield* recordTurn(KinWakeupId.make("turn-after-second-miss"), now + 101 * minute, part, miss);
+    yield* TestClock.adjust("51 minutes");
+    assert.deepEqual(yield* run(), [], "a second miss stops even after a real turn");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "writes a detached upkeep row only for the active company, and leaves history and the queue unchanged",
   () =>
     Effect.gen(function* () {
-      yield* seed([10, ...Array<number>(20).fill(65)]);
+      yield* seed([]);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO kin_org_state (org_id, paused, paused_at, paused_by)
       VALUES (${orgId}, 1, ${now}, 'rhea')`;
@@ -136,7 +222,12 @@ it.effect(
       yield* sql`DELETE FROM kin_org_state WHERE org_id = ${orgId}`;
       yield* sql`UPDATE kin_agents SET retired_at = '2026-11-09T00:00:00.000Z' WHERE agent_id = ${agentId}`;
       assert.deepEqual(yield* run(), []);
-      yield* sql`UPDATE kin_agents SET retired_at = NULL WHERE agent_id = ${agentId}`;
+      yield* sql`UPDATE kin_agents SET retired_at = NULL, paused_at = '2026-11-09T00:00:00.000Z' WHERE agent_id = ${agentId}`;
+      assert.deepEqual(yield* run(), []);
+      yield* sql`UPDATE kin_agents SET paused_at = NULL WHERE agent_id = ${agentId}`;
+      yield* sql`UPDATE kin_wakeups SET status = 'running' WHERE wakeup_id = 'turn-0'`;
+      assert.deepEqual(yield* run(), []);
+      yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE wakeup_id = 'turn-0'`;
       assert.deepEqual(yield* run(), [part.fingerprint]);
       const rows = yield* sql`SELECT thread_id, run_id, status, event_ids, tokens_json
       FROM kin_wakeups WHERE kind = 'upkeep'`;
@@ -164,17 +255,10 @@ it.effect(
     }).pipe(Effect.provide(repositoryLayer.pipe(Layer.provideMerge(layer)))),
 );
 
-it.effect("does not use another fingerprint's traffic and does not rewrite a dead cache", () =>
+it.effect("does not try to rewrite a dead cache", () =>
   Effect.gen(function* () {
-    yield* seed([10, ...Array<number>(20).fill(65)]);
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE kin_wakeups SET cache_part = 'old-part' WHERE cache_part = ${part.fingerprint} AND wakeup_id = 'turn-21'`;
-    assert.deepEqual(yield* run(), []);
-    yield* sql`UPDATE kin_wakeups SET cache_part = ${part.fingerprint} WHERE cache_part = 'old-part'`;
-    yield* TestClock.adjust("9 minutes");
-    assert.deepEqual(yield* run(), [part.fingerprint]);
-    yield* sql`UPDATE kin_cache_parts SET last_request_at = ${now - 50 * minute}`;
-    yield* TestClock.adjust("1 minute");
+    yield* seed([]);
+    yield* TestClock.adjust("10 minutes");
     assert.deepEqual(yield* run(), []);
   }).pipe(Effect.provide(layer)),
 );
@@ -287,7 +371,7 @@ it.effect("a ping's cost reaches the day's spend exactly once", () =>
 
 it.effect("leaves the last sliver for a real turn when lowest priority is refused", () =>
   Effect.gen(function* () {
-    yield* seed([10, ...Array<number>(20).fill(65)]);
+    yield* seed([]);
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":4000,"workerUnits":null}')`;
     const budget = yield* Budget.KinBudget;
@@ -303,7 +387,7 @@ it.effect(
   "with budget to spare, a full rewrite leaves real turns and scheduled tasks admitted",
   () =>
     Effect.gen(function* () {
-      yield* seed([10, ...Array<number>(20).fill(65)]);
+      yield* seed([]);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":100000,"workerUnits":null}')`;
       const budget = yield* Budget.KinBudget;
@@ -320,7 +404,7 @@ it.effect(
 
 it.effect("rechecks lowest priority at exactly 30% left after preparing a ping", () =>
   Effect.gen(function* () {
-    yield* seed([10, ...Array<number>(20).fill(65)]);
+    yield* seed([]);
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":100,"workerUnits":null}')`;
     const budget = yield* Budget.KinBudget;
@@ -344,10 +428,10 @@ it.effect("rechecks lowest priority at exactly 30% left after preparing a ping",
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("does not estimate from just three at-risk gaps even with 25 total", () =>
+it.effect("uses the startup windows for just three at-risk gaps even with 25 total", () =>
   Effect.gen(function* () {
     yield* seed([...Array<number>(22).fill(10), 65, 65, 65]);
-    assert.deepEqual(yield* run(), []);
+    assert.deepEqual(yield* run(), [part.fingerprint]);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -520,9 +604,13 @@ it.effect("charges a first-response tool-use limit result as one completed ping"
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a quiet company sends no pings for a week", () =>
+it.effect("a quiet company stops pinging after the startup windows", () =>
   Effect.gen(function* () {
     yield* seed([]);
+    for (let window = 0; window < 3; window++) {
+      assert.deepEqual(yield* run(), [part.fingerprint]);
+      yield* TestClock.adjust("50 minutes");
+    }
     for (let day = 0; day < 7; day++) {
       assert.deepEqual(yield* run(), []);
       yield* TestClock.adjust("1 day");
