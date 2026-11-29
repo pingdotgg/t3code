@@ -99,7 +99,7 @@ describe("Cursor usage limits", () => {
       planUsage: { totalPercentUsed: 17, autoPercentUsed: 17, apiPercentUsed: 0 },
     };
     const includedReset = "2026-09-20T00:00:00.000Z";
-    for (const includedUsagePeriod of ["WEEKLY", 2]) {
+    for (const includedUsagePeriod of ["WEEKLY", "INCLUDED_USAGE_PERIOD_WEEKLY", 2]) {
       const limits = cursorUsageResponseToLimits(response, checkedAt, {
         planName: "Premium",
         includedUsagePeriod,
@@ -129,11 +129,13 @@ describe("Cursor usage limits", () => {
       ...response,
       billingCycleEnd: String(Date.parse("2026-09-08T00:00:00.000Z")),
     };
-    expect(
-      cursorUsageResponseToLimits(shortBillingPeriod, checkedAt, {
-        includedUsagePeriod: "MONTHLY",
-      }).windows.find((window) => window.id === "totalPercentUsed")?.kind,
-    ).toBe("monthly");
+    for (const includedUsagePeriod of ["MONTHLY", "INCLUDED_USAGE_PERIOD_MONTHLY", 1]) {
+      expect(
+        cursorUsageResponseToLimits(shortBillingPeriod, checkedAt, {
+          includedUsagePeriod,
+        }).windows.find((window) => window.id === "totalPercentUsed")?.kind,
+      ).toBe("monthly");
+    }
   });
 
   it("omits the cycle length when the start is missing or invalid", () => {
@@ -296,7 +298,7 @@ describe("Cursor usage limits", () => {
     }),
   );
 
-  it.effect("reads plan cadence and name, and tolerates a slow plan lookup", () =>
+  it.effect("reads the prefixed wire cadence and plan name, and tolerates a slow plan lookup", () =>
     Effect.gen(function* () {
       const requests: string[] = [];
       const reset = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
@@ -315,7 +317,7 @@ describe("Cursor usage limits", () => {
                   ? Response.json({
                       planInfo: {
                         planName: "Super",
-                        includedUsagePeriod: "WEEKLY",
+                        includedUsagePeriod: "INCLUDED_USAGE_PERIOD_WEEKLY",
                         includedUsageResetsAt: String(reset),
                       },
                     })

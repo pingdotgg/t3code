@@ -43,8 +43,10 @@ const MINUTE_MS = 60_000;
 const WEEK_MS = 7 * 24 * 60 * MINUTE_MS;
 
 function declaredIncludedKind(value: unknown): "weekly" | "monthly" | undefined {
-  if (value === 2 || value === "WEEKLY") return "weekly";
-  if (value === 1 || value === "MONTHLY") return "monthly";
+  if (value === 2 || value === "WEEKLY" || value === "INCLUDED_USAGE_PERIOD_WEEKLY")
+    return "weekly";
+  if (value === 1 || value === "MONTHLY" || value === "INCLUDED_USAGE_PERIOD_MONTHLY")
+    return "monthly";
   return undefined;
 }
 
