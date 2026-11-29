@@ -6,9 +6,10 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
   type Ref,
 } from "react";
-import { View, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import { StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { requireNativeView } from "expo";
 import { msg, useMessages } from "gt-react-native";
 
@@ -119,8 +120,6 @@ export interface NativeReviewDiffStyle {
   readonly fileHeaderSubtextFontWeight?: string;
   readonly fileHeaderStatusFontSize?: number;
   readonly fileHeaderStatusFontWeight?: string;
-  readonly emptyStateFontSize?: number;
-  readonly emptyStateFontWeight?: string;
 }
 
 export interface NativeReviewDiffViewProps extends ViewProps {
@@ -147,6 +146,8 @@ export interface NativeReviewDiffViewProps extends ViewProps {
   readonly bounces?: boolean;
   readonly refreshing?: boolean;
   readonly nativeViewRef?: Ref<NativeReviewDiffViewHandle>;
+  /** Shown over the blank surface until rows for `contentResetKey` are drawn. */
+  readonly loadingFallback?: ReactNode;
   readonly onPullToRefresh?: (event: NativeSyntheticEvent<Record<string, never>>) => void;
   readonly onDebug?: (event: NativeSyntheticEvent<Record<string, unknown>>) => void;
   readonly onVisibleFileChange?: (
@@ -339,9 +340,11 @@ function NativeReviewDiffContent(
     tokensPatchJson,
     onRowsFailure,
     onDebug,
+    loadingFallback,
     ...nativeProps
   } = props;
   const nativeRef = useRef<NativeReviewDiffViewRef>(null);
+  const [readyContentResetKey, setReadyContentResetKey] = useState<string | null>(null);
   useNativeReviewDiffPayload(
     nativeRef,
     "setRowsJson",
@@ -412,19 +415,41 @@ function NativeReviewDiffContent(
   }
 
   /* oxlint-disable react/refs -- The native view receives this ref; only event callbacks access its current value. */
-  return createElement(RawNativeView, {
+  const nativeView = createElement(RawNativeView, {
     ...nativeProps,
+    ...(loadingFallback === undefined ? {} : { style: StyleSheet.absoluteFill }),
     refreshEnabled: props.onPullToRefresh !== undefined,
     onDebug: (event) => {
-      if (event.nativeEvent.message === "rows-decode-failed") {
+      const { message } = event.nativeEvent;
+      if (message === "rows-decode-failed") {
         console.error("[native-review-diff] rows decode failed", event.nativeEvent.error);
         onRowsFailure();
+      }
+      if (message === "rows-decoded" && typeof event.nativeEvent.contentResetKey === "string") {
+        setReadyContentResetKey(event.nativeEvent.contentResetKey);
       }
       onDebug?.(event);
     },
     ref: nativeRef,
   });
   /* oxlint-enable react/refs */
+  if (loadingFallback === undefined) return nativeView;
+  const isLoading = readyContentResetKey !== (props.contentResetKey ?? "");
+  return createElement(
+    View,
+    { style: props.style },
+    nativeView,
+    isLoading
+      ? createElement(
+          View,
+          {
+            pointerEvents: "none",
+            style: [StyleSheet.absoluteFill, { paddingTop: props.contentInsetTop }],
+          },
+          loadingFallback,
+        )
+      : null,
+  );
 }
 
 export function resolveNativeReviewDiffView(): ComponentType<NativeReviewDiffViewProps> | null {

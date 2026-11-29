@@ -197,6 +197,13 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
         rows = decodedRows
         lastVisibleFileId = null
         rebuildVisibleRows()
+        onDebug(
+          mapOf(
+            "message" to "rows-decoded",
+            "contentResetKey" to contentResetKey,
+            "rows" to decodedRows.size,
+          ),
+        )
       }
     }
   }
@@ -1088,22 +1095,15 @@ private class DiffCanvasView(context: Context) : View(context) {
       viewedFileIds.contains(row.resolvedFileId),
     )
 
-    drawing.configureUiPaint(
-      paint = boldTextPaint,
-      color = theme.deleteText,
-      size = style.fileHeaderMetaFontSizePx,
-      weight = style.fileHeaderMetaFontWeight,
-    )
-    val deleteText = "-${row.deletions}"
-    val deleteWidth = boldTextPaint.measureText(deleteText)
-    val addText = "+${row.additions}"
-    val addWidth = boldTextPaint.measureText(addText)
-    val countGap = 4f * density
-    val countsX = checkboxRect.left - 10f * density - deleteWidth - countGap - addWidth
+    val counts = fileHeaderCounts(row)
+    val countsX = checkboxRect.left - 10f * density - counts.width
     val baseline = centeredBaseline(top, bottom, boldTextPaint)
-    canvas.drawText(deleteText, countsX, baseline, boldTextPaint)
-    boldTextPaint.color = theme.addText
-    canvas.drawText(addText, countsX + deleteWidth + countGap, baseline, boldTextPaint)
+    var countX = countsX
+    for (count in counts.items) {
+      boldTextPaint.color = count.color
+      canvas.drawText(count.text, countX, baseline, boldTextPaint)
+      countX += count.width + FILE_HEADER_COUNT_GAP_DP * density
+    }
 
     val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
     val maxPathOffset = maxHeaderPathOffset(pathLayout)
@@ -1163,16 +1163,24 @@ private class DiffCanvasView(context: Context) : View(context) {
     val bottom = rowHeight(row)
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
     val checkboxRect = drawing.fileHeaderCheckboxRect(top, bottom, width, style)
+    val countsX = checkboxRect.left - 10f * density - fileHeaderCounts(row).width
+    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
+  }
+
+  /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
+  private fun fileHeaderCounts(row: DiffRow): FileHeaderCounts {
     drawing.configureUiPaint(
       paint = boldTextPaint,
-      color = theme.deleteText,
+      color = theme.addText,
       size = style.fileHeaderMetaFontSizePx,
       weight = style.fileHeaderMetaFontWeight,
     )
-    val countsX = checkboxRect.left - 10f * density -
-      boldTextPaint.measureText("-${row.deletions}") - 4f * density -
-      boldTextPaint.measureText("+${row.additions}")
-    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
+    val items = buildList {
+      if (row.additions > 0) add("+${row.additions}" to theme.addText)
+      if (row.deletions > 0) add("\u2212${row.deletions}" to theme.deleteText)
+    }.map { (text, color) -> FileHeaderCount(text, color, boldTextPaint.measureText(text)) }
+    val gaps = (items.size - 1).coerceAtLeast(0) * FILE_HEADER_COUNT_GAP_DP * density
+    return FileHeaderCounts(items, items.sumOf { it.width.toDouble() }.toFloat() + gaps)
   }
 
   private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
@@ -1450,6 +1458,10 @@ private class DiffCanvasView(context: Context) : View(context) {
     val bottom: Int
   )
 
+  private data class FileHeaderCount(val text: String, val color: Int, val width: Float)
+
+  private data class FileHeaderCounts(val items: List<FileHeaderCount>, val width: Float)
+
   private data class FileHeaderPathLayout(
     val displayPath: String,
     val rect: RectF
@@ -1463,6 +1475,7 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 
 // A single-line preview never shows this many characters, so longer text is cut before measuring.
 private const val ELLIPSIZE_MAX_CHARS = 500
+private const val FILE_HEADER_COUNT_GAP_DP = 4f
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val truncated = value.length > ELLIPSIZE_MAX_CHARS

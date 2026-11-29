@@ -95,6 +95,7 @@ function RawView({
 
 vi.mock("expo", () => ({ requireNativeView: () => RawView }));
 vi.mock("react-native", () => ({
+  StyleSheet: { absoluteFill: {} },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../components/ui/EmptyState", () => ({
@@ -262,12 +263,13 @@ function setup(integrated = false) {
     async mountPullRequest(targetFileId?: string) {
       await act(async () => root.render(<PullRequestDiff targetFileId={targetFileId} />));
     },
-    async showSection(contentResetKey: string) {
+    async showSection(contentResetKey: string, loadingFallback?: ReactNode) {
       await act(async () =>
         root.render(
           <NativeDiff
             rowsJson='[{"kind":"line","id":"r0"}]'
             contentResetKey={contentResetKey}
+            loadingFallback={loadingFallback}
             appearanceScheme="light"
             themeJson="{}"
             rowHeight={20}
@@ -318,6 +320,13 @@ function setup(integrated = false) {
       expect(button?.textContent).toBe("Retry diff");
       act(() => button!.click());
     },
+    rowsDecoded(contentResetKey: string) {
+      act(() =>
+        mocks.onDebug?.({
+          nativeEvent: { message: "rows-decoded", contentResetKey },
+        } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]),
+      );
+    },
     decodeFailure() {
       act(() =>
         mocks.onDebug?.({
@@ -355,6 +364,21 @@ it("renders identical rows after switching sections when the reset key prop land
   mocks.contentResetKeyLandsLate = true;
   await screen.showSection("thread:git:working-tree");
   await screen.deliverPayloads();
+  expect(screen.container.textContent).toBe("Rendered diff");
+});
+
+it("keeps the loading status until the current section's rows are decoded", async () => {
+  using screen = setup(true);
+  await screen.showSection("thread:git:changes", "Loading diff…");
+  await screen.deliverPayloads();
+  screen.rowsDecoded("thread:git:changes");
+  expect(screen.container.textContent).toBe("Rendered diff");
+
+  await screen.showSection("thread:git:working-tree", "Loading diff…");
+  await screen.deliverPayloads();
+  screen.rowsDecoded("thread:git:changes");
+  expect(screen.container.textContent).toContain("Loading diff…");
+  screen.rowsDecoded("thread:git:working-tree");
   expect(screen.container.textContent).toBe("Rendered diff");
 });
 
