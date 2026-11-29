@@ -13226,5 +13226,16 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "995403364b571270": "Create {term, select, mr {merge request} cr {change request} other {pull request}}",
+  "68a2a1dd29973bbc": "Commit changes, push, and open a {term, select, mr {merge request} cr {change request} other {pull request}} with a generated title and description.",
+  "9dbffe1a32c14185": "Push local commits and open a {term, select, mr {merge request} cr {change request} other {pull request}} with a generated title and description.",
+  "05ff13df301a3c23": "Open a {term, select, mr {merge request} cr {change request} other {pull request}} with a generated title and description.",
+  "3135b7b443527e9b": "{count, plural, one {{count} commit to push} other {{count} commits to push}}",
+  "3f2dc77a621885ad": "Selected labels",
+  "bf2c3b3249bcdd98": "Repository labels",
+  "45875444dc076992": "Up to {limit} labels can be added at creation.",
+  "57cf9916f5ec222f": "Labels (optional)",
+  "713e19d86227070c": "Clear",
+  "6829b30ed8b74fa4": "Type to search more labels on the host."
 }

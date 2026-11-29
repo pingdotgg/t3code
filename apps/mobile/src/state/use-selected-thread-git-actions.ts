@@ -414,6 +414,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.labels?.length ? { labels: [...input.labels] } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         });

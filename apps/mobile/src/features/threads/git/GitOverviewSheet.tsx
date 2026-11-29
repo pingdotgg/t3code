@@ -280,6 +280,21 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return;
     }
     if (item.dialogAction === "create_pr") {
+      if (
+        sourceControlClients.get(gitStatus.data?.sourceControlProvider?.kind)
+          .changeRequestLabels === true &&
+        selectedThreadProject !== null
+      ) {
+        presentRoute(() =>
+          navigation.navigate("GitCreatePr", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+            ...repositoryParams,
+            action: "create_pr",
+          }),
+        );
+        return;
+      }
       await runActionWithPrompt({ action: "create_pr" });
     }
   };

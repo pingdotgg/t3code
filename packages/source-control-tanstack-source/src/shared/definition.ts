@@ -83,6 +83,7 @@ export const definition = defineSourceControl({
     singular: "pull request",
     plural: "pull requests",
   },
+  changeRequestLabels: true,
   repositoryPathHint: "owner/repo",
   publicHost: TANSTACK_SOURCE_HOST,
   publishDescription: TANSTACK_SOURCE_HOST,

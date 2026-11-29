@@ -1155,6 +1155,7 @@ const make = Effect.gen(function* () {
               body: input.body,
               baseBranch: input.base,
               draft: input.draft,
+              labels: input.labels,
               private: input.private,
               pushHooks,
             })

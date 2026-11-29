@@ -67,6 +67,7 @@ import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScr
 import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
 import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
+import { GitCreatePrSheet } from "./features/threads/git/GitCreatePrSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
@@ -839,6 +840,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: GitCommitSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/commit`,
       options: sheetRoute({ detent: 0.8, androidFit: true }),
+    }),
+    GitCreatePr: createNativeStackScreen({
+      screen: GitCreatePrSheet,
+      linking: `${THREAD_LINKING_PREFIX}/git/create-pr`,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
     }),
     GitBranches: createNativeStackScreen({
       screen: GitBranchesSheet,

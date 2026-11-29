@@ -5898,5 +5898,15 @@
   "7385ca17ce898a69": "Работающие субагенты",
   "f1fe5ff1f4c8bef4": "Нажмите и удерживайте элемент, чтобы перетащить его на другую строку или в «Скрытые», чтобы скрыть. Нажмите на заголовок, ветку или окружение, чтобы изменить их вид.",
   "0d42104c6921fb4a": "Одна строка",
-  "c799f2ecb8c6429a": "Переносить на две строки"
+  "c799f2ecb8c6429a": "Переносить на две строки",
+  "1267cbcd8181240a": "Commit, push & {term, select, mr {MR} cr {change request} other {PR}}",
+  "c85db9ac99efa605": "Push & create {term, select, mr {MR} cr {change request} other {PR}}",
+  "a5c3147accb79692": "Create {term, select, mr {MR} cr {change request} other {PR}}",
+  "995403364b571270": "Create {term, select, mr {merge request} cr {change request} other {pull request}}",
+  "d5b59a6f58344df9": "Clear",
+  "6f46c4abfd8723dc": "The labels could not be read.",
+  "fe2ad968aa10be38": "No label matches that.",
+  "36b7fbe31bde05f3": "This repository has no labels.",
+  "45875444dc076992": "Up to {limit} labels can be added at creation.",
+  "57cf9916f5ec222f": "Labels (optional)"
 }

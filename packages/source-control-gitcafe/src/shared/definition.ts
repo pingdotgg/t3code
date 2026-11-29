@@ -58,6 +58,7 @@ export const definition = defineSourceControl({
     singular: "pull request",
     plural: "pull requests",
   },
+  changeRequestLabels: true,
   repositoryPathHint: "owner/repo",
   publicHost: "git.cafe",
   publishDescription: "git.cafe",

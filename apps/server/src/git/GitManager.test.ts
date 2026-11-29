@@ -1,6 +1,11 @@
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import { type PullRequestActionInput, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  type PullRequestActionInput,
+  type PullRequestLabelChangeInput,
+  PullRequestOperationError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -5759,6 +5764,116 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([true]);
       expect(newActions).toEqual([]);
+
+      // Requested labels are deduplicated and applied to the opened PR.
+      const labelWrites: Array<PullRequestLabelChangeInput> = [];
+      const labeled = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open]] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void labelWrites.push(input)),
+        },
+      });
+      yield* labeled.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["no-greptile", "bug", "No-Greptile"],
+      });
+      expect(labelWrites).toMatchObject([
+        {
+          repository: "pingdotgg/codething-mvp",
+          number: 7,
+          labels: ["no-greptile", "bug"],
+          applied: true,
+        },
+      ]);
+
+      // Applying labels fails clearly when the host does not list the PR yet or refuses them.
+      const unlistedLabels = yield* makeManager({
+        providerScenario: { prListSequence: [[], []] },
+      });
+      const missingForLabels = yield* Effect.flip(
+        unlistedLabels.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          labels: ["no-greptile"],
+        }),
+      );
+      expect(missingForLabels.message).toContain("does not list it yet to apply labels");
+
+      const refusedLabels = yield* makeManager({
+        providerScenario: { prListSequence: [[open]] },
+        pullRequests: {
+          setLabels: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "setLabels",
+                detail: "You need triage access on this repository to change its labels.",
+              }),
+            ),
+        },
+      });
+      const refusedError = yield* Effect.flip(
+        refusedLabels.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          labels: ["no-greptile"],
+        }),
+      );
+      expect(refusedError.message).toContain("could not apply labels");
+      expect(refusedError.message).toContain("triage access");
+
+      // Stacked actions apply labels when creating a PR and reject them on commit-only actions.
+      const stackedLabels: Array<PullRequestLabelChangeInput> = [];
+      const stackedProgress: Array<string> = [];
+      const stacked = yield* makeManager({
+        providerScenario: { prListSequence: [[open]] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void stackedLabels.push(input)),
+        },
+      });
+      yield* stacked.manager.runStackedAction(
+        {
+          actionId: "action-labels",
+          cwd: repoDir,
+          action: "create_pr",
+          projectId: ProjectId.make("project-1"),
+          labels: ["no-greptile", "enhancement"],
+        },
+        {
+          actionId: "action-labels",
+          progressReporter: {
+            publish: (event) =>
+              Effect.sync(() => {
+                if (event.kind === "phase_started") stackedProgress.push(event.label);
+              }),
+          },
+        },
+      );
+      expect(stackedLabels).toMatchObject([
+        {
+          repository: "pingdotgg/codething-mvp",
+          number: 7,
+          labels: ["no-greptile", "enhancement"],
+          applied: true,
+        },
+      ]);
+      expect(stackedProgress).toContain("Applying labels...");
+
+      const invalidLabels = yield* Effect.flip(
+        stacked.manager.runStackedAction({
+          actionId: "action-invalid-labels",
+          cwd: repoDir,
+          action: "commit",
+          labels: ["bug"],
+        }),
+      );
+      expect(invalidLabels.message).toContain("only supported for pull request creation");
     }),
   );
 

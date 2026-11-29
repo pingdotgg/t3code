@@ -242,6 +242,19 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       return;
     }
     if (quickAction.kind === "run_action" && quickAction.action) {
+      if (
+        (quickAction.action === "create_pr" || quickAction.action === "commit_push_pr") &&
+        props.hasThread !== false &&
+        sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequestLabels ===
+          true
+      ) {
+        navigation.navigate("GitCreatePr", {
+          environmentId: String(environmentId),
+          threadId: String(threadId),
+          action: quickAction.action,
+        });
+        return;
+      }
       await runActionWithPrompt({ action: quickAction.action });
     }
   };

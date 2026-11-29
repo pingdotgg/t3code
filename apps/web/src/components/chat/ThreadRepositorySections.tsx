@@ -283,7 +283,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     setExpandedKey(repository.repositoryPath);
   };
   const owner = props.isServerThread
-    ? { threadId: props.threadId }
+    ? { threadId: props.threadId, projectId: props.projectId }
     : { projectId: props.projectId };
   const toggle = (key: string) => setExpandedKey((current) => (current === key ? null : key));
   const remove = (key: string) => unpin(threadRef, key);

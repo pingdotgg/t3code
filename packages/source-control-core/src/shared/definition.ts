@@ -275,6 +275,8 @@ export interface SourceControlDefinition {
   readonly searchKeywords?: ReadonlyArray<string>;
   readonly credentials?: SourceControlHostCredentials;
   readonly changeRequest: ChangeRequestTerminology;
+  /** True when the host supports labels on change requests. */
+  readonly changeRequestLabels?: boolean;
   readonly repositoryPathHint: string;
   readonly publicHost: string | null;
   readonly publishDescription: string;

@@ -1242,6 +1242,7 @@ describe("source control tools", () => {
       const opened: Array<{
         readonly cwd: string;
         readonly draft: boolean | undefined;
+        readonly labels: ReadonlyArray<string> | undefined;
         readonly private: boolean | undefined;
       }> = [];
       const harness = yield* makeHarness({
@@ -1252,7 +1253,12 @@ describe("source control tools", () => {
         git: {
           createPullRequest: (input) =>
             Effect.sync(() =>
-              opened.push({ cwd: input.cwd, draft: input.draft, private: input.private }),
+              opened.push({
+                cwd: input.cwd,
+                draft: input.draft,
+                labels: input.labels,
+                private: input.private,
+              }),
             ).pipe(
               Effect.as({
                 status: "created" as const,
@@ -1269,10 +1275,18 @@ describe("source control tools", () => {
         title: "Add tools",
         body: "Adds tools.",
         draft: true,
+        labels: ["no-greptile", "bug"],
         private: true,
       });
       expect(result).toMatchObject({ number: 43, created: true });
-      expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
+      expect(opened).toEqual([
+        {
+          cwd: "/workspace/worktree",
+          draft: true,
+          labels: ["no-greptile", "bug"],
+          private: true,
+        },
+      ]);
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.link", number: 43, source: "created" },
       ]);

@@ -9,6 +9,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { PULL_REQUEST_CHANGE_BATCH_LIMIT } from "./pullRequest.ts";
 import { SourceControlProviderError, SourceControlProviderInfo } from "./sourceControl.ts";
 import { VcsDriverKind } from "./vcs.ts";
 
@@ -138,6 +139,12 @@ export const GitRunStackedActionInput = Schema.Struct({
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  labels: Schema.optional(
+    Schema.Array(TrimmedNonEmptyStringSchema).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(PULL_REQUEST_CHANGE_BATCH_LIMIT),
+    ),
+  ),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
 });

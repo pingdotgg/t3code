@@ -136,6 +136,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
+import {
+  CreatePullRequestDialog,
+  type CreatePullRequestDialogAction,
+} from "./CreatePullRequestDialog";
 import { useOpenLink } from "~/browser/useOpenLink";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
@@ -189,6 +193,7 @@ interface PendingDefaultBranchAction {
   commitMessage?: string;
   onConfirmed?: () => void;
   filePaths?: string[];
+  labels?: string[];
 }
 
 interface RunGitActionWithToastInput {
@@ -199,6 +204,7 @@ interface RunGitActionWithToastInput {
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
+  labels?: string[];
 }
 
 interface InlineGitActionSuccess {
@@ -1032,6 +1038,8 @@ function CheckoutGitActionsControl({
     readonly createdBranch: string | null;
   } | null>(null);
   const [isEditingFiles, setIsEditingFiles] = useState(false);
+  const [createPrDialogAction, setCreatePrDialogAction] =
+    useState<CreatePullRequestDialogAction | null>(null);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
@@ -1056,6 +1064,9 @@ function CheckoutGitActionsControl({
   const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const changeRequestTerminology = sourceControlPresentation.terminology;
   const SourceControlIcon = sourceControlPresentation.Icon;
+  const supportsChangeRequestLabels =
+    sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequestLabels === true;
+  const canOpenCreatePrDialog = supportsChangeRequestLabels && owner?.projectId !== undefined;
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
   const gitStatusForActions = gitStatus;
@@ -1208,6 +1219,7 @@ function CheckoutGitActionsControl({
     statusOverride,
     featureBranch = false,
     filePaths,
+    labels,
   }: RunGitActionWithToastInput) {
     if (
       activeEnvironmentId === null ||
@@ -1243,6 +1255,7 @@ function CheckoutGitActionsControl({
         ...(commitMessage ? { commitMessage } : {}),
         ...(onConfirmed ? { onConfirmed } : {}),
         ...(filePaths ? { filePaths } : {}),
+        ...(labels?.length ? { labels } : {}),
       });
       return false;
     }
@@ -1262,6 +1275,7 @@ function CheckoutGitActionsControl({
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
       ...(filePaths ? { filePaths } : {}),
+      ...(labels?.length ? { labels } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
@@ -1321,13 +1335,14 @@ function CheckoutGitActionsControl({
     if (!pendingDefaultBranchAction || !canWriteSourceControl) return;
     if (featureBranch && (!canCreateFeatureBranch || featureBranchUnavailableReason !== null))
       return;
-    const { action, commitMessage, onConfirmed, filePaths } = pendingDefaultBranchAction;
+    const { action, commitMessage, onConfirmed, filePaths, labels } = pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
     void runGitActionWithToast({
       action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(onConfirmed ? { onConfirmed } : {}),
       ...(filePaths ? { filePaths } : {}),
+      ...(labels?.length ? { labels } : {}),
       featureBranch,
       skipDefaultBranchPrompt: true,
     });
@@ -1410,6 +1425,13 @@ function CheckoutGitActionsControl({
       return;
     }
     if (quickAction.action) {
+      if (
+        canOpenCreatePrDialog &&
+        (quickAction.action === "create_pr" || quickAction.action === "commit_push_pr")
+      ) {
+        setCreatePrDialogAction(quickAction.action);
+        return;
+      }
       void runGitActionWithToast({ action: quickAction.action });
     }
   };
@@ -1421,6 +1443,10 @@ function CheckoutGitActionsControl({
       return;
     }
     if (item.dialogAction === "create_pr") {
+      if (canOpenCreatePrDialog) {
+        setCreatePrDialogAction("create_pr");
+        return;
+      }
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
@@ -1991,6 +2017,28 @@ function CheckoutGitActionsControl({
         </DialogPopup>
       </Dialog>
 
+      <CreatePullRequestDialog
+        open={createPrDialogAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setCreatePrDialogAction(null);
+        }}
+        action={createPrDialogAction ?? "create_pr"}
+        environmentId={activeEnvironmentId}
+        projectId={owner?.projectId ?? null}
+        folderName={target?.name}
+        gitStatus={gitStatusForActions ?? null}
+        terminology={changeRequestTerminology}
+        supportsLabels={supportsChangeRequestLabels}
+        canSubmit={canWriteSourceControl && !isGitActionRunning}
+        onSubmit={(labels) => {
+          if (createPrDialogAction === null) return;
+          void runGitActionWithToast({
+            action: createPrDialogAction,
+            ...(labels.length > 0 ? { labels: [...labels] } : {}),
+          });
+        }}
+      />
+
       {/* Its discovery query should stop when the Git actions row that opens it is hidden. */}
       {showActions ? (
         <PublishRepositoryDialog
@@ -2175,6 +2223,8 @@ export default function ThreadGitActionsControl({
     isSelectingWorktreeBase,
   ]);
 
+  const ownerProjectId = activeServerThread?.projectId ?? activeDraftThread?.projectId;
+
   return (
     <GitActionsControl
       {...view}
@@ -2182,7 +2232,7 @@ export default function ThreadGitActionsControl({
       threadRef={activeThreadRef}
       owner={{
         ...(activeServerThread ? { threadId: activeServerThread.id } : {}),
-        ...(activeDraftThread ? { projectId: activeDraftThread.projectId } : {}),
+        ...(ownerProjectId ? { projectId: ownerProjectId } : {}),
       }}
       branchFollower={{
         canFollow: () =>

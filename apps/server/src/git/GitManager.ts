@@ -40,6 +40,7 @@ import {
   type ProjectId,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
+  PULL_REQUEST_CHANGE_BATCH_LIMIT,
   SourceControlProviderError,
   type SourceControlWritingStyleSettings,
   type ThreadId,
@@ -222,6 +223,7 @@ export class GitManager extends Context.Service<
       readonly body: string;
       readonly baseBranch?: string | undefined;
       readonly draft?: boolean | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * Opens it where only people with write access see it. The branch goes to the host's
        * private companion repository and never to the repository itself. Fails on a host
@@ -856,6 +858,27 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const resolveProjectId = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+  }) {
+    const threadProjectId =
+      input.threadId === undefined
+        ? null
+        : yield* threads.getThreadShell(input.threadId).pipe(
+            Effect.map((thread) => thread?.projectId ?? null),
+            Effect.orElseSucceed(() => null),
+          );
+    return (
+      threadProjectId ??
+      input.projectId ??
+      (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
+        Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
+        Effect.orElseSucceed(() => null),
+      ))
+    );
+  });
   const projectSettingsFor = Effect.fnUntraced(function* (input: {
     readonly cwd: string;
     readonly threadId?: ThreadId | undefined;
@@ -864,20 +887,7 @@ export const make = Effect.gen(function* () {
     const settings = yield* serverSettingsService.getSettings;
     if (!hasProjectSettingsOverrides(settings))
       return { settings, projectId: null as ProjectId | null };
-    const threadProjectId =
-      input.threadId === undefined
-        ? null
-        : yield* threads.getThreadShell(input.threadId).pipe(
-            Effect.map((thread) => thread?.projectId ?? null),
-            Effect.orElseSucceed(() => null),
-          );
-    const projectId =
-      threadProjectId ??
-      input.projectId ??
-      (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
-        Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
-        Effect.orElseSucceed(() => null),
-      ));
+    const projectId = yield* resolveProjectId(input);
     return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
   });
   const readThreadContext = Effect.fnUntraced(
@@ -3232,8 +3242,77 @@ export const make = Effect.gen(function* () {
         detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
       });
     }
+    const labels = normalizeCreatedLabels(input.labels);
+    if (labels.length > 0 && !(yield* labelOpened(input, result, labels, "createPullRequest"))) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd: input.cwd,
+        detail: "Opened the pull request, but the host does not list it yet to apply labels.",
+      });
+    }
     return result;
   });
+
+  const normalizeCreatedLabels = (
+    labels: ReadonlyArray<string> | undefined,
+  ): ReadonlyArray<string> => {
+    if (!labels || labels.length === 0) return [];
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const raw of labels) {
+      const trimmed = raw.trim();
+      if (trimmed.length === 0) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      normalized.push(trimmed);
+    }
+    return normalized;
+  };
+
+  /** Applies labels to a newly opened (or retried) pull request. */
+  const labelOpened = Effect.fn("GitManager.labelOpened")(
+    function* (
+      input: {
+        readonly cwd: string;
+        readonly projectId?: ProjectId | undefined;
+        readonly threadId?: ThreadId | undefined;
+      },
+      result: GitCreatePullRequestResult,
+      labels: ReadonlyArray<string>,
+      _operation: "createPullRequest" | "runStackedAction",
+    ) {
+      const projectId = input.projectId ?? (yield* resolveProjectId(input));
+      if (projectId === null) return false;
+      const project = yield* projects.getShell(projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
+      if (key === null) return false;
+      const ref = { projectId, ...key };
+      for (let index = 0; index < labels.length; index += PULL_REQUEST_CHANGE_BATCH_LIMIT) {
+        yield* pullRequests.setLabels({
+          ...ref,
+          labels: labels.slice(index, index + PULL_REQUEST_CHANGE_BATCH_LIMIT),
+          applied: true,
+        });
+      }
+      return true;
+    },
+    (effect, input, _result, _labels, operation) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitManagerError({
+              operation,
+              cwd: input.cwd,
+              detail: `Opened the pull request, but could not apply labels: ${cause.message}`,
+              cause,
+            }),
+        ),
+      ),
+  );
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
   const draftOpened = Effect.fn("GitManager.draftOpened")(
@@ -4234,6 +4313,14 @@ export const make = Effect.gen(function* () {
             detail: "Feature-branch checkout is only supported for commit actions.",
           });
         }
+        const labels = normalizeCreatedLabels(input.labels);
+        if (labels.length > 0 && !wantsPr) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: "Labels are only supported for pull request creation actions.",
+          });
+        }
         const phases: GitActionProgressPhase[] = [
           ...(input.featureBranch ? (["branch"] as const) : []),
           ...(wantsCommit ? (["commit"] as const) : []),
@@ -4385,6 +4472,21 @@ export const make = Effect.gen(function* () {
                 ),
               )
           : { status: "skipped_not_requested" as const };
+
+        if (wantsPr && labels.length > 0 && pr.status !== "skipped_not_requested") {
+          yield* progress.emit({
+            kind: "phase_started",
+            phase: "pr",
+            label: "Applying labels...",
+          });
+          if (!(yield* labelOpened(input, pr, labels, "runStackedAction"))) {
+            return yield* new GitManagerError({
+              operation: "runStackedAction",
+              cwd: input.cwd,
+              detail: "Opened the pull request, but the host does not list it yet to apply labels.",
+            });
+          }
+        }
 
         const toast = yield* buildCompletionToast(input.cwd, {
           action: input.action,
