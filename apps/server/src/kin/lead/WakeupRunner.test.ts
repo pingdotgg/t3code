@@ -2588,8 +2588,11 @@ describe("WakeupRunner", () => {
   );
 
   // A fresh start sends the whole rulebook again and more, so length is never a reason for one.
-  it.effect("a long rulebook edit carries, with both texts whole", () => {
-    const long = `${"Fit all stored words. ".repeat(110)}Final part of the rule.`;
+  it.effect.each([
+    [110, "hook"],
+    [230, "message"],
+  ] as const)("a long rulebook edit carries, with both texts whole (%s)", ([repeat, road]) => {
+    const long = `${"Fit all stored words. ".repeat(repeat)}Final part of the rule.`;
     let rules = long;
     const reads: string[] = [];
     const beforeTurn = ({ threadId }: ProviderAdapterV2TurnInput) =>
@@ -2601,8 +2604,13 @@ describe("WakeupRunner", () => {
       yield* wake("tidewater-second");
       assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
       assert.deepStrictEqual(yield* sessions(), [1, 1]);
-      assert.include(reads.at(-1), `it is now ${JSON.stringify(rules)}`);
-      assert.include(reads.at(-1), `no longer applies: ${JSON.stringify(long)}`);
+      // Past the hook's bound the changes go in the turn's message, still outside every quote.
+      const text =
+        road === "hook" ? reads.at(-1)! : (carriedSend(yield* carryProjection).text ?? "");
+      assert.strictEqual(reads.at(-1) === "", road === "message");
+      assert.match(text, /^# Standing rules changed since your previous turn\n\nstanding rule /m);
+      assert.include(text, `it is now ${JSON.stringify(rules)}`);
+      assert.include(text, `no longer applies: ${JSON.stringify(long)}`);
     }).pipe(
       Effect.provide(carryHarness({ beforeTurn, standingRules: () => rules })),
       provideDeterministicTestRuntime,
