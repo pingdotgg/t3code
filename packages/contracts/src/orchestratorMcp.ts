@@ -747,7 +747,7 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   ),
   continuationPrompt: Schema.optional(
     OrchestratorMcpPrompt.annotate({
-      description: "The first message there, so the agent picks up where it said it would.",
+      description: "What is left to do.",
     }),
   ),
 });
