@@ -113,7 +113,7 @@ export function PullRequestCheckoutMenu({
   const branchReadFailed = branchAtom !== null && branch.error !== null;
   const checkingBranch = branchAtom !== null && branch.data === null && !branchReadFailed;
   const worktreeBranchAlreadyCheckedOut =
-    sameRepositoryHead !== null && branch.data?.refName === sameRepositoryHead;
+    !branchReadFailed && sameRepositoryHead !== null && branch.data?.refName === sameRepositoryHead;
   return (
     <Menu
       onOpenChange={(open) =>
