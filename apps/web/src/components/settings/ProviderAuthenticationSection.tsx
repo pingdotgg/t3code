@@ -39,14 +39,12 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
-  autoOpenBrowser = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
-  readonly autoOpenBrowser?: boolean;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -76,16 +74,12 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const reservedBrowser = useRef<Window | null>(null);
-  const [browserFlowId, setBrowserFlowId] = useState<string | null>(null);
-  const handledBrowserFlow = useRef<string | null>(null);
   const refreshedInstallation = useRef<string | null>(null);
   const installation = installQuery.data;
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
-  const acceptsCode = interaction?.type === "browser" && interaction.callbackInputKind === "code";
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
   const installActive =
@@ -169,37 +163,6 @@ export function ProviderAuthenticationSection({
     void refreshProviders({ environmentId, input: { instanceId } });
   }, [canInstallCodex, environmentId, instanceId, installationKey, refreshProviders]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Close the reserved OAuth browser window when this surface unmounts.
-  useEffect(() => () => reservedBrowser.current?.close(), []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Navigate or close the reserved browser as the external OAuth flow changes.
-  useEffect(() => {
-    if (!browserFlowId || handledBrowserFlow.current === browserFlowId) return;
-    if (query.error || (auth?.flowId === browserFlowId && !active)) {
-      reservedBrowser.current?.close();
-      reservedBrowser.current = null;
-      handledBrowserFlow.current = browserFlowId;
-      return;
-    }
-    if (auth?.flowId !== browserFlowId || !url || !interaction) return;
-    if (
-      interaction.type !== "deviceCode" &&
-      (interaction.type !== "browser" || interaction.requiresConsent)
-    )
-      return;
-    const tab = reservedBrowser.current;
-    reservedBrowser.current = null;
-    handledBrowserFlow.current = browserFlowId;
-    if (tab && !tab.closed) {
-      tab.location.href = url;
-    } else {
-      void ensureLocalApi()
-        .shell.openExternal(url)
-        .catch(() => {
-          setError(m(msg("Could not open the sign-in page. Use Open browser or copy the link.")));
-        });
-    }
-  }, [active, auth?.flowId, browserFlowId, interaction, query.error, url]);
-
   async function run<A, E>(
     command: () => Promise<AtomCommandResult<A, E>>,
     failureMessage = gt("Provider sign-in failed. Try again."),
@@ -226,31 +189,6 @@ export function ProviderAuthenticationSection({
     pendingRef.current = false;
     setPending(false);
     return succeeded;
-  }
-
-  async function beginSignIn() {
-    if (pendingRef.current) return;
-    if (autoOpenBrowser && !window.desktopBridge) {
-      reservedBrowser.current = window.open("", "_blank");
-      if (reservedBrowser.current) reservedBrowser.current.opener = null;
-    }
-    const succeeded = await run(async () => {
-      const result = await start({
-        environmentId,
-        input: {
-          instanceId,
-          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-            ? { methodId }
-            : {}),
-        },
-      });
-      if (autoOpenBrowser && result._tag === "Success") setBrowserFlowId(result.value.flowId);
-      return result;
-    });
-    if (!succeeded) {
-      reservedBrowser.current?.close();
-      reservedBrowser.current = null;
-    }
   }
 
   async function send(response: ProviderAuthResponse) {
@@ -535,7 +473,19 @@ export function ProviderAuthenticationSection({
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() => void beginSignIn()}
+                onClick={() =>
+                  void run(() =>
+                    start({
+                      environmentId,
+                      input: {
+                        instanceId,
+                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+                          ? { methodId }
+                          : {}),
+                      },
+                    }),
+                  )
+                }
               >
                 {signedIn
                   ? gt("Change account")
@@ -702,21 +652,15 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {acceptsCode ? (
-                  <T>Paste the code from Claude</T>
-                ) : (
-                  <T>If the final localhost page does not load, paste its full URL here.</T>
-                )}
+                <T>If the final localhost page does not load, paste its full URL here.</T>
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type={acceptsCode ? "text" : "url"}
-                  autoCapitalize="none"
-                  spellCheck={false}
+                  type="url"
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
-                  maxLength={acceptsCode ? 4096 : 16_384}
+                  maxLength={16_384}
                   onChange={(event) => updateDraft("callback", event.target.value)}
                 />
               </label>

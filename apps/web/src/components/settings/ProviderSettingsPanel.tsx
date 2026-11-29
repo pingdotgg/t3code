@@ -26,7 +26,7 @@ import {
   ProviderDriverKind,
   type ProjectId,
   type ProviderInstanceConfig,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   type ServerProvider,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
@@ -106,7 +106,6 @@ import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
-import { readProviderConfigString } from "./ProviderSettingsForm";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
@@ -985,9 +984,6 @@ export function EnvironmentProviderSettings({
   const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
     const showProjectOverride =
       representativeProjectId !== undefined && supportsProjectProviderOverrides;
-    const liveProvider = serverProviders.find(
-      (candidate) => candidate.instanceId === row.instanceId,
-    );
     return (
       <ProviderInstanceRow
         key={row.instanceId}
@@ -1002,7 +998,7 @@ export function EnvironmentProviderSettings({
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
-        liveProvider={liveProvider}
+        liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={showProjectOverride}
         projectOverrideValue={
@@ -1376,70 +1372,6 @@ function ProviderInstanceRow({
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;
 
-  const setup =
-    mode === "editor" && driver === "antigravity" ? (
-      <ProviderSetupSection
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={liveProvider}
-        binaryPath={configuredBinaryPath(instance.config)}
-        authMethod={readAntigravityAuthMethod(instance.config)}
-        enabled={resolveProviderInstanceEnabled(instance)}
-        readOnly={readOnly}
-        onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
-      />
-    ) : mode === "editor" && codexSetupMode === "managed" ? (
-      <CodexSetupSection
-        environmentId={environmentId}
-        instanceId={instanceId}
-        provider={liveProvider}
-        mode="managed"
-        enabled={resolveProviderInstanceEnabled(instance)}
-        readOnly={readOnly}
-        onModeChange={(setupMode) =>
-          actions.enableInstance(instanceId, {
-            ...instance,
-            enabled: true,
-            config: {
-              ...(instance.config !== null && typeof instance.config === "object"
-                ? instance.config
-                : {}),
-              enabled: true,
-              setupMode,
-            },
-          })
-        }
-      />
-    ) : mode === "editor" &&
-      !readOnly &&
-      liveProvider &&
-      (liveProvider.setup?.canAuthenticate ||
-        liveProvider.setup?.canInstall ||
-        (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
-      <ProviderAuthenticationSection
-        key={`${environmentId}:${instanceId}`}
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={liveProvider}
-        readOnly={readOnly}
-        autoOpenBrowser={
-          (driver === "codex" || driver === "claudeAgent") &&
-          readProviderConfigString(instance.config, "setupMode") === "cli"
-        }
-      />
-    ) : mode === "editor" &&
-      !readOnly &&
-      driver === "cursor" &&
-      liveProvider?.setup?.canAuthenticate === false ? (
-      <SettingsRow
-        title={gt("Cursor account")}
-        description={gt(
-          "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
-        )}
-      />
-    ) : null;
   return (
     <ProviderInstanceCard
       environmentId={environmentId}
@@ -1458,18 +1390,75 @@ function ProviderInstanceRow({
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
       readOnly={readOnly}
       runtime={
-        mode === "editor" && codexSetupMode !== null && codexSetupMode !== "existing" ? (
+        mode === "editor" && codexSetupMode === "managed" ? (
           <CodexManagedRuntimeFields
             environmentId={environmentId}
             instanceId={instanceId}
             provider={liveProvider}
-            setupMode={codexSetupMode}
           />
         ) : undefined
       }
       canWriteSettings={canWriteSettings}
-      setup={setup}
-
+      setup={
+        mode === "editor" && driver === "antigravity" ? (
+          <ProviderSetupSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            provider={liveProvider}
+            binaryPath={configuredBinaryPath(instance.config)}
+            authMethod={readAntigravityAuthMethod(instance.config)}
+            enabled={resolveProviderInstanceEnabled(instance)}
+            readOnly={readOnly}
+            onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+          />
+        ) : mode === "editor" && codexSetupMode === "managed" ? (
+          <CodexSetupSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            provider={liveProvider}
+            mode={codexSetupMode}
+            enabled={resolveProviderInstanceEnabled(instance)}
+            readOnly={readOnly}
+            onModeChange={(setupMode) =>
+              actions.enableInstance(instanceId, {
+                ...instance,
+                enabled: true,
+                config: {
+                  ...(instance.config !== null && typeof instance.config === "object"
+                    ? instance.config
+                    : {}),
+                  enabled: true,
+                  setupMode,
+                },
+              })
+            }
+          />
+        ) : mode === "editor" &&
+          !readOnly &&
+          liveProvider &&
+          (liveProvider.setup?.canAuthenticate ||
+            (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
+          <ProviderAuthenticationSection
+            key={`${environmentId}:${instanceId}`}
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            provider={liveProvider}
+            readOnly={readOnly}
+          />
+        ) : mode === "editor" &&
+          !readOnly &&
+          driver === "cursor" &&
+          liveProvider?.setup?.canAuthenticate === false ? (
+          <SettingsRow
+            title={gt("Cursor account")}
+            description={gt(
+              "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
+            )}
+          />
+        ) : null
+      }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
         mode === "editor" && !isDefault

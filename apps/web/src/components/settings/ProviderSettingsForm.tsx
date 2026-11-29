@@ -306,18 +306,6 @@ export function deriveProviderSettingsFields(
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
-      if (
-        definition.driverKind === "codex" &&
-        key === "shadowHomePath" &&
-        !readProviderConfigString(value, key)
-      )
-        return [];
-      if (
-        definition.driverKind === "claudeAgent" &&
-        ((readProviderConfigString(value, "setupMode") === "cli" && key === "homePath") ||
-          (readProviderConfigString(value, "setupMode") !== "cli" && key === "shareProfile"))
-      )
-        return [];
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
@@ -514,7 +502,7 @@ function ProviderCommandArguments({
   );
 }
 
-export function readProviderConfigString(config: unknown, key: string): string {
+function readProviderConfigString(config: unknown, key: string): string {
   if (config === null || typeof config !== "object") return "";
   const value = (config as Record<string, unknown>)[key];
   return typeof value === "string" ? value : "";
