@@ -5709,5 +5709,7 @@
   "3ee30a50b70fffab": "Retirada por {by}: {reason}",
   "201490988858b511": "retirada por {by}",
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
-  "3fe1ce4db810d638": "Conéctate a través de tu red local, tu tailnet o una puerta de enlace de Y3 Connect. Las credenciales de los proveedores se quedan en el equipo."
+  "3fe1ce4db810d638": "Conéctate a través de tu red local, tu tailnet o una puerta de enlace de Y3 Connect. Las credenciales de los proveedores se quedan en el equipo.",
+  "3ab002fe08aee2bf": "Paso {current}/{total}",
+  "d3d88b57e60bcc26": "Paso {current} de {total}: {step}"
 }

@@ -5696,5 +5696,7 @@
   "3ee30a50b70fffab": "已由 {by} 撤回：{reason}",
   "201490988858b511": "已由 {by} 撤回",
   "46d614fa7b4bf1e5": "工作流运行",
-  "3fe1ce4db810d638": "可通过局域网、Tailnet 或 Y3 Connect 网关连接。服务提供商的凭据仍保存在主机上。"
+  "3fe1ce4db810d638": "可通过局域网、Tailnet 或 Y3 Connect 网关连接。服务提供商的凭据仍保存在主机上。",
+  "3ab002fe08aee2bf": "第 {current}/{total} 步",
+  "d3d88b57e60bcc26": "第 {current} 步，共 {total} 步：{step}"
 }

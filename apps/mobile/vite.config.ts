@@ -62,6 +62,7 @@ const reactTests = [
   "src/features/threads/use-composer-command-menu.select.test.tsx",
   "src/features/threads/useSidebarRowThreadKey.test.tsx",
   "src/features/threads/ThreadScreenHost.test.tsx",
+  "src/features/threads/ActiveTaskSteps.test.tsx",
   "src/features/threads/useThreadListV2.test.tsx",
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",

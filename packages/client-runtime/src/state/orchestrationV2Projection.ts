@@ -19,6 +19,8 @@ import {
   isOrchestrationV2TurnItemVisible,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
+export { deriveActiveSteps, deriveThreadActiveSteps } from "./activeSteps.ts";
+
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;

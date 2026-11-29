@@ -1,6 +1,6 @@
 import { ProviderDriverKind, RunId, TurnItemId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { deriveActiveSteps } from "./ActiveStepsBar.logic";
+import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 
 const runId = RunId.make("run");
 const completed = { id: "1", text: "Inspect", status: "completed" } as const;

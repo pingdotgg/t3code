@@ -9,7 +9,7 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { ActiveStepsBar } from "./ActiveStepsBar";
-import { deriveActiveSteps } from "./ActiveStepsBar.logic";
+import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 
 function Strip({ steps, codey }: { steps: readonly OrchestrationV2PlanStep[]; codey?: boolean }) {
   const progress = deriveActiveSteps(

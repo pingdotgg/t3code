@@ -5715,5 +5715,7 @@
   "3ee30a50b70fffab": "Återkallad av {by}: {reason}",
   "201490988858b511": "återkallad av {by}",
   "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
-  "3fe1ce4db810d638": "Anslut via det lokala nätverket, ditt tailnet eller en Y3 Connect-gateway. Leverantörernas inloggningsuppgifter stannar på värddatorn."
+  "3fe1ce4db810d638": "Anslut via det lokala nätverket, ditt tailnet eller en Y3 Connect-gateway. Leverantörernas inloggningsuppgifter stannar på värddatorn.",
+  "3ab002fe08aee2bf": "Steg {current}/{total}",
+  "d3d88b57e60bcc26": "Steg {current} av {total}: {step}"
 }

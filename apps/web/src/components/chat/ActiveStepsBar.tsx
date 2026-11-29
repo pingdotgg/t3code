@@ -5,7 +5,7 @@ import { CheckIcon, ChevronDownIcon, ClockIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
-import type { deriveActiveSteps } from "./ActiveStepsBar.logic";
+import type { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 
 const FILLED_SEGMENT =
