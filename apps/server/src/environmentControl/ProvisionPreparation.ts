@@ -404,13 +404,15 @@ function skillRoot(kind: ProvisioningProviderProfile["kind"]): string {
 }
 
 /**
- * The host settings a box's own server must follow. A box reads only its own `settings.json` and
- * installs its files once, so each is copied when the host prepares it. Only keys that decide how
- * the box continues a turn belong here (`continuationPrompt`, `autoApproveFullAccessPrompts`);
- * account choice and `autoResumeLimitedThreads` stay the host's, or a turn could continue twice.
+ * The host settings a box's own server must follow, copied when the host prepares it. Only keys
+ * that decide how the box starts or continues a turn belong here (`continuationPrompt`,
+ * `newChatPrefix`); account choice and `autoResumeLimitedThreads` stay the host's, or a turn could
+ * continue twice.
  */
 const INHERITED_HOST_SETTING_KEYS = [
   "continuationPrompt",
+  "newChatPrefixEnabled",
+  "newChatPrefix",
   "autoApproveFullAccessPrompts",
 ] as const satisfies ReadonlyArray<keyof ServerSettings>;
 

@@ -1099,6 +1099,24 @@ it.effect("keeps native maintenance commands out of steering and restart message
   }),
 );
 
+it.effect("a person's new chat leads with the new-chat prefix while it is on", () => {
+  const harness = makeHarness({ serverSettings: { newChatPrefixEnabled: true } });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const firstText = (input: ThreadLaunch.ThreadLaunchInput) =>
+      launches.launch(input).pipe(Effect.map((launched) => launched.projection.messages[0]?.text));
+    const input = (name: string, message: string) =>
+      launchInput({ command: `command:prefix:${name}`, thread: `thread:prefix:${name}`, message });
+
+    assert.equal(yield* firstText(input("typed", "Fix the parser")), "/poteto-mode Fix the parser");
+    assert.equal(yield* firstText(input("skill", "/review the diff")), "/review the diff");
+    assert.equal(
+      yield* firstText({ ...input("agent", "Fix the parser"), createdBy: "agent" }),
+      "Fix the parser",
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("arms durable title generation after accepting the first message", () =>
   Effect.gen(function* () {
     const harness = makeHarness({

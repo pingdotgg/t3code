@@ -557,6 +557,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     environmentControlOnly: true,
   },
   {
+    id: "new-chat-prefix",
+    title: msg("Start new chats with"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg("new chat thread first message prefix skill slash command poteto mode pstack"),
+    ],
+  },
+  {
     id: "continuation-prompt",
     title: msg("Continuation message"),
     to: "/settings/threads",

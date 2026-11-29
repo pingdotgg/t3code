@@ -572,6 +572,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.continuationPrompt !== DEFAULT_UNIFIED_SETTINGS.continuationPrompt
       ? ["Continuation message"]
       : []),
+    ...(settings.newChatPrefixEnabled !== DEFAULT_UNIFIED_SETTINGS.newChatPrefixEnabled ||
+    settings.newChatPrefix !== DEFAULT_UNIFIED_SETTINGS.newChatPrefix
+      ? [gt("Start new chats with")]
+      : []),
     ...(!Equal.equals(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt("Snooze options")]
       : []),
@@ -756,6 +760,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       autoPickProviderAccounts: DEFAULT_UNIFIED_SETTINGS.autoPickProviderAccounts,
       autoSwitchCloudAccounts: DEFAULT_UNIFIED_SETTINGS.autoSwitchCloudAccounts,
       continuationPrompt: DEFAULT_UNIFIED_SETTINGS.continuationPrompt,
+      newChatPrefixEnabled: DEFAULT_UNIFIED_SETTINGS.newChatPrefixEnabled,
+      newChatPrefix: DEFAULT_UNIFIED_SETTINGS.newChatPrefix,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -2009,10 +2015,65 @@ export function ThreadsSettingsPanel() {
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedContinuationPrompt = useScopedSettingsMixed(["continuationPrompt"]);
+  const mixedNewChatPrefix = useScopedSettingsMixed(["newChatPrefix"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="new-chats" title={gt("New chats")}>
+        <SettingsRow
+          serverScoped
+          {...setting("new-chat-prefix")}
+          description={gt(
+            "Put this before the first message of every chat you start, such as /poteto-mode to run that skill from the first turn. A message that starts with its own skill or command is sent as typed.",
+          )}
+          settingKeys={["newChatPrefixEnabled", "newChatPrefix"]}
+          resetAction={
+            settings.newChatPrefixEnabled !== DEFAULT_UNIFIED_SETTINGS.newChatPrefixEnabled ||
+            settings.newChatPrefix !== DEFAULT_UNIFIED_SETTINGS.newChatPrefix ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset new chat start to default")}
+                onClick={() =>
+                  updateSettings({
+                    newChatPrefixEnabled: DEFAULT_UNIFIED_SETTINGS.newChatPrefixEnabled,
+                    newChatPrefix: DEFAULT_UNIFIED_SETTINGS.newChatPrefix,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-56"
+                value={mixedNewChatPrefix ? "" : settings.newChatPrefix}
+                onCommit={(next) =>
+                  updateSettings({
+                    newChatPrefix: next.trim() || DEFAULT_UNIFIED_SETTINGS.newChatPrefix,
+                  })
+                }
+                placeholder={
+                  mixedNewChatPrefix
+                    ? gt("Mixed", { $context: "values differ across targets" })
+                    : DEFAULT_UNIFIED_SETTINGS.newChatPrefix
+                }
+                spellCheck={false}
+                aria-label={gt("New chat prefix")}
+              />
+              <ScopedSwitch
+                settingKeys={["newChatPrefixEnabled"]}
+                checked={settings.newChatPrefixEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ newChatPrefixEnabled: Boolean(checked) })
+                }
+                aria-label={gt("Start new chats with")}
+              />
+            </div>
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="new-projects" title={gt("New projects")}>
         <SettingsRow
           serverScoped
