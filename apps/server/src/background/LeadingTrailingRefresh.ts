@@ -1,7 +1,7 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 
 /**
  * Refreshes observe mutable state, so a request arriving during a read needs a
@@ -15,8 +15,23 @@ export const make = Effect.fn("LeadingTrailingRefresh.make")(function* <K, A, E>
   refresh: (key: K) => Effect.Effect<A, E>,
 ) {
   type Completion = Deferred.Deferred<A, E>;
-  // Missing = idle. Null = running with no trailing request yet.
-  const queued = yield* Ref.make(new Map<K, Completion | null>());
+  type Pending = { readonly current: Completion; readonly trailing: Completion | null };
+  // Missing key = idle. Null state = owning scope closed.
+  const queued = yield* Ref.make<Map<K, Pending> | null>(new Map());
+
+  // A fork into a closed scope may never start its body. Complete all admitted
+  // requests independently of the worker, including that startup race.
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.gen(function* () {
+      const pending = yield* Ref.getAndSet(queued, null);
+      if (pending === null) return;
+      for (const { current, trailing } of pending.values()) {
+        yield* Deferred.interrupt(current);
+        if (trailing !== null) yield* Deferred.interrupt(trailing);
+      }
+    }),
+  );
 
   const run = (key: K, first: Completion) =>
     Effect.uninterruptibleMask((restore) =>
@@ -26,10 +41,11 @@ export const make = Effect.fn("LeadingTrailingRefresh.make")(function* <K, A, E>
           const exit = yield* restore(Effect.suspend(() => refresh(key))).pipe(Effect.exit);
           yield* Deferred.done(current, exit);
           current = yield* Ref.modify(queued, (state) => {
-            const trailing = state.get(key) ?? null;
+            if (state === null) return [null, null] as const;
+            const trailing = state.get(key)?.trailing ?? null;
             const next = new Map(state);
             if (trailing === null) next.delete(key);
-            else next.set(key, null);
+            else next.set(key, { current: trailing, trailing: null });
             return [trailing, next] as const;
           });
         }
@@ -41,12 +57,20 @@ export const make = Effect.fn("LeadingTrailingRefresh.make")(function* <K, A, E>
     const requested = yield* Deferred.make<A, E>();
     const trailing = yield* Ref.modify(
       queued,
-      (state): readonly [Completion | undefined, Map<K, Completion | null>] => {
-        if (!state.has(key)) return [undefined, new Map(state).set(key, null)];
-        const next = state.get(key) ?? requested;
-        return [next, new Map(state).set(key, next)];
+      (state): readonly [Completion | null | undefined, Map<K, Pending> | null] => {
+        if (state === null) return [null, null];
+        const pending = state.get(key);
+        if (pending === undefined) {
+          return [undefined, new Map(state).set(key, { current: requested, trailing: null })];
+        }
+        const next = pending.trailing ?? requested;
+        return [next, new Map(state).set(key, { current: pending.current, trailing: next })];
       },
     );
+    if (trailing === null) {
+      yield* Deferred.interrupt(requested);
+      return requested;
+    }
     if (trailing !== undefined) return trailing;
     yield* run(key, requested).pipe(
       Effect.withSpan("LeadingTrailingRefresh.run"),

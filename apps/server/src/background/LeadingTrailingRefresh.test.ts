@@ -2,6 +2,8 @@ import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as LeadingTrailingRefresh from "./LeadingTrailingRefresh.ts";
 
@@ -126,5 +128,37 @@ it.effect("does not cancel shared work when one caller is interrupted", () =>
     yield* Fiber.interrupt(first);
     yield* Deferred.succeed(release, undefined);
     expect(yield* Deferred.await(trailing)).toBe(2);
+  }),
+);
+
+it.effect("interrupts admitted requests when the owning scope closes before work starts", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    let reads = 0;
+    const worker = yield* LeadingTrailingRefresh.make(scope, (_key: string) =>
+      Effect.sync(() => ++reads),
+    );
+    yield* Scope.close(scope, Exit.void);
+    const first = yield* worker.enqueue("repo");
+    const second = yield* worker.enqueue("repo");
+    expect(Exit.isFailure(yield* Effect.exit(Deferred.await(first)))).toBe(true);
+    expect(Exit.isFailure(yield* Effect.exit(Deferred.await(second)))).toBe(true);
+    expect(reads).toBe(0);
+  }),
+);
+
+it.effect("completes pending refreshes when the owning scope shuts down", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const entered = yield* Deferred.make<void>();
+    const worker = yield* LeadingTrailingRefresh.make(scope, (_key: string) =>
+      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    const first = yield* worker.enqueue("repo");
+    yield* Deferred.await(entered);
+    const trailing = yield* worker.enqueue("repo");
+    yield* Scope.close(scope, Exit.void);
+    expect(Exit.isFailure(yield* Effect.exit(Deferred.await(first)))).toBe(true);
+    expect(Exit.isFailure(yield* Effect.exit(Deferred.await(trailing)))).toBe(true);
   }),
 );
