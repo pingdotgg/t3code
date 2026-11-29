@@ -5,7 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { CARRY_LIFETIME_MS, type CarryFacts, carryFacts, decideCarry } from "./sessionCarry.ts";
+import { WARM_SESSION_MS, type CarryFacts, carryFacts, decideCarry } from "./sessionCarry.ts";
 import { agentId, harness, orgId, seedCarry, selection, wake } from "./WakeupRunner.testkit.ts";
 import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
 
@@ -17,9 +17,9 @@ const clean: CarryFacts = {
   previousCompleted: true,
   marked: false,
   foreignRun: false,
-  gapMs: CARRY_LIFETIME_MS,
-  companyGapMs: CARRY_LIFETIME_MS,
-  sameBoot: true,
+  gapMs: WARM_SESSION_MS - 1,
+  companyGapMs: WARM_SESSION_MS,
+  conversationTokens: 120,
   sameModel: true,
   sameInstructions: true,
   sameToolList: true,
@@ -38,11 +38,6 @@ describe("decides carry only when every condition holds", () => {
     ["marked", { marked: true, previousCompleted: false }],
     ["ended", { previousCompleted: false, foreignRun: true }],
     ["foreign_run", { foreignRun: true, gapMs: null }],
-    ["expired", { gapMs: CARRY_LIFETIME_MS + 1, companyGapMs: 1_000, sameBoot: false }],
-    ["expired", { companyGapMs: CARRY_LIFETIME_MS + 1, gapMs: 1_000 }],
-    ["expired", { companyGapMs: -1 }],
-    ["expired", { companyGapMs: null }],
-    ["boot", { sameBoot: false, sameModel: false }],
     ["model", { sameModel: false, sameInstructions: false }],
     ["instructions", { sameInstructions: false, sameToolList: false }],
     ["tool_list", { sameToolList: false, sameLead: false }],
@@ -70,28 +65,23 @@ describe("decides carry only when every condition holds", () => {
     expect(nextWake(blockStamp)).toEqual({ carry: true });
   });
 
-  const limit = CARRY_LIFETIME_MS;
   it.each([
-    ["wall time over", limit + 1, limit - 1, { carry: false, reason: "expired" }],
-    ["company time over", limit - 1, limit + 1, { carry: false, reason: "expired" }],
-    ["both under", limit - 1, limit - 1, { carry: true }],
+    ["warm large", WARM_SESSION_MS - 1, 5001, false, { carry: true }],
+    ["cold small", 3 * 60 * 60_000, 5000, false, { carry: true }],
+    ["cold large", WARM_SESSION_MS, 5001, false, { carry: false, reason: "cold_large" }],
+    ["unknown cold size", null, null, false, { carry: false, reason: "cold_large" }],
+    ["summarized warm large", WARM_SESSION_MS - 1, 5001, true, { carry: false, reason: "summary" }],
   ] as const)(
-    "a session idle past the limit by either clock starts fresh for expired (%s)",
-    (_, gapMs, companyGapMs, expected) => {
-      const facts = { ...clean, gapMs, companyGapMs };
+    "uses the cost rule for %s only after authority",
+    (_, gapMs, conversationTokens, summaryAvailable, expected) => {
+      const facts = { ...clean, gapMs, conversationTokens, summaryAvailable };
       expect(decideCarry(facts)).toEqual(expected);
-      expect(decideCarry({ ...facts, compactedSince: true })).toEqual(
-        expected.carry ? { carry: true, refill: true } : expected,
-      );
+      expect(decideCarry({ ...facts, marked: true })).toEqual({ carry: false, reason: "marked" });
     },
   );
-
-  it("carries at both inclusive limits", () => {
-    expect(decideCarry(clean)).toEqual({ carry: true });
-  });
 });
 
-effectIt.effect("size wins over boot and accepts the inclusive limit", () =>
+effectIt.effect("size wins over model and accepts the inclusive limit", () =>
   Effect.sync(() => {
     const atLimit = { ...clean, contextTokens: 100_000, compactAtTokens: 100_000 };
     expect(decideCarry(atLimit)).toEqual({ carry: true });
@@ -99,7 +89,7 @@ effectIt.effect("size wins over boot and accepts the inclusive limit", () =>
       decideCarry({
         ...atLimit,
         contextTokens: 100_001,
-        sameBoot: false,
+        sameModel: false,
       }),
     ).toEqual({
       carry: false,
@@ -134,7 +124,6 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
       driver: "claudeAgent",
       model: selection,
       instructionsSha: null,
-      bootId: "fixture",
       toolListSha: null,
       enabled: false,
       now,

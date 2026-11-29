@@ -767,7 +767,7 @@ const pulseChanges = Effect.fn("KinSessionChanges.pulse")(function* (input: Inpu
 export function standingRuleChanges(
   was: string | undefined,
   current: string | undefined,
-  stamp: { readonly at: number; readonly who?: string } | undefined,
+  stamp: { readonly at: number } | undefined,
 ): ReadonlyArray<StandingRuleChange> {
   if (was === undefined || current === undefined || was === current) return [];
   // rules.md is the owner's one stored rulebook, not a table of independently keyed rules.

@@ -567,7 +567,11 @@ it.effect.each([true, false])(
             ),
             { local: true },
           ),
-          Effect.provideService(KinSessionContext, runnerContext),
+          // The fake runtime has no native transcript; run the real hook with its provider probe.
+          Effect.provideService(KinSessionContext, {
+            ...runnerContext,
+            present: () => Effect.succeed(true),
+          }),
           provideDeterministicTestRuntime,
         );
         assert.lengthOf(reads, 1);

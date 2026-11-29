@@ -1,4 +1,4 @@
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import { KinAgentId, KinChatId, KinOrgId, KinWakeupId, ThreadId } from "@t3tools/contracts";
 import * as Fiber from "effect/Fiber";
@@ -14,7 +14,7 @@ import * as Hub from "../chat/KinChatHub.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
 import * as CacheParts from "./cacheParts.ts";
 import * as Upkeep from "./sessionUpkeep.ts";
-import { collectPing, makePingRequest } from "./sessionUpkeepQuery.ts";
+import { collectPing, makeCompactionRequest, makePingRequest } from "./sessionUpkeepQuery.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 
 const minute = 60_000;
@@ -333,6 +333,55 @@ it.effect("recovers reported usage on stream failure without charging frames twi
   }),
 );
 
+it.effect(
+  "charges only the current compact request, even when the SDK omits its stream frames",
+  () =>
+    Effect.gen(function* () {
+      async function* compacted() {
+        yield {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          total_cost_usd: 0.03125,
+          modelUsage: {
+            [model]: {
+              cacheReadInputTokens: 137_000,
+              cacheCreationInputTokens: 6_000,
+              inputTokens: 60,
+              outputTokens: 1_500,
+              webSearchRequests: 0,
+              costUSD: 0.03125,
+              contextWindow: 100_000,
+              maxOutputTokens: 100_000,
+            },
+          },
+          duration_ms: 1,
+          duration_api_ms: 1,
+          num_turns: 1,
+          result: "",
+          stop_reason: null,
+          usage: {} as SDKResultSuccess["usage"],
+          permission_denials: [],
+          uuid: "00000000-0000-4000-8000-000000000000",
+          session_id: "saved-session",
+        } satisfies SDKResultSuccess;
+      }
+      const outcome = yield* collectPing(compacted(), {
+        counts: {
+          read: 137_000 - usage.read,
+          written: 6_000 - usage.written,
+          input: 60 - usage.input,
+          output: 1_498,
+        },
+        cost: 0.015625,
+      });
+      assert.deepEqual(outcome, {
+        status: "completed",
+        usage: { ...usage, output: 2, cost: 0.015625 },
+      });
+    }),
+);
+
 it.effect.each([false, true])("keeps exactly the recorded usage at timeout (known=%s)", (known) =>
   Effect.gen(function* () {
     const started = Promise.withResolvers<void>();
@@ -412,57 +461,84 @@ it.effect("a quiet company sends no pings for a week", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("keeps the exact block and denies native, MCP, new tools and tool discovery", () =>
-  Effect.gen(function* () {
-    const block = {
-      type: "text",
-      text: "Exact shared bytes\n",
-      cache_control: { type: "ephemeral", ttl: "1h" },
-    } as const;
-    const request = makePingRequest(
-      {
+it.effect.each(["ping", "compaction"] as const)(
+  "%s preserves its request shape and denies native, MCP, new tools and tool discovery",
+  (kind) =>
+    Effect.gen(function* () {
+      const block = {
+        type: "text",
+        text: "Exact shared bytes\n",
+        cache_control: { type: "ephemeral", ttl: "1h" },
+      } as const;
+      const input = {
         block,
         options: {
           model,
           tools: ["Read"],
-          permissionMode: "bypassPermissions",
+          permissionMode: "bypassPermissions" as const,
           sessionId: "previous",
         },
-      },
-      "new-session",
-    );
-    const [first] = request.message.message.content;
-    assert.deepEqual(first, block);
-    assert.isFalse(request.options.persistSession);
-    assert.equal(request.options.maxTurns, 1);
-    const matcher = request.options.hooks.PreToolUse[0]!;
-    assert.equal(matcher.onFailure, "block");
-    assert.notProperty(matcher, "matcher");
-    for (const tool_name of [
-      "Read",
-      "WebSearch",
-      "mcp__t3-code__kin_send",
-      "ToolSearch",
-      "UnknownNewTool",
-    ]) {
-      const output = yield* Effect.promise(() =>
-        matcher.hooks[0]!(
-          {
-            hook_event_name: "PreToolUse",
-            session_id: "new-session",
-            transcript_path: "",
-            cwd: ".",
-            tool_name,
-            tool_input: {},
-            tool_use_id: "tool-id",
-          },
-          "tool-id",
-          { signal: new AbortController().signal },
-        ),
-      );
-      assert.deepEqual(output, {
-        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
-      });
-    }
-  }),
+      };
+      const summaries: string[] = [];
+      const request =
+        kind === "ping"
+          ? makePingRequest(input, "new-session")
+          : makeCompactionRequest(input, "new-session", (text) => summaries.push(text));
+      if ("resume" in request.options && "PostCompact" in request.options.hooks) {
+        assert.equal(request.options.resume, "new-session");
+        assert.notProperty(request.options, "maxTurns");
+        assert.match(request.message.message.content as string, /^\/compact /);
+        const matcher = request.options.hooks.PostCompact[0]!;
+        for (const session_id of ["another-session", "new-session"]) {
+          yield* Effect.promise(() =>
+            matcher.hooks[0]!(
+              {
+                hook_event_name: "PostCompact",
+                session_id,
+                transcript_path: "",
+                cwd: ".",
+                trigger: "manual",
+                compact_summary: "Dispatch has an open rate question.",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          );
+        }
+        assert.deepEqual(summaries, ["Dispatch has an open rate question."]);
+      } else {
+        assert.deepEqual(request.message.message.content[0], block);
+        assert.include(request.options, { maxTurns: 1 });
+      }
+      assert.isFalse(request.options.persistSession);
+      const matcher = request.options.hooks.PreToolUse[0]!;
+      assert.equal(matcher.onFailure, "block");
+      assert.notProperty(matcher, "matcher");
+      for (const tool_name of [
+        "Read",
+        "WebSearch",
+        "mcp__t3-code__kin_send",
+        "ToolSearch",
+        "UnknownNewTool",
+      ]) {
+        const output = yield* Effect.promise(() =>
+          matcher.hooks[0]!(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: "new-session",
+              transcript_path: "",
+              cwd: ".",
+              tool_name,
+              tool_input: {},
+              tool_use_id: "tool-id",
+            },
+            "tool-id",
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(output, {
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+        });
+      }
+    }),
 );

@@ -1,5 +1,6 @@
 import type { KinOrgId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { defaultRecipes } from "../gendocs/recipeDefaults.ts";
 import { recipeLabelled } from "../gendocs/recipeLabels.ts";
@@ -10,14 +11,27 @@ import { formatMinor } from "../work/money.ts";
 import { readOwnerZone } from "../work/recordRows.ts";
 import { allLists, type FieldDef } from "../work/registers.ts";
 
-type Definition = {
-  readonly key: string;
-  readonly name: string;
-  readonly value: string;
-  readonly revision?: string | number;
-  readonly at?: number;
-  readonly who?: string;
-};
+const Definition = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  value: Schema.String,
+  revision: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  at: Schema.optionalKey(Schema.Number),
+  who: Schema.optionalKey(Schema.String),
+});
+type Definition = typeof Definition.Type;
+
+export const SessionDefinitions = Schema.Struct({
+  standingRules: Schema.String,
+  lists: Schema.Array(
+    Schema.Struct({ ...Definition.fields, archivedAt: Schema.NullOr(Schema.Number) }),
+  ),
+  budgets: Schema.Array(Definition),
+  recipes: Schema.Array(Definition),
+  moneyOn: Schema.Boolean,
+  zone: Schema.String,
+});
+export type SessionDefinitions = typeof SessionDefinitions.Type;
 
 const fieldsText = (
   fields: ReadonlyArray<Pick<FieldDef, "key" | "type" | "choices" | "retired">>,
@@ -110,5 +124,3 @@ export const readSessionDefinitions = Effect.fn("KinSessionDefinitions.read")(fu
     zone: yield* readOwnerZone(orgId),
   };
 });
-
-export type SessionDefinitions = Effect.Success<ReturnType<typeof readSessionDefinitions>>;

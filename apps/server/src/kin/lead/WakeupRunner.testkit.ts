@@ -303,6 +303,7 @@ type HarnessOptions = {
   /** Every prompt the runner builds, in order. */
   readonly prompts?: Array<KinLeadPromptInput>;
   readonly standingRules?: () => string;
+  readonly includeRulebook?: boolean;
   readonly memoryIndex?: () => string;
   /** Called on every `readyLeads` pass the runner makes. */
   readonly onReadyLeads?: () => void;
@@ -900,7 +901,9 @@ function parts(options: HarnessOptions) {
             );
             const sections = { header: "Tidewater Freight" };
             return {
-              full,
+              full: options.includeRulebook
+                ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
+                : full,
               message: "Tidewater message",
               standing: "Tidewater standing",
               standingRules: options.standingRules?.() ?? "invented standing",
@@ -951,7 +954,8 @@ function parts(options: HarnessOptions) {
           })),
       checkoutPaths: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
       ensureCheckouts: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
-      standingChange: () => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at, who: "Rhea" }))),
+      readRules: () => Effect.sync(() => options.standingRules?.() ?? "invented standing"),
+      standingChange: () => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at }))),
       readPromptSnapshot: () =>
         Effect.succeed({ rules: "rules", index: "index", items: [], bodies: new Map() }),
       readItemQuietly:

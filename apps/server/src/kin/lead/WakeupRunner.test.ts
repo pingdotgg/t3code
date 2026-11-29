@@ -91,14 +91,15 @@ import * as DevClock from "../DevClock.ts";
 import * as WakeupRunner from "./WakeupRunner.ts";
 import { cappedOutput, KinGitHubLogin } from "../connections/GitHubLogin.ts";
 import { emptyWorld, FakeGitHub, runGh } from "../github/fakeGitHub.ts";
-import { KinSessionContext } from "./turn/sessionContext.ts";
+import { KinSessionContext, KinSessionFileProbe } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
 import { KinServer, type Services as KinServerServices } from "../KinServer.ts";
 import { KinAgentSessionPolicy } from "./sessionPolicy.ts";
 import { KinWorkspace, type StoredRecipe } from "../gendocs/workspace.ts";
 import { PRESETS, encodeDefinition } from "../work/registers.ts";
 import * as RunSilence from "./runSilence.ts";
-import { CARRY_LIFETIME_MS, KinBoot, carryFacts, decideCarry } from "./sessionCarry.ts";
+import * as SessionCompaction from "../host/sessionCompaction.ts";
+import { WARM_SESSION_MS, KinBoot, carryFacts, decideCarry } from "./sessionCarry.ts";
 import { postQuietRunCard } from "./quietRunCard.ts";
 import * as HostCare from "../host/KinHostCare.ts";
 import { KinRefusedModels } from "./refusedModels.ts";
@@ -368,7 +369,7 @@ const hostCare = HostCare.layerWithoutRunner.pipe(
   Layer.provideMerge(chatLayers),
 );
 
-const readCarryHook = (threadId: ThreadId) => {
+const readCarryHook = (threadId: ThreadId, current?: KinSessionContext["Service"]) => {
   const Runner = ClaudeAdapter.ClaudeAgentSdkQueryRunner;
   const opened: ClaudeAdapter.ClaudeAgentSdkQueryOptions[] = [];
   const policy = KinAgentSessionPolicy.of({
@@ -438,7 +439,11 @@ const readCarryHook = (threadId: ThreadId) => {
             subscribeForViewer: Option.none(),
           }),
         ),
-        Layer.provide(KinSessionContext.layer),
+        Layer.provide(
+          current === undefined
+            ? KinSessionContext.layer
+            : Layer.succeed(KinSessionContext, current),
+        ),
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
       ),
     ),
@@ -452,12 +457,16 @@ const readCarryHook = (threadId: ThreadId) => {
     Effect.orDie,
   );
 };
+const presentFixtureSession = Layer.succeed(KinSessionFileProbe, {
+  present: () => Effect.succeed(true),
+});
 const carryServices = (
   boot = "fixture-boot",
   recipes: () => ReadonlyArray<StoredRecipe> = () => [],
+  present = presentFixtureSession,
 ) =>
   Layer.mergeAll(
-    KinSessionContext.layer,
+    KinSessionContext.layer.pipe(Layer.provide(present)),
     Layer.succeed(KinBoot, boot),
     Layer.mock(KinAgentSessions)({
       recordToolList: () => {},
@@ -469,10 +478,11 @@ const carryHarness = (
   options: Parameters<typeof harness>[0] = {},
   boot?: string,
   recipes?: () => ReadonlyArray<StoredRecipe>,
+  present?: typeof presentFixtureSession,
 ) =>
   harnessWith(
     { ...options, settings: { kinSessionCarry: true, ...options.settings } },
-    carryServices(boot, recipes),
+    carryServices(boot, recipes, present),
   );
 const carryRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -2544,20 +2554,22 @@ describe("WakeupRunner", () => {
     },
   );
 
+  const longStanding = "Quote amounts with the currency code. ".repeat(140).trimEnd();
   it.effect.each([
-    ["", "Use the ISO currency code.", 'it is "Use the ISO currency code."'],
+    ["", "Use the ISO currency code.", 'They are, in full: "Use the ISO currency code."'],
     [
       "Use the ISO currency code.",
       "Write currency codes first.",
-      'it is now "Write currency codes first.", and what it was no longer applies: "Use the ISO currency code."',
+      'They are now, in full: "Write currency codes first." This replaces every standing rule you read earlier in this session.',
     ],
+    ["Use the ISO currency code.", longStanding, JSON.stringify(longStanding)],
     [
       "Use the ISO currency code.",
       "",
-      'and no longer applies; it was "Use the ISO currency code."',
+      "No standing rule applies now, including those you read earlier in this session.",
     ],
   ] as const)(
-    "a standing change continues the session with both rule identity and text",
+    "a standing change carries the whole new document, with no old wording or actor",
     ([before, after, note]) => {
       let rules: string = before;
       const reads: string[] = [];
@@ -2574,10 +2586,12 @@ describe("WakeupRunner", () => {
         assert.deepStrictEqual(yield* sessions(), [1, 1]);
         assert.match(
           reads[0]!,
-          /^# Standing rules changed since your previous turn\n\nstanding rule "rules\.md": \w+ by "Rhea", /m,
+          /^# Standing rules changed since your previous turn\n\nThe owner's standing rules (changed|were added|were withdrawn) at /m,
         );
         assert.include(reads[0], note);
-        assert.notMatch(reads[0]!, /^> .*standing rule .*rules\.md/m);
+        assert.notInclude(reads[0], 'by "Rhea"');
+        if (before !== "") assert.notInclude(reads[0], before);
+        assert.notMatch(reads[0]!, /^> .*The owner's standing rules/m);
       }).pipe(
         Effect.provide(carryHarness({ beforeTurn, standingRules: () => rules })),
         provideDeterministicTestRuntime,
@@ -2586,14 +2600,14 @@ describe("WakeupRunner", () => {
   );
 
   it.effect("starts fresh rather than sending a cut standing rule change", () => {
-    let rules = `${"Fit all stored words. ".repeat(110)}Final part of the rule.`;
+    let rules = "Use the ISO currency code.";
     const reads: string[] = [];
     const beforeTurn = ({ threadId }: ProviderAdapterV2TurnInput) =>
       readCarryHook(threadId).pipe(Effect.tap((text) => Effect.sync(() => reads.push(text))));
     return Effect.gen(function* () {
       yield* seedCarry;
       yield* wake("tidewater-first");
-      rules = "Use the ISO currency code.";
+      rules = `${"Fit all stored words. ".repeat(525)}Final part of the rule.`;
       yield* wake("tidewater-second");
       assert.include((yield* carryRows).at(-1), { sent: "fresh", reason: "rules_overflow" });
       assert.deepStrictEqual(yield* sessions(), [1, 2]);
@@ -2825,7 +2839,11 @@ describe("WakeupRunner", () => {
     Effect.gen(function* () {
       const sql = yield* seedCarry;
       yield* wake("tidewater-first");
-      if (scenario === "fresh") yield* TestClock.adjust(CARRY_LIFETIME_MS + 1);
+      if (scenario === "fresh") {
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 10_000,
+          cache_measurement = '{"read":500,"written":0}' WHERE org_id = ${orgId}`;
+        yield* TestClock.adjust(WARM_SESSION_MS + 1);
+      }
       yield* wake("tidewater-mail");
       if (scenario === "older") {
         yield* wake("tidewater-newer");
@@ -2872,7 +2890,7 @@ describe("WakeupRunner", () => {
   );
 
   it.effect.each(["missing company time", "old stamp"] as const)(
-    "a session stamped before K244 starts fresh once (%s)",
+    "a small session does not need the old company-clock stamp (%s)",
     (legacy) =>
       Effect.gen(function* () {
         const sql = yield* seedCarry;
@@ -2886,10 +2904,17 @@ describe("WakeupRunner", () => {
         yield* wake("tidewater-fresh");
         yield* wake("tidewater-follow-up");
         const [, fresh, next] = yield* carryRows;
-        assert.include(fresh, { reason: "expired", sent: "fresh" });
+        assert.include(fresh, { reason: null, sent: "carried" });
         assert.include(next, { reason: null, sent: "carried" });
-        assert.deepStrictEqual(yield* sessions(), [1, 2, 2]);
-      }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
+        assert.deepStrictEqual(yield* sessions(), [1, 1, 1]);
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      ),
   );
 
   it.effect("a mail wake released and retried twice still ends its session", () => {
@@ -3056,9 +3081,9 @@ describe("WakeupRunner", () => {
   );
 
   it.effect.each([
-    ["boot", "boot"],
+    ["file removed", "no_file"],
     ["marked", "marked"],
-    ["expired", "expired"],
+    ["cold large", "cold_large"],
     ["uncaptured", "changes"],
     ["source failure", "changes"],
     ["snapshot", "unseen"],
@@ -3069,21 +3094,23 @@ describe("WakeupRunner", () => {
     "a refused carry starts a fresh session with the full prompt (%s)",
     ([scenario, reason]) => {
       let rules = "Invented standing";
+      let present = true;
       return Effect.gen(function* () {
         const sql = yield* seedCarry;
         yield* wake("tidewater-first");
         switch (scenario) {
-          case "boot":
-            yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.bootId', 'older')
-              WHERE org_id = ${orgId}`;
+          case "file removed":
+            present = false;
             break;
           case "marked":
             rules = "New company standing rule";
             yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
               SELECT org_id, wakeup_id, 1, 'mail' FROM kin_wakeups WHERE org_id = ${orgId}`;
             break;
-          case "expired":
-            yield* TestClock.adjust(CARRY_LIFETIME_MS + 1);
+          case "cold large":
+            yield* sql`UPDATE kin_wakeups SET context_tokens = 10_000,
+              cache_measurement = '{"read":500,"written":0}' WHERE org_id = ${orgId}`;
+            yield* TestClock.adjust(WARM_SESSION_MS + 1);
             break;
           case "uncaptured":
             yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.cursorCaptured', json('false'))
@@ -3092,15 +3119,9 @@ describe("WakeupRunner", () => {
           case "source failure":
             yield* sql`DROP TABLE kin_record_comments`;
             break;
-          case "snapshot": {
-            const [prior] = yield* carryRows;
-            const context = yield* KinSessionContext;
-            const previous = context.previous(prior!.threadId)!;
-            const { seen, ...older } = previous;
-            assert.isDefined(seen);
-            yield* context.remember(prior!.threadId, older);
+          case "snapshot":
+            yield* sql`UPDATE kin_session_seen SET snapshot_json = json_remove(snapshot_json, '$.seen')`;
             break;
-          }
           case "instructions":
           case "model":
             yield* sql`UPDATE kin_wakeups SET standing_key = json_set(standing_key, ${`$.${scenario}`}, 'different')
@@ -3121,7 +3142,14 @@ describe("WakeupRunner", () => {
         assert.isTrue(sent.run.freshContext);
         assert.strictEqual(sent.text, "Wake up");
       }).pipe(
-        Effect.provide(carryHarness({ standingRules: () => rules })),
+        Effect.provide(
+          carryHarness(
+            { standingRules: () => rules },
+            undefined,
+            undefined,
+            Layer.succeed(KinSessionFileProbe, { present: () => Effect.sync(() => present) }),
+          ),
+        ),
         provideDeterministicTestRuntime,
       );
     },
@@ -3155,15 +3183,18 @@ describe("WakeupRunner", () => {
     ),
   );
 
-  it.effect("the switch-off shadow skips an expired turn", () =>
+  it.effect("the switch-off shadow skips a costly cold turn", () =>
     Effect.gen(function* () {
       yield* seedCarry;
       yield* wake("tidewater-first");
-      yield* TestClock.adjust(CARRY_LIFETIME_MS + 1);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_wakeups SET context_tokens = 10_000,
+        cache_measurement = '{"read":500,"written":0}' WHERE org_id = ${orgId}`;
+      yield* TestClock.adjust(WARM_SESSION_MS + 1);
       yield* harborviewChanged();
       yield* wake("tidewater-expired");
       const [, expired] = yield* carryRows;
-      assert.strictEqual(expired?.reason, "expired");
+      assert.strictEqual(expired?.reason, "cold_large");
       assert.strictEqual(expired?.sent, "fresh");
       assert.isNull(expired?.delta);
     }).pipe(
@@ -3294,8 +3325,127 @@ describe("WakeupRunner", () => {
     ),
   );
 
-  it.effect("with carry enabled, a restart starts fresh for boot and the next turn carries", () =>
+  it.effect.each([
+    "worked",
+    "other chat",
+    "failed",
+    "chat only",
+    "marked",
+    "org paused",
+    "agent paused",
+    "at limit",
+    "off",
+    "running",
+    "too cold",
+  ] as const)("compaction keeps a single warm receipt and respects %s", (scenario) =>
     Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      yield* wake("tidewater-first");
+      yield* wake("tidewater-work");
+      const [first, last] = yield* carryRows;
+      const fingerprint = "fixed-part";
+      yield* sql`INSERT INTO kin_cache_parts VALUES (${fingerprint}, ${orgId}, 'owner', ${agentId},
+        ${selection.model}, ${last!.lastRequestAt}, ${last!.lastRequestAt})`;
+      yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+        WHERE wakeup_id = ${first!.wakeupId}`;
+      yield* sql`UPDATE kin_wakeups SET context_tokens = 46_000, cache_part = ${fingerprint}
+        WHERE wakeup_id = ${last!.wakeupId}`;
+      if (scenario === "marked") yield* markOutside({ orgId, wakeupId: first!.wakeupId }, "file");
+      if (scenario === "org paused")
+        yield* sql`INSERT INTO kin_org_state (org_id,paused,paused_at,paused_by)
+          VALUES (${orgId},1,1,'owner')`;
+      if (scenario === "agent paused")
+        yield* sql`UPDATE kin_agents SET paused_at = '2026-11-29T00:00:00Z' WHERE org_id = ${orgId}`;
+      if (scenario === "at limit") {
+        yield* (yield* Budget.KinBudget).set(
+          [{ _tag: "person", orgId, personId: KinPersonId.make("owner") }],
+          { orgId, limits: { leadUnits: 100, workerUnits: null } },
+        );
+        yield* sql`UPDATE kin_budget SET lead_units = 150 WHERE org_id = ${orgId}`;
+      }
+      if (scenario === "running")
+        yield* sql`INSERT INTO kin_wakeups (wakeup_id,org_id,agent_id,model,started_at,status,event_ids)
+          VALUES ('other-turn',${orgId},${agentId},${selection.model},9999999,'running','[]')`;
+      yield* TestClock.adjust(scenario === "too cold" ? "56 minutes" : "52 minutes");
+      let requests = 0;
+      const runCompaction = SessionCompaction.check({
+        now: Clock.currentTimeMillis,
+        settings: (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+          Effect.map((s) => ({ ...s, kinSessionUpkeep: scenario !== "off" })),
+        ),
+        roster: () => "a".repeat(64),
+        request: Effect.fn("test.compact")(function* (_candidate, _session, stillDue) {
+          assert.isTrue(yield* stillDue);
+          requests++;
+          return {
+            status: scenario === "failed" ? ("failed" as const) : ("completed" as const),
+            summary: "Dispatch has an open rate question for 16:00.",
+            usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+          };
+        }),
+      });
+      yield* runCompaction;
+      yield* runCompaction;
+      const ledger = yield* sql`SELECT kind, thread_id, run_id, event_ids FROM kin_wakeups
+        WHERE json_extract(carry_json, '$.action') = 'compaction'`;
+      if (scenario !== "worked" && scenario !== "other chat" && scenario !== "failed") {
+        assert.strictEqual(requests, 0);
+        assert.deepStrictEqual(ledger, []);
+        return;
+      }
+      assert.strictEqual(requests, 1);
+      assert.deepStrictEqual(ledger, [
+        { kind: "upkeep", thread_id: null, run_id: null, event_ids: "[]" },
+      ]);
+      assert.lengthOf(
+        yield* sql`SELECT * FROM kin_budget_charges WHERE wakeup_id LIKE 'kin-compaction:%'`,
+        1,
+      );
+      if (scenario === "failed") {
+        assert.deepStrictEqual(
+          yield* sql`SELECT status FROM kin_wakeups WHERE json_extract(carry_json, '$.action') = 'compaction'`,
+          [{ status: "failed" }],
+        );
+        yield* TestClock.adjust("8 minutes");
+        yield* wake("tidewater-after-failed-maintenance");
+        assert.include((yield* carryRows).at(-1), { reason: "cold_large", sent: "fresh" });
+        assert.notInclude(carriedSend(yield* carryProjection).text, "open rate question");
+        return;
+      }
+      if (scenario === "other chat") {
+        yield* wake("wrong-chat", "other-direct");
+        assert.notInclude(carriedSend(yield* carryProjection).text, "open rate question");
+        assert.notEqual((yield* carryRows).at(-1)?.reason, "summary");
+        return;
+      }
+      yield* wake("tidewater-restarted");
+      const next = (yield* carryRows).findLast((one) => one.reason === "summary");
+      assert.isDefined(next, JSON.stringify(yield* carryRows));
+      const sent = carriedSend(yield* carryProjection);
+      assert.isTrue(sent.run.freshContext);
+      assert.match(
+        sent.text!,
+        /# Standing rules\n\ninvented standing[\s\S]*# This chat so far[\s\S]*open rate question/,
+      );
+    }).pipe(
+      Effect.provide(
+        carryHarness({
+          includeRulebook: true,
+          toolOutputs:
+            scenario === "chat only"
+              ? []
+              : [{ tool: "memory_search", output: "Invented record key W-6" }],
+          beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+        }),
+      ),
+      provideDeterministicTestRuntime,
+    ),
+  );
+
+  it.effect("a restart and three-hour gap continue a small session", () => {
+    let current: KinSessionContext["Service"] | undefined;
+    return Effect.gen(function* () {
+      current = yield* KinSessionContext;
       yield* seedCarry;
       yield* wake("tidewater-first");
       yield* TestClock.adjust("5 minutes");
@@ -3303,33 +3453,37 @@ describe("WakeupRunner", () => {
       const [, beforeRestart] = yield* carryRows;
       assert.strictEqual(beforeRestart?.sent, "carried");
       yield* Effect.gen(function* () {
-        yield* TestClock.adjust("5 minutes");
+        current = yield* KinSessionContext;
+        yield* TestClock.adjust("3 hours");
         yield* wake("tidewater-after-restart");
         yield* TestClock.adjust("5 minutes");
         yield* wake("tidewater-after-boot");
       }).pipe(
         Effect.provide(
           Layer.fresh(WakeupRunner.layer).pipe(
-            Layer.provide(
-              Layer.merge(Layer.fresh(KinSessionContext.layer), Layer.succeed(KinBoot, "new-boot")),
+            Layer.provideMerge(
+              Layer.merge(
+                Layer.fresh(KinSessionContext.layer).pipe(Layer.provide(presentFixtureSession)),
+                Layer.succeed(KinBoot, "new-boot"),
+              ),
             ),
           ),
         ),
       );
       const [, , afterRestart, afterBoot] = yield* carryRows;
-      assert.include(afterRestart, { reason: "boot", sent: "fresh" });
+      assert.include(afterRestart, { reason: null, sent: "carried" });
       assert.include(afterBoot, { reason: null, sent: "carried" });
-      assert.deepStrictEqual(yield* sessions(), [1, 1, 2, 2]);
+      assert.deepStrictEqual(yield* sessions(), [1, 1, 1, 1]);
     }).pipe(
       Effect.provide(
         carryHarness({
           settings: { kinSessionCarry: true },
-          beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+          beforeTurn: ({ threadId }) => readCarryHook(threadId, current).pipe(Effect.asVoid),
         }),
       ),
       provideDeterministicTestRuntime,
-    ),
-  );
+    );
+  });
 
   it.effect("a timed-out turn that skips capture cannot leave a delta for a fresh turn", () => {
     let timeout = false;
@@ -3828,24 +3982,22 @@ describe("WakeupRunner", () => {
           driver: "claudeAgent",
           model: selection,
           instructionsSha: decodeStandingInstructions(second!.standing_key).instructions,
-          bootId: started.bootId,
           toolListSha: toolHash,
           enabled: true,
-          now: refreshAt + CARRY_LIFETIME_MS - 1,
-          wallNow: refreshAt + CARRY_LIFETIME_MS + 1,
+          now: refreshAt + WARM_SESSION_MS - 1,
+          wallNow: refreshAt + WARM_SESSION_MS + 1,
           stopRevision: 0,
         },
       );
       const refreshed = yield* compare;
-      assert.strictEqual(refreshed.facts.gapMs, CARRY_LIFETIME_MS + 1);
-      assert.strictEqual(refreshed.facts.companyGapMs, CARRY_LIFETIME_MS - 1);
+      assert.strictEqual(refreshed.facts.gapMs, WARM_SESSION_MS + 1);
+      assert.strictEqual(refreshed.facts.companyGapMs, WARM_SESSION_MS - 1);
       assert.strictEqual(refreshed.contextTokens, 120);
-      assert.deepStrictEqual(decideCarry(refreshed.facts), { carry: false, reason: "expired" });
+      assert.deepStrictEqual(decideCarry(refreshed.facts), { carry: true });
       yield* sql`INSERT INTO kin_wakeup_sensitive_reads (org_id, wakeup_id, read_at)
         VALUES (${orgId}, ${first!.wakeup_id}, 1)`;
       assert.deepStrictEqual(decideCarry((yield* compare).facts), {
-        carry: false,
-        reason: "expired",
+        carry: true,
       });
       yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
         VALUES (${orgId}, ${first!.wakeup_id}, 1, 'mail')`;

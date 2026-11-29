@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
 import * as ClaudeAdapterV2 from "../../../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ServerSettingsService } from "../../../../serverSettings.ts";
@@ -355,6 +356,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
       const sessions = yield* KinSessions;
       if (!sessions.enabled) return runner;
       const confiner = yield* makeConfiner();
+      const path = yield* Path.Path;
       const context = Option.getOrUndefined(
         yield* Effect.serviceOption(SessionContext.KinSessionContext),
       );
@@ -409,6 +411,14 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                 }),
               ),
           });
+          if (plan.seat === "owner" && context !== undefined && !input.refresh) {
+            const home = options.env?.HOME ?? (yield* HostProcess.HomeDirectory);
+            const configured = options.env?.CLAUDE_CONFIG_DIR?.trim();
+            const root = configured
+              ? path.resolve(options.cwd ?? ".", configured)
+              : path.join(home, ".claude");
+            context.trackConfig(plan.thread, path.join(root, "projects"));
+          }
           const ttl = options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL;
           const block =
             leadingInstructions === undefined

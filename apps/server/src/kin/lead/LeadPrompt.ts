@@ -375,6 +375,7 @@ type SessionPromptInput = KinLeadPromptInput & {
     readonly sections: Readonly<Record<string, string>>;
     readonly index: string;
     readonly chatSeq: number;
+    readonly hashed?: true;
     readonly chatChangeSeq: number;
     readonly heldChatChanges: ReadonlyArray<number>;
   };
@@ -3654,12 +3655,44 @@ type SessionDeltaSnapshot = Pick<
   Partial<
     Pick<
       NonNullable<SessionPromptInput["previous"]>,
-      "chatSeq" | "chatChangeSeq" | "heldChatChanges"
+      "chatSeq" | "chatChangeSeq" | "heldChatChanges" | "hashed"
     >
   > & {
     readonly recentChatSeqs?: ReadonlyArray<number>;
     readonly recentChatChangeSeqs?: ReadonlyArray<number>;
   };
+
+const promptDigest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const sectionDigest = (key: string, text: string) =>
+  promptDigest(key === "work" ? workWithoutClock(text) : text);
+const indexDigests = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+export const snapshotSignatures = (snapshot: Pick<SessionDeltaSnapshot, "sections" | "index">) => ({
+  sections: Object.fromEntries(
+    Object.entries(snapshot.sections).map(([key, text]) => [key, sectionDigest(key, text)]),
+  ),
+  index: JSON.stringify(memoryLines(snapshot.index).map(promptDigest)),
+});
+
+const hashedIndexChanges = (index: string, previous: string) => {
+  const old = new Set(Option.getOrElse(indexDigests(previous), () => []));
+  const next = new Map(memoryLines(index).map((line) => [promptDigest(line), line]));
+  const removed = [...old].filter((hash) => !next.has(hash)).length;
+  const added = [...next.entries()].filter(([hash]) => !old.has(hash)).map(([, line]) => line);
+  const count = removed + added.length;
+  return {
+    count,
+    lines:
+      count > 40
+        ? [INDEX_OVERFLOW]
+        : [
+            ...added.map((line) => "added: " + encoded(line).slice(1, -1)),
+            ...(removed === 0
+              ? []
+              : [`removed: ${removed} earlier memory index line${removed === 1 ? "" : "s"}`]),
+          ],
+  };
+};
 
 export const renderSessionDelta = (
   { sections, index, recentChatSeqs, recentChatChangeSeqs }: SessionDeltaSnapshot,
@@ -3681,18 +3714,28 @@ export const renderSessionDelta = (
       } else if (
         section === "header" ||
         before === undefined ||
-        (section === "work" ? workWithoutClock(text) !== workWithoutClock(before) : text !== before)
+        (prior.hashed
+          ? sectionDigest(section, text) !== before
+          : section === "work"
+            ? workWithoutClock(text) !== workWithoutClock(before)
+            : text !== before)
       ) {
         delta.push(text);
         workInDelta ||= section === "work";
       }
     }
     for (const [section, text] of Object.entries(prior.sections)) {
-      if (!Object.hasOwn(sections, section))
-        delta.push([text.split("\n", 1)[0], NOTHING_NOW].join("\n\n"));
+      if (!Object.hasOwn(sections, section)) {
+        const heading = prior.hashed
+          ? [...promptPlaces].find(([, place]) => place === section)?.[0]
+          : text.split("\n", 1)[0];
+        if (heading !== undefined) delta.push([heading, NOTHING_NOW].join("\n\n"));
+      }
     }
     if (index !== prior.index) {
-      const { lines, count } = indexChanges(index, prior.index);
+      const { lines, count } = prior.hashed
+        ? hashedIndexChanges(index, prior.index)
+        : indexChanges(index, prior.index);
       indexChanged = count;
       if (count > 0) delta.push([PROMPT_HEADINGS.indexChanges, ...lines].join("\n"));
     }
@@ -3904,9 +3947,15 @@ export const renderStandingRuleChanges = (
   const lines = [];
   let chars = heading.length + 1;
   for (const note of notes) {
-    const line = renderChangeNote(note, now, zone, (value) => encoded(value));
+    const at = chatClock(note.at ?? now, now, zone);
+    const line =
+      note.change === "withdrawn"
+        ? `The owner's standing rules were withdrawn at ${at}. No standing rule applies now, including those you read earlier in this session.`
+        : note.change === "added"
+          ? `The owner's standing rules were added at ${at}. They are, in full: ${encoded(note.is)}`
+          : `The owner's standing rules changed at ${at}. They are now, in full: ${encoded(note.is)} This replaces every standing rule you read earlier in this session.`;
     chars += line.length + 1;
-    if (line.length > 2_000 || chars > SESSION_CONTEXT_CHARS) return { _tag: "overflow" } as const;
+    if (chars > SESSION_CONTEXT_CHARS) return { _tag: "overflow" } as const;
     lines.push(line);
   }
   return { _tag: "ready", text: `${heading}\n\n${lines.join("\n")}`, count: lines.length } as const;
@@ -3931,7 +3980,7 @@ export const summaryNote = (summary: string, at: number, now: number, zone: stri
 
 export const NOTHING_NOW = "(nothing now)";
 export const COMPACT_INSTRUCTIONS =
-  "Keep what the owner asked and decided in this chat, questions you asked that are still open, what you said you would do and when, and the record keys, ids and names involved. Leave out tool results and the contents of memory, Work entries and documents: they can be read again.";
+  "Write a short summary of what the owner asked and decided in this chat, questions still open, what you said you would do and when, and the record keys, ids and names involved. Leave out tool results and the contents of memory, Work entries and documents: they can be read again.";
 /** A steer's last line, which the session reads once (`steer`'s `first`). */
 export const STEER_CLOSING =
   "If it changes the plan, answer it, then continue. Your plain text still goes to the same chat.";

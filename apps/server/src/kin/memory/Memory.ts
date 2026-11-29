@@ -312,7 +312,7 @@ export class Memory extends Context.Service<
     readonly standingChange: (
       orgId: KinOrgId,
       head: string,
-    ) => Effect.Effect<{ readonly at: number; readonly who?: string } | undefined, MemoryFailure>;
+    ) => Effect.Effect<{ readonly at: number } | undefined, MemoryFailure>;
     readonly readIndex: (orgId: KinOrgId) => Effect.Effect<string, MemoryFailure>;
     readonly readRules: (orgId: KinOrgId) => Effect.Effect<string, MemoryFailure>;
     /**
@@ -2343,21 +2343,19 @@ const make = Effect.gen(function* () {
               reason: "Invalid memory head",
             });
           const { writer } = yield* pathsFor(orgId);
-          const [stamp, who] = (yield* git(orgId, writer, [
+          const stamp = (yield* git(orgId, writer, [
             "log",
             "-1",
             "--first-parent",
-            "--format=%ct%x00%an",
+            "--format=%ct",
             head,
             "--",
             "rules.md",
-          ]))
-            .trimEnd()
-            .split("\0");
+          ])).trim();
           if (stamp === undefined || stamp === "") return undefined;
           const at = Number(stamp) * 1_000;
           if (!Number.isFinite(at)) return undefined;
-          return { at, ...(who === undefined || who === "" ? {} : { who }) };
+          return { at };
         }),
       ),
     ),

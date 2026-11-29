@@ -15,6 +15,17 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import type { KinCacheSessions, LeadingBlock } from "./cacheSessions.ts";
+import { COMPACT_INSTRUCTIONS, SESSION_CONTEXT_CHARS } from "../lead/LeadPrompt.ts";
+import {
+  growthOf,
+  hasUsage,
+  readCounts,
+  sdkCostOf,
+  sum,
+  totalsOf,
+  zero,
+  type SessionUsage,
+} from "./sessionUsage.ts";
 
 const UPKEEP_LINE = "Reply with one word: Ready.";
 
@@ -79,6 +90,36 @@ export const makePingRequest = (
   };
 };
 
+export const makeCompactionRequest = (
+  input: Parameters<typeof makePingRequest>[0],
+  nativeSessionId: string,
+  receive: (summary: string) => void,
+) => {
+  const ping = makePingRequest(input, nativeSessionId);
+  const { sessionId: _id, maxTurns: _maxTurns, ...options } = ping.options;
+  const readSummary: HookCallback = async (event) => {
+    if (
+      event.hook_event_name === "PostCompact" &&
+      event.session_id === nativeSessionId &&
+      event.compact_summary.trim() !== "" &&
+      event.compact_summary.length <= SESSION_CONTEXT_CHARS
+    )
+      receive(event.compact_summary);
+    return {};
+  };
+  return {
+    message: {
+      ...ping.message,
+      message: { role: "user" as const, content: `/compact ${COMPACT_INSTRUCTIONS}` },
+    } satisfies SDKUserMessage,
+    options: {
+      ...options,
+      resume: nativeSessionId,
+      hooks: { ...options.hooks, PostCompact: [{ hooks: [readSummary], onFailure: "continue" }] },
+    } satisfies Options,
+  };
+};
+
 const safeOptions = (options: ClaudeAgentSdkQueryOptions) =>
   options.settingSources?.length === 0 &&
   options.strictMcpConfig === true &&
@@ -91,36 +132,11 @@ const safeOptions = (options: ClaudeAgentSdkQueryOptions) =>
   options.agents === undefined &&
   Object.keys(options.extraArgs ?? {}).every((name) => name === "thinking-display");
 
-type Counts = Omit<PingUsage, "cost">;
-const zero: Counts = { input: 0, read: 0, written: 0, output: 0 };
-const normalizeCount = (n: number | null | undefined) =>
-  typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-const readCounts = (
-  usage: {
-    readonly input_tokens?: number | null;
-    readonly cache_read_input_tokens?: number | null;
-    readonly cache_creation_input_tokens?: number | null;
-    readonly output_tokens?: number | null;
-  },
-  prior = zero,
-): Counts => ({
-  input: normalizeCount(usage.input_tokens) ?? prior.input,
-  read: normalizeCount(usage.cache_read_input_tokens) ?? prior.read,
-  written: normalizeCount(usage.cache_creation_input_tokens) ?? prior.written,
-  output: normalizeCount(usage.output_tokens) ?? prior.output,
-});
-const sum = (a: Counts, b: Counts): Counts => ({
-  input: a.input + b.input,
-  read: a.read + b.read,
-  written: a.written + b.written,
-  output: a.output + b.output,
-});
-const hasUsage = (counts: Counts) => Object.values(counts).some((n) => n > 0);
-
 export const collectPing = Effect.fn("KinSessionUpkeep.collectPing")(function* (
   messages: AsyncIterable<SDKMessage>,
+  beforeResume?: SessionUsage,
 ) {
-  const frames = new Map<string, Counts>();
+  const frames = new Map<string, SessionUsage["counts"]>();
   let current: string | undefined;
   const record = (id: string, usage: Parameters<typeof readCounts>[0]) =>
     frames.set(id, readCounts(usage, frames.get(id)));
@@ -130,30 +146,25 @@ export const collectPing = Effect.fn("KinSessionUpkeep.collectPing")(function* (
       for await (const message of messages) {
         if (signal.aborted) return undefined;
         if (message.type === "result") {
-          const modelCounts = Object.values(message.modelUsage ?? {}).reduce(
-            (total, one) =>
-              sum(
-                total,
-                readCounts({
-                  input_tokens: one.inputTokens,
-                  cache_read_input_tokens: one.cacheReadInputTokens,
-                  cache_creation_input_tokens: one.cacheCreationInputTokens,
-                  output_tokens: one.outputTokens,
-                }),
-              ),
-            zero,
-          );
+          const total = totalsOf(message);
           const reported = readCounts(message.usage ?? {});
-          const counts = hasUsage(modelCounts)
-            ? modelCounts
-            : hasUsage(reported)
-              ? reported
-              : observed();
+          // Manual /compact emits no token frames on some SDK versions. Its per-model ledger
+          // is cumulative across resume; subtract the last result from this exact session.
+          const reportedCounts =
+            beforeResume === undefined
+              ? hasUsage(total)
+                ? total
+                : reported
+              : (growthOf(total, beforeResume.counts) ?? reported);
+          const hasResultUsage = hasUsage(reportedCounts);
+          const counts = hasResultUsage ? reportedCounts : observed();
+          const totalCost = sdkCostOf(message.total_cost_usd);
           const cost =
-            Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0
-              ? message.total_cost_usd
-              : null;
-          const hasResultUsage = hasUsage(modelCounts) || hasUsage(reported);
+            beforeResume === undefined
+              ? totalCost
+              : totalCost === null || beforeResume.cost === null
+                ? null
+                : sdkCostOf(totalCost - beforeResume.cost);
           const completed =
             (message.subtype === "success" && !message.is_error) ||
             (message.subtype === "error_max_turns" && hasResultUsage);
@@ -197,9 +208,13 @@ export const send = Effect.fn("KinSessionUpkeep.send")(function* (
   cache: KinCacheSessions["Service"],
   session: NonNullable<ReturnType<KinCacheSessions["Service"]["current"]>>,
   stillDue: Effect.Effect<boolean>,
+  compact?: { readonly nativeSessionId: string; readonly receive: (summary: string) => void },
 ) {
   const source = session.options.mcpServers?.["t3-code"];
+  const baseline =
+    session.totals?.sessionId === compact?.nativeSessionId ? session.totals : undefined;
   if (
+    (compact !== undefined && (baseline === undefined || !hasUsage(baseline.counts))) ||
     session.block.cache_control.ttl !== "1h" ||
     !safeOptions(session.options) ||
     source?.type !== "http" ||
@@ -210,7 +225,10 @@ export const send = Effect.fn("KinSessionUpkeep.send")(function* (
   if (url.pathname !== "/kin/mcp" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
     return { status: "skipped" } as const;
   const lease = yield* cache.lease(session);
-  const request = makePingRequest(session, NodeCrypto.randomUUID());
+  const request =
+    compact === undefined
+      ? makePingRequest(session, NodeCrypto.randomUUID())
+      : makeCompactionRequest(session, compact.nativeSessionId, compact.receive);
   const answer = Promise.withResolvers<SDKUserMessage | undefined>();
   async function* prompt() {
     const message = await answer.promise;
@@ -260,5 +278,5 @@ export const send = Effect.fn("KinSessionUpkeep.send")(function* (
   if (Option.getOrUndefined(rosterMatches) !== true || !(yield* stillDue))
     return { status: "skipped" } as const;
   answer.resolve(request.message);
-  return yield* collectPing(runtime);
+  return yield* collectPing(runtime, compact === undefined ? undefined : baseline);
 });

@@ -17,6 +17,7 @@ import {
   type InstructionPlacement,
 } from "../lead/turn/providers/provider.ts";
 import type { CachePart } from "./cacheParts.ts";
+import { tick as compactIdleSessions } from "./sessionCompaction.ts";
 import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
 import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 
@@ -230,6 +231,9 @@ export const layer = Layer.effectDiscard(
         if (now < nextAt) return;
         nextAt = now + EVERY_MS;
         cache.prune(yield* clock?.wallMillis ?? Clock.currentTimeMillis);
+        yield* compactIdleSessions(server.getSettings, clock?.wallMillis).pipe(
+          Effect.provideService(KinCacheSessions, cache),
+        );
         const settings = yield* server.getSettings;
         const current = (part: Candidate) => cache.current(part, part.modelsJson, settings);
         yield* check({

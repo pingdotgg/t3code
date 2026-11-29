@@ -35,7 +35,8 @@ export interface CarryFacts {
   readonly contextTokens?: number | null;
   readonly compactAtTokens?: number;
   readonly compactedSince?: boolean;
-  readonly sameBoot: boolean;
+  readonly conversationTokens?: number | null;
+  readonly summaryAvailable?: boolean;
   readonly sameModel: boolean;
   readonly sameInstructions: boolean;
   readonly sameToolList: boolean;
@@ -45,11 +46,12 @@ export interface CarryFacts {
   readonly missed: boolean;
 }
 
-// Queue 80: the longest gap with at least 97.5% cache reads, minus five minutes, capped at 55.
-export const CARRY_LIFETIME_MS = 49 * 60_000;
-
-const expired = (gap: number | null) =>
-  gap === null || !Number.isFinite(gap) || gap < 0 || gap > CARRY_LIFETIME_MS;
+// Leave five minutes of the one-hour cache for launching the request.
+export const WARM_SESSION_MS = 55 * 60_000;
+// At $8 per million cache-write tokens, 5,000 tokens cost roughly a fresh start ($0.04).
+export const SMALL_CONVERSATION_TOKENS = 5_000;
+export const warmSession = (gap: number | null) =>
+  gap !== null && Number.isFinite(gap) && gap >= 0 && gap < WARM_SESSION_MS;
 
 export function decideCarry(facts: CarryFacts) {
   const reason = !facts.enabled
@@ -66,30 +68,32 @@ export function decideCarry(facts: CarryFacts) {
               ? "ended"
               : facts.foreignRun
                 ? "foreign_run"
-                : expired(facts.gapMs) || expired(facts.companyGapMs)
-                  ? "expired"
-                  : facts.contextTokens != null &&
-                      facts.compactAtTokens !== undefined &&
-                      facts.contextTokens > facts.compactAtTokens
-                    ? "size"
-                    : !facts.sameBoot
-                      ? "boot"
-                      : !facts.sameModel
-                        ? "model"
-                        : !facts.sameInstructions
-                          ? "instructions"
-                          : !facts.sameToolList
-                            ? "tool_list"
-                            : !facts.sameLead
-                              ? "lead"
-                              : !facts.sameMembers
-                                ? "members"
-                                : facts.paused
-                                  ? "paused"
-                                  : facts.missed
-                                    ? "missed"
-                                    : undefined;
+                : facts.contextTokens != null &&
+                    facts.compactAtTokens !== undefined &&
+                    facts.contextTokens > facts.compactAtTokens
+                  ? "size"
+                  : !facts.sameModel
+                    ? "model"
+                    : !facts.sameInstructions
+                      ? "instructions"
+                      : !facts.sameToolList
+                        ? "tool_list"
+                        : !facts.sameLead
+                          ? "lead"
+                          : !facts.sameMembers
+                            ? "members"
+                            : facts.paused
+                              ? "paused"
+                              : facts.missed
+                                ? "missed"
+                                : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
+  if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
+  if (
+    !warmSession(facts.gapMs) &&
+    (facts.conversationTokens ?? Infinity) > SMALL_CONVERSATION_TOKENS
+  )
+    return { carry: false as const, reason: "cold_large" as const };
   return facts.compactedSince
     ? { carry: true as const, refill: true as const }
     : { carry: true as const };
@@ -191,7 +195,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly driver: string | undefined;
     readonly model: ModelSelection;
     readonly instructionsSha: string | null;
-    readonly bootId: string;
+    readonly idleChat?: string;
+    readonly summaryAvailable?: boolean;
     readonly toolListSha: string | null;
     readonly enabled: boolean;
     readonly now: number;
@@ -217,7 +222,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       l.public_intro AS intro, l.level, l.level_since AS "levelSince"
     FROM kin_leads l LEFT JOIN kin_agents a USING (org_id, agent_id)
     WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} LIMIT 1`;
-  const chat = (yield* turnChat(wakeup))?.chatId ?? null;
+  const chat = input.idleChat ?? (yield* turnChat(wakeup))?.chatId ?? null;
   const members =
     chat === null
       ? []
@@ -244,12 +249,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     stamp: string | null;
     fingerprint: string | null;
     providerThreadId: string | null;
+    cachePart: string | null;
     aborted: number;
     ended: number;
   }>`
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
       w.standing_key AS fingerprint, w.started_at AS "startedAt",
-      w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
+      w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId", w.cache_part AS "cachePart",
       w.aborted_at IS NOT NULL AS aborted,
       CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
         THEN 1 ELSE 0 END AS ended
@@ -334,6 +340,24 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
         AND w.thread_id = r.thread_id AND w.run_id = r.run_id AND w.wakeup_id <> ${wakeupId})
     LIMIT 1`;
   const last = history[0];
+  const [usage] =
+    sessionStart === undefined
+      ? []
+      : yield* sql<{ size: number | null; fixed: number | null }>`
+        SELECT COALESCE(
+          json_extract(w.cache_measurement, '$.read') + json_extract(w.cache_measurement, '$.written')
+            + COALESCE(json_extract(w.cache_measurement, '$.input'), 0),
+          w.context_tokens) AS size,
+          (SELECT MIN(json_extract(f.cache_measurement, '$.read')) FROM kin_wakeups f
+            WHERE f.org_id = w.org_id AND f.cache_part = ${previous?.cachePart ?? null}
+            AND f.kind = 'turn' AND json_extract(f.cache_measurement, '$.read') > 0
+            AND json_extract(f.cache_measurement, '$.read') >
+              COALESCE(json_extract(w.cache_measurement, '$.read'), 0)) AS fixed
+        FROM kin_wakeups w WHERE w.org_id = ${orgId} AND w.wakeup_id = ${sessionStart}`;
+  // The first read may be only the provider prefix, before Kin's marked block is warm.
+  const base = usage?.size == null ? usage?.fixed : Math.min(usage.size, usage.fixed ?? usage.size);
+  const conversationTokens =
+    last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
   const companyGapMs =
     prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
@@ -398,7 +422,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     ...(input.compactAtTokens === undefined ? {} : { compactAtTokens: input.compactAtTokens }),
     compactedSince:
       prior?.compacted === true || history.some((member) => member.compactedAfterPrevious === 1),
-    sameBoot: input.bootId === prior?.bootId,
+    conversationTokens,
+    ...(input.summaryAvailable === undefined ? {} : { summaryAvailable: input.summaryAvailable }),
     sameModel: fingerprint.model === priorFingerprint?.model,
     sameInstructions:
       fingerprint.instructions !== null &&
@@ -424,6 +449,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     sessionWakeupIds: [...history.map((member) => member.wakeupId), wakeupId],
     contextTokens: facts.contextTokens,
     previousWakeupId: previous?.wakeupId,
+    providerThreadId: previous?.providerThreadId,
     previousCursor,
   };
 });
