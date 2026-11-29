@@ -11577,6 +11577,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
       yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      // Read from the adapter: a late completion that reopened the child would count as
+      // pending work before the harness has recorded its event.
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
       // The harness records events on its own fiber; wait for the ones read below.
       yield* harness.until(
         () =>
