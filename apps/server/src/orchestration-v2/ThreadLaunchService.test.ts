@@ -459,6 +459,51 @@ function launchInput(input: {
   };
 }
 
+it.effect(
+  "rejects a remote delegation to an errored provider but preserves ordinary launches and receipt replay",
+  () => {
+    const providers: ServerProvider[] = [readyCodexProvider];
+    const harness = makeHarness({ providers });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const input = launchInput({ command: "command:errored", thread: "thread:errored" });
+      const delegatedFrom = {
+        environmentId: EnvironmentId.make("environment:remote"),
+        threadId: ThreadId.make("thread:remote"),
+        title: "Parent",
+      };
+      const launched = yield* launches.launch({ ...input, delegatedFrom });
+      const startedInput = launchInput({
+        command: "command:started",
+        thread: "thread:started",
+        message: "Accepted work",
+      });
+      const started = yield* launches.launch({ ...startedInput, delegatedFrom });
+      providers[0] = { ...providers[0]!, status: "error", message: "Provider crashed." };
+      const next = launchInput({ command: "command:next", thread: "thread:next" });
+      const refused = yield* launches.launch({ ...next, delegatedFrom }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(refused));
+      const ordinary = yield* launches.launch(next);
+      assert.equal(ordinary.threadId, next.threadId);
+      const replay = yield* launches.launch({ ...input, delegatedFrom });
+      assert.equal(replay.threadId, launched.threadId);
+      const startedReplay = yield* launches.launch({ ...startedInput, delegatedFrom });
+      assert.equal(startedReplay.threadId, started.threadId);
+      assert.equal(startedReplay.projection.messages.length, 1);
+      const freshWork = yield* launches
+        .launch({
+          ...input,
+          delegatedFrom,
+          initialMessage: { text: "New work", attachments: [] },
+        })
+        .pipe(Effect.result);
+      assert.isTrue(Result.isFailure(freshWork));
+      const untouched = yield* launches.launch({ ...input, delegatedFrom });
+      assert.equal(untouched.projection.messages.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
 const forkSideChat = (
   threads: ThreadManagement.ThreadManagementService["Service"],
   sourceThreadId: ThreadId,

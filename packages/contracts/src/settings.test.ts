@@ -17,7 +17,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
-  machineLocalSettingsFields,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -579,22 +578,9 @@ describe("server model preferences", () => {
   });
 });
 
-describe("machine-local provider settings", () => {
-  it("keeps native paths local on Codex", () => {
-    expect(machineLocalSettingsFields(CodexSettings)).toEqual([
-      "binaryPath",
-      "homePath",
-      "shadowHomePath",
-    ]);
-  });
-
-  it("marks home and binary paths on Claude", () => {
-    expect(machineLocalSettingsFields(ClaudeSettings)).toEqual(["binaryPath", "homePath"]);
-  });
-
-  it("distinguishes machine-local paths from secrets", () => {
+describe("provider secret settings", () => {
+  it("finds only the API key and no native paths", () => {
     expect(secretSettingsFields(AntigravitySettings)).toEqual(["apiKey"]);
-    expect(machineLocalSettingsFields(AntigravitySettings)).toEqual(["binaryPath"]);
     expect(secretSettingsFields(CodexSettings)).toEqual([]);
     expect(secretSettingsFields(ClaudeSettings)).toEqual([]);
   });

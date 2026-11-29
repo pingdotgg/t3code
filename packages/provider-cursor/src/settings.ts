@@ -1,9 +1,4 @@
-import {
-  CustomModelSetting,
-  machineLocalSetting,
-  makeProviderSettingsSchema,
-  TrimmedString,
-} from "@t3tools/contracts";
+import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -15,7 +10,6 @@ export const CursorSettings = makeProviderSettingsSchema(
     ),
     // Preserve V1 CLI fields when V2's SDK rewrites shared settings.
     binaryPath: Schema.optionalKey(TrimmedString).pipe(
-      machineLocalSetting,
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     apiEndpoint: Schema.optionalKey(TrimmedString).pipe(

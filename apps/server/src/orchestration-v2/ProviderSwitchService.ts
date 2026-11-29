@@ -74,7 +74,6 @@ export const layer: Layer.Layer<
                       Effect.map((capabilities) => ({
                         driver: adapter.driver,
                         continuationKey: `${adapter.driver}:instance:${instanceId}`,
-
                         enabled: true,
                         capabilities,
                       })),
