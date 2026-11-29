@@ -706,6 +706,9 @@ private final class ComposeTab: UIView {
       }
       return
     }
+    // apps/mobile pins its tabs open; with the screens' lists registered for header minimization,
+    // iOS would otherwise collapse the Duo's rail into a side handle on scroll.
+    if #available(iOS 26.0, *) { controller.tabBarMinimizeBehavior = .never }
     // The Duo rail's system tab bar reads selectedImage; the capsule swaps it in updateSelection.
     for (child, name) in zip(children, selectedSystemImages) where !name.isEmpty {
       child.tabBarItem.selectedImage = UIImage(systemName: name)
