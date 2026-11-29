@@ -51,7 +51,9 @@ interface Prepared {
   readonly threadId: ThreadId;
   readonly authHash: string;
   readonly configHash: string;
-  readonly expiresAt: number;
+  expiresAt: number;
+  model: string;
+  replayable: boolean;
   observed: Observation | undefined;
   offeredAt: number | undefined;
   fresh: boolean;
@@ -84,9 +86,9 @@ const measure = (message: SDKMessage) => {
     return undefined;
   const { usage } = message.event.message;
   return {
-    read: usage.cache_read_input_tokens ?? 0,
-    written: usage.cache_creation_input_tokens ?? 0,
-    input: usage.input_tokens,
+    read: usage?.cache_read_input_tokens ?? 0,
+    written: usage?.cache_creation_input_tokens ?? 0,
+    input: usage?.input_tokens ?? 0,
   };
 };
 
@@ -110,7 +112,14 @@ const make = () => {
     observeQuery: Effect.fn("KinCacheSessions.observeQuery")(function* (
       input: Omit<
         Prepared,
-        "authHash" | "configHash" | "expiresAt" | "observed" | "offeredAt" | "fresh"
+        | "authHash"
+        | "configHash"
+        | "expiresAt"
+        | "observed"
+        | "offeredAt"
+        | "fresh"
+        | "model"
+        | "replayable"
       >,
       settings: ServerSettings,
       query: ClaudeAgentSdkQuerySession,
@@ -132,24 +141,44 @@ const make = () => {
         options: { ...input.options, mcpServers: { "t3-code": { ...server, headers: {} } } },
         authHash: hash(auth),
         configHash: configHash(settings),
+        model: input.options.model,
+        replayable: true,
         expiresAt: now + CACHE_LIFETIME_MS,
         observed: undefined,
         offeredAt: undefined,
         fresh: input.options.resume === undefined,
       };
       prepared.set(input.threadId, entry);
+      const invalidate = Effect.sync(() => {
+        entry.replayable = false;
+        for (const [key, session] of sessions)
+          if (session.scope.thread.threadId === entry.threadId) sessions.delete(key);
+      });
       return {
         ...query,
-        offer: (message) =>
+        setModel: (model) =>
+          (model === entry.model ? Effect.void : invalidate).pipe(
+            Effect.andThen(query.setModel(model)),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                entry.model = model;
+              }),
+            ),
+          ),
+        // In-place flags cannot safely be reconstructed as the original launch options.
+        applyFlagSettings: (flags) =>
+          invalidate.pipe(Effect.andThen(query.applyFlagSettings(flags))),
+        offer: (message, onQueued) =>
           Clock.currentTimeMillis.pipe(
             Effect.tap((at) =>
               Effect.sync(() => {
                 entry.offeredAt = at;
+                entry.expiresAt = at + CACHE_LIFETIME_MS;
                 entry.observed = undefined;
                 prepared.set(input.threadId, entry);
               }),
             ),
-            Effect.andThen(query.offer(message)),
+            Effect.andThen(query.offer(message, onQueued)),
           ),
         messages: query.messages.pipe(
           Stream.tap((message) =>
@@ -197,6 +226,7 @@ const make = () => {
         return;
       const observation = entry.observed;
       entry.observed = undefined;
+      roster.expiresAt = Math.max(roster.expiresAt, row.lastRequestAt + CACHE_LIFETIME_MS);
       const sql = yield* SqlClient.SqlClient;
       const [lead] = yield* sql<{ modelsJson: string }>`SELECT models_json AS "modelsJson"
         FROM kin_leads WHERE org_id = ${row.orgId} AND agent_id = ${row.agentId}`;
@@ -205,14 +235,14 @@ const make = () => {
         orgId: row.orgId,
         agentId: row.agentId,
         seat: entry.seat,
-        model: entry.options.model,
+        model: entry.model,
         fingerprint: hashJson([
           row.orgId,
           row.agentId,
           entry.seat,
           roster.sha,
           instructionVersion,
-          entry.options.model,
+          entry.model,
           "leadingBlock",
           entry.block,
         ]),
@@ -223,6 +253,7 @@ const make = () => {
         lastRequestAt: row.lastRequestAt,
         ...(observation.usage === undefined ? {} : { freshUsage: observation.usage }),
       });
+      if (!entry.replayable) return;
       sessions.set(slot(part), {
         part,
         scope: roster.scope,
