@@ -1,8 +1,5 @@
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
-  requiredScopesForProjectMutation,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, requiredScopesForProjectMutation } from "@t3tools/contracts";
+import { EnvironmentFeaturesHttpApi } from "@t3tools/contracts/environmentHttpFeatures";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -33,7 +30,7 @@ const failProjectMutation = Effect.fn("environment.projects.failMutation")(funct
 });
 
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentFeaturesHttpApi,
   "projects",
   Effect.fnUntraced(function* (handlers) {
     const projects = yield* ProjectService.ProjectService;

@@ -1,7 +1,9 @@
 import {
-  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2Transport";
+import { OrchestrationV2GetTurnItemResult } from "@t3tools/contracts/orchestrationV2Operations";
+import {
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,

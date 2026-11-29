@@ -1,6 +1,6 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  isListedThreadLineage,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,

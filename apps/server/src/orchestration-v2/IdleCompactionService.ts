@@ -1,12 +1,12 @@
 import {
   CommandId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2Domain";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

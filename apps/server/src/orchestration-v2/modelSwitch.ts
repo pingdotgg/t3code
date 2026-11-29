@@ -1,5 +1,5 @@
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  isCompactionCommandMessage,
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,

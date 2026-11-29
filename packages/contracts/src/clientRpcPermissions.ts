@@ -14,7 +14,7 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2Domain.ts";
 import { WS_METHODS } from "./wsMethods.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */

@@ -4,8 +4,6 @@ import {
   ScheduledTask,
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
-  OrchestrationV2ThreadForkSourcePoint,
-  OrchestrationV2ContextTransfer,
   TrimmedNonEmptyString,
   ModelSelection,
   RuntimeMode,
@@ -14,13 +12,17 @@ import {
   ProviderUserInputAnswers,
   IsoDateTime,
   OrchestratorMcpFailure,
-  OrchestrationV2DispatchCommandResult,
   ThreadId,
   RunId,
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2ThreadForkSourcePoint,
+  OrchestrationV2ContextTransfer,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import { OrchestrationV2DispatchCommandResult } from "@t3tools/contracts/orchestrationV2Operations";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";

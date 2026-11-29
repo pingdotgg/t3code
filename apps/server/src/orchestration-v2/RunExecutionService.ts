@@ -3,6 +3,8 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import {
   CommandId,
   type EventId,
   type ModelSelection,

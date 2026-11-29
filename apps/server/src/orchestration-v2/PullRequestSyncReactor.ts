@@ -1,6 +1,5 @@
 import {
   CommandId,
-  isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
   type PullRequestSummary,
   type ThreadId,
@@ -10,6 +9,7 @@ import {
   type ThreadPullRequestStack,
 } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2Domain";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {

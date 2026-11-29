@@ -1,4 +1,4 @@
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { EnvironmentFeaturesHttpApi } from "@t3tools/contracts/environmentHttpFeatures";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -35,7 +35,7 @@ const json = (
   });
 
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentFeaturesHttpApi,
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;

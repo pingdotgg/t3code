@@ -2,14 +2,16 @@ import {
   AuthRelayReadScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
+} from "@t3tools/contracts";
+import {
   EnvironmentCloudEndpointUnavailableError,
-  EnvironmentHttpApi,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttpCore";
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
 import { HttpServerResponse } from "effect/http";
@@ -109,7 +111,7 @@ const toHttpErrorOrUnavailable = <A, R>(
   );
 
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentCoreHttpApi,
   "connect",
   Effect.fnUntraced(function* (handlers) {
     const cloudLink = yield* CloudLink.CloudLink;

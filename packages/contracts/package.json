@@ -23,6 +23,34 @@
     "./wsMethods": {
       "types": "./src/wsMethods.ts",
       "import": "./src/wsMethods.ts"
+    },
+    "./orchestrationV2Domain": {
+      "types": "./src/orchestrationV2Domain.ts",
+      "import": "./src/orchestrationV2Domain.ts"
+    },
+    "./orchestrationV2Persistence": {
+      "types": "./src/orchestrationV2Persistence.ts",
+      "import": "./src/orchestrationV2Persistence.ts"
+    },
+    "./orchestrationV2Transport": {
+      "types": "./src/orchestrationV2Transport.ts",
+      "import": "./src/orchestrationV2Transport.ts"
+    },
+    "./environmentHttpCore": {
+      "types": "./src/environmentHttpCore.ts",
+      "import": "./src/environmentHttpCore.ts"
+    },
+    "./environmentHttpFeatures": {
+      "types": "./src/environmentHttpFeatures.ts",
+      "import": "./src/environmentHttpFeatures.ts"
+    },
+    "./environmentHttpApi": {
+      "types": "./src/environmentHttpApi.ts",
+      "import": "./src/environmentHttpApi.ts"
+    },
+    "./orchestrationV2Operations": {
+      "types": "./src/orchestrationV2Operations.ts",
+      "import": "./src/orchestrationV2Operations.ts"
     }
   },
   "scripts": {

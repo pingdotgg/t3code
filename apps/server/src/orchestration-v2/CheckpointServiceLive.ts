@@ -1,15 +1,30 @@
-import { REPOSITORY_SCOPE_CONCURRENCY, CheckpointRootScopePrepareError, CheckpointBaselineCaptureError, CheckpointCaptureError, CheckpointRestoreError, CheckpointDeleteStaleRefsError, CheckpointServiceV2Error, NestedScopePaths, nestedScopePaths, CheckpointServiceV2Shape, CheckpointServiceV2, scopeRef, checkpointRefForScopeOrdinal } from "./CheckpointService.ts";
+import {
+  REPOSITORY_SCOPE_CONCURRENCY,
+  CheckpointRootScopePrepareError,
+  CheckpointBaselineCaptureError,
+  CheckpointCaptureError,
+  CheckpointRestoreError,
+  CheckpointDeleteStaleRefsError,
+  type NestedScopePaths,
+  nestedScopePaths,
+  type CheckpointServiceV2Shape,
+  CheckpointServiceV2,
+  scopeRef,
+  checkpointRefForScopeOrdinal,
+} from "./CheckpointService.ts";
 import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
   ProviderThreadId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
@@ -28,24 +43,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import {
-  CheckpointBaselineCaptureError,
-  CheckpointCaptureError,
-  CheckpointDeleteStaleRefsError,
-  checkpointRefForScopeOrdinal,
-  CheckpointRestoreError,
-  CheckpointRootScopePrepareError,
-  CheckpointServiceV2,
-  type CheckpointServiceV2Shape,
-  nestedScopePaths,
-  type NestedScopePaths,
-  REPOSITORY_SCOPE_CONCURRENCY,
-  scopeRef,
-} from "./CheckpointService.ts";
 
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
@@ -56,22 +55,12 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 
 /** Per scope, the other scopes' folders inside its own: relative, `/`-separated. */
 
-
 /**
  * A scope leaves a folder that has its own scope to that scope, so a clone inside another checkout
  * is not also recorded as that checkout's gitlink. A submodule stays: its gitlink is the commit
  * its repository pins, which belongs to that repository's changes. Real paths, since a folder can
  * be reached through a symlink.
  */
-
-
-
-
-
-
-
-
-
 
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2["Service"],

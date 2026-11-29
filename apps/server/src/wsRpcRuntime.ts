@@ -71,18 +71,10 @@ import {
   type AcpRegistrySetProviderInput,
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
-  OrchestrationV2SearchThreadError,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
-  ORCHESTRATION_V2_WS_METHODS,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
-  OrchestrationV2DispatchCommandError,
-  OrchestrationV2GetShellSnapshotError,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ThreadLaunchError,
   type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
@@ -134,6 +126,14 @@ import {
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2SearchThreadError,
+  OrchestrationV2DispatchCommandError,
+  OrchestrationV2GetShellSnapshotError,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadLaunchError,
+} from "@t3tools/contracts/orchestrationV2Operations";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2Domain";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 

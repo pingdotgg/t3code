@@ -1,12 +1,12 @@
 import {
   AuthStandardClientScopes,
   CommandId,
-  EnvironmentHttpCommonError,
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
 } from "@t3tools/contracts";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttpCore";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";

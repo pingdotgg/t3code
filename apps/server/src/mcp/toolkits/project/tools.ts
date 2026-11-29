@@ -6,10 +6,6 @@ import {
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
-  OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
-  OrchestrationV2RunStatus,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   RuntimeMode,
   ProviderInteractionMode,
   Project,
@@ -24,6 +20,12 @@ import {
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2DelegatedFrom,
+  OrchestrationV2WorkflowOrigin,
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";

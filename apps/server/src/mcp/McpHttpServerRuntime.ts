@@ -27,9 +27,9 @@ import {
   ProviderInteractionMode,
   type RunId,
   RuntimeMode,
-  OrchestrationV2LinkedSender,
   ThreadId,
 } from "@t3tools/contracts";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2Domain";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";

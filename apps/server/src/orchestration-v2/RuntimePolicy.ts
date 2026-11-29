@@ -2,12 +2,12 @@ import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
-  OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2Domain";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

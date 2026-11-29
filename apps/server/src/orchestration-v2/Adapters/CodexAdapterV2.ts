@@ -45,20 +45,22 @@ import {
   type AgentFeedbackMode,
   CodexSettings,
   defaultInstanceIdForDriver,
-  isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
-  OrchestrationV2ProviderGoal,
-  parseGoalCommand,
   ProviderDriverKind,
   ProviderMcpSignInError,
   ProviderSetupError,
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
-  isDelegatedAppThread,
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2ProviderGoal,
+  parseGoalCommand,
+  isDelegatedAppThread,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/inlineSkills";
 import { AgentScope } from "@t3tools/shared/AgentScope";

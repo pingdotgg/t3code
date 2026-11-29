@@ -1,4 +1,5 @@
-import { linkOriginIsFenced, ProjectId, type ProjectScript, ThreadId } from "@t3tools/contracts";
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2Domain";
+import { ProjectId, type ProjectScript, ThreadId } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   projectScriptRuntimeEnv,

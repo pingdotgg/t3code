@@ -12,13 +12,8 @@ import type {
 import {
   type ChatAttachment,
   CommandId,
-  isDelegatedAppThread,
-  isListedThreadLineage,
-  isOrchestrationV2WorkActive,
   MessageId,
-  OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
-  OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type ModelSelection,
@@ -44,6 +39,15 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import {
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  isOrchestrationV2WorkActive,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import {
+  OrchestrationV2StopWorkflowError,
+  OrchestrationV2ForceStopThreadError,
+} from "@t3tools/contracts/orchestrationV2Operations";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";

@@ -2,7 +2,6 @@ import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
-  EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
   isManagedSettingPath,
@@ -14,6 +13,7 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -43,10 +43,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
-  .add(EnvironmentHttpApi.groups.metadata)
-  .add(EnvironmentHttpApi.groups.mcpOAuth)
-  .annotateMerge(EnvironmentHttpApi.annotations);
+const PeerHttpApi = HttpApi.make(EnvironmentCoreHttpApi.identifier)
+  .add(EnvironmentCoreHttpApi.groups.metadata)
+  .add(EnvironmentCoreHttpApi.groups.mcpOAuth)
+  .annotateMerge(EnvironmentCoreHttpApi.annotations);
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";

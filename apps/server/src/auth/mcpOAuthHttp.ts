@@ -4,9 +4,9 @@ import {
   AuthMcpClientAccess,
   AuthMcpClientRegistration,
   AuthMcpRegistrationError,
-  EnvironmentHttpApi,
   mcpClientScopes,
 } from "@t3tools/contracts";
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -73,7 +73,7 @@ const forwardedAuthorization =
   });
 
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentCoreHttpApi,
   "mcpOAuth",
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;

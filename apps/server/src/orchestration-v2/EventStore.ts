@@ -2,10 +2,12 @@ import {
   type ApplicationProjectEvent,
   type ApplicationStoredEvent,
   CommandId,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2StoredEvent,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

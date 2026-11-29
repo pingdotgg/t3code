@@ -1,6 +1,6 @@
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2Domain";
+import { OrchestrationV2CommandOutputError } from "@t3tools/contracts/orchestrationV2Operations";
 import {
-  isOrchestrationV2WorkActive,
-  OrchestrationV2CommandOutputError,
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,

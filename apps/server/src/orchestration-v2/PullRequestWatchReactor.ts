@@ -1,6 +1,5 @@
 import {
   CommandId,
-  isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
   type PullRequestActivity,
@@ -12,6 +11,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2Domain";
 import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,

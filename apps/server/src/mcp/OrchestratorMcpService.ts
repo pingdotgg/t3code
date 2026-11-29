@@ -2,7 +2,6 @@ import {
   CommandId,
   ProviderDriverKind,
   type RunId,
-  idleCompactionOf,
   isProviderAvailable,
   MessageId,
   type ModelSelection,
@@ -63,11 +62,14 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
-  isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";

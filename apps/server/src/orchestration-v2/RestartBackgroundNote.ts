@@ -1,5 +1,5 @@
+import { isDeliveredProviderTurn } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  isDeliveredProviderTurn,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,

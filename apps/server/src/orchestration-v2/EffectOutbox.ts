@@ -6,7 +6,6 @@ import {
   ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -17,6 +16,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2Domain";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";

@@ -1,9 +1,6 @@
 import * as Mime from "effect/http/Mime";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
@@ -567,7 +564,7 @@ const authenticateRawRouteWithScope =
   });
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentCoreHttpApi,
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;

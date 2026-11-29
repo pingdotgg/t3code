@@ -1,10 +1,10 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
   findProviderHandoffAtRewindBoundary,
-  applyOrchestrationV2ThreadVisit,
-  pendingGuestMessageCount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2Domain";
+import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import { applyOrchestrationV2ThreadVisit } from "@t3tools/contracts/orchestrationV2Domain";
+import { pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -67,6 +67,10 @@ import {
   idleCompactionOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
+  OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
+  orchestrationV2RunWorkStartedAt,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import {
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -74,7 +78,6 @@ import {
   OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema,
   OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
   OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
-  OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
   OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
   OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
   OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
@@ -83,7 +86,8 @@ import {
   OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
-  orchestrationV2RunWorkStartedAt,
+} from "@t3tools/contracts/orchestrationV2Persistence";
+import {
   RunId,
   MessageId,
   RuntimeRequestId,

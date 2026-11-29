@@ -1,13 +1,28 @@
-import { OrchestratorDispatchError, OrchestratorThreadAlreadyExistsError, OrchestratorCommandRejectedError, OrchestratorProjectionError, OrchestratorDomainEventStreamError, OrchestratorProviderAdapterError, OrchestratorSubagentThreadReadOnlyError, OrchestratorThreadMovedError, OrchestratorThreadAboveModeLimitError, OrchestratorProviderSelectionBusyError, OrchestratorRuntimeModeAboveCeilingError, OrchestratorCommandPreviouslyRejectedError, OrchestratorCommandIdConflictError, OrchestratorV2Error, OrchestratorV2DispatchResult, OrchestratorV2Shape, OrchestratorV2, threadHasUnfinishedWork, QUEUED_TURN_START_GRACE_MS, providerTurnForRun, shouldPrepareLegacyImportHandoff } from "./Orchestrator.ts";
-import type {
-  OrchestrationV2ThreadLinkMetadata,
-  GuestShareId,
-  OrchestrationV2SearchThreadInput,
-  OrchestrationV2SearchThreadResult,
-  OrchestrationV2ThreadHistoryPage,
-  ProjectId,
-  ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts/orchestrationV2Domain";
+import { foldDuplicatesInto } from "./Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorThreadAlreadyExistsError,
+  OrchestratorCommandRejectedError,
+  OrchestratorProjectionError,
+  OrchestratorProviderAdapterError,
+  OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorThreadMovedError,
+  OrchestratorThreadAboveModeLimitError,
+  OrchestratorProviderSelectionBusyError,
+  OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorCommandIdConflictError,
+  OrchestratorV2Error,
+  type OrchestratorV2DispatchResult,
+  type OrchestratorV2Shape,
+  OrchestratorV2,
+  threadHasUnfinishedWork,
+  QUEUED_TURN_START_GRACE_MS,
+  providerTurnForRun,
+  shouldPrepareLegacyImportHandoff,
+} from "./Orchestrator.ts";
+import type { ProjectId, ServerSettings as ServerSettingsValue } from "@t3tools/contracts";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -28,18 +43,11 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
-  isCompactionCommandMessage,
-  isDeliveredProviderTurn,
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
   isRuntimeModeAbove,
-  latestProviderTurnForAttempt,
   MessageId,
   type ModelSelection,
   type NodeId,
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2AppThread,
-  OrchestrationV2Command,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
@@ -58,16 +66,11 @@ import {
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
-  orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  latestProviderTurnForAttempt,
-  isIntermediateCheckpointBaseline,
-  repositoryRewindCheckpoint,
-  parseGoalCommand,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProviderDriverKind,
   ProviderInstanceId,
@@ -75,20 +78,30 @@ import {
   type ProviderSessionId,
   type ProviderThreadId,
   type PullRequestWatchUntil,
-  repositoryRewindCheckpoint,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
-  RUN_STOPPED_BY_USER_REASON,
   RunId,
   RuntimeMode,
   ThreadId,
-  threadIssueKeysEqual,
   ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  isCompactionCommandMessage,
+  isDeliveredProviderTurn,
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  OrchestrationV2Command,
+  orchestrationV2RunWorkStartedAt,
+  parseGoalCommand,
+  repositoryRewindCheckpoint,
+  RUN_STOPPED_BY_USER_REASON,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -113,15 +126,7 @@ import {
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestExecutedRun,
-  latestRootProviderFailure,
-  orchestrationV2WorktreePending,
-  runRanAfter,
-  usageLimitBlockedRun,
-} from "@t3tools/shared/orchestrationV2ThreadError";
-import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -137,25 +142,9 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import {
-  legacyThreadPullRequestKey,
-  normalizeThreadPullRequestKey,
-  threadPullRequestKeysEqual,
-  threadPullRequestsOf,
-  visibleThreadPullRequests,
-} from "../sourceControl/threadPullRequests.ts";
+
 import * as OrchestratorQueries from "./OrchestratorQueries.ts";
 import { ReactionReplayStart } from "./OrchestratorShell.ts";
-import {
-  contextBoundaryOrdinal,
-  isScheduledFreshRun,
-  turnItemsSinceContextBoundary,
-} from "./contextBoundary.ts";
-import { modelSwitchSince } from "./modelSwitch.ts";
-import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { outputRequestProblem } from "./runOutput.ts";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -234,31 +223,7 @@ import {
   releasedGuestAttachmentIds,
   withoutGuestAttribution,
 } from "./GuestShareDecider.ts";
-import {
-  isBufferedProviderNotification,
-  isUndeliveredMailboxSteer,
-} from "./NotificationMailbox.ts";
-import {
-  OrchestratorCommandIdConflictError,
-  OrchestratorCommandPreviouslyRejectedError,
-  OrchestratorCommandRejectedError,
-  OrchestratorDispatchError,
-  OrchestratorProjectionError,
-  OrchestratorProviderAdapterError,
-  OrchestratorProviderSelectionBusyError,
-  OrchestratorRuntimeModeAboveCeilingError,
-  OrchestratorSubagentThreadReadOnlyError,
-  OrchestratorThreadAboveModeLimitError,
-  OrchestratorThreadAlreadyExistsError,
-  OrchestratorV2,
-  type OrchestratorV2DispatchResult,
-  OrchestratorV2Error,
-  type OrchestratorV2Shape,
-  providerTurnForRun,
-  QUEUED_TURN_START_GRACE_MS,
-  shouldPrepareLegacyImportHandoff,
-  threadHasUnfinishedWork,
-} from "./Orchestrator.ts";
+
 import * as ProjectStore from "./ProjectStore.ts";
 import {
   applyToProjection,
@@ -273,16 +238,7 @@ import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import {
-  cancelledBeforeStart,
-  continuationFailedBeforePrompt,
-  continuationStartRetryDelayMs,
-  delegatedTaskAwaitsWork,
-  delegatedTaskResultRun,
-  delegatedTaskRuns,
-  isRestartContinuationSource,
-  runOutcome,
-} from "./RestartBackgroundNote.ts";
+
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -300,18 +256,7 @@ const isMessageQuestionAnswer = Schema.is(
 
 const isOrchestratorProjectionError = Schema.is(OrchestratorProjectionError);
 
-
-
-
-
-
-
 /** The thread is moving, or has moved, to a linked environment and takes no new turns here. */
-
-
-
-
-
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
@@ -322,27 +267,12 @@ function runtimePolicyCeilingCause(error: unknown) {
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
 }
 
-
-
-
-
-
-
-
-
-
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
-
-
-
-
-
-
 
 /** Run ordinals can skip values: a queued run moves past newer runs when it starts. */
 function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs">): number {
@@ -693,34 +623,6 @@ const withoutChecksAnswer = ({
   checksPending: _answer,
   ...watch
 }: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
-
-/**
- * Links stored before a forge's key canonicalization widened (a TanStack Source companion
- * repository) can name one pull request twice. One link stands for all of them in the first
- * one's place: a visible one if any is, keeping a watch any of them holds.
- */
-export function foldDuplicatesInto(
-  existing: ThreadPullRequestLink,
-  links: ReadonlyArray<ThreadPullRequestLink>,
-): {
-  readonly existing: ThreadPullRequestLink;
-  readonly links: ReadonlyArray<ThreadPullRequestLink>;
-} {
-  const duplicates = links.filter(
-    (link) => link !== existing && threadPullRequestKeysEqual(link, existing),
-  );
-  if (duplicates.length === 0) return { existing, links };
-  const group = [existing, ...duplicates];
-  const kept = group.find((link) => link.source !== "stack-dismissed") ?? existing;
-  const watch = kept.watch ?? group.find((link) => link.watch !== undefined)?.watch;
-  const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
-  return {
-    existing: survivor,
-    links: links.flatMap((link) =>
-      link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
-    ),
-  };
-}
 
 function legacyPullRequestLink(
   thread: OrchestrationV2AppThread,
@@ -1190,8 +1092,6 @@ function providerThreadForRun(
     : projection.providerThreads.find((candidate) => candidate.id === run.providerThreadId);
 }
 
-
-
 function contextSourcePointForRun(
   projection: Pick<
     OrchestrationV2ThreadProjection,
@@ -1270,8 +1170,6 @@ function latestContextTransfer(
       : latest;
   }, undefined);
 }
-
-
 
 function appendContextHandoffId(
   handoffIds: OrchestrationV2ProviderThread["handoffIds"],
@@ -18455,6 +18353,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }),
     ...queries,
     awaitActiveSteerDelivery,
+    getWorkspaceMoveBlocker,
+    hasUnsettledCheckpointCapture,
+    findAppOwnedTaskThreadId: Effect.fn("OrchestratorV2.findAppOwnedTaskThreadId")(
+      function (taskId) {
+        return projectionStore
+          .findAppOwnedTaskThreadId(taskId)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause }),
+            ),
+          );
+      },
+    ),
   });
 });
 

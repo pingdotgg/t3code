@@ -11,51 +11,20 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as Cache from "effect/Cache";
-import type * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
+
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as Layer from "effect/Layer";
+
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
-import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import {
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
-  NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
-  type OrchestrationV2AppThread,
-  type ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
-import * as Hex from "effect/encoding/Hex";
-import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
@@ -127,7 +96,13 @@ export class CheckpointDeleteStaleRefsError extends Schema.TaggedError<Checkpoin
   }
 }
 
-export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
+export const CheckpointServiceV2Error = Schema.Union([
+  CheckpointRootScopePrepareError,
+  CheckpointBaselineCaptureError,
+  CheckpointCaptureError,
+  CheckpointRestoreError,
+  CheckpointDeleteStaleRefsError,
+]);
 export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
 
 /** Per scope, the other scopes' folders inside its own: relative, `/`-separated. */
@@ -310,5 +285,3 @@ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdi
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
 );
-
-

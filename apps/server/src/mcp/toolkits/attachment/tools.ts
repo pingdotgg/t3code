@@ -6,9 +6,9 @@ import {
   MessageId,
   RunId,
   ThreadId,
-  OrchestrationV2RunStatus,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2Domain";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";

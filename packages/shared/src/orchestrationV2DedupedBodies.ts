@@ -1,5 +1,5 @@
+import { OrchestrationV2CheckpointFileSummary } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  OrchestrationV2CheckpointFileSummary,
   type CheckpointId,
   type MessageId,
   type NodeId,

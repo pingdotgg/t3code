@@ -1,7 +1,6 @@
 import {
   GitCommandError,
   isRuntimeModeAbove,
-  linkOriginIsFenced,
   managedPolicyDeniedMessage,
   managedRuntimeModeDenial,
   type OrchestrationV2LinkOrigin,
@@ -20,6 +19,7 @@ import {
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2Domain";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";

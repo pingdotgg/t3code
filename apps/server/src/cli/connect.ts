@@ -3,10 +3,10 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
-  formatConnectReachable,
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
+import { formatConnectReachable } from "@t3tools/contracts/environmentHttpCore";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";

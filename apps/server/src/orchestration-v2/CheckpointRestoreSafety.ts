@@ -1,6 +1,8 @@
 import {
   isLiveSubagentShell,
   isProviderNativeSubagentThread,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ProviderThread,

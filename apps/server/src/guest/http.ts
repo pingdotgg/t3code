@@ -15,10 +15,12 @@ import {
   GuestSubmitRequest,
   guestSessionCookieName,
   isProviderSendTurnSupportedImageMimeType,
+} from "@t3tools/contracts";
+import { OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts/orchestrationV2Transport";
+import {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2GetTurnItemResult,
-  OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2Operations";
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

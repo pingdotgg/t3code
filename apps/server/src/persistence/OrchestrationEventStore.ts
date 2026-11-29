@@ -5,15 +5,17 @@ import {
   CommandId,
   EventId,
   IsoDateTime,
-  isKnownOrchestrationV2EventType,
   NonNegativeInt,
-  OrchestrationV2DomainEventJson,
-  OrchestrationV2StoredEvent,
   ProjectId,
   StoredProjectIcon,
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import {
+  isKnownOrchestrationV2EventType,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import { OrchestrationV2DomainEventJson } from "@t3tools/contracts/orchestrationV2Persistence";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";

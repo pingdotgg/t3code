@@ -1,15 +1,17 @@
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts/orchestrationV2Domain";
 import {
   CheckpointId,
   CheckpointScopeId,
   type CommandId,
-  isIntermediateCheckpointBaseline,
-  latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   ProviderThreadId,
-  repositoryRewindCheckpoint,
   ThreadId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import {
+  latestProviderTurnForAttempt,
+  repositoryRewindCheckpoint,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,118 +1,32 @@
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
-  CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2PromptSuggestion,
-  type OrchestrationV2RestartCancelledBackgroundWork as Work,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
-  OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  type RunId,
   ThreadId,
-  type OrchestrationV2TurnItem,
   type ProviderThreadId,
-  type ProviderTurnId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
+
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
+
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as FiberSet from "effect/FiberSet";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
+
 import * as Option from "effect/Option";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
+
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
+
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
-import {
-  providerSessionsTotal,
-  providerTurnDuration,
-  providerTurnsTotal,
-  withMetrics,
-} from "../observability/Metrics.ts";
+
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
-import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-import * as PortScanner from "../preview/PortScanner.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-  type McpProviderSessionTools,
-} from "@t3tools/provider-core/server/mcpSession";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EventSink from "./EventSink.ts";
-import {
-  awaitingProviderThreadId,
-  cancelledRosterTaskWork,
-  cancelledTurnItemWork,
-  latestStartedRun,
-  mergeRestartCancelledBackgroundWork,
-} from "./RestartBackgroundNote.ts";
-import * as CommandOutputHub from "./CommandOutputHub.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import {
-  endOrphanedNativeSubagent,
-  endRunlessRootTurns,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import {
-  isOrchestrationV2WorkActive,
-  ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2PromptSuggestion,
-  OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  ProviderInstanceId,
-  ProviderSessionId,
-  type ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
 
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -141,7 +55,12 @@ export const delegatedTaskWillWake = (records: {
     );
   });
 
-export type ProviderSessionReleaseReason = typeof ProviderSessionReleaseReason.Type;
+export const ProviderSessionReleaseReason = Schema.Literals([
+  "idle_timeout",
+  "runtime_error",
+  "manual_shutdown",
+  "server_shutdown",
+]);
 export type ProviderSessionReleaseReason = typeof ProviderSessionReleaseReason.Type;
 
 export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
@@ -206,7 +125,14 @@ export class ProviderSessionActivityError extends Schema.TaggedError<ProviderSes
   }
 }
 
-export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
+export const ProviderSessionManagerV2Error = Schema.Union([
+  ProviderSessionOpenError,
+  ProviderWorkspaceMissingError,
+  ProviderSessionLookupError,
+  ProviderSessionCloseError,
+  ProviderSessionReleaseError,
+  ProviderSessionActivityError,
+]);
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
 export interface ProviderSessionManagerV2Shape {
@@ -304,5 +230,3 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
 }
-
-

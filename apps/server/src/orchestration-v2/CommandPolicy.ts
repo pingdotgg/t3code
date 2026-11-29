@@ -2,14 +2,16 @@ import {
   type ChatAttachment,
   CommandId,
   type OrchestrationV2Command,
-  OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";

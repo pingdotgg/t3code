@@ -1,7 +1,9 @@
 import {
   isListedThreadLineage,
-  type EnvironmentId,
   isProviderNativeSubagentThread,
+} from "@t3tools/contracts/orchestrationV2Domain";
+import {
+  type EnvironmentId,
   type OrchestrationV2ThreadShell,
   type Project,
   type RuntimeRequestId,

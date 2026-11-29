@@ -1,12 +1,9 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
-  OrchestrationV2ThreadBoundedSnapshot,
-  type OrchestrationProjectShell,
-} from "@t3tools/contracts";
-import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { OrchestrationV2ThreadBoundedSnapshot } from "@t3tools/contracts/orchestrationV2Transport";
+import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { AuthOrchestrationReadScope, type OrchestrationProjectShell } from "@t3tools/contracts";
+import { EnvironmentFeaturesHttpApi } from "@t3tools/contracts/environmentHttpFeatures";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -68,7 +65,7 @@ function isThreadNotFound(error: unknown): boolean {
 }
 
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentFeaturesHttpApi,
   "orchestration",
   Effect.fnUntraced(function* (handlers) {
     const sql = yield* SqlClient.SqlClient;

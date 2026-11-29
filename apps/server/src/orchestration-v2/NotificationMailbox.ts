@@ -1,5 +1,5 @@
+import { latestProviderTurnForAttempt } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  latestProviderTurnForAttempt,
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,

@@ -1,6 +1,6 @@
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2Domain";
+import { OrchestrationV2GetNativeChildWorkError } from "@t3tools/contracts/orchestrationV2Operations";
 import {
-  isProviderNativeSubagentThread,
-  OrchestrationV2GetNativeChildWorkError,
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@t3tools/contracts";

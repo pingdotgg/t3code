@@ -1,7 +1,5 @@
 import {
   CommandId,
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
@@ -10,6 +8,10 @@ import {
   type ProviderThreadId,
   type RunAttemptId,
 } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

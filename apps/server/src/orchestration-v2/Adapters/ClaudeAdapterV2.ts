@@ -125,15 +125,12 @@ import {
   ClaudeSettings,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
-  isCompactionCommandMessage,
-  parseGoalCommand,
   type MessageId,
   mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderGoal,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2PendingBackgroundTask,
@@ -163,8 +160,13 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
-  isDelegatedAppThread,
 } from "@t3tools/contracts";
+import {
+  isCompactionCommandMessage,
+  parseGoalCommand,
+  OrchestrationV2ProviderGoal,
+  isDelegatedAppThread,
+} from "@t3tools/contracts/orchestrationV2Domain";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure note filter.

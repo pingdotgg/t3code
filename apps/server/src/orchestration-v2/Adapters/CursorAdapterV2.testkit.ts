@@ -1,8 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2Persistence";
 import {
-  ProviderReplayEntry,
   ProviderSessionId,
   ThreadId,
   type ModelSelection,

@@ -2,7 +2,6 @@ import { assert } from "@effect/vitest";
 import {
   type ChatAttachment,
   CommandId,
-  isOrchestrationV2WorkActive,
   MessageId,
   ProjectId,
   ThreadId,
@@ -20,6 +19,7 @@ import {
   type ProviderUserInputAnswers,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2Domain";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

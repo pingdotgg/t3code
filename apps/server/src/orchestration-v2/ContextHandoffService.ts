@@ -1,6 +1,5 @@
 import {
   type OrchestrationV2AppThread,
-  OrchestrationV2ContextHandoff,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -9,6 +8,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { OrchestrationV2ContextHandoff } from "@t3tools/contracts/orchestrationV2Domain";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

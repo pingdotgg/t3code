@@ -1,7 +1,9 @@
-import {
-  OrchestrationV2GetTurnItemResult,
+import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2Transport";
+import type { OrchestrationV2GetTurnItemResult } from "@t3tools/contracts/orchestrationV2Operations";
+import {
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -59,13 +61,7 @@ export class PeerThreadRelay extends Context.Service<
   }
 >()("t3/peer/PeerThreadRelay") {}
 
-const decodeStreamItem = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
-);
-const decodeHistoryPage = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
-);
-const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const loadCodecs = Effect.promise(() => import("./threadCodecs.ts"));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>
@@ -230,12 +226,15 @@ const make = Effect.gen(function* () {
 
   const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
-      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
-        ...(input.acceptCompactTurnItems === true ? { compactTurnItems: "1" } : {}),
-        ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
-        compactIds: "1",
-      }).pipe(
-        Effect.map(({ label, response }) =>
+      Effect.all([
+        open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
+          ...(input.acceptCompactTurnItems === true ? { compactTurnItems: "1" } : {}),
+          ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
+          compactIds: "1",
+        }),
+        loadCodecs,
+      ]).pipe(
+        Effect.map(([{ label, response }, { decodeStreamItem }]) =>
           response.stream.pipe(
             Stream.timeoutOrElse({
               duration: SILENT_STREAM_TIMEOUT,
@@ -263,15 +262,20 @@ const make = Effect.gen(function* () {
 
   return PeerThreadRelay.of({
     subscribe,
-    historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
-      readJson(
+    historyPage: Effect.fn("PeerThreadRelay.historyPage")(function* (input) {
+      const { decodeHistoryPage } = yield* loadCodecs;
+      return yield* readJson(
         open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor, compactIds: "1" }),
         decodeHistoryPage,
-      ),
-    ),
-    item: Effect.fn("PeerThreadRelay.item")((input) =>
-      readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),
-    ),
+      );
+    }),
+    item: Effect.fn("PeerThreadRelay.item")(function* (input) {
+      const { decodeItem } = yield* loadCodecs;
+      return yield* readJson(
+        open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }),
+        decodeItem,
+      );
+    }),
   });
 });
 

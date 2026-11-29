@@ -1,9 +1,5 @@
-import {
-  ModelSelection,
-  OrchestrationV2ThreadProjection,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ModelSelection, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2Domain";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

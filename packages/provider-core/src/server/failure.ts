@@ -1,5 +1,5 @@
+import { GoogleAccountVerificationUrl } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  GoogleAccountVerificationUrl,
   type NodeId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,

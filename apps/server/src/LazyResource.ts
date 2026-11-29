@@ -31,7 +31,7 @@ export const make = Effect.fn("LazyResource.make")(function* <A, E, R>(
           Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
         );
       }),
-    ).pipe(Effect.provide(context)),
+    ).pipe(Effect.setContext(context)),
     (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   );
   const pending = cached.pipe(Effect.forkIn(serverScope), Effect.flatMap(Fiber.join));

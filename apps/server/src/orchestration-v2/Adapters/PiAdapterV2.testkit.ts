@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2Persistence";
 import {
-  ProviderReplayEntry,
   ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
   type ProviderReplayTranscript,

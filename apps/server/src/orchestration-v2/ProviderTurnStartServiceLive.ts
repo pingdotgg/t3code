@@ -1,20 +1,24 @@
-import { ProviderTurnStartError, NON_COMPLETING_TERMINAL_RUN_STATUSES, abandonedProviderTurns, findBaselineSourceOrdinal, isProviderTurnStartError, ProviderTurnStartRunStateMissingError, isProviderTurnStartRunStateMissingError, ProviderTurnStartServiceV2Shape, ProviderTurnStartServiceV2 } from "./ProviderTurnStartService.ts";
+import { findProviderHandoffAtRewindBoundary } from "@t3tools/contracts/orchestrationV2Domain";
+import {
+  ProviderTurnStartError,
+  abandonedProviderTurns,
+  findBaselineSourceOrdinal,
+  isProviderTurnStartError,
+  ProviderTurnStartRunStateMissingError,
+  isProviderTurnStartRunStateMissingError,
+  type ProviderTurnStartServiceV2Shape,
+  ProviderTurnStartServiceV2,
+} from "./ProviderTurnStartService.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
-  isDeliveredProviderTurn,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  findProviderHandoffAtRewindBoundary,
-  latestProviderTurnForAttempt,
   NodeId,
-  parseGoalCommand,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   RunId,
   ThreadId,
-  withMessageSenderNote,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
@@ -24,8 +28,13 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  isDeliveredProviderTurn,
+  latestProviderTurnForAttempt,
+  parseGoalCommand,
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2Domain";
+
 import type * as EffectAcpErrors from "effect-acp/errors";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +46,6 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 
 import {
   ContextHandoffBackgroundWorkError,
@@ -85,18 +93,8 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
 import {
-  abandonedProviderTurns,
-  findBaselineSourceOrdinal,
-  isProviderTurnStartError,
-  isProviderTurnStartRunStateMissingError,
-  ProviderTurnStartError,
-  ProviderTurnStartRunStateMissingError,
-  ProviderTurnStartServiceV2,
-  type ProviderTurnStartServiceV2Shape,
-} from "./ProviderTurnStartService.ts";
-import {
-  cohortWasStopped,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
@@ -120,14 +118,10 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
 
 /** Runs that ended without completing: their provider turn may still project as running. */
 
-
-
-
 /**
  * The run whose ready end checkpoint is still the baseline before `run`: the last run, when every
  * run since is a queued message steered into it while it ran, after anything that message did.
  */
-
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
 

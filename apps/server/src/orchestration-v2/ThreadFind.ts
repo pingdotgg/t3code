@@ -1,12 +1,12 @@
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2Persistence";
 import {
-  OrchestrationV2TurnItemJson,
   type OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2Operations";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";

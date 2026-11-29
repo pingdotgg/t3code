@@ -2,8 +2,6 @@ import {
   IsoDateTime,
   MessageId,
   OrchestrationThreadSearchSource,
-  OrchestrationV2AppThreadJson,
-  OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
@@ -14,6 +12,8 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { OrchestrationV2AppThreadJson } from "@t3tools/contracts/orchestrationV2Persistence";
+import { OrchestrationV2ThreadOpens } from "@t3tools/contracts/orchestrationV2Domain";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

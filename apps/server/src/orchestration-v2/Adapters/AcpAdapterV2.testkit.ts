@@ -9,9 +9,9 @@ import {
   type OrchestrationV2ProviderThread,
   type ThreadId,
   ProviderDriverKind,
-  ProviderReplayEntry,
   type ProviderReplayTranscript,
 } from "@t3tools/contracts";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2Persistence";
 import type * as DateTime from "effect/DateTime";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";

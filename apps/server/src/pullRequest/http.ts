@@ -1,4 +1,5 @@
-import { AuthOrchestrationReadScope, EnvironmentHttpApi } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { EnvironmentFeaturesHttpApi } from "@t3tools/contracts/environmentHttpFeatures";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -8,7 +9,7 @@ import * as PullRequestService from "./PullRequestService.ts";
 
 // Large patches benefit from HTTP compression and flow control.
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentFeaturesHttpApi,
   "pullRequests",
   Effect.fnUntraced(function* (handlers) {
     const pullRequests = yield* PullRequestService.PullRequestService;

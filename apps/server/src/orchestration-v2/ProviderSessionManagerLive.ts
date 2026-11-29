@@ -1,15 +1,25 @@
-import { PROVIDER_INTERRUPT_TIMEOUT_MS, delegatedTaskWillWake, ProviderSessionReleaseReason, ProviderSessionOpenError, ProviderSessionLookupError, ProviderSessionCloseError, ProviderSessionReleaseError, ProviderSessionActivityError, ProviderSessionManagerV2Error, ProviderSessionManagerV2Shape, ProviderSessionManagerV2, ProviderSessionManagerV2LayerOptions } from "./ProviderSessionManager.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2Domain";
+import {
+  PROVIDER_INTERRUPT_TIMEOUT_MS,
+  delegatedTaskWillWake,
+  ProviderSessionReleaseReason,
+  ProviderSessionOpenError,
+  ProviderSessionLookupError,
+  ProviderSessionCloseError,
+  ProviderSessionReleaseError,
+  ProviderSessionActivityError,
+  type ProviderSessionManagerV2Shape,
+  ProviderSessionManagerV2,
+  type ProviderSessionManagerV2LayerOptions,
+} from "./ProviderSessionManager.ts";
 import {
   CommandId,
-  isOrchestrationV2WorkActive,
   ModelSelection,
-  OrchestrationV2DomainEvent,
   type OrchestrationV2PromptSuggestion,
-  OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -19,6 +29,11 @@ import {
   ThreadId,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
 } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderSession,
+} from "@t3tools/contracts/orchestrationV2Domain";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -81,19 +96,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import {
-  delegatedTaskWillWake,
-  PROVIDER_INTERRUPT_TIMEOUT_MS,
-  ProviderSessionActivityError,
-  ProviderSessionCloseError,
-  ProviderSessionLookupError,
-  ProviderSessionManagerV2,
-  type ProviderSessionManagerV2LayerOptions,
-  type ProviderSessionManagerV2Shape,
-  ProviderSessionOpenError,
-  ProviderSessionReleaseError,
-  ProviderSessionReleaseReason,
-} from "./ProviderSessionManager.ts";
+
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
@@ -101,17 +104,7 @@ import {
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
-import * as CommandOutputHub from "./CommandOutputHub.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import {
-  endOrphanedNativeSubagent,
-  endRunlessRootTurns,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
+
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
@@ -154,10 +147,6 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 
-
-
-
-
 // Tool calls that only a live provider process can end.
 const releasedToolCallTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]> = [
   "command_execution",
@@ -177,23 +166,6 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "running",
   "waiting",
 ];
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;

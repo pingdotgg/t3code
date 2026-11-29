@@ -8,7 +8,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { withMessageSenderNote } from "@t3tools/contracts";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2Domain";
 
 import * as Config from "effect/Config";
 

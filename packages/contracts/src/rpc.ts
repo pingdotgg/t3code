@@ -4,7 +4,7 @@ import {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
-} from "./orchestrationV2.ts";
+} from "./orchestrationV2Operations.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -301,6 +301,13 @@ import {
 } from "./relayClient.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadHandoff,
+} from "./orchestrationV2Domain.ts";
+import {
+  OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadHistoryPage,
+} from "./orchestrationV2Transport.ts";
+import {
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
@@ -309,11 +316,8 @@ import {
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2RpcSchemas,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadHandoff,
   OrchestrationV2ThreadLaunchError,
-} from "./orchestrationV2.ts";
+} from "./orchestrationV2Operations.ts";
 import {
   ProjectCreateNewInput,
   ProjectCreateNewResult,

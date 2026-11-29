@@ -1,3 +1,4 @@
+import type { SpeechSynthesisCatalog } from "@t3tools/contracts";
 import { SpeechSynthesisError } from "@t3tools/contracts";
 import { layerSpeechPostProcessing } from "./lazy.ts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
@@ -6,15 +7,14 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentHttpApi,
   type EnvironmentSpeechModels,
-  type SpeechSynthesisCatalog,
-  EnvironmentVoiceBodyLimit,
   requiredScopesForServerSettingsPatch,
   SPEECH_MAX_OPTIONS_BYTES,
   TextGenerationError,
 } from "@t3tools/contracts";
+import { EnvironmentAuthenticatedPrincipal } from "@t3tools/contracts/environmentHttpCore";
+import { EnvironmentFeaturesHttpApi } from "@t3tools/contracts/environmentHttpFeatures";
+import { EnvironmentVoiceBodyLimit } from "@t3tools/contracts/environmentHttpFeatures";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -132,7 +132,7 @@ function signInPage(title: string, detail: string) {
 }
 
 export const speechHttpApiLayer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentFeaturesHttpApi,
   "voice",
   Effect.fnUntraced(function* (handlers) {
     const speech = yield* SpeechService.SpeechService;

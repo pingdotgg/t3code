@@ -1,4 +1,5 @@
-import { isOrchestrationV2WorkActive, ThreadId } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2Domain";
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -93,6 +94,25 @@ export const layer = LazyResource.layer(
       }),
       autoArmLimitRecovery: Effect.fnUntraced(function* (...args) {
         return yield* Effect.flatMap(get, (service) => service.autoArmLimitRecovery(...args));
+      }),
+      interruptRunFollowingRestart: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) =>
+          service.interruptRunFollowingRestart(...args),
+        );
+      }),
+      getWorkspaceMoveBlocker: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) => service.getWorkspaceMoveBlocker(...args));
+      }),
+      hasUnsettledCheckpointCapture: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) =>
+          service.hasUnsettledCheckpointCapture(...args),
+        );
+      }),
+      findAppOwnedTaskThreadId: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) => service.findAppOwnedTaskThreadId(...args));
+      }),
+      awaitActiveSteerDelivery: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) => service.awaitActiveSteerDelivery(...args));
       }),
       dispatch: Effect.fnUntraced(function* (...args) {
         return yield* Effect.flatMap(get, (service) => service.dispatch(...args));

@@ -3,10 +3,10 @@ import { Connection, type DuplexTransport } from "@muse-code/sdk";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderReplayEntry,
   type ProviderReplayEntry as ProviderReplayEntryType,
   type ProviderReplayTranscript,
 } from "@t3tools/contracts";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2Persistence";
 import { MuseSettings } from "@t3tools/provider-muse/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,3 +1,5 @@
+import type { ThreadPullRequestWatch } from "@t3tools/contracts";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2Domain";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -5,289 +7,55 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
-  ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
-import {
-  latestExecutedRun,
-  latestRootProviderFailure,
-  orchestrationV2WorktreePending,
-  runRanAfter,
-  usageLimitBlockedRun,
-} from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import {
-  normalizeThreadPullRequestKey,
-  visibleThreadPullRequests,
-  threadPullRequestKeysEqual,
-  legacyThreadPullRequestKey,
-} from "../sourceControl/threadPullRequests.ts";
-import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type ChatAttachment,
-  CommandId,
-  type GuestMessageId,
-  isCompactionCommandMessage,
-  isDeliveredProviderTurn,
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
-  MessageId,
-  type NodeId,
-  type ModelSelection,
-  OrchestrationV2Command,
-  type OrchestrationV2InternalCommand,
-  type OrchestrationV2LimitRecoveryUpdate,
-  type OrchestrationV2Notification,
-  type OrchestrationV2ServerCommand,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestWatch,
-  type PullRequestWatchUntil,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ContextSourcePoint,
-  type OrchestrationV2ContextTransfer,
-  type OrchestrationV2ContextTransferResolution,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DelegatedCompletionCohort,
-  type OrchestrationV2DelegatedCompletionDelivery,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RemoteTaskChild,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-  latestProviderTurnForAttempt,
-  isIntermediateCheckpointBaseline,
-  repositoryRewindCheckpoint,
-  parseGoalCommand,
-  orchestrationV2RunWorkStartedAt,
-  ProviderInstanceId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ProviderInteractionMode,
-  isRuntimeModeAbove,
-  resolveProviderInstanceEnabled,
-  resolveProjectProviderInstanceEnabled,
-  type ProviderSessionId,
-  type ProviderThreadId,
-  type ProviderDriverKind,
-  RunId,
-  RUN_STOPPED_BY_USER_REASON,
-  RuntimeMode,
-  ThreadLinkedPullRequest,
-  ThreadId,
-  TurnItemId,
-  TrimmedNonEmptyString,
-  managedRuntimeModeCeilingMessage,
-} from "@t3tools/contracts";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { modelSwitchSince } from "./modelSwitch.ts";
-import {
-  contextBoundaryOrdinal,
-  isScheduledFreshRun,
-  turnItemsSinceContextBoundary,
-} from "./contextBoundary.ts";
-import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { outputRequestProblem } from "./runOutput.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
-import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { withoutParentSpan } from "../serverActivation.ts";
-import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import {
-  backgroundWorkHoldsCompletion,
-  derivePendingBackgroundWork,
-  hasPendingBackgroundSubagent,
-  pendingBackgroundTurnItems,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as FiberMap from "effect/FiberMap";
-import * as FiberSet from "effect/FiberSet";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as ProjectStore from "./ProjectStore.ts";
-import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import {
-  isCheckpointRestoreIsolated,
-  SHARED_WORKSPACE_RESTORE_MESSAGE,
-} from "./CheckpointRestoreSafety.ts";
-import { CheckpointServiceV2 } from "./CheckpointService.ts";
-import {
-  CommandPolicyV2,
-  followUpOwnerRun,
-  goalCommandStopsActiveRun,
-  isActiveRun,
-  isNativeMaintenanceCommand,
-  providerSwitchWaitsForTurn,
-  providerTurnCapabilities,
-  resolveMessageDispatch,
-  resolveMessageDispatchIntent,
-} from "./CommandPolicy.ts";
-import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import {
-  ContextHandoffServiceV2,
-  readForkHistoryItems,
-  readInheritedHandoffItems,
-  visibleConversationItems,
-  visibleDeltaRunOrdinals,
-} from "./ContextHandoffService.ts";
-import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
-import {
-  cancelledBeforeStart,
-  continuationFailedBeforePrompt,
-  continuationStartRetryDelayMs,
-  delegatedTaskAwaitsWork,
-  delegatedTaskResultRun,
-  delegatedTaskRuns,
-  isRestartContinuationSource,
-  latestRestartContinuation,
-  runOutcome,
-} from "./RestartBackgroundNote.ts";
-import {
-  isBufferedProviderNotification,
-  isUndeliveredMailboxSteer,
-} from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
-import {
-  decideGuestMessageSend,
-  guestShareAfterCancelledSend,
-  releasedGuestAttachmentIds,
-  withoutGuestAttribution,
-  decideGuestShareCommand,
-  type GuestShareCommand,
-} from "./GuestShareDecider.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
-import { withCommandMetrics } from "../observability/Metrics.ts";
-import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import {
-  DispatchModeLimit,
-  exceededDispatchModeLimit,
-  narrowToCeiling,
-  type RuntimeModeCeiling,
-  runtimeModeCeilingRefusal,
-  threadsStartingWork,
-} from "./DispatchModeLimit.ts";
-import {
-  applyToProjection,
-  emptyProjection,
-  threadShellFromProjection,
-  ProjectionStoreV2,
-  type ProjectionRecordField,
-  type ProjectionTimelinePage,
-  type ProjectionTimelinePageOptions,
-  type ProjectionRecordFilter,
-  type ProjectionRecords,
-  type ProjectionCheckpointContext,
-  type OlderSettledThreadsListing,
-  type ActiveShellIndexEntry,
-  type ActiveThreadListEntry,
-  type OlderSettledThreadsQuery,
-  type ShellSnapshotOptions,
-} from "./ProjectionStore.ts";
-import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import * as RunExecutionService from "./RunExecutionService.ts";
-import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
-import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
-import {
-  endOrphanedNativeSubagent,
-  endRunlessRootTurns,
-  makeSubagentChildThread,
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentResultForRun,
-  delegatedTaskProgress,
-  delegatedTaskReportRuns,
-  monitorUpdateRunIds,
-  subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
-import {
-  forkableSourceRunStatusError,
-  isForkableSourceRunStatus,
-  ThreadForkServiceV2,
-} from "./ThreadForkService.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ServerSettings from "../serverSettings.ts";
-import type {
-  OrchestrationV2ThreadLinkMetadata,
-  GuestShareId,
-  OrchestrationV2SearchThreadInput,
-  OrchestrationV2SearchThreadResult,
-  OrchestrationV2ThreadHistoryPage,
-  ProjectId,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import {
-  CommandId,
-  latestProviderTurnForAttempt,
-  managedRuntimeModeCeilingMessage,
-  MessageId,
-  type NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2LimitRecoveryUpdate,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
 
+import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 import {
-  type ActiveShellIndexEntry,
-  type ActiveThreadListEntry,
-  type OlderSettledThreadsListing,
-  type OlderSettledThreadsQuery,
-  type ProjectionCheckpointContext,
-  type ProjectionRecordField,
-  type ProjectionRecordFilter,
-  type ProjectionRecords,
+  CommandId,
+  MessageId,
+  type NodeId,
+  type OrchestrationV2LimitRecoveryUpdate,
+  type OrchestrationV2ServerCommand,
+  type ThreadPullRequestLink,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  latestProviderTurnForAttempt,
+  ProviderInstanceId,
+  ProviderInteractionMode,
+  RunId,
+  RuntimeMode,
+  ThreadId,
+  TurnItemId,
+  managedRuntimeModeCeilingMessage,
+} from "@t3tools/contracts";
+
+import * as Context from "effect/Context";
+
+import * as Effect from "effect/Effect";
+
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import {
   ProjectionStoreV2,
+  type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
+  type ProjectionRecordFilter,
+  type ProjectionRecords,
+  type ProjectionCheckpointContext,
+  type OlderSettledThreadsListing,
+  type ActiveShellIndexEntry,
+  type ActiveThreadListEntry,
+  type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 
@@ -435,7 +203,36 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
   }
 }
 
-export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;untimeModeAboveCeilingError,
+export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
+  "OrchestratorThreadMovedError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    label: Schema.String,
+    state: Schema.Literals(["departing", "departed"]),
+  },
+) {
+  override get message(): string {
+    return this.state === "departed"
+      ? `This thread moved to ${this.label}. Continue it there.`
+      : `This thread is moving to ${this.label}.`;
+  }
+}
+
+export const OrchestratorV2Error = Schema.Union([
+  OrchestratorDispatchError,
+  OrchestratorThreadAlreadyExistsError,
+  OrchestratorCommandRejectedError,
+  OrchestratorProjectionError,
+  OrchestratorDomainEventStreamError,
+  OrchestratorProviderAdapterError,
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorCommandIdConflictError,
+  OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorThreadMovedError,
+  OrchestratorThreadAboveModeLimitError,
+  OrchestratorProviderSelectionBusyError,
+  OrchestratorRuntimeModeAboveCeilingError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -680,18 +477,47 @@ export function shouldPrepareLegacyImportHandoff(input: {
   );
 }
 
-export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
-  "OrchestratorThreadMovedError",
-  {
-    commandId: CommandId,
-    threadId: ThreadId,
-    label: Schema.String,
-    state: Schema.Literals(["departing", "departed"]),
-  },
-) {
-  override get message(): string {
-    return this.state === "departed"
-      ? `This thread moved to ${this.label}. Continue it there.`
-      : `This thread is moving to ${this.label}.`;
-  }
+type DispatchCommand =
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | RunInterruptCommand;
+/**
+ * Links stored before a forge's key canonicalization widened (a TanStack Source companion
+ * repository) can name one pull request twice. One link stands for all of them in the first
+ * one's place: a visible one if any is, keeping a watch any of them holds.
+ */
+export function foldDuplicatesInto(
+  existing: ThreadPullRequestLink,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): {
+  readonly existing: ThreadPullRequestLink;
+  readonly links: ReadonlyArray<ThreadPullRequestLink>;
+} {
+  const duplicates = links.filter(
+    (link) => link !== existing && threadPullRequestKeysEqual(link, existing),
+  );
+  if (duplicates.length === 0) return { existing, links };
+  const group = [existing, ...duplicates];
+  const kept = group.find((link) => link.source !== "stack-dismissed") ?? existing;
+  const watch = kept.watch ?? group.find((link) => link.watch !== undefined)?.watch;
+  const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
+  return {
+    existing: survivor,
+    links: links.flatMap((link) =>
+      link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
+    ),
+  };
+}
+
+type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
+  readonly allowAlreadySettled?: true;
+};
+
+function withPullRequestWatch(
+  link: ThreadPullRequestLink,
+  watch: ThreadPullRequestWatch | undefined,
+): ThreadPullRequestLink {
+  const { watch: previous, endedWatch, ...rest } = link;
+  if (watch !== undefined) return { ...rest, watch };
+  const ended = previous ?? endedWatch;
+  return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }

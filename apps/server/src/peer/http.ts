@@ -1,9 +1,9 @@
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import {
-  EnvironmentHttpApi,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttpCore";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpEffect from "effect/http/HttpEffect";
@@ -24,7 +24,7 @@ const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
  * tool so that no agent's tool list can hold it: thread credentials never authenticate here.
  */
 export const layer = HttpApiBuilder.group(
-  EnvironmentHttpApi,
+  EnvironmentCoreHttpApi,
   "peerLink",
   Effect.fnUntraced(function* (handlers) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;

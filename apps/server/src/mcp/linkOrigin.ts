@@ -1,5 +1,5 @@
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2Domain";
 import {
-  linkOriginIsFenced,
   OrchestratorMcpFailure,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadShell,

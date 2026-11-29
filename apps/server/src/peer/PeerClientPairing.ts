@@ -2,7 +2,6 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionId,
   AuthStandardClientScopes,
-  EnvironmentHttpApi,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
@@ -10,6 +9,7 @@ import {
   PeerLinkError,
   type PeerLinkLinkPairingInput,
 } from "@t3tools/contracts";
+import { EnvironmentCoreHttpApi } from "@t3tools/contracts/environmentHttpCore";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -29,9 +29,9 @@ import * as PeerLinks from "./PeerLinks.ts";
 const CLIENT_PAIRING_TTL = Duration.minutes(3);
 const CLIENT_LABEL_MAX_LENGTH = 80;
 
-const ClientPairingApi = HttpApi.make(EnvironmentHttpApi.identifier)
-  .add(EnvironmentHttpApi.groups.peerLink)
-  .annotateMerge(EnvironmentHttpApi.annotations);
+const ClientPairingApi = HttpApi.make(EnvironmentCoreHttpApi.identifier)
+  .add(EnvironmentCoreHttpApi.groups.peerLink)
+  .annotateMerge(EnvironmentCoreHttpApi.annotations);
 
 /** Why the linked environment will not mint a client pairing for this caller. */
 export class PeerClientPairingRefused extends Schema.TaggedError<PeerClientPairingRefused>()(
