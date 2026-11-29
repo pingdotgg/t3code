@@ -1,7 +1,8 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- resolveCommandPaths takes a synchronous `until`, so the self-alias check cannot use FileSystem.
+import * as NodeFS from "node:fs";
+
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "./HostProcess.ts";
@@ -52,6 +53,23 @@ export const selfInvocationArgs = (
 ): ReadonlyArray<string> =>
   invocation.entrypoint === undefined ? args : [invocation.entrypoint, ...args];
 
+const realPathOrNull = (filePath: string) => {
+  try {
+    return NodeFS.realpathSync(filePath);
+  } catch {
+    return null;
+  }
+};
+
+const statIdentity = (filePath: string) => {
+  try {
+    const { dev, ino } = NodeFS.statSync(filePath, { bigint: true });
+    return { dev, ino };
+  } catch {
+    return null;
+  }
+};
+
 export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutable")(function* (
   feature: typeof NodeRuntimeFeature.Type,
   environment?: NodeJS.ProcessEnv,
@@ -59,36 +77,31 @@ export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutabl
   const executablePath = yield* HostProcess.ExecutablePath;
   if (!(yield* HostProcess.IsExecutable)) return executablePath;
 
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const env = environment ?? (yield* HostProcess.Environment);
+  const hostInfo = statIdentity(executablePath);
+  // Synchronous so the PATH walk can stop at the first real Node instead of probing every entry.
+  const isHostAlias = (match: string) => {
+    const nodePath = path.resolve(match);
+    if (realPathOrNull(nodePath) === executablePath) return true;
+    // A hardlink to the standalone binary is the app itself, not Node.
+    const nodeInfo = statIdentity(nodePath);
+    return (
+      hostInfo !== null &&
+      nodeInfo !== null &&
+      hostInfo.dev === nodeInfo.dev &&
+      hostInfo.ino > 0n &&
+      hostInfo.ino === nodeInfo.ino
+    );
+  };
   const matches = yield* resolveCommandPaths(platform === "win32" ? "node.exe" : "node", {
     env: platform === "win32" ? { ...env, PATHEXT: ".EXE" } : env,
-    until: () => false,
+    until: (match) => !isHostAlias(match),
   });
-  const hostInfo = yield* fs.stat(executablePath).pipe(Effect.option);
-  for (const match of matches) {
-    const nodePath = path.resolve(match);
-    const resolvedPath = yield* fs
-      .realPath(nodePath)
-      .pipe(Effect.mapError((cause) => new NodeRuntimeUnavailableError({ feature, cause })));
-    if (resolvedPath === executablePath) continue;
-    // A hardlink to the standalone binary is the app itself, not Node.
-    const nodeInfo = yield* fs.stat(nodePath).pipe(Effect.option);
-    if (
-      Option.isSome(hostInfo) &&
-      Option.isSome(nodeInfo) &&
-      hostInfo.value.dev === nodeInfo.value.dev &&
-      Option.isSome(hostInfo.value.ino) &&
-      Option.isSome(nodeInfo.value.ino) &&
-      hostInfo.value.ino.value > 0n &&
-      hostInfo.value.ino.value === nodeInfo.value.ino.value
-    ) {
-      continue;
-    }
-    // Launchers such as Vite+ dispatch by argv[0]; keep the node name intact.
-    return nodePath;
-  }
+  // The walk stops at the first non-alias, so only the last match can be Node.
+  const match = matches.at(-1);
+  // Launchers such as Vite+ dispatch by argv[0]; keep the node name intact.
+  if (match !== undefined && !isHostAlias(match)) return path.resolve(match);
   return yield* new NodeRuntimeUnavailableError({ feature });
 });
