@@ -2046,7 +2046,7 @@ it.effect(
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
-        const listedTools = (token: string) =>
+        const connect = (token: string) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
@@ -2059,25 +2059,26 @@ it.effect(
                 "application/json",
               ),
             });
-            const listed = yield* httpClient.post("/mcp", {
-              headers: {
-                ...headers,
-                "mcp-session-id": initialize.headers["mcp-session-id"]!,
-                "mcp-protocol-version": "2025-06-18",
-              },
-              body: HttpBody.text(
-                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-                "application/json",
-              ),
-            });
-            const body = (yield* listed.json) as {
+            const request = (id: number, method: string, params: object) =>
+              httpClient
+                .post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id, method, params }),
+                })
+                .pipe(Effect.flatMap((response) => response.json));
+            const listed = (yield* request(2, "tools/list", {})) as {
               readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
             };
-            return body.result.tools.map((tool) => tool.name);
+            return { request, tools: listed.result.tools.map((tool) => tool.name) };
           });
 
-        const parentTools = yield* listedTools("parentToken");
-        const childTools = yield* listedTools("childToken");
+        const { tools: parentTools } = yield* connect("parentToken");
+        const child = yield* connect("childToken");
+        const childTools = child.tools;
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "link_pull_request",
@@ -2088,6 +2089,12 @@ it.effect(
         expect(childTools).toContain("link_pull_request");
         expect(childTools).not.toContain("watch_pull_request");
         expect(childTools).not.toContain("unwatch_pull_request");
+        expect(
+          yield* child.request(3, "tools/call", {
+            name: "watch_pull_request",
+            arguments: { url: "https://github.com/acme/app/pull/42" },
+          }),
+        ).toMatchObject({ error: { message: "Tool 'watch_pull_request' not found" } });
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "pull_request_read",
@@ -2097,7 +2104,7 @@ it.effect(
             "ci_rerun",
           ]),
         );
-        const noForgeTools = yield* listedTools("noForgeToken");
+        const { tools: noForgeTools } = yield* connect("noForgeToken");
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
         );
