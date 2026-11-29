@@ -156,7 +156,7 @@ function areaPath(line: string) {
   return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
 }
 
-function niceScale(peak: number, count: number): { max: number; ticks: readonly number[] } {
+export function niceScale(peak: number, count: number): { max: number; ticks: readonly number[] } {
   if (peak <= 0) return { max: 0, ticks: [0] };
 
   const rawStep = peak / count;
@@ -164,9 +164,13 @@ function niceScale(peak: number, count: number): { max: number; ticks: readonly 
   const normalized = rawStep / magnitude;
   const step = (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude;
 
-  const max = Math.ceil(peak / step) * step;
-  const ticks: number[] = [];
-  for (let value = 0; value <= max + step * 1e-6; value += step) ticks.push(value);
+  const stepCount = Math.ceil(peak / step);
+  if (!Number.isFinite(stepCount)) {
+    return { max: peak, ticks: Number.isFinite(peak) ? [0, peak] : [] };
+  }
+  // Rounding a finite peak up to the next step can overflow past Number.MAX_VALUE.
+  const max = Math.min(stepCount * step, Number.MAX_VALUE);
+  const ticks = Array.from({ length: stepCount + 1 }, (_, index) => Math.min(index * step, max));
   return { max, ticks };
 }
 
