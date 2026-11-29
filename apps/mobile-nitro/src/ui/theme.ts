@@ -111,6 +111,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     chevron: v["--color-chevron"],
     inputBorder: v["--color-input-border"],
     glassFallback: v["--color-glass-fallback"],
+    glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
     iconSubtle: v["--color-icon-subtle"],

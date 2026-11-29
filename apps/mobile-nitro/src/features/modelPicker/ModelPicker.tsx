@@ -64,7 +64,7 @@ const filtersAtom = Atom.make<Filters>({ favoritesOnly: false, showLegacy: false
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
-function useThreadPicks(ref: ThreadRef | null) {
+export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
   const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
@@ -94,6 +94,7 @@ function useThreadPicks(ref: ThreadRef | null) {
     ) ?? null;
   return {
     config,
+    projectId,
     options,
     selection,
     current,

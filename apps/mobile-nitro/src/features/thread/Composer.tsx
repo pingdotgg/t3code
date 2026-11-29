@@ -2,6 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type ComposerTrigger,
+  detectComposerTrigger,
+  replaceTextRange,
+} from "@t3tools/shared/composerTrigger";
 import * as Cause from "effect/Cause";
 import { useLayoutEffect, useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
@@ -37,7 +42,9 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { setFocusedTextSelection } from "../../ui/uikit.ts";
 import { AttachButton, AttachmentStrip } from "./AttachmentStrip.tsx";
+import { ComposerCommandMenu, type ComposerMenuEdit } from "./ComposerCommandMenu.tsx";
 import { useDictation } from "./dictation.ts";
 import {
   type ComposerSendPresentation,
@@ -55,6 +62,25 @@ const MAX_INPUT_HEIGHT = 140;
 const ROW_PADDING = 4;
 // The draft's text starts after the leading attach button.
 const TEXT_LEFT = ROW_PADDING + BUTTON + 2;
+
+type Selection = { readonly start: number; readonly end: number };
+
+function triggerAt(text: string, selection: Selection | null): ComposerTrigger | null {
+  if (selection === null || selection.start !== selection.end) return null;
+  return detectComposerTrigger(text, selection.end);
+}
+
+function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): boolean {
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.kind === b.kind &&
+      a.query === b.query &&
+      a.rangeStart === b.rangeStart &&
+      a.rangeEnd === b.rangeEnd)
+  );
+}
 
 function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -226,7 +252,9 @@ export function Composer(props: {
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
-  const selection = useRef<{ start: number; end: number } | null>(null);
+  const selection = useRef<Selection | null>(null);
+  // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
+  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -234,12 +262,38 @@ export function Composer(props: {
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
 
-  const replaceDraft = (text: string) => {
+  const track = (text: string, range: Selection | null) => {
+    selection.current = range;
+    const next = triggerAt(text, range);
+    setTrigger((current) => (sameTrigger(current, next) ? current : next));
+  };
+
+  const replaceDraft = (text: string, caret = text.length) => {
     draftRef.current = text;
-    selection.current = { start: text.length, end: text.length };
+    track(text, { start: caret, end: caret });
     setDraft(text);
     input.current?.setText(text);
   };
+
+  const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
+  useLayoutEffect(() => {
+    latestMenuEdit.current = (menuTrigger, replacement) => {
+      const result = replaceTextRange(
+        draftRef.current,
+        menuTrigger.rangeStart,
+        menuTrigger.rangeEnd,
+        replacement,
+      );
+      replaceDraft(result.text, result.cursor);
+      // setText keeps the old caret; put it after the insertion like apps/mobile.
+      setFocusedTextSelection(result.cursor);
+    };
+  });
+  const [menuEdit] = useState(() => {
+    const edit: ComposerMenuEdit = (menuTrigger, replacement) =>
+      latestMenuEdit.current(menuTrigger, replacement);
+    return edit;
+  });
 
   const latestReplaceDraft = useRef(replaceDraft);
   useLayoutEffect(() => {
@@ -398,6 +452,12 @@ export function Composer(props: {
         gap: 6,
       }}
     >
+      <ComposerCommandMenu
+        threadRef={props.threadRef}
+        trigger={capturing || transcribing || !editable ? null : trigger}
+        hasThread={props.run !== undefined}
+        onEdit={menuEdit}
+      />
       {props.accessory}
       {queuedEdit === null ? null : (
         <View
@@ -512,9 +572,10 @@ export function Composer(props: {
                   onTextChanged={(change) => {
                     draftRef.current = change.text;
                     setDraft(change.text);
+                    track(change.text, change.selectedTextRange ?? null);
                   }}
                   onSelectionChanged={(change) => {
-                    selection.current = change.selectedTextRange ?? null;
+                    track(change.text, change.selectedTextRange ?? null);
                   }}
                   // Unset height sizes the input to its text; the cap scrolls longer drafts.
                   // Padding is the text inset: it centres one line on the 40 pt buttons.
