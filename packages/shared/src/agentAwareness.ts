@@ -222,7 +222,7 @@ function headlineForPhase(phase: AgentAwarenessPhase): string {
   }
 }
 
-const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map();
+const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map<ThreadId, never>();
 
 // An async question outlives the subagent's run, but once that run ends the
 // parent is no longer waiting on the answer, so it stops counting as input.
