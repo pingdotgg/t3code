@@ -203,6 +203,21 @@ export class KinMemoryRulesChanged extends Schema.TaggedError<KinMemoryRulesChan
   },
 ) {}
 
+export class KinMemoryRulesPairAgain extends Schema.TaggedError<KinMemoryRulesPairAgain>()(
+  "KinMemoryRulesPairAgain",
+  { message: Schema.String },
+) {}
+
+export class KinMemoryRulesTooLarge extends Schema.TaggedError<KinMemoryRulesTooLarge>()(
+  "KinMemoryRulesTooLarge",
+  {
+    message: Schema.String,
+    revision: KinRulesRevision,
+    sizeBytes: NonNegativeInt,
+    maxBytes: NonNegativeInt,
+  },
+) {}
+
 const KIN_MEMORY_WS_METHODS = {
   undo: "kin.memory.undo",
   list: "kin.memory.list",
@@ -255,12 +270,23 @@ export const KinMemoryRpcs = [
   Rpc.make(KIN_MEMORY_WS_METHODS.readRules, {
     payload: KinMemoryReadRulesInput,
     success: KinMemoryRules,
-    error: Schema.Union([KinChatError, EnvironmentAuthorizationError]),
+    error: Schema.Union([
+      KinChatError,
+      EnvironmentAuthorizationError,
+      KinMemoryRulesPairAgain,
+      KinMemoryRulesTooLarge,
+    ]),
   }),
   Rpc.make(KIN_MEMORY_WS_METHODS.saveRules, {
     payload: KinMemorySaveRulesInput,
     success: KinMemoryRules,
-    error: Schema.Union([KinMemoryRulesChanged, KinChatError, EnvironmentAuthorizationError]),
+    error: Schema.Union([
+      KinMemoryRulesChanged,
+      KinChatError,
+      EnvironmentAuthorizationError,
+      KinMemoryRulesPairAgain,
+      KinMemoryRulesTooLarge,
+    ]),
   }),
 ] as const;
 

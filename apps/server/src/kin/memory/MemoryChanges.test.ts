@@ -65,6 +65,11 @@ const decodeHead = Schema.decodeUnknownSync(MemoryItemHead);
 
 it.effect.each([
   "owner client",
+  "renewed owner phone",
+  "owner desktop",
+  "reusable dev token",
+  "migration owner device",
+  "removed teammate",
   "co-owner client",
   "teammate client",
   "lead",
@@ -82,34 +87,62 @@ it.effect.each([
     const { owner } = Context.get(services, KinIdentity);
     const { orgId } = owner;
     const sql = yield* SqlClient.SqlClient;
+    const phone = kind === "renewed owner phone";
+    const teammate =
+      kind === "co-owner client" || kind === "teammate client" || kind === "removed teammate";
     const caller: AuthenticatedSession = {
       ...session,
       subject: kind === "owner coding-agent key" ? "kin-coding-agent" : kind,
-      method:
-        kind.endsWith("key") || kind === "agent MCP"
+      method: phone
+        ? "dpop-access-token"
+        : kind.endsWith("key") || kind === "agent MCP" || kind === "owner desktop"
           ? "bearer-access-token"
           : "browser-session-cookie",
-      scopes:
-        kind === "co-owner client" || kind === "teammate client"
-          ? [AuthKinChatScope]
-          : kind === "owner coding-agent key"
-            ? [AuthKinTasksScope]
-            : AuthStandardClientScopes,
+      ...(phone ? { proofKeyThumbprint: "fixture-phone-proof" } : {}),
+      scopes: teammate
+        ? [AuthKinChatScope]
+        : kind === "owner coding-agent key"
+          ? [AuthKinTasksScope]
+          : AuthStandardClientScopes,
     };
     yield* sql`INSERT INTO auth_sessions (session_id, subject, method, scopes, issued_at, expires_at, revoked_at)
       VALUES (${caller.sessionId}, ${caller.subject}, ${caller.method}, ${JSON.stringify(caller.scopes)}, '1970-01-01T00:00:00.000Z',
         ${kind === "expired owner client" ? "1969-12-31T23:59:59.000Z" : "2099-01-01T00:00:00.000Z"},
         ${kind === "revoked owner client" ? "1970-01-01T00:00:00.000Z" : null})`;
-    if (kind === "co-owner client" || kind === "teammate client") {
+    if (teammate) {
       const person = KinPersonId.make("fixture-teammate");
       yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, created_at, access)
         VALUES (${orgId}, ${person}, 'fern', 'Fern Cove', '1970-01-01T00:00:00.000Z',
           ${kind === "co-owner client" ? "co_owner" : "member"})`;
+      if (kind === "removed teammate")
+        yield* sql`UPDATE kin_people SET removed_at = '1970-01-01T00:00:00.000Z' WHERE person_id = ${person}`;
       yield* sql`INSERT INTO kin_session_bindings (org_id, session_id, person_id, bound_at)
         VALUES (${orgId}, ${caller.sessionId}, ${person}, 0)`;
     }
-    if (kind === "owner client" || kind.endsWith("owner client") || kind === "wrong company")
+    if (
+      kind === "owner client" ||
+      kind.endsWith("owner client") ||
+      kind === "wrong company" ||
+      phone
+    )
       yield* pairSession(caller.sessionId);
+    if (phone) {
+      yield* sql`UPDATE auth_sessions SET expires_at = '1970-01-01T00:00:00.000Z',
+        proof_key_thumbprint = ${caller.proofKeyThumbprint} WHERE session_id = ${caller.sessionId}`;
+      yield* sql`UPDATE auth_sessions SET expires_at = '2099-01-01T00:00:00.000Z'
+        WHERE session_id = ${caller.sessionId}`;
+    }
+    const via =
+      kind === "reusable dev token"
+        ? "reusable-dev-token"
+        : kind === "migration owner device"
+          ? "migration"
+          : kind === "owner desktop"
+            ? "desktop-bootstrap"
+            : undefined;
+    if (via !== undefined)
+      yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
+        VALUES (${caller.sessionId}, ${via}, 0)`;
     let writes = 0;
     const book = {
       text: "Use the silver ledger.",
@@ -134,6 +167,8 @@ it.effect.each([
       recordDecision: () => Effect.die("Unused"),
       items: () => Effect.succeed([]),
     });
+    if (kind === "removed teammate")
+      assert.deepStrictEqual(yield* Context.get(services, KinIdentity).resolve(caller), []);
     const target = kind === "wrong company" ? KinOrgId.make("fixture-other") : orgId;
     const wire = yield* makeKinHandlers(caller);
     const read = wire["kin.memory.readRules"]({ orgId: target });
@@ -142,10 +177,24 @@ it.effect.each([
       text: "New rules.",
       revision: null,
     });
-    if (kind === "owner client") {
+    if (kind === "owner client" || phone || kind === "owner desktop") {
       assert.deepStrictEqual(yield* read, book);
       assert.strictEqual((yield* save).text, "New rules.");
       assert.strictEqual(writes, 1);
+    } else if (kind === "migration owner device" || kind === "reusable dev token") {
+      for (const error of [yield* read.pipe(Effect.flip), yield* save.pipe(Effect.flip)]) {
+        if (kind === "migration owner device") {
+          assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
+          assert.strictEqual(
+            error.message,
+            "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+          );
+        } else {
+          if (error._tag !== "KinChatError") return assert.fail("Expected plain access refusal");
+          assert.strictEqual(error.reason, "not_allowed");
+        }
+      }
+      assert.strictEqual(writes, 0);
     } else {
       assert.strictEqual((yield* read.pipe(Effect.exit))._tag, "Failure");
       assert.strictEqual((yield* save.pipe(Effect.exit))._tag, "Failure");

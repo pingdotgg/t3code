@@ -663,19 +663,23 @@ it.effect(
         expect(yield* memory.readIndex(orgA)).toBe(before);
         // An old pin starts one background sync; the next local read stays on that pin.
         expect([repository.counts().fsck, repository.counts().remote]).toEqual([
-          checks.fsck + 1,
+          checks.fsck,
           checks.remote + 1,
         ]);
         expect(repository.counts().validations).toBeGreaterThan(checks.validations);
+        // The poll still scans the checkout, including fetched objects, and never adopts a bad head.
         repository.failFsck(true);
+        const trusted = yield* memory.anchor(orgA, "main");
+        yield* TestClock.adjust("5 minutes");
         expect((yield* memory.syncCheckout(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
-        expect(repository.counts().fsck).toBe(checks.fsck + 2);
-        // Until a sync passes, every wake-up re-runs it and refuses to start.
+        expect(yield* memory.anchor(orgA, "main")).toBe(trusted);
+        expect(repository.counts().fsck).toBe(checks.fsck + 1);
         expect((yield* memory.prepareWakeup(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
-        expect(repository.counts().fsck).toBe(checks.fsck + 3);
+        expect(repository.counts().fsck).toBe(checks.fsck + 1);
         repository.failFsck(false);
+        yield* memory.syncCheckout(orgA);
         yield* memory.prepareWakeup(orgA);
-        expect(repository.counts().fsck).toBe(checks.fsck + 4);
+        expect(repository.counts().fsck).toBe(checks.fsck + 2);
         yield* TestClock.adjust("1 hour");
         const refreshed = yield* memory.prepareWakeup(orgA);
         expect(yield* memory.readIndex(orgA)).not.toBe(before);
@@ -1114,6 +1118,69 @@ it.effect.each(["healthy", "slow"] as const)("turn-start memory sync with a %s r
         memoryTestLayer.pipe(
           Layer.provide(configLayer(`${root}/state`, remote)),
           Layer.provide(intercepted),
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provide(Layer.mergeAll(gitLayer, NodeServices.layer, databaseLayer)),
+    Effect.scoped,
+  ),
+);
+
+it.effect("the scheduled integrity check rejects corruption in newly fetched history", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const { root, source, git, commit } = yield* fixtureRepository();
+    const remote = `${root}/audit.git`;
+    yield* git(root, ["clone", "--bare", "--", source, remote]);
+    const auditing = yield* Deferred.make<void>();
+    const auditMayFinish = yield* Deferred.make<void>();
+    let damagedBlob: string | undefined;
+    const corrupt = Layer.succeed(VcsProcess.VcsProcess, {
+      run: Effect.fn("MemoryTest.corruptFetchedObject")(function* (input) {
+        if (input.args.includes("fsck") && damagedBlob !== undefined) {
+          yield* Deferred.succeed(auditing, undefined);
+          yield* Deferred.await(auditMayFinish);
+          const object = `${input.cwd}/.git/objects/${damagedBlob.slice(0, 2)}/${damagedBlob.slice(2)}`;
+          yield* fs.remove(object).pipe(Effect.orDie);
+          yield* fs.writeFileString(object, "Invented damage.").pipe(Effect.orDie);
+          damagedBlob = undefined;
+        }
+        return yield* vcs.run(input);
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const memory = yield* Memory.Memory;
+      const initial = yield* memory.prepareWakeup(orgA, "first");
+      const historic = "history-only.txt";
+      yield* fs.writeFileString(`${source}/${historic}`, "Invented prior history.");
+      yield* commit(source);
+      const blob = yield* git(source, ["rev-parse", `HEAD:${historic}`]);
+      yield* fs.remove(`${source}/${historic}`);
+      yield* fs.writeFileString(`${source}/rules.md`, "Use the teal ledger.\n");
+      const external = yield* commit(source);
+      yield* git(source, ["push", "--", remote, "main"]);
+      expect(external).not.toBe(initial.head);
+      damagedBlob = blob;
+      yield* TestClock.adjust("5 minutes");
+      const audit = yield* memory.syncCheckout(orgA).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(auditing);
+      const turn = yield* memory.prepareWakeup(orgA, "during-audit");
+      expect(turn.head).toBe(initial.head);
+      yield* Deferred.succeed(auditMayFinish, undefined);
+      expect(yield* Fiber.join(audit)).toMatchObject({ _tag: "MemoryError", operation: "git" });
+      expect(damagedBlob).toBeUndefined();
+      expect(yield* memory.anchor(orgA, "main")).toBe(initial.head);
+      expect(yield* memory.prepareWakeup(orgA, "second").pipe(Effect.flip)).toMatchObject({
+        _tag: "MemoryError",
+        operation: "git",
+      });
+    }).pipe(
+      Effect.provide(
+        memoryTestLayer.pipe(
+          Layer.provide(configLayer(`${root}/state`, remote)),
+          Layer.provide(corrupt),
         ),
       ),
     );

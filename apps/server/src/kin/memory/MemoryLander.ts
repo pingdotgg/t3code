@@ -876,8 +876,14 @@ const make = Effect.gen(function* () {
     for (let attempt = 0; attempt < 3; attempt++) {
       const state = yield* memory.landingState(orgId);
       if (state === undefined || state.remote === undefined || !state.remote.descends) return;
-      if (!state.remote.pending) return;
-      if (state.remote.head === rejected) break;
+      if (!state.remote.pending) {
+        yield* recovery.writeEpisode?.(orgId, "online-copy", undefined) ?? Effect.void;
+        return;
+      }
+      if (state.remote.head === rejected) {
+        yield* recovery.writeEpisode?.(orgId, "online-copy", "direct-push-refused") ?? Effect.void;
+        break;
+      }
       const ref = `refs/heads/${main}`;
       // This is a verified fast-forward; the expected tip also rejects a rewind during the push.
       const pushed = yield* git(orgId, state.writer, [
@@ -889,6 +895,7 @@ const make = Effect.gen(function* () {
       ]).pipe(Effect.isSuccess);
       if (pushed) {
         yield* memory.rememberPublished(orgId, state.remote.head, state.local);
+        yield* recovery.writeEpisode?.(orgId, "online-copy", undefined) ?? Effect.void;
         return;
       }
       rejected = state.remote.head;
