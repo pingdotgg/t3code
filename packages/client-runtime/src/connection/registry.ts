@@ -111,7 +111,11 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: { readonly knownAddressOnly?: boolean; readonly useRegistrationLabel?: boolean },
+      options?: {
+        readonly knownAddressOnly?: boolean;
+        readonly useRegistrationLabel?: boolean;
+        readonly sshTunnelClaim?: string;
+      },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
@@ -580,7 +584,11 @@ export const make = Effect.gen(function* () {
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: { readonly knownAddressOnly?: boolean; readonly useRegistrationLabel?: boolean },
+    options?: {
+      readonly knownAddressOnly?: boolean;
+      readonly useRegistrationLabel?: boolean;
+      readonly sshTunnelClaim?: string;
+    },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
@@ -616,7 +624,11 @@ export const make = Effect.gen(function* () {
           }
           entry = next.entry;
         }
-        yield* registrations.register(registration, persistedRoutes(entry));
+        yield* registrations.register(
+          registration,
+          persistedRoutes(entry),
+          options?.sshTunnelClaim,
+        );
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
@@ -954,6 +966,8 @@ export const make = Effect.gen(function* () {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
   }) {
+    // Keep lock acquisition interruptible. Once locked, publish the result of a
+    // catalog write even if the session closes while desktop IPC is pending.
     return yield* withLeaseLock(
       input.environmentId,
       Effect.gen(function* () {
@@ -997,13 +1011,13 @@ export const make = Effect.gen(function* () {
           new Map(current).set(input.environmentId, next),
         );
         return Option.some(next);
-      }),
+      }).pipe(Effect.uninterruptible),
     ).pipe(
-      Effect.catch((error) =>
+      Effect.tapError((error) =>
         Effect.logWarning("Could not save routes learned from the environment.", {
           environmentId: input.environmentId,
           error,
-        }).pipe(Effect.as(Option.none<ConnectionCatalogEntry>())),
+        }),
       ),
     );
   });
