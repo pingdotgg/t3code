@@ -46,7 +46,12 @@ describe("projectMonogram", () => {
     ["নতুন ক্ষেত্র", "নক্ষে"],
     ["ক্ষেত্র", "ক্ষেত্র"],
     ["ক্ষেত্র2 পরিকল্পনা", "ক্ষে2"],
-  ])("keeps Bengali conjuncts intact in %s", (name, expected) => {
+    ["র\u200D্যাশ পরিকল্পনা", "র\u200D্যাপ"],
+    ["ક્ષેત્ર યોજના", "ક્ષેયો"],
+    ["ସ୍ଥାନ ଯୋଜନା", "ସ୍ଥାଯୋ"],
+    ["క్షేత్రం ప్రణాళిక", "క్షేప్ర"],
+    ["ക്ഷേത്രം പദ്ധതി", "ക്ഷേപ"],
+  ])("keeps conjuncts intact in %s", (name, expected) => {
     expect(projectMonogram(name)).toBe(expected);
   });
 
