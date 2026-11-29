@@ -328,4 +328,36 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
+
+  let attemptReads = 0;
+  const longRuns = Array.from({ length: 20 }, (_, index) =>
+    run(index + 1, claudeThread, {
+      requestedAt: DateTime.makeUnsafe(`2026-10-03T10:${String(index).padStart(2, "0")}:00.000Z`),
+      ...(index === 0
+        ? { delegatedCompletion: { disposition: "stopped", nextGeneration: 1, delivery: null } }
+        : {}),
+    }),
+  );
+  const countedAttempts = longRuns.map((source) => ({
+    id: source.activeAttemptId!,
+    get runId() {
+      attemptReads += 1;
+      return source.id;
+    },
+  }));
+  const atLatestRequest = task("at-latest-request", {
+    completedAt: DateTime.makeUnsafe("2026-10-03T10:19:00.000Z"),
+  });
+  assert.deepEqual(
+    pendingStoppedDelegatedTasks({
+      providerThreadId: claudeThread,
+      runs: longRuns,
+      providerTurns: longRuns.map(turnFor),
+      attempts: countedAttempts,
+      subagents: [stopped, atLatestRequest],
+      compactionMessageIds: new Set(),
+    }),
+    [atLatestRequest],
+  );
+  assert.isAtMost(attemptReads, countedAttempts.length);
 });

@@ -172,28 +172,14 @@ export function pendingStoppedDelegatedTasks(input: {
   readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
   readonly compactionMessageIds: ReadonlySet<string>;
 }): ReadonlyArray<OrchestrationV2Subagent> {
-  const stoppedRunIds = new Set(
-    input.runs
-      .filter((run) => run.providerThreadId === input.providerThreadId && cohortWasStopped(run))
-      .map((run) => run.id),
-  );
+  const stoppedRunIds = new Set<string>();
+  for (const run of input.runs) {
+    if (run.providerThreadId === input.providerThreadId && cohortWasStopped(run)) {
+      stoppedRunIds.add(run.id);
+    }
+  }
   if (stoppedRunIds.size === 0) return [];
-  const completedAttemptIds = new Set(
-    input.providerTurns
-      .filter((turn) => turn.status === "completed")
-      .map((turn) => turn.runAttemptId),
-  );
-  const toldRunRequests = input.runs
-    .filter(
-      (run) =>
-        run.providerThreadId === input.providerThreadId &&
-        !input.compactionMessageIds.has(run.userMessageId) &&
-        input.attempts.some(
-          (attempt) => attempt.runId === run.id && completedAttemptIds.has(attempt.id),
-        ),
-    )
-    .map((run) => DateTime.toEpochMillis(run.requestedAt));
-  return input.subagents.filter(
+  const candidates = input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
       task.runId !== null &&
@@ -201,10 +187,35 @@ export function pendingStoppedDelegatedTasks(input: {
       task.status === "interrupted" &&
       task.cancelledRunId === undefined &&
       task.completionDelivery?.state === "disposed" &&
-      task.completedAt !== null &&
-      !toldRunRequests.some(
-        (requestedAt) => requestedAt > DateTime.toEpochMillis(task.completedAt!),
-      ),
+      task.completedAt !== null,
+  );
+  if (candidates.length === 0) return [];
+  const completedAttemptIds = new Set<string>();
+  for (const turn of input.providerTurns) {
+    if (turn.status === "completed" && turn.runAttemptId !== null) {
+      completedAttemptIds.add(turn.runAttemptId);
+    }
+  }
+  if (completedAttemptIds.size === 0) return candidates;
+  const completedRunIds = new Set<string>();
+  for (const attempt of input.attempts) {
+    if (completedAttemptIds.has(attempt.id)) completedRunIds.add(attempt.runId);
+  }
+  if (completedRunIds.size === 0) return candidates;
+  let latestToldRequest = -Infinity;
+  for (const run of input.runs) {
+    if (
+      run.providerThreadId === input.providerThreadId &&
+      !input.compactionMessageIds.has(run.userMessageId) &&
+      completedRunIds.has(run.id)
+    ) {
+      const requestedAt = DateTime.toEpochMillis(run.requestedAt);
+      if (requestedAt > latestToldRequest) latestToldRequest = requestedAt;
+    }
+  }
+  if (latestToldRequest === -Infinity) return candidates;
+  return candidates.filter(
+    (task) => !(latestToldRequest > DateTime.toEpochMillis(task.completedAt!)),
   );
 }
 
