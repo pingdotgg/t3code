@@ -16,6 +16,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  resolveHttpQuotaDriver,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
@@ -413,9 +414,22 @@ export function UsageLimitsSection({
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
+                const quotaAccounts = source.quotaAccounts?.filter((account) => {
+                  const driver = resolveHttpQuotaDriver(account, config.providers);
+                  return driver === null || isVisible(driver);
+                });
+                const droppedAccounts = accounts.length === 0 && source.accounts.length > 0;
+                const droppedQuotas =
+                  (quotaAccounts?.length ?? 0) === 0 && (source.quotaAccounts?.length ?? 0) > 0;
+                return droppedAccounts || droppedQuotas
                   ? []
-                  : [{ ...source, accounts }];
+                  : [
+                      {
+                        ...source,
+                        accounts,
+                        ...(quotaAccounts !== undefined ? { quotaAccounts } : {}),
+                      },
+                    ];
               }),
             },
           },
