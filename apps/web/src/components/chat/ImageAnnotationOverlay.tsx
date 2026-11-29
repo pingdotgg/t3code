@@ -152,8 +152,12 @@ function positionLabel(
   context.font = labelFont(draft.size);
   context.direction = "ltr";
   context.textAlign = "left";
+  const unscaled = context.measureText(text);
+  const width = unscaled.actualBoundingBoxLeft + unscaled.actualBoundingBoxRight;
+  const size = draft.size * Math.min(1, image.width / (width + labelOutlineWidth(draft.size) + 2));
+  context.font = labelFont(size);
   const metrics = context.measureText(text);
-  const pad = labelOutlineWidth(draft.size) / 2;
+  const pad = labelOutlineWidth(size) / 2;
   const left = metrics.actualBoundingBoxLeft + pad;
   const right = metrics.actualBoundingBoxRight + pad;
   const top = metrics.actualBoundingBoxAscent + pad;
@@ -166,7 +170,7 @@ function positionLabel(
     x,
     y,
     text,
-    size: draft.size,
+    size,
     color: draft.color,
     outline: draft.outline,
     bounds: { x: x - left, y: y - top, width: left + right, height: top + bottom },

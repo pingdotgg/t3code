@@ -88,7 +88,12 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const maxHeight = Math.max(1, Math.min(viewerSize.height * 0.86, viewerSize.height - 160));
+  // A narrow drawing toolbar can wrap to three rows above the image.
+  const toolbarSpace = overlay && viewerSize.width < 768 ? 128 : 0;
+  const maxHeight = Math.max(
+    1,
+    Math.min(viewerSize.height * 0.86, viewerSize.height - 160 - toolbarSpace),
+  );
   // A vector scales without loss, and an SVG without width and height reports a tiny default size.
   const fit = Math.min(
     mimeType === "image/svg+xml" ? Infinity : 1,
