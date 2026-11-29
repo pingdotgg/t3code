@@ -22,7 +22,6 @@ import { useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
 import { formatBytes } from "../../lib/formatBytes";
@@ -111,13 +110,10 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
       message={title}
       tone="warning"
       singleLine
-      action={{
-        label: expanded ? gt("Less") : gt("Details"),
-        onPress: () => setExpanded(!expanded),
-      }}
       dismissMode="swipe"
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
       expanded={expanded}
+      onExpandedChange={setExpanded}
     >
       <Details
         strained={strained}
@@ -160,29 +156,30 @@ function Details(props: {
       <AppText textRole="footnote" className="text-foreground-muted">
         {gt("Dismiss notice")}
       </AppText>
-      <View className="-mt-1 flex-row flex-wrap gap-2">
+      <View className="-mt-1 flex-row flex-wrap gap-x-5 gap-y-2">
         {props.canHideUntilClear ? (
-          <Button
-            label={gt("Until it clears")}
-            tone="secondary"
-            size="compact"
-            onPress={() => props.onHide("untilClear")}
-          />
+          <HideOption label={gt("Until it clears")} onPress={() => props.onHide("untilClear")} />
         ) : null}
-        <Button
-          label={gt("1 hour")}
-          tone="secondary"
-          size="compact"
-          onPress={() => props.onHide("hour")}
-        />
-        <Button
-          label={gt("Tomorrow")}
-          tone="secondary"
-          size="compact"
-          onPress={() => props.onHide("tomorrow")}
-        />
+        <HideOption label={gt("1 hour")} onPress={() => props.onHide("hour")} />
+        <HideOption label={gt("Tomorrow")} onPress={() => props.onHide("tomorrow")} />
       </View>
     </View>
+  );
+}
+
+/** Text actions, so all three fit on one line in a phone-width pill. */
+function HideOption(props: { readonly label: string; readonly onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      hitSlop={12}
+      onPress={props.onPress}
+      className="active:opacity-70"
+    >
+      <AppText textRole="footnote" className="font-t3-medium text-primary-text">
+        {props.label}
+      </AppText>
+    </Pressable>
   );
 }
 

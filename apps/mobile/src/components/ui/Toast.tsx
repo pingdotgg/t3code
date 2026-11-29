@@ -2,7 +2,14 @@ import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -32,9 +39,10 @@ export type ToastProps = {
   readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
-  /** Details the notice expands to reveal below the message while `expanded`. */
+  /** Details a chevron beside the message reveals below it while `expanded`. */
   readonly children?: ReactNode;
   readonly expanded?: boolean;
+  readonly onExpandedChange?: (expanded: boolean) => void;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -83,6 +91,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           "flex-row items-center gap-3",
           // Match the leading inset to the action label's, which sits inside the button's padding.
           Platform.OS === "ios" && inlineAction && action && "pl-5",
+          Platform.OS === "ios" && props.onExpandedChange && "pl-3",
         )}
       >
         {props.busy ? (
@@ -120,6 +129,12 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           ) : null}
         </View>
         {inlineAction && action ? <View className="self-center">{action}</View> : null}
+        {props.onExpandedChange ? (
+          <Disclosure
+            expanded={props.expanded === true}
+            onExpandedChange={props.onExpandedChange}
+          />
+        ) : null}
         {props.onDismiss && props.dismissMode !== "swipe" ? (
           <IconButton
             accessibilityLabel={gt("Dismiss message")}
@@ -152,6 +167,37 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     </View>
   ) : (
     surface
+  );
+}
+
+function Disclosure(props: {
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
+  const gt = useGT();
+  const { expanded } = props;
+  const turn = useDerivedValue(() =>
+    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING),
+  );
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${turn.value * 180}deg` }],
+  }));
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Details")}
+      accessibilityState={{ expanded }}
+      hitSlop={4}
+      onPress={() => props.onExpandedChange(!expanded)}
+      className={cn(
+        "items-center justify-center rounded-full bg-secondary active:opacity-70",
+        Platform.OS === "ios" ? "size-10" : "size-12",
+      )}
+    >
+      <Animated.View style={chevronStyle}>
+        <SymbolView name="chevron.up" size={16} tintColorClassName="accent-secondary-foreground" />
+      </Animated.View>
+    </Pressable>
   );
 }
 
