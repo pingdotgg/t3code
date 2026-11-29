@@ -125,7 +125,11 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: { readonly knownAddressOnly?: boolean; readonly useRegistrationLabel?: boolean },
+      options?: {
+        readonly knownAddressOnly?: boolean;
+        readonly useRegistrationLabel?: boolean;
+        readonly sshTunnelClaim?: string;
+      },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
@@ -492,23 +496,20 @@ export const make = Effect.gen(function* () {
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
+      Stream.mapEffect(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: () => Effect.option(acquireSupervisor(environmentId)),
+        }),
+      ),
+      Stream.changesWith(
+        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+      ),
       Stream.switchMap(
         Option.match({
           onNone: () => Stream.empty,
-          onSome: () =>
-            Stream.unwrap(
-              acquireSupervisor(environmentId).pipe(
-                Effect.match({
-                  onFailure: () => Stream.empty,
-                  onSuccess: (supervisor) =>
-                    Stream.provideService(
-                      stream,
-                      EnvironmentSupervisor.EnvironmentSupervisor,
-                      supervisor,
-                    ),
-                }),
-              ),
-            ),
+          onSome: (supervisor) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         }),
       ),
     );
@@ -636,7 +637,11 @@ export const make = Effect.gen(function* () {
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: { readonly knownAddressOnly?: boolean; readonly useRegistrationLabel?: boolean },
+    options?: {
+      readonly knownAddressOnly?: boolean;
+      readonly useRegistrationLabel?: boolean;
+      readonly sshTunnelClaim?: string;
+    },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
@@ -686,7 +691,11 @@ export const make = Effect.gen(function* () {
           const credential = stored.value.value;
           return credential._tag === "BearerConnectionCredential" ? credential.token : undefined;
         });
-        yield* registrations.register(registration, persistedRoutes(entry));
+        yield* registrations.register(
+          registration,
+          persistedRoutes(entry),
+          options?.sshTunnelClaim,
+        );
         if (
           registration._tag === "BearerConnectionRegistration" &&
           previousToken !== undefined &&
@@ -1190,6 +1199,8 @@ export const make = Effect.gen(function* () {
     readonly discoveryOrigins: ReadonlyArray<string>;
   }) {
     const lanCredential = yield* ensureLanCredential(input);
+    // Keep lock acquisition interruptible. Once locked, publish the result of a
+    // catalog write even if the session closes while desktop IPC is pending.
     return yield* withLeaseLock(
       input.environmentId,
       Effect.gen(function* () {
@@ -1260,13 +1271,13 @@ export const make = Effect.gen(function* () {
           new Map(current).set(input.environmentId, next),
         );
         return Option.some(next);
-      }),
+      }).pipe(Effect.uninterruptible),
     ).pipe(
-      Effect.catch((error) =>
+      Effect.tapError((error) =>
         Effect.logWarning("Could not save routes learned from the environment.", {
           environmentId: input.environmentId,
           error,
-        }).pipe(Effect.as(Option.none<ConnectionCatalogEntry>())),
+        }),
       ),
     );
   });

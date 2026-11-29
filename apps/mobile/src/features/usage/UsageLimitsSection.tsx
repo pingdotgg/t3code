@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { environmentIdsKey } from "@t3tools/client-runtime/state/usage";
 import {
   type EnvironmentId,
   type ProviderConsumeResetCreditInput,
@@ -26,7 +27,6 @@ import type { MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { useNowMinuteMs } from "../../lib/clock";
 import {
-  environmentIdsKey,
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,

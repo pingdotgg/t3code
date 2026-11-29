@@ -34,6 +34,8 @@ const KNOWN_SHARED_DIRECTORIES = new Set([
   "thread-writer-locks",
 ]);
 
+// Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
+const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -61,7 +63,10 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
     [
       ...new Set([
         ...KNOWN_SHARED_DIRECTORIES,
-        ...sharedNames.filter((name) => !SHADOW_LOCAL_ENTRY_NAMES.has(name)),
+        ...sharedNames.filter(
+          (name) =>
+            !SHADOW_LOCAL_ENTRY_NAMES.has(name) && !PARTITIONED_MODELS_CACHE_PATTERN.test(name),
+        ),
       ]),
     ].map((name) => ({
       name,
@@ -257,10 +262,33 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     );
   }
 
+  const fileSystem = yield* FileSystem.FileSystem;
+  const shadowEntryNames = yield* fileSystem.readDirectory(effectiveHomePath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeed([])
+          : Effect.fail(
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: layout.sharedHomePath,
+                effectiveHomePath,
+                operation: "readDirectory",
+                path: effectiveHomePath,
+                cause,
+              }),
+            ),
+    }),
+  );
   yield* materializeHomeOverlay({
     sharedRoot: layout.sharedHomePath,
     accountDir: effectiveHomePath,
-    policy: CODEX_OVERLAY_POLICY,
+    policy: {
+      ...CODEX_OVERLAY_POLICY,
+      healIfLinked: [
+        ...CODEX_OVERLAY_POLICY.healIfLinked,
+        ...shadowEntryNames.filter((name) => PARTITIONED_MODELS_CACHE_PATTERN.test(name)),
+      ],
+    },
   }).pipe(Effect.mapError(toCodexShadowHomeError));
 });
 
