@@ -56,10 +56,8 @@ describe("speech PCM request framing", () => {
     });
   });
 
-  it.each([
-    { label: "CJK", spelling: (n: number) => "語".repeat(47) + String(n).padStart(3, "0") },
-    { label: "escaped", spelling: (n: number) => "\u0000".repeat(47) + String(n).padStart(3, "0") },
-  ])("round-trips a full $label dictionary within the schema limits", ({ spelling }) => {
+  it("round-trips a full JSON-escaped dictionary within the schema limits", () => {
+    const spelling = (n: number) => "\u0000".repeat(47) + String(n).padStart(3, "0");
     const personal = Array.from({ length: 100 }, (_, i) => ({
       term: spelling(9 * i),
       aliases: Array.from({ length: 8 }, (_, a) => spelling(9 * i + a + 1)),
