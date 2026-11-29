@@ -480,11 +480,10 @@ describe("getComposerReasoningStep", () => {
 describe("resolveComposerBottomRowMode", () => {
   const base = {
     hasPinnedModels: true,
-    hasPendingQuestion: false,
+    answeringQuestion: false,
     threadStarted: false,
     isTurnRunning: false,
     isEditingQueuedMessage: false,
-    canResume: false,
     override: null,
   } as const;
 
@@ -495,7 +494,7 @@ describe("resolveComposerBottomRowMode", () => {
     });
   });
 
-  it("defaults to custom controls after the first prompt, while running, resuming, or editing a queued prompt", () => {
+  it("defaults to custom controls after the first prompt, while running, or editing a queued prompt", () => {
     expect(resolveComposerBottomRowMode({ ...base, threadStarted: true })).toStrictEqual({
       canUsePinMode: true,
       mode: "custom",
@@ -505,10 +504,6 @@ describe("resolveComposerBottomRowMode", () => {
       mode: "custom",
     });
     expect(resolveComposerBottomRowMode({ ...base, isEditingQueuedMessage: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "custom",
-    });
-    expect(resolveComposerBottomRowMode({ ...base, canResume: true })).toStrictEqual({
       canUsePinMode: true,
       mode: "custom",
     });
@@ -527,7 +522,7 @@ describe("resolveComposerBottomRowMode", () => {
     });
   });
 
-  it("disables pin mode without pins or while answering a pending question", () => {
+  it("disables pin mode without pins or while the composer answers a question", () => {
     expect(
       resolveComposerBottomRowMode({ ...base, hasPinnedModels: false, override: "pins" }),
     ).toStrictEqual({
@@ -535,7 +530,7 @@ describe("resolveComposerBottomRowMode", () => {
       mode: "custom",
     });
     expect(
-      resolveComposerBottomRowMode({ ...base, hasPendingQuestion: true, override: "pins" }),
+      resolveComposerBottomRowMode({ ...base, answeringQuestion: true, override: "pins" }),
     ).toStrictEqual({
       canUsePinMode: false,
       mode: "custom",

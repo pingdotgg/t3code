@@ -543,9 +543,89 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
-  const instanceIndicatorBackground = composerControlsCollapsed
-    ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
-    : "var(--contrast-input)";
+  const restingBlockDefs = showModeBlock
+    ? [
+        {
+          id: "mode",
+          content: (
+            <ComposerFooterModeControls
+              runtimeMode={compatibleRuntimeMode}
+              runtimeModeOptions={compatibleRuntimeModeOptions}
+              size={controlSize}
+              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+              accessDisplay={accessDisplay}
+              emphasized={!accessMatchesDefault}
+              onRuntimeModeChange={handleRuntimeModeChange}
+            />
+          ),
+        },
+      ]
+    : [];
+  // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
+  const bareComposerModelPicker = (
+    <ComposerModelPicker
+      environmentId={environmentId}
+      workspaceCwd={props.workspaceCwd}
+      compact={false}
+      isComposerOwned
+      // The trigger grows away from this edge when its model or effort label changes.
+      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      disabled={providerCatalogPending || isSendBusy}
+      multipleModelsEnabled={multipleModelsEnabled}
+      multipleModelSelections={multipleModelSelections}
+      onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
+      selectedModelSelection={selectedModelSelection}
+      onProviderModelSelect={onProviderModelSelect}
+      activeInstanceId={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+          : selectedInstanceId
+      }
+      model={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
+          : selectedModelForPickerWithCustomFallback
+      }
+      lockedProvider={lockedProvider}
+      lockedContinuationGroupKey={lockedContinuationGroupKey}
+      instanceEntries={providerInstanceEntries}
+      keybindings={keybindings}
+      modelOptionsByInstance={modelOptionsByInstance}
+      size={controlSize}
+      triggerClassName={cn(
+        "group/model-trigger h-full rounded-none border-0",
+        MODEL_TRIGGER_STATES,
+        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+      )}
+      triggerSuffix={effort.suffix}
+      triggerDetail={effort.detail}
+      triggerShortcuts={
+        pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
+      }
+      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      footer={
+        <ComposerPickerFooter
+          traits={traitsInput}
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={compatibleRuntimeModeOptions}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
+      }
+      terminalOpen={terminalOpen}
+      open={modelPickerOpen}
+      instanceIndicatorBackground={
+        composerControlsCollapsed
+          ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
+          : "var(--contrast-input)"
+      }
+      {...(modelPickerIconClassName
+        ? { activeProviderIconClassName: modelPickerIconClassName }
+        : {})}
+      onOpenChange={onModelPickerOpenChange}
+      getModelDisabledReason={getModelDisabledReason}
+      onOpenProviderSetup={onOpenProviderSetup}
+    />
+  );
   const activeDescriptors = traitsInput
     ? getProviderOptionDescriptors({
         caps: getProviderModelCapabilities(selectedProviderModels, selectedModel, selectedProvider),
@@ -571,27 +651,8 @@ export function ComposerControlsBar(props: {
       : null;
   const isCurrentModelPinned =
     currentPinCandidate !== null && pins.some((pin) => modelPinsEqual(pin, currentPinCandidate));
-  const restingBlockDefs = showModeBlock
-    ? [
-        {
-          id: "mode",
-          content: (
-            <ComposerFooterModeControls
-              runtimeMode={compatibleRuntimeMode}
-              runtimeModeOptions={compatibleRuntimeModeOptions}
-              size={controlSize}
-              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
-              accessDisplay={accessDisplay}
-              emphasized={!accessMatchesDefault}
-              onRuntimeModeChange={handleRuntimeModeChange}
-            />
-          ),
-        },
-      ]
-    : [];
   const pinTriggerDisabled = providerCatalogPending || isSendBusy || currentPinCandidate === null;
   const pinTooltipLabel = isCurrentModelPinned ? gt("Unpin model") : gt("Pin model");
-  // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <div
       data-chat-provider-model-segmented="true"
@@ -600,64 +661,7 @@ export function ComposerControlsBar(props: {
         controlSize === "xs" ? "h-7 sm:h-6" : "h-8 sm:h-7",
       )}
     >
-      <ComposerModelPicker
-        environmentId={environmentId}
-        workspaceCwd={props.workspaceCwd}
-        compact={false}
-        isComposerOwned
-        // The trigger grows away from this edge when its model or effort label changes.
-        popupAlign={composerControlsCollapsed ? "start" : "end"}
-        disabled={providerCatalogPending || isSendBusy}
-        multipleModelsEnabled={multipleModelsEnabled}
-        multipleModelSelections={multipleModelSelections}
-        onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
-        selectedModelSelection={selectedModelSelection}
-        onProviderModelSelect={onProviderModelSelect}
-        activeInstanceId={
-          providerCatalogPending
-            ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
-            : selectedInstanceId
-        }
-        model={
-          providerCatalogPending
-            ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
-            : selectedModelForPickerWithCustomFallback
-        }
-        lockedProvider={lockedProvider}
-        lockedContinuationGroupKey={lockedContinuationGroupKey}
-        instanceEntries={providerInstanceEntries}
-        keybindings={keybindings}
-        modelOptionsByInstance={modelOptionsByInstance}
-        size={controlSize}
-        triggerClassName={cn(
-          "group/model-trigger h-full rounded-none border-0",
-          MODEL_TRIGGER_STATES,
-          composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
-        )}
-        triggerSuffix={effort.suffix}
-        triggerDetail={effort.detail}
-        triggerShortcuts={
-          pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
-        }
-        effortColumn={<ComposerEffortColumn traits={traitsInput} />}
-        footer={
-          <ComposerPickerFooter
-            traits={traitsInput}
-            runtimeMode={compatibleRuntimeMode}
-            runtimeModeOptions={compatibleRuntimeModeOptions}
-            onRuntimeModeChange={handleRuntimeModeChange}
-          />
-        }
-        terminalOpen={terminalOpen}
-        open={modelPickerOpen}
-        instanceIndicatorBackground={instanceIndicatorBackground}
-        {...(modelPickerIconClassName
-          ? { activeProviderIconClassName: modelPickerIconClassName }
-          : {})}
-        onOpenChange={onModelPickerOpenChange}
-        getModelDisabledReason={getModelDisabledReason}
-        onOpenProviderSetup={onOpenProviderSetup}
-      />
+      {bareComposerModelPicker}
       <Tooltip>
         <TooltipTrigger
           render={

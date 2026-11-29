@@ -202,11 +202,11 @@ export type ComposerBottomRowMode = "pins" | "custom";
 
 export interface ComposerBottomRowModeInput {
   readonly hasPinnedModels: boolean;
-  readonly hasPendingQuestion: boolean;
+  /** The composer itself is answering a question, so its footer belongs to that answer. */
+  readonly answeringQuestion: boolean;
   readonly threadStarted: boolean;
   readonly isTurnRunning: boolean;
   readonly isEditingQueuedMessage: boolean;
-  readonly canResume: boolean;
   readonly override: ComposerBottomRowMode | null;
 }
 
@@ -214,7 +214,7 @@ export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput):
   readonly canUsePinMode: boolean;
   readonly mode: ComposerBottomRowMode;
 } {
-  const canUsePinMode = input.hasPinnedModels && !input.hasPendingQuestion;
+  const canUsePinMode = input.hasPinnedModels && !input.answeringQuestion;
   if (!canUsePinMode) {
     return { canUsePinMode: false, mode: "custom" };
   }
@@ -222,10 +222,7 @@ export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput):
     return { canUsePinMode: true, mode: input.override };
   }
   const defaultToPinMode =
-    !input.threadStarted &&
-    !input.isTurnRunning &&
-    !input.isEditingQueuedMessage &&
-    !input.canResume;
+    !input.threadStarted && !input.isTurnRunning && !input.isEditingQueuedMessage;
   return {
     canUsePinMode: true,
     mode: defaultToPinMode ? "pins" : "custom",
