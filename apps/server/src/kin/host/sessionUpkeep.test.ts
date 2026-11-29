@@ -194,7 +194,7 @@ it.effect.each([
   ["two misses in a row despite newer real turns", [miss, miss], -2 * 24 * 60, false],
   ["two misses outside of fourteen days", [miss, miss], -15 * 24 * 60, true],
   ["a miss, a hit, and a miss, then a newer turn", [miss, usage, miss], -2 * 24 * 60, true],
-  ["a miss, a real turn, and a miss, then a newer turn", [miss, miss], null, true],
+  ["a real turn between two misses does not break the streak", [miss, miss], null, false],
 ] as const)("prices recent keep-warm history: %s", ([, pings, minutesAgo, due]) =>
   Effect.gen(function* () {
     yield* seed([10, ...Array<number>(20).fill(65)]);

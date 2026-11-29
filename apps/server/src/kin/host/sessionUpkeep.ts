@@ -108,13 +108,14 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
       ? costUnits(sample)
       : undefined;
   if (measured?.status === "completed" && price !== undefined && price > rewrite) {
-    const [previous] = yield* sql<{ kind: string; status: string; tokens: string | null }>`
-      SELECT kind, status, tokens_json AS tokens FROM kin_wakeups
-      WHERE cache_part = ${part.fingerprint} AND cache_request_started_at >= ${cutoff}
+    // A real turn permits the retry; only another upkeep request can break its miss streak.
+    const [previous] = yield* sql<{ status: string; tokens: string | null }>`
+      SELECT status, tokens_json AS tokens FROM kin_wakeups
+      WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep' AND cache_request_started_at >= ${cutoff}
         AND (cache_request_started_at, wakeup_id) < (${measured.requestAt}, ${measured.wakeupId})
       ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
     const prior =
-      previous?.kind === "upkeep" && previous.status === "completed"
+      previous?.status === "completed"
         ? Option.getOrUndefined(decodeUsage(previous.tokens))
         : undefined;
     if (prior === undefined || costUnits(prior) <= rewrite) price = undefined;
