@@ -1,5 +1,5 @@
 //! Cmd-click resolves in the connected workspace and opens its returned Files tab.
-use super::files::{FilesEvent, FilesPanel};
+use crate::{FilesEvent, FilesPanel};
 use conn_client::Connection;
 use conn_contract::source::{
     DefinitionQuery, DefinitionRequest, DefinitionTarget, SourceLines, SourceLocation,

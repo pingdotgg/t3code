@@ -6,8 +6,11 @@ use std::sync::LazyLock;
 pub mod a11y;
 pub mod chrome;
 pub mod color;
+pub mod editors;
 pub mod empty_state;
+pub mod file_icons;
 pub mod icons;
+pub mod prefs;
 pub mod theme;
 
 /// Whether the current binary is running under test (either a unit test or an app test that

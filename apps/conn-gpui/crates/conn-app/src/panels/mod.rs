@@ -14,7 +14,7 @@ use conn_panel_database as database;
 pub(crate) use conn_ui::chrome;
 use conn_ui::color;
 mod device;
-mod diff;
+use conn_panel_diff as diff;
 use conn_state::diff_parser;
 pub(crate) use conn_ui::empty_state;
 #[cfg(test)]
@@ -94,10 +94,10 @@ pub(crate) mod shots {
             .expect("a saved PNG");
     }
 }
-mod file_kind;
-pub(crate) mod file_path;
-mod files;
-mod files_definition;
+use conn_panel_files as files;
+pub(crate) use conn_panel_files::file_path;
+#[cfg(test)]
+mod file_icon_shots;
 pub(crate) mod header;
 #[cfg(feature = "panel-laravel-toolbar")]
 use conn_panel_laravel_toolbar as laravel_toolbar;
@@ -107,14 +107,12 @@ pub(crate) mod linked_items;
 use conn_panel_mcp as mcp;
 mod pull_request;
 mod tasks;
-pub(crate) mod terminal;
-pub(crate) mod terminal_demo;
+pub(crate) use conn_panel_terminal as terminal;
+pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
-mod terminal_palette;
-pub(crate) mod terminal_target;
-mod tree;
 #[cfg(feature = "zed-files")]
-pub(crate) mod zed_preview;
+pub(crate) use conn_panel_files::zed_preview;
+pub(crate) use conn_panel_terminal::target as terminal_target;
 
 use std::fmt;
 use std::rc::Rc;
@@ -318,7 +316,18 @@ impl RightPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let files = cx.new(|cx| FilesPanel::new(tokens.clone(), connection.clone(), window, cx));
+        let files = cx.new(|cx| {
+            let mut files = FilesPanel::new(tokens.clone(), connection.clone(), window, cx);
+            files.set_markdown_renderer(Rc::new(|id, source, tokens| {
+                crate::chat::markdown::render_markdown(
+                    id,
+                    source,
+                    tokens,
+                    &crate::chat::markdown::MarkdownOptions::files_preview(),
+                )
+            }));
+            files
+        });
         cx.subscribe(
             &files,
             |this, _, event: &files::FilesEvent, cx| match event {

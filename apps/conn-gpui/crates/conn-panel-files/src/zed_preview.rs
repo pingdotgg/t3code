@@ -24,11 +24,11 @@ fn php_grammar() -> Arc<Language> {
     Arc::new(php)
 }
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var("CONN_FILES_EDITOR").as_deref() != Ok("kit")
 }
 
-pub(crate) fn init(cx: &mut App) {
+pub fn init(cx: &mut App) {
     if enabled() {
         let grammar = PhpGrammar::default();
         cx.set_global(grammar.clone());
@@ -50,7 +50,7 @@ pub(crate) fn init(cx: &mut App) {
     }
 }
 
-pub(crate) fn apply(name: &str, tokens: &conn_theme::Tokens, cx: &mut App) {
+pub fn apply(name: &str, tokens: &conn_theme::Tokens, cx: &mut App) {
     if !enabled() || cx.try_global::<zed_theme::GlobalTheme>().is_none() {
         return;
     }
@@ -58,12 +58,12 @@ pub(crate) fn apply(name: &str, tokens: &conn_theme::Tokens, cx: &mut App) {
         return;
     };
     let mut theme = (*palette).clone();
-    let bg = crate::theme::hsla(tokens.shell_card);
+    let bg = conn_ui::theme::hsla(tokens.shell_card);
     theme.styles.colors.editor_background = bg;
     theme.styles.colors.editor_active_line_background = bg;
     theme.styles.colors.editor_gutter_background = bg;
-    theme.styles.colors.editor_foreground = crate::theme::hsla(tokens.foreground);
-    theme.styles.colors.editor_line_number = crate::theme::hsla(tokens.muted_foreground);
+    theme.styles.colors.editor_foreground = conn_ui::theme::hsla(tokens.foreground);
+    theme.styles.colors.editor_line_number = conn_ui::theme::hsla(tokens.muted_foreground);
     let prefs = crate::editor_settings::current(cx);
     let font = crate::editor_settings::family(cx).to_string();
     cx.update_global::<zed_settings::SettingsStore, _>(|settings, cx| {

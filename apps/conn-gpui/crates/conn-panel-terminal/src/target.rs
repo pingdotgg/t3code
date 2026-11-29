@@ -9,7 +9,7 @@
 use conn_contract::TerminalAttachInput;
 
 /// The id T3 Conn gives a thread's first terminal (`DEFAULT_THREAD_TERMINAL_ID`).
-pub(crate) const DEFAULT_TERMINAL_ID: &str = "term-1";
+pub const DEFAULT_TERMINAL_ID: &str = "term-1";
 
 /// The most characters one `terminal.write` may carry: the contract allows 65 536 UTF-16 units.
 const WRITE_CHUNK_CHARS: usize = 16_384;
@@ -17,26 +17,26 @@ const WRITE_CHUNK_CHARS: usize = 16_384;
 /// Which terminal session a thread owns: its environment (`None`: the primary one) and the thread
 /// (or draft) it belongs to. `thread` is `None` before any thread is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct SessionKey {
-    pub(crate) environment: Option<String>,
-    pub(crate) thread: Option<String>,
+pub struct SessionKey {
+    pub environment: Option<String>,
+    pub thread: Option<String>,
 }
 
 /// What the terminal should show now: the thread's machine, folder and label.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TerminalTarget {
-    pub(crate) key: SessionKey,
+pub struct TerminalTarget {
+    pub key: SessionKey,
     /// The thread's worktree or workspace root on its own machine.
-    pub(crate) cwd: Option<String>,
+    pub cwd: Option<String>,
     /// The machine's name, for the header (`Terminal · agent`).
-    pub(crate) label: Option<String>,
+    pub label: Option<String>,
     /// The shell runs on the thread's server through its connection, not on this Mac.
-    pub(crate) remote: bool,
+    pub remote: bool,
 }
 
 /// Whether the primary server at `url` runs on this Mac. An unknown address counts as local, as
 /// the terminal did before it followed the thread.
-pub(crate) fn is_local_server_url(url: Option<&str>) -> bool {
+pub fn is_local_server_url(url: Option<&str>) -> bool {
     let Some(host) = url
         .and_then(|url| url::Url::parse(url).ok())
         .and_then(|url| url.host_str().map(str::to_owned))
@@ -51,7 +51,7 @@ pub(crate) fn is_local_server_url(url: Option<&str>) -> bool {
 }
 
 /// The tab title: `Terminal`, or `Terminal · agent` when the machine is known.
-pub(crate) fn header_title(base: &str, machine: Option<&str>) -> String {
+pub fn header_title(base: &str, machine: Option<&str>) -> String {
     match machine.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("{base} · {name}"),
         None => base.to_owned(),
@@ -59,7 +59,7 @@ pub(crate) fn header_title(base: &str, machine: Option<&str>) -> String {
 }
 
 /// The `terminal.attach` payload that joins (or starts) the thread's terminal in `cwd`.
-pub(crate) fn attach_input(
+pub fn attach_input(
     thread_id: &str,
     cwd: Option<&str>,
     cols: u16,
@@ -82,7 +82,7 @@ pub(crate) fn attach_input(
 }
 
 /// `bytes` as `terminal.write` payloads, none longer than the contract allows and none empty.
-pub(crate) fn write_chunks(bytes: &[u8]) -> Vec<String> {
+pub fn write_chunks(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
     let mut chunks = Vec::new();
     let mut current = String::new();

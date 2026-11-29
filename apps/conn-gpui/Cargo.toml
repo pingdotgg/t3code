@@ -21,8 +21,11 @@ conn-mcp-client = { path = "../../crates/conn-mcp-client" }
 conn-orbit = { path = "../../crates/conn-orbit" }
 conn-panel-api = { path = "crates/conn-panel-api" }
 conn-panel-database = { path = "crates/conn-panel-database" }
+conn-panel-diff = { path = "crates/conn-panel-diff" }
+conn-panel-files = { path = "crates/conn-panel-files", default-features = false }
 conn-panel-laravel-toolbar = { path = "crates/conn-panel-laravel-toolbar" }
 conn-panel-mcp = { path = "crates/conn-panel-mcp" }
+conn-panel-terminal = { path = "crates/conn-panel-terminal" }
 conn-preview-driver = { path = "crates/conn-preview-driver" }
 conn-process = { path = "../../crates/conn-process" }
 conn-state = { path = "../../crates/conn-state" }

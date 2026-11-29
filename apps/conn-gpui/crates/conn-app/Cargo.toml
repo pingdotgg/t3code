@@ -13,15 +13,6 @@ name = "conn-app"
 path = "src/main.rs"
 
 [dependencies]
-zed_util = { package = "util", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", features = ["debug-embed"], optional = true }
-zed_editor = { package = "editor", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-zed_language = { package = "language", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-zed_settings = { package = "settings", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-zed_theme_settings = { package = "theme_settings", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-zed_theme = { package = "theme", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-zed_text = { package = "text", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
-tree-sitter-php = { version = "0.24", optional = true }
-lsp-types = "0.97"
 conn-cache = { path = "../../../../crates/conn-cache" }
 conn-image-cache = { path = "../../../../crates/conn-image-cache" }
 conn-api-client = { workspace = true, optional = true }
@@ -32,8 +23,11 @@ conn-laravel-toolbar = { workspace = true, optional = true }
 conn-mcp-client = { workspace = true, optional = true }
 conn-panel-api = { workspace = true, optional = true }
 conn-panel-database = { workspace = true, optional = true }
+conn-panel-diff.workspace = true
+conn-panel-files.workspace = true
 conn-panel-laravel-toolbar = { workspace = true, optional = true }
 conn-panel-mcp = { workspace = true, optional = true }
+conn-panel-terminal.workspace = true
 conn-preview-driver.workspace = true
 conn-contract.workspace = true
 conn-state.workspace = true
@@ -45,7 +39,6 @@ gpui-kit.workspace = true
 # Optional direct dependency solely to activate `gpui-pre`'s built-in Subsecond hot-reload feature
 # (which `gpui-kit` does not forward). Debug-only inside `gpui-pre/build.rs`.
 gpui-pre = { version = "=0.3.11", default-features = false, features = ["hot-reload"], optional = true }
-alacritty_terminal.workspace = true
 futures.workspace = true
 image.workspace = true
 log = "0.4"
@@ -99,14 +92,14 @@ default = [
     "panel-mcp",
     "panel-laravel-toolbar",
 ]
-zed-files = ["dep:zed_util", "dep:zed_editor", "dep:zed_language", "dep:zed_settings", "dep:zed_theme", "dep:zed_theme_settings", "dep:zed_text", "dep:tree-sitter-php"]
+zed-files = ["conn-panel-files/zed-files"]
 panel-api = ["dep:conn-api-client", "dep:conn-panel-api"]
 panel-database = ["dep:conn-database", "dep:conn-panel-database"]
 panel-mcp = ["dep:conn-mcp-client", "dep:conn-panel-mcp"]
 panel-laravel-toolbar = ["dep:conn-laravel-toolbar", "dep:conn-api-client", "dep:conn-panel-laravel-toolbar", "conn-panel-api?/panel-laravel-toolbar"]
 # Scripted UI automation and screenshot capture hook for visual verification in nick-vm
 # (modeled on .refs/threadbear/desktop/gpui/src/automation.rs). Never enabled in release builds.
-automation = ["gpui-kit/test-support"]
+automation = ["gpui-kit/test-support", "conn-panel-files/automation"]
 # In-process Rust hot-patching via GPUI's built-in Subsecond integration (`dx serve --hot-patch`).
 hot-reload = ["dep:gpui-pre"]
 # A counting global allocator for the retained-memory bench (`ui_tests/memory_bench.rs`).

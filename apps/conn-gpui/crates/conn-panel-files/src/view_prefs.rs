@@ -15,7 +15,7 @@ pub(super) struct ViewPrefs {
 impl ViewPrefs {
     /// The settings file; none under test, so tests never touch the user's real settings.
     pub(super) fn path() -> Option<PathBuf> {
-        crate::terminal_settings::settings_path("files-view.json")
+        conn_ui::prefs::settings_path("files-view.json")
     }
 
     /// Reads the saved choices; a missing or unreadable file gives the defaults.
@@ -29,7 +29,7 @@ impl ViewPrefs {
         if let Some(path) = path
             && let Ok(json) = serde_json::to_string(self)
         {
-            let _ = crate::drafts::write_drafts_file(path, &json);
+            let _ = conn_ui::prefs::write_private_file(path, &json);
         }
     }
 }

@@ -286,22 +286,6 @@ pub(crate) fn load_saved_drafts(path: &Path) -> Option<SavedDrafts> {
     SavedDrafts::from_json(&std::fs::read_to_string(path).ok()?)
 }
 
-/// Writes `json` to `path` through a temporary file, readable by the user only (it holds
-/// unsent prompts).
-pub(crate) fn write_drafts_file(path: &Path, json: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,7 +436,7 @@ mod tests {
     fn the_drafts_file_is_written_through_a_temporary_file() {
         let dir = std::env::temp_dir().join(format!("conn-drafts-test-{}", new_draft_id()));
         let path = dir.join("nested/drafts.json");
-        write_drafts_file(&path, "{}").expect("writes");
+        conn_ui::prefs::write_private_file(&path, "{}").expect("writes");
         assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("{}"));
         assert!(!path.with_extension("json.tmp").exists());
         let _ = std::fs::remove_dir_all(dir);

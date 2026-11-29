@@ -26,7 +26,7 @@ impl Lookup {
 }
 
 impl FilesPanel {
-    pub(in crate::panels) fn cancel_hover(&mut self) {
+    pub fn cancel_hover(&mut self) {
         if self
             .definition_lookup
             .as_ref()
@@ -36,7 +36,7 @@ impl FilesPanel {
         }
     }
 
-    pub(in crate::panels) fn zed_definition_at(
+    pub fn zed_definition_at(
         &mut self,
         position: Point<Pixels>,
         click: bool,

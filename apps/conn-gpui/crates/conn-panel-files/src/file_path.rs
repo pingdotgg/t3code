@@ -9,15 +9,15 @@ use conn_contract::{ProjectEntry, ProjectEntryKind};
 
 /// One crumb: the project root first, then each folder, then the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Crumb {
-    pub(crate) label: String,
+pub struct Crumb {
+    pub label: String,
     /// The workspace-relative path; empty for the project root.
-    pub(crate) path: String,
-    pub(crate) is_file: bool,
+    pub path: String,
+    pub is_file: bool,
 }
 
 /// The crumbs for `relative_path`, led by `project_name` for the workspace root.
-pub(crate) fn breadcrumbs(project_name: &str, relative_path: &str) -> Vec<Crumb> {
+pub fn breadcrumbs(project_name: &str, relative_path: &str) -> Vec<Crumb> {
     let parts: Vec<&str> = relative_path.split('/').filter(|p| !p.is_empty()).collect();
     let mut crumbs = vec![Crumb {
         label: project_name.to_owned(),
@@ -36,16 +36,16 @@ pub(crate) fn breadcrumbs(project_name: &str, relative_path: &str) -> Vec<Crumb>
 
 /// A row of a folder's contents menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Child {
-    pub(crate) label: String,
-    pub(crate) path: String,
-    pub(crate) kind: ProjectEntryKind,
-    pub(crate) ignored: bool,
+pub struct Child {
+    pub label: String,
+    pub path: String,
+    pub kind: ProjectEntryKind,
+    pub ignored: bool,
 }
 
 /// The direct children of `directory` among `entries`, folders first, then by name with numbers
 /// in natural order and case ignored (`Intl.Collator` with `numeric` and `base` sensitivity).
-pub(crate) fn breadcrumb_children(entries: &[ProjectEntry], directory: &str) -> Vec<Child> {
+pub fn breadcrumb_children(entries: &[ProjectEntry], directory: &str) -> Vec<Child> {
     let prefix = if directory.is_empty() {
         String::new()
     } else {
@@ -77,7 +77,7 @@ pub(crate) fn breadcrumb_children(entries: &[ProjectEntry], directory: &str) -> 
 }
 
 /// The folder above `directory`: `None` at the root, `Some("")` for a top-level folder.
-pub(crate) fn breadcrumb_parent(directory: &str) -> Option<String> {
+pub fn breadcrumb_parent(directory: &str) -> Option<String> {
     if directory.is_empty() {
         return None;
     }
@@ -89,7 +89,7 @@ pub(crate) fn breadcrumb_parent(directory: &str) -> Option<String> {
 }
 
 /// A folder path's last segment, or `project_name` for the root.
-pub(crate) fn path_label(path: &str, project_name: &str) -> String {
+pub fn path_label(path: &str, project_name: &str) -> String {
     match path.rsplit_once('/') {
         Some((_, last)) if !last.is_empty() => last.to_owned(),
         _ if path.is_empty() => project_name.to_owned(),
@@ -98,7 +98,7 @@ pub(crate) fn path_label(path: &str, project_name: &str) -> String {
 }
 
 /// Splits `path:line[:column]` into the path and its line (`splitFilePathPosition`).
-pub(crate) fn split_line_suffix(path: &str) -> (&str, Option<usize>) {
+pub fn split_line_suffix(path: &str) -> (&str, Option<usize>) {
     let mut current = path;
     let mut numbers: Vec<usize> = Vec::new();
     for _ in 0..2 {
@@ -121,7 +121,7 @@ pub(crate) fn split_line_suffix(path: &str) -> (&str, Option<usize>) {
 
 /// The composer's file mention for `path` (`serializeComposerFileLink`): a Markdown link whose
 /// label is the file name and whose address is the percent-encoded path.
-pub(crate) fn mention(path: &str) -> String {
+pub fn mention(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     let label: String = name
         .chars()
@@ -145,20 +145,20 @@ pub(crate) fn mention(path: &str) -> String {
 /// What the composer holds after a mention is added (`insertTextAtEnd(`${mention} `,
 /// { ensureLeadingBoundary: true })`): the mention and a space at the end, with a space
 /// before it unless the text is empty or already ends in whitespace.
-pub(crate) fn append_mention(current: &str, mention: &str) -> String {
+pub fn append_mention(current: &str, mention: &str) -> String {
     let boundary = current.is_empty() || current.ends_with(char::is_whitespace);
     format!("{current}{}{mention} ", if boundary { "" } else { " " })
 }
 
 /// A file row dragged from the Files tree: dropped on the composer, it becomes a mention.
 #[derive(Clone, Debug)]
-pub(crate) struct FileMentionDrag {
+pub struct FileMentionDrag {
     /// The workspace-relative path.
-    pub(crate) path: String,
+    pub path: String,
 }
 
 /// The absolute path of workspace-relative `relative` under `root`.
-pub(crate) fn absolute_path(root: &str, relative: &str) -> String {
+pub fn absolute_path(root: &str, relative: &str) -> String {
     format!(
         "{}/{}",
         root.trim_end_matches('/'),

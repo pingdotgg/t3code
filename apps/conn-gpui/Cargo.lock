@@ -1707,7 +1707,6 @@ dependencies = [
 name = "conn-app"
 version = "0.1.0"
 dependencies = [
- "alacritty_terminal 0.26.0",
  "conn-api-client",
  "conn-cache",
  "conn-client",
@@ -1719,8 +1718,11 @@ dependencies = [
  "conn-mcp-client",
  "conn-panel-api",
  "conn-panel-database",
+ "conn-panel-diff",
+ "conn-panel-files",
  "conn-panel-laravel-toolbar",
  "conn-panel-mcp",
+ "conn-panel-terminal",
  "conn-preview-driver",
  "conn-state",
  "conn-theme",
@@ -1730,17 +1732,14 @@ dependencies = [
  "core-foundation 0.10.0",
  "core-graphics 0.24.0",
  "core-text",
- "editor",
  "fancy-regex 0.16.2",
  "futures",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-apple",
  "image",
- "language",
  "libc",
  "log",
- "lsp-types 0.97.0",
  "markdown 1.0.0",
  "objc2 0.6.3",
  "objc2-core-foundation",
@@ -1752,17 +1751,11 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
- "settings",
  "syntect",
  "tempfile",
- "text",
- "theme",
- "theme_settings",
  "tokio",
  "tokio-tungstenite",
- "tree-sitter-php",
  "url",
- "util",
 ]
 
 [[package]]
@@ -1925,6 +1918,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "conn-panel-diff"
+version = "0.1.0"
+dependencies = [
+ "conn-client",
+ "conn-contract",
+ "conn-state",
+ "conn-theme",
+ "conn-ui",
+ "gpui-kit",
+ "serde_json",
+]
+
+[[package]]
+name = "conn-panel-files"
+version = "0.1.0"
+dependencies = [
+ "conn-client",
+ "conn-contract",
+ "conn-image-cache",
+ "conn-theme",
+ "conn-ui",
+ "editor",
+ "gpui-kit",
+ "gpui-pre-apple",
+ "image",
+ "language",
+ "lsp-types 0.97.0",
+ "serde",
+ "serde_json",
+ "settings",
+ "text",
+ "theme",
+ "theme_settings",
+ "tokio",
+ "tree-sitter-php",
+ "url",
+ "util",
+]
+
+[[package]]
 name = "conn-panel-laravel-toolbar"
 version = "0.1.0"
 dependencies = [
@@ -1957,6 +1990,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "conn-panel-terminal"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal 0.26.0",
+ "conn-client",
+ "conn-contract",
+ "conn-state",
+ "conn-theme",
+ "conn-ui",
+ "gpui-kit",
+ "libc",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

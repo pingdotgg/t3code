@@ -78,7 +78,7 @@ impl BootTheme {
     /// `theme.json` under `CONN_GPUI_CONFIG_DIR` or Application Support (none in unit tests).
     #[must_use]
     pub(crate) fn default_path() -> Option<PathBuf> {
-        crate::terminal_settings::settings_path(FILE_NAME)
+        conn_ui::prefs::settings_path(FILE_NAME)
     }
 
     /// The saved record, or the empty one (first run) when there is no readable file.
@@ -101,7 +101,7 @@ impl BootTheme {
     /// Writes the record to `path` atomically.
     pub(crate) fn save_to(&self, path: &Path) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::drafts::write_drafts_file(path, &json)
+        conn_ui::prefs::write_private_file(path, &json)
     }
 
     /// Writes the record to its default path, if there is one.

@@ -9,7 +9,7 @@
 use conn_state::{ShellState, ThreadShell};
 use conn_theme::Tokens;
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, anchored, deferred, div, px,
 };
@@ -36,30 +36,7 @@ pub(crate) const MENU_ICON_PX: f32 = 16.0;
 pub(crate) const MENU_ICON_OPACITY: f32 = 0.8;
 pub(crate) const MENU_DISABLED_OPACITY: f32 = 0.64;
 
-/// The highlight of a menu row under the pointer or the keyboard. Conn's menus are native macOS
-/// menus, which paint the row in the accent colour with white text, so every GPUI menu does the
-/// same: the theme's solid `primary` role (`--primary`) and its foreground.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MenuHighlight {
-    pub(crate) bg: Hsla,
-    /// Text and icon colour of a highlighted row, destructive rows included.
-    pub(crate) fg: Hsla,
-}
-
-impl MenuHighlight {
-    #[must_use]
-    pub(crate) fn new(tokens: &Tokens) -> Self {
-        Self {
-            bg: hsla(tokens.primary),
-            fg: hsla(tokens.primary_foreground),
-        }
-    }
-
-    /// The `:hover` style of a pointer-only menu row.
-    pub(crate) fn hover_style(self, style: gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement {
-        style.bg(self.bg).text_color(self.fg)
-    }
-}
+pub(crate) use conn_ui::chrome::MenuHighlight;
 
 /// One thread action (`ThreadActionMenuId`), limited to what `conn-gpui` ships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

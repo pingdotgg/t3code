@@ -6,7 +6,7 @@ use alacritty_terminal::term::color::Colors as TermColors;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use conn_theme::{Appearance, Tokens};
 
-use super::color::{Rgb8, mix_rgb8, to_rgb8};
+use conn_ui::color::{Rgb8, mix_rgb8, to_rgb8};
 
 const ESC: u8 = 0x1b;
 

@@ -4,7 +4,7 @@
 //! only. `tables.rs` holds the theme's tables, copied from the design lab's `pierreIcons.ts`. The
 //! lookup follows Zed's `FileIcons::get_icon`: the whole name, then each dotted suffix, then the
 //! stem, then the default. Pierre has no PHP or Blade icon: `php-conn` and `blade-conn` are Nick's
-//! own SVGs. See `assets/icons/files/PROVENANCE.md`.
+//! own SVGs. See `conn-app/assets/icons/files/PROVENANCE.md`.
 //!
 //! The lookup is pure and returns embedded asset paths (`files/<name>.svg`). A Pierre icon keeps
 //! its own colours, so it is drawn as an image ([`icon_img`]), not as a tinted glyph. Folders get
@@ -18,15 +18,15 @@ mod tables;
 use tables::{FOLDER, FOLDER_OPEN, ICONS, STEMS, SUFFIXES};
 
 /// The `files/` prefix every Pierre asset path carries.
-pub(crate) const ASSET_PREFIX: &str = "files/";
+pub const ASSET_PREFIX: &str = "files/";
 
 /// The default file icon, `[dark, light]`.
 const DEFAULT: [&str; 2] = ["files/file-solid.svg", "files/file-solid-light.svg"];
 
 /// A resolved file-type or folder icon: the embedded SVG for the active appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileIcon {
-    pub(crate) asset: &'static str,
+pub struct FileIcon {
+    pub asset: &'static str,
 }
 
 /// Picks the dark or light SVG of a `[dark, light]` pair.
@@ -84,20 +84,19 @@ fn resolve(path: &str) -> [&'static str; 2] {
 
 /// The icon for a file path or base name in the given appearance.
 #[must_use]
-pub(crate) fn file_icon(path: &str, appearance: Appearance) -> FileIcon {
+pub fn file_icon(path: &str, appearance: Appearance) -> FileIcon {
     pick(resolve(path), appearance)
 }
 
 /// The solid folder icon, closed or open. It has no arrow.
 #[must_use]
-pub(crate) const fn folder_icon(open: bool, appearance: Appearance) -> FileIcon {
+pub const fn folder_icon(open: bool, appearance: Appearance) -> FileIcon {
     pick(if open { FOLDER_OPEN } else { FOLDER }, appearance)
 }
 
 /// Every distinct icon the lookup can return, folders and the default included, for one
 /// appearance. The screenshot grid lists them.
-#[cfg(test)]
-pub(crate) fn all_icons(appearance: Appearance) -> Vec<FileIcon> {
+pub fn all_icons(appearance: Appearance) -> Vec<FileIcon> {
     let mut icons: Vec<FileIcon> = ICONS
         .iter()
         .map(|(_, pair)| pick(*pair, appearance))
@@ -108,13 +107,13 @@ pub(crate) fn all_icons(appearance: Appearance) -> Vec<FileIcon> {
 
 /// Whether an asset path is a Pierre icon (drawn in its own colours), not a tinted glyph.
 #[must_use]
-pub(crate) fn is_file_icon_asset(asset: &str) -> bool {
+pub fn is_file_icon_asset(asset: &str) -> bool {
     asset.starts_with(ASSET_PREFIX)
 }
 
 /// Draws an icon at `size_px`, in the SVG's own colours.
 #[must_use]
-pub(crate) fn icon_img(asset: &'static str, size_px: f32) -> Img {
+pub fn icon_img(asset: &'static str, size_px: f32) -> Img {
     img(asset)
         .size(px(size_px))
         .flex_none()
@@ -123,12 +122,7 @@ pub(crate) fn icon_img(asset: &'static str, size_px: f32) -> Img {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use gpui_kit::AssetSource as _;
-
     use super::*;
-    use crate::superhero::AppAssets;
 
     fn name(icon: FileIcon) -> &'static str {
         icon.asset
@@ -282,72 +276,6 @@ mod tests {
     fn every_table_entry_names_a_real_icon() {
         for (key, kind) in STEMS.iter().chain(SUFFIXES) {
             assert!(pair(kind).is_some(), "{key} -> {kind} has no icon");
-        }
-    }
-
-    /// Every asset the lookup can return is embedded, is a well-formed SVG, and is solid: one
-    /// fill colour, no translucent layers, no opacity attributes.
-    #[test]
-    fn every_returnable_asset_exists_and_is_solid_svg() {
-        let assets: BTreeSet<&str> = ICONS
-            .iter()
-            .flat_map(|(_, pair)| pair.iter().copied())
-            .chain(FOLDER)
-            .chain(FOLDER_OPEN)
-            .collect();
-        assert!(assets.len() > 100, "the full set is embedded");
-        for asset in assets {
-            let bytes = AppAssets
-                .load(asset)
-                .expect("asset load")
-                .unwrap_or_else(|| panic!("{asset} is not embedded"));
-            let text = std::str::from_utf8(&bytes).expect("utf-8 svg");
-            assert!(text.trim_start().starts_with("<svg"), "{asset}: not an svg");
-            // Pierre's Next.js mark fades its diagonal with a gradient stop; that is the source's.
-            assert!(
-                !text.replace("stop-opacity", "").contains("opacity"),
-                "{asset}: translucent layer"
-            );
-            assert!(
-                !text.contains("currentColor"),
-                "{asset}: needs a tint, not own colours"
-            );
-        }
-    }
-
-    #[test]
-    fn the_old_icon_sets_are_gone() {
-        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/files");
-        for entry in std::fs::read_dir(assets).expect("assets dir") {
-            let file = entry.expect("entry").file_name();
-            let file = file.to_string_lossy();
-            assert!(!file.starts_with("file-tree-builtin-"), "{file}");
-            assert!(!file.starts_with("t3-file-icon-"), "{file}");
-        }
-    }
-
-    /// Every SVG on disk is reachable from the lookup, so no orphan ships.
-    #[test]
-    fn no_asset_on_disk_is_orphaned() {
-        let reachable: BTreeSet<&str> = ICONS
-            .iter()
-            .flat_map(|(_, pair)| pair.iter().copied())
-            .chain(FOLDER)
-            .chain(FOLDER_OPEN)
-            .collect();
-        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/files");
-        for entry in std::fs::read_dir(assets).expect("assets dir") {
-            let file = entry
-                .expect("entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned();
-            if file.ends_with(".svg") {
-                assert!(
-                    reachable.contains(format!("files/{file}").as_str()),
-                    "{file}"
-                );
-            }
         }
     }
 }

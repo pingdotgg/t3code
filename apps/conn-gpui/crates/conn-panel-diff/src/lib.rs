@@ -31,12 +31,13 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use super::chrome::{ConnTooltipExt as _, FloatingSurfaceExt as _, PILL_RADIUS_PX};
-use super::color::to_hsla;
-use super::diff_parser::{DiffFile, DiffLine, DiffLineKind, parse_unified_diff};
-use super::header::superhero_icon;
-use super::highlight::{HighlightSpan, highlight_lines};
-use crate::a11y::ConnA11yExt as _;
+use conn_state::diff_parser::{DiffFile, DiffLine, DiffLineKind, parse_unified_diff};
+use conn_theme::highlight::{HighlightSpan, highlight_lines};
+use conn_ui::a11y::ConnA11yExt as _;
+use conn_ui::chrome::{ConnTooltipExt as _, FloatingSurfaceExt as _, PILL_RADIUS_PX};
+use conn_ui::color::to_hsla;
+use conn_ui::file_icons;
+use conn_ui::icons::superhero_icon;
 
 const FILE_LIST_WIDTH_PX: f32 = 216.0;
 const FILE_LIST_MIN_WIDTH_PX: f32 = 140.0;
@@ -378,7 +379,7 @@ impl DiffScope {
 }
 
 /// Thread & git diff panel displaying changed files on the left and unified or split diff hunks on the right.
-pub(crate) struct DiffPanel {
+pub struct DiffPanel {
     tokens: Tokens,
     connection: Option<Connection>,
     workspace_root: Option<String>,
@@ -439,7 +440,7 @@ impl fmt::Debug for DiffPanel {
 }
 
 impl DiffPanel {
-    pub(crate) fn new(tokens: Tokens, connection: Option<Connection>) -> Self {
+    pub fn new(tokens: Tokens, connection: Option<Connection>) -> Self {
         Self {
             palette: DiffPalette::new(&tokens),
             tokens,
@@ -479,11 +480,7 @@ impl DiffPanel {
         }
     }
 
-    pub(crate) fn set_connection(
-        &mut self,
-        connection: Option<Connection>,
-        cx: &mut Context<'_, Self>,
-    ) {
+    pub fn set_connection(&mut self, connection: Option<Connection>, cx: &mut Context<'_, Self>) {
         self.connection = connection;
         self.generation = self.generation.wrapping_add(1);
         self.state = DiffLoadState::Empty;
@@ -497,14 +494,14 @@ impl DiffPanel {
         cx.notify();
     }
 
-    pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
+    pub fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.palette = DiffPalette::new(&tokens);
         self.tokens = tokens;
         self.highlights.clear();
         cx.notify();
     }
 
-    pub(crate) fn set_workspace_root(
+    pub fn set_workspace_root(
         &mut self,
         workspace_root: Option<String>,
         cx: &mut Context<'_, Self>,
@@ -530,7 +527,7 @@ impl DiffPanel {
         }
     }
 
-    pub(crate) fn set_thread(&mut self, thread_id: Option<String>, cx: &mut Context<'_, Self>) {
+    pub fn set_thread(&mut self, thread_id: Option<String>, cx: &mut Context<'_, Self>) {
         if self.thread_id == thread_id {
             return;
         }
@@ -560,7 +557,7 @@ impl DiffPanel {
     /// Opens the diff of one turn (`to`, the checkpoint ordinal of its run), or the whole thread
     /// when the run has no ordinal, and reveals `file` once it loads. A panel not bound to its
     /// thread yet keeps the request until it is.
-    pub(crate) fn open_turn_diff(
+    pub fn open_turn_diff(
         &mut self,
         turn: Option<i64>,
         file: Option<String>,
@@ -586,8 +583,8 @@ impl DiffPanel {
     }
 
     /// Scope label and the file still waiting to be revealed, for tests.
-    #[cfg(test)]
-    pub(crate) fn focus_state(&self) -> (String, Option<String>) {
+    #[doc(hidden)]
+    pub fn focus_state(&self) -> (String, Option<String>) {
         (self.scope.label(), self.pending_reveal.clone())
     }
 
@@ -793,7 +790,7 @@ impl DiffPanel {
 
     /// Shows or hides this surface. A reload skipped while hidden runs on show, as Conn mounts
     /// the diff panel (and runs its git and checkpoint queries) only while its tab is visible.
-    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<'_, Self>) {
+    pub fn set_active(&mut self, active: bool, cx: &mut Context<'_, Self>) {
         if self.active == active {
             return;
         }
@@ -803,7 +800,7 @@ impl DiffPanel {
         }
     }
 
-    pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
+    pub fn reload(&mut self, cx: &mut Context<'_, Self>) {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         if !self.active {
@@ -1683,8 +1680,7 @@ impl DiffPanel {
 
         for (idx, file) in files.iter().enumerate() {
             let selected = idx == self.selected_index;
-            let resolved_icon =
-                crate::file_icons::file_icon(&file.display_path, self.tokens.appearance);
+            let resolved_icon = file_icons::file_icon(&file.display_path, self.tokens.appearance);
             let row = h_flex()
                 .id(SharedString::from(format!("diff-file-{idx}")))
                 .a11y_button(format!("panel.diff.file.{idx}"), file.display_path.clone())
@@ -1701,7 +1697,7 @@ impl DiffPanel {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| this.select_file(idx, cx)),
                 )
-                .child(crate::file_icons::icon_img(resolved_icon.asset, 14.0))
+                .child(file_icons::icon_img(resolved_icon.asset, 14.0))
                 .child(
                     div()
                         .flex_1()
@@ -1755,7 +1751,7 @@ impl DiffPanel {
             "file-header"
         };
         let viewed_kind = if sticky { "sticky-viewed" } else { "viewed" };
-        let header_icon = crate::file_icons::file_icon(&file.display_path, self.tokens.appearance);
+        let header_icon = file_icons::file_icon(&file.display_path, self.tokens.appearance);
 
         // A rounded, subdued box; checked it fills with the primary colour and shows a check.
         let viewed = self.is_viewed(index, file);
@@ -1829,7 +1825,7 @@ impl DiffPanel {
                             cx.notify();
                         }),
                     )
-                    .child(crate::file_icons::icon_img(header_icon.asset, 14.0))
+                    .child(file_icons::icon_img(header_icon.asset, 14.0))
                     .child(
                         div()
                             .flex_1()

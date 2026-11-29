@@ -495,7 +495,7 @@ impl ConnApp {
         if self.saved_drafts_json.as_deref() == Some(json.as_str()) {
             return;
         }
-        match crate::drafts::write_drafts_file(path, &json) {
+        match conn_ui::prefs::write_private_file(path, &json) {
             Ok(()) => self.saved_drafts_json = Some(json),
             Err(err) => eprintln!("drafts: could not save {}: {err}", path.display()),
         }

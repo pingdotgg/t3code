@@ -1,0 +1,48 @@
+[package]
+name = "conn-panel-files"
+description = "GPUI Files panel for Conn: the project tree and the read-only file preview."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+zed_util = { package = "util", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", features = ["debug-embed"], optional = true }
+zed_editor = { package = "editor", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+zed_language = { package = "language", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+zed_settings = { package = "settings", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+zed_theme_settings = { package = "theme_settings", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+zed_theme = { package = "theme", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+zed_text = { package = "text", git = "https://github.com/zed-industries/zed", rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038", optional = true }
+tree-sitter-php = { version = "0.24", optional = true }
+lsp-types = "0.97"
+conn-client.workspace = true
+conn-contract.workspace = true
+conn-image-cache = { path = "../../../../crates/conn-image-cache" }
+conn-theme.workspace = true
+conn-ui.workspace = true
+gpui-kit.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+conn-ui = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-pre-apple = "0.3.11"
+
+[features]
+default = ["zed-files"]
+# Read-only PHP previews in Zed's editor, with go-to-definition.
+zed-files = ["dep:zed_util", "dep:zed_editor", "dep:zed_language", "dep:zed_settings", "dep:zed_theme", "dep:zed_theme_settings", "dep:zed_text", "dep:tree-sitter-php"]
+
+# Scripted UI automation hooks (`spike_files_state`), forwarded from `conn-app/automation`.
+automation = []
+
+[lints]
+workspace = true

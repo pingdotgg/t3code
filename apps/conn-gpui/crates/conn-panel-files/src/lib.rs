@@ -3,14 +3,21 @@
 //! field and `ToolbarGroup`; a file opens as its own tab showing a selectable syntax-highlighted
 //! read-only preview (`projects.readFile`) under a breadcrumb subheader.
 
+mod definition;
+pub mod editor_settings;
+mod file_kind;
+pub mod file_path;
 #[cfg(feature = "zed-files")]
 mod navigation;
-
 mod navigator;
+mod tree;
 mod view_prefs;
+#[cfg(feature = "zed-files")]
+pub mod zed_preview;
 
-use crate::a11y::ConnA11yExt as _;
+use conn_ui::a11y::ConnA11yExt as _;
 use std::fmt;
+use std::rc::Rc;
 
 use conn_client::Connection;
 use conn_contract::rpc::projects::{list_entries, read_file, search_entries};
@@ -30,16 +37,15 @@ use gpui_kit::{
 use gpui_kit::{Image, ImageFormat, ImageSource, ObjectFit, RenderImage, img};
 use std::sync::Arc;
 
-use crate::chat::markdown::{MarkdownOptions, render_markdown};
-
-use super::chrome::{ConnTooltipExt as _, FloatingSurfaceExt as _};
-use super::color::to_hsla;
-use super::file_kind::{self, PreviewKind};
-use super::file_path::{self, Crumb};
-use super::header::superhero_icon;
-use super::tree::FileTreeState;
-use crate::header::details_card::EditorTarget;
+use self::file_kind::PreviewKind;
+use self::file_path::Crumb;
+use self::tree::FileTreeState;
 use conn_contract::source::{SourceLines, SourceSelection};
+use conn_ui::chrome::{ConnTooltipExt as _, FloatingSurfaceExt as _};
+use conn_ui::color::to_hsla;
+use conn_ui::editors::EditorTarget;
+use conn_ui::file_icons;
+use conn_ui::icons::superhero_icon;
 use gpui_kit::component::input::{
     Editor, EditorState, RangeDecoration, RangeDecorationStyle, RopeExt as _,
 };
@@ -119,7 +125,7 @@ impl PreviewState {
 
 /// What the Files surfaces ask of the right panel.
 #[derive(Clone, Debug)]
-pub(crate) enum FilesEvent {
+pub enum FilesEvent {
     DisplayedFileChanged,
     /// A file row was clicked: open the file as its own tab.
     OpenFile(String),
@@ -193,11 +199,17 @@ enum MenuLoad {
     Failed,
 }
 
+/// Draws a Markdown file's rendered preview from `(element id, source, tokens)`. `conn-app`
+/// passes the chat's Markdown renderer, so this crate does not depend on the chat.
+pub type MarkdownRenderer = Rc<dyn Fn(&str, &str, &Tokens) -> gpui_kit::AnyElement>;
+
 /// Files explorer and read-only source preview panel.
-pub(crate) struct FilesPanel {
+pub struct FilesPanel {
     /// True while this entity draws a file tab (the preview), false for the Files tree.
     showing_preview: bool,
     tokens: Tokens,
+    /// Renders Markdown previews; without one a Markdown file shows its source.
+    markdown: Option<MarkdownRenderer>,
     connection: Option<Connection>,
     workspace_root: Option<String>,
     thread: Option<String>,
@@ -270,7 +282,7 @@ impl fmt::Debug for FilesPanel {
 }
 
 impl FilesPanel {
-    pub(crate) fn new(
+    pub fn new(
         tokens: Tokens,
         connection: Option<Connection>,
         window: &mut Window,
@@ -297,6 +309,7 @@ impl FilesPanel {
             prefs: view_prefs::ViewPrefs::load(prefs_path.as_deref()),
             prefs_path,
             tokens,
+            markdown: None,
             connection,
             workspace_root: None,
             thread: None,
@@ -345,15 +358,11 @@ impl FilesPanel {
     }
 
     /// Sets the thread whose files are shown (file addresses are signed per thread).
-    pub(crate) fn set_signing_thread(&mut self, thread_id: Option<String>) {
+    pub fn set_signing_thread(&mut self, thread_id: Option<String>) {
         self.thread_id = thread_id;
     }
 
-    pub(crate) fn set_connection(
-        &mut self,
-        connection: Option<Connection>,
-        cx: &mut Context<'_, Self>,
-    ) {
+    pub fn set_connection(&mut self, connection: Option<Connection>, cx: &mut Context<'_, Self>) {
         self.connection = connection;
         self.context_generation = self.context_generation.wrapping_add(1);
         self.tree.clear();
@@ -363,36 +372,80 @@ impl FilesPanel {
     }
 
     /// The connection the panel reads files over.
-    pub(super) fn connection(&self) -> Option<&Connection> {
+    pub fn connection(&self) -> Option<&Connection> {
         self.connection.as_ref()
     }
 
     /// Test helper: the error the preview shows, with its path.
-    #[cfg(test)]
-    pub(crate) fn preview_error_for_test(&self) -> Option<(String, String)> {
+    #[doc(hidden)]
+    pub fn preview_error_for_test(&self) -> Option<(String, String)> {
         match &self.preview {
             PreviewState::Error { path, message } => Some((path.clone(), message.clone())),
             _ => None,
         }
     }
 
-    pub(super) fn set_thread(&mut self, thread: Option<String>, cx: &mut Context<'_, Self>) {
+    /// Test helper: shows `directories` (each folder's entries) under `root`, with the
+    /// `expanded` folders open and `selected` chosen.
+    #[doc(hidden)]
+    pub fn set_tree_for_test(
+        &mut self,
+        root: &str,
+        directories: Vec<(&str, Vec<conn_contract::ProjectEntry>)>,
+        expanded: &[&str],
+        selected: Option<&str>,
+    ) {
+        self.workspace_root = Some(root.into());
+        for (directory, entries) in directories {
+            self.tree.set_directory_entries(directory, entries);
+        }
+        for directory in expanded {
+            self.tree.expand(directory);
+        }
+        self.tree.select(selected.map(str::to_owned));
+    }
+
+    /// Test helper: shows `path` loaded with `contents`, its breadcrumb menu open at `position`
+    /// listing `entries` of the root folder.
+    #[doc(hidden)]
+    pub fn show_crumb_menu_for_test(
+        &mut self,
+        path: &str,
+        contents: &str,
+        entries: Vec<conn_contract::ProjectEntry>,
+        position: Point<Pixels>,
+    ) {
+        self.showing_preview = true;
+        self.preview = PreviewState::Loaded {
+            path: path.into(),
+            raw_contents: contents.into(),
+            truncated: false,
+        };
+        self.crumb_menu = Some(CrumbMenu {
+            root: String::new(),
+            directory: String::new(),
+            position,
+            load: MenuLoad::Ready(entries),
+        });
+    }
+
+    pub fn set_thread(&mut self, thread: Option<String>, cx: &mut Context<'_, Self>) {
         self.thread = thread;
         self.reset_preview(cx);
     }
 
-    pub(super) fn is_showing(&self, thread: &str, path: &str) -> bool {
+    pub fn is_showing(&self, thread: &str, path: &str) -> bool {
         self.showing_preview
             && self.thread.as_deref() == Some(thread)
             && matches!(&self.preview,PreviewState::Loaded{path:current,..} if current==path)
     }
 
-    pub(super) fn definition_error(&mut self, message: String, cx: &mut Context<'_, Self>) {
+    pub fn definition_error(&mut self, message: String, cx: &mut Context<'_, Self>) {
         self.range_error = Some(message);
         cx.notify();
     }
 
-    pub(crate) fn reset_preview(&mut self, cx: &mut Context<'_, Self>) {
+    pub fn reset_preview(&mut self, cx: &mut Context<'_, Self>) {
         self.preview_generation = self.preview_generation.wrapping_add(1);
         let previous = std::mem::replace(&mut self.preview, PreviewState::Empty);
         release_preview_image(previous, cx);
@@ -414,7 +467,7 @@ impl FilesPanel {
         cx.notify();
     }
 
-    pub(crate) fn cancel_reveal(&mut self) {
+    pub fn cancel_reveal(&mut self) {
         self.reveal = None;
         #[cfg(feature = "zed-files")]
         {
@@ -423,12 +476,17 @@ impl FilesPanel {
         }
     }
 
-    pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
+    /// Sets how Markdown previews are drawn.
+    pub fn set_markdown_renderer(&mut self, renderer: MarkdownRenderer) {
+        self.markdown = Some(renderer);
+    }
+
+    pub fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.tokens = tokens;
         cx.notify();
     }
 
-    pub(crate) fn set_workspace_root(
+    pub fn set_workspace_root(
         &mut self,
         workspace_root: Option<String>,
         cx: &mut Context<'_, Self>,
@@ -534,7 +592,7 @@ impl FilesPanel {
     }
 
     /// Shows the Files tree with `folder` expanded and selected (a folder crumb was clicked).
-    pub(super) fn reveal_folder(&mut self, folder: String, cx: &mut Context<'_, Self>) {
+    pub fn reveal_folder(&mut self, folder: String, cx: &mut Context<'_, Self>) {
         self.crumb_menu = None;
         for directory in self.tree.reveal_folder(&folder) {
             self.load_directory(directory, cx);
@@ -686,7 +744,7 @@ impl FilesPanel {
     }
 
     /// Draws the Files tree.
-    pub(crate) fn show_tree(&mut self, cx: &mut Context<'_, Self>) {
+    pub fn show_tree(&mut self, cx: &mut Context<'_, Self>) {
         self.showing_preview = false;
         #[cfg(feature = "zed-files")]
         {
@@ -697,7 +755,7 @@ impl FilesPanel {
 
     /// Draws the file tab for `path`, which may end in `:line` or `:line:column`: the line is
     /// scrolled to the middle and flashes (`revealLine`).
-    pub(crate) fn show_preview_at(&mut self, path: String, cx: &mut Context<'_, Self>) {
+    pub fn show_preview_at(&mut self, path: String, cx: &mut Context<'_, Self>) {
         let (file, line) = file_path::split_line_suffix(&path);
         let (file, line) = (file.to_owned(), line);
         self.pending_reveal = line;
@@ -710,7 +768,7 @@ impl FilesPanel {
     }
 
     /// Reveals `line` of the open file, now or when it has loaded (a chat link to `a.rs:42`).
-    pub(crate) fn reveal_line(&mut self, line: usize, cx: &mut Context<'_, Self>) {
+    pub fn reveal_line(&mut self, line: usize, cx: &mut Context<'_, Self>) {
         self.pending_reveal = Some(line);
         self.apply_pending_reveal(cx);
     }
@@ -747,7 +805,7 @@ impl FilesPanel {
     }
 
     /// Draws the file tab for `path`, loading it unless it is already shown.
-    pub(crate) fn show_preview(&mut self, path: String, cx: &mut Context<'_, Self>) {
+    pub fn show_preview(&mut self, path: String, cx: &mut Context<'_, Self>) {
         let was_visible = self.showing_preview;
         self.showing_preview = true;
         let needs_read =
@@ -763,7 +821,7 @@ impl FilesPanel {
         }
     }
 
-    pub(super) fn held_file(&self) -> Option<&str> {
+    pub fn held_file(&self) -> Option<&str> {
         let requested = self.pending_path.as_deref()?;
         self.preview
             .path()
@@ -771,7 +829,7 @@ impl FilesPanel {
     }
 
     #[cfg(feature = "automation")]
-    pub(crate) fn spike_files_state(&self, window: &Window, cx: &App) -> serde_json::Value {
+    pub fn spike_files_state(&self, window: &Window, cx: &App) -> serde_json::Value {
         use gpui_kit::Focusable as _;
         let path = match &self.preview {
             PreviewState::Loaded { path, .. } => Some(path),
@@ -805,14 +863,14 @@ impl FilesPanel {
             let editor = editor.read(cx);
             let selection = editor.selections.newest_anchor();
             return selection.start != selection.end
-                && !super::zed_preview::selection(editor, cx).is_empty();
+                && !crate::zed_preview::selection(editor, cx).is_empty();
         }
         self.editor
             .as_ref()
             .is_some_and(|editor| !editor.read(cx).selected_range().is_empty())
     }
 
-    pub(crate) fn selected_source(&self, cx: &App) -> Option<SourceSelection> {
+    pub fn selected_source(&self, cx: &App) -> Option<SourceSelection> {
         let PreviewState::Loaded {
             path,
             #[cfg(feature = "zed-files")]
@@ -824,7 +882,7 @@ impl FilesPanel {
         };
         #[cfg(feature = "zed-files")]
         if let Some(zed) = &self.zed {
-            let range = super::zed_preview::selection(zed.read(cx), cx);
+            let range = crate::zed_preview::selection(zed.read(cx), cx);
             if range.is_empty() {
                 return None;
             }
@@ -848,7 +906,7 @@ impl FilesPanel {
         })
     }
 
-    pub(crate) fn reveal_lines(
+    pub fn reveal_lines(
         &mut self,
         path: String,
         lines: SourceLines,
@@ -888,7 +946,7 @@ impl FilesPanel {
         }
     }
 
-    pub(super) fn release_closed_file(&mut self, path: &str, cx: &mut Context<'_, Self>) {
+    pub fn release_closed_file(&mut self, path: &str, cx: &mut Context<'_, Self>) {
         if self.held_file() == Some(path)
             && let Some(pending) = self.pending_path.clone()
         {
@@ -985,7 +1043,7 @@ impl FilesPanel {
         };
         #[cfg(feature = "zed-files")]
         if self.php_preparation.is_none()
-            && super::zed_preview::enabled()
+            && crate::zed_preview::enabled()
             && path.ends_with(".php")
             && !path.ends_with(".blade.php")
             && let Some(thread) = self.thread.clone()
@@ -1324,7 +1382,7 @@ impl FilesPanel {
             );
         }
 
-        super::chrome::toolbar_row(&self.tokens)
+        conn_ui::chrome::toolbar_row(&self.tokens)
             .p(px(TOOLBAR_PAD_PX))
             .when(beside_file, |row| row.border_b_0())
             .child(
@@ -1372,7 +1430,7 @@ impl FilesPanel {
         let fg = to_hsla(self.tokens.foreground);
         let muted = to_hsla(self.tokens.muted_foreground);
         let control_border = to_hsla(self.tokens.shell_divider_header);
-        let mut row = super::chrome::toolbar_row(&self.tokens).p(px(TOOLBAR_PAD_PX));
+        let mut row = conn_ui::chrome::toolbar_row(&self.tokens).p(px(TOOLBAR_PAD_PX));
         if let Some(path) = self.preview.path() {
             // The path sits straight on the panel: no back button and no pill, a 4px inset.
             row = row
@@ -1396,7 +1454,7 @@ impl FilesPanel {
                 "Show file explorer"
             };
             row = row.child(
-                super::chrome::icon_button(
+                conn_ui::chrome::icon_button(
                     "files-toggle-navigator",
                     "superhero/file-tree.svg",
                     &self.tokens,
@@ -1539,9 +1597,9 @@ impl FilesPanel {
             };
             // A solid Pierre folder (closed or open) fills the icon slot; there is no arrow.
             let icon = if is_dir {
-                crate::file_icons::folder_icon(row.expanded, self.tokens.appearance)
+                file_icons::folder_icon(row.expanded, self.tokens.appearance)
             } else {
-                crate::file_icons::file_icon(&row.name, self.tokens.appearance)
+                file_icons::file_icon(&row.name, self.tokens.appearance)
             };
 
             let item = h_flex()
@@ -1615,7 +1673,7 @@ impl FilesPanel {
                         .flex_shrink_0()
                         .items_center()
                         .justify_center()
-                        .child(crate::file_icons::icon_img(icon.asset, 16.0)),
+                        .child(file_icons::icon_img(icon.asset, 16.0)),
                 )
                 .child(
                     div()
@@ -1767,7 +1825,7 @@ impl FilesPanel {
         }
         #[cfg(feature = "zed-files")]
         if let Some(editor) = &self.zed {
-            editor.update(cx, |e, cx| super::zed_preview::set_wrap(e, wrap, cx));
+            editor.update(cx, |e, cx| crate::zed_preview::set_wrap(e, wrap, cx));
         }
         cx.notify();
     }
@@ -1835,12 +1893,10 @@ impl FilesPanel {
                         &file_kind::parse_delimited(raw_contents, delimiter, file_kind::MAX_TABLE_ROWS),
                         cx,
                     ),
-                    _ => container.px(px(16.0)).py(px(12.0)).child(render_markdown(
-                        &format!("file-preview-{path}"),
-                        raw_contents,
-                        &self.tokens,
-                        &MarkdownOptions::files_preview(),
-                    )),
+                    _ => container.px(px(16.0)).py(px(12.0)).child(match &self.markdown {
+                        Some(render) => render(&format!("file-preview-{path}"), raw_contents, &self.tokens),
+                        None => div().child(raw_contents.clone()).into_any_element(),
+                    }),
                 }
             }
             PreviewState::Loaded {
@@ -1853,9 +1909,9 @@ impl FilesPanel {
                 let font_id = cx.text_system().resolve_font(&gpui_kit::font(family.clone()));
                 let size = px(prefs.font_size);
                 #[cfg(feature = "zed-files")]
-                if super::zed_preview::enabled() && path.ends_with(".php") && !*truncated {
+                if crate::zed_preview::enabled() && path.ends_with(".php") && !*truncated {
                     let editor = self.zed.get_or_insert_with(|| {
-                        let editor = super::zed_preview::open(raw_contents, self.prefs.word_wrap, window, cx);
+                        let editor = crate::zed_preview::open(raw_contents, self.prefs.word_wrap, window, cx);
                         self.editor_subscription = Some(cx.subscribe(
                             &editor,
                             |_, _, event: &zed_editor::EditorEvent, cx| {
@@ -1868,7 +1924,7 @@ impl FilesPanel {
                     });
                     if self.pending_path.is_none() && let Some(reveal) = self.reveal.take() {
                         let result = editor.update(cx, |editor, cx| {
-                            super::zed_preview::reveal(
+                            crate::zed_preview::reveal(
                                 editor, raw_contents, reveal.lines, reveal.excerpt.as_deref(), cx,
                             )
                         });
@@ -1919,7 +1975,7 @@ impl FilesPanel {
                             && !*truncated
                             && let (Some(conn), Some(thread)) = (&self.connection, &self.thread)
                         {
-                            super::files_definition::configure(
+                            definition::configure(
                                 &mut editor,
                                 conn.clone(),
                                 thread.clone(),
@@ -2036,7 +2092,7 @@ impl FilesPanel {
         let tokens = &self.tokens;
         let fg = to_hsla(tokens.popover_foreground);
         let muted = to_hsla(tokens.muted_foreground);
-        let hover = crate::sidebar::thread_menu::MenuHighlight::new(tokens);
+        let hover = conn_ui::chrome::MenuHighlight::new(tokens);
         let divider = to_hsla(tokens.shell_divider);
         let local = self.workspace_root.as_deref().is_some_and(|root| {
             std::path::Path::new(&file_path::absolute_path(root, &menu.path)).exists()
@@ -2149,7 +2205,7 @@ impl FilesPanel {
             .bg(to_hsla(tokens.popover))
             .border_1()
             .border_color(to_hsla(tokens.foreground.with_alpha(0.08)))
-            .shadow(vec![super::header::dropdown_glass_shadow(tokens)])
+            .shadow(vec![conn_ui::chrome::dropdown_glass_shadow(tokens)])
             .floating_surface()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.row_menu = None;
@@ -2477,7 +2533,7 @@ impl FilesPanel {
         let tokens = &self.tokens;
         let fg = to_hsla(tokens.popover_foreground);
         let muted = to_hsla(tokens.muted_foreground);
-        let hover = crate::sidebar::thread_menu::MenuHighlight::new(tokens);
+        let hover = conn_ui::chrome::MenuHighlight::new(tokens);
         let project = self.project_name();
 
         let row = |id: String, ax: String, icon: &'static str, label: String| {
@@ -2496,8 +2552,8 @@ impl FilesPanel {
                 .line_height(px(UI_LINE_HEIGHT_PX))
                 .text_color(fg)
                 .hover(move |s| hover.hover_style(s))
-                .child(if crate::file_icons::is_file_icon_asset(icon) {
-                    crate::file_icons::icon_img(icon, 14.0).into_any_element()
+                .child(if file_icons::is_file_icon_asset(icon) {
+                    file_icons::icon_img(icon, 14.0).into_any_element()
                 } else {
                     superhero_icon(icon, 14.0, muted)
                         .group_hover(group, move |s| s.text_color(hover.fg))
@@ -2568,9 +2624,9 @@ impl FilesPanel {
                     let is_dir = child.kind == ProjectEntryKind::Directory;
                     let current = !is_dir && child.path == current_path;
                     let icon = if is_dir {
-                        crate::file_icons::folder_icon(false, tokens.appearance).asset
+                        file_icons::folder_icon(false, tokens.appearance).asset
                     } else {
-                        crate::file_icons::file_icon(&child.label, tokens.appearance).asset
+                        file_icons::file_icon(&child.label, tokens.appearance).asset
                     };
                     let target = child.path.clone();
                     let mut item = row(
@@ -2614,7 +2670,7 @@ impl FilesPanel {
             .bg(to_hsla(tokens.popover))
             .border_1()
             .border_color(to_hsla(tokens.foreground.with_alpha(0.08)))
-            .shadow(vec![super::header::dropdown_glass_shadow(tokens)])
+            .shadow(vec![conn_ui::chrome::dropdown_glass_shadow(tokens)])
             .floating_surface()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.crumb_menu = None;
@@ -2685,13 +2741,13 @@ mod tests {
     #[cfg(feature = "zed-files")]
     #[gpui_kit::test]
     fn php_preview_opens_in_zed_and_reveals_the_requested_line(cx: &mut TestAppContext) {
-        if !crate::panels::zed_preview::enabled() {
+        if !crate::zed_preview::enabled() {
             return;
         }
         let (done, mut reply) = tokio::sync::oneshot::channel();
         let (window, files) = cx.update(|cx| {
             gpui_kit::init(cx);
-            crate::panels::zed_preview::init(cx);
+            crate::zed_preview::init(cx);
             let tokens = Tokens::derive(&conn_theme::theme_by_id("dark-ocean").unwrap());
             gpui_kit::open_window(Default::default(), cx, |window, cx| {
                 cx.new(|cx| {
@@ -3003,7 +3059,7 @@ mod tests {
     /// a file row, and the explorer and path subheader beside an open file. It opens no window
     /// on screen and takes no focus.
     ///
-    /// `CONN_FILES_SHOTS_DIR=<dir> cargo test -p conn-app render_files_tweaks_screenshots -- --ignored`
+    /// `CONN_FILES_SHOTS_DIR=<dir> cargo test -p conn-panel-files render_files_tweaks_screenshots -- --ignored`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "writes PNGs; set CONN_FILES_SHOTS_DIR"]
@@ -3014,7 +3070,12 @@ mod tests {
         };
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir).expect("an output folder");
-        let mut ctx = crate::ui_tests::headless_shot_context();
+        let mut ctx = gpui_kit::HeadlessAppContext::with_platform(
+            // `current_platform(true)` needs the main thread, which libtest does not give a test.
+            std::sync::Arc::new(gpui_apple::AppleTextSystem::new()),
+            std::sync::Arc::new(()),
+            gpui_kit::platform::current_headless_renderer,
+        );
         let scenes: [(&str, f32, f32, &[Shot]); 3] = [
             (
                 "status",
@@ -3037,8 +3098,7 @@ mod tests {
                 let tokens = Tokens::derive(&theme);
                 let (window, _root) = ctx.update(|cx| {
                     gpui_kit::init(cx);
-                    crate::fonts::register(cx);
-                    crate::theme::apply_kit_theme(&tokens, cx);
+                    conn_ui::theme::apply_kit_theme(&tokens, cx);
                     gpui_kit::open_window(
                         WindowOptions {
                             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -3406,10 +3466,6 @@ mod tests {
         .unwrap();
     }
 }
-
-#[cfg(test)]
-#[path = "file_icon_shots.rs"]
-mod file_icon_shots;
 
 #[cfg(test)]
 mod preview_image_tests {

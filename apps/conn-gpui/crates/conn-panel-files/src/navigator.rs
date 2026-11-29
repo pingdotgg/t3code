@@ -7,7 +7,7 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 
 use super::{FilesPanel, h_flex, to_hsla, v_flex};
-use crate::a11y::ConnA11yExt as _;
+use conn_ui::a11y::ConnA11yExt as _;
 
 const DEFAULT_WIDTH: f32 = 256.;
 const MIN_WIDTH: f32 = 160.;
@@ -22,7 +22,7 @@ pub(super) struct Navigator {
 impl Navigator {
     pub(super) fn state(window: &mut Window, cx: &mut Context<'_, FilesPanel>) -> Entity<Self> {
         window.use_keyed_state("files-navigator-settings", cx, |_, _| {
-            crate::terminal_settings::settings_path("files-navigator.json")
+            conn_ui::prefs::settings_path("files-navigator.json")
                 .and_then(|path| std::fs::read(path).ok())
                 .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
                 .unwrap_or(Self {
@@ -33,10 +33,10 @@ impl Navigator {
     }
 
     fn save(&self) {
-        if let Some(path) = crate::terminal_settings::settings_path("files-navigator.json")
+        if let Some(path) = conn_ui::prefs::settings_path("files-navigator.json")
             && let Ok(json) = serde_json::to_string(self)
         {
-            let _ = crate::drafts::write_drafts_file(&path, &json);
+            let _ = conn_ui::prefs::write_private_file(&path, &json);
         }
     }
 

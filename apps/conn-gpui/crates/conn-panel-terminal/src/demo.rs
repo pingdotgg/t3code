@@ -19,10 +19,10 @@ use gpui_kit::{
     size,
 };
 
-use super::color::{Rgb8, mix_rgb8, rgb8_to_hsla};
-use super::terminal::{CURSOR_BLINK_MS, measure_font};
-use super::terminal_palette::TerminalPalette;
-use crate::a11y::ConnA11yExt as _;
+use crate::palette::TerminalPalette;
+use crate::{CURSOR_BLINK_MS, measure_font};
+use conn_ui::a11y::ConnA11yExt as _;
+use conn_ui::color::{Rgb8, mix_rgb8, rgb8_to_hsla};
 
 /// Space around the lines inside the box.
 const PAD_PX: f32 = 12.0;
@@ -149,10 +149,7 @@ fn schedule_flip(window: &mut Window, cx: &mut App, delay_ms: u64) {
 
 /// The example box for `settings`, in the terminal's colours.
 #[must_use]
-pub(crate) fn render_terminal_demo(
-    settings: &TerminalSettings,
-    tokens: &Tokens,
-) -> impl IntoElement {
+pub fn render_terminal_demo(settings: &TerminalSettings, tokens: &Tokens) -> impl IntoElement {
     let palette = TerminalPalette::from_tokens(tokens);
     let background = rgb8_to_hsla(palette.background);
     let height = LINES.len() as f32 * settings.cell_height().ceil() + 2.0 * PAD_PX;

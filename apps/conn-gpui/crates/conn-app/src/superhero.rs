@@ -213,3 +213,80 @@ mod tests {
         assert_eq!(resolve("fonts/x.ttf"), None, "non-icons untouched");
     }
 }
+
+/// The Pierre file icons `conn_ui::file_icons` can return, checked against what `AppAssets`
+/// embeds from `assets/icons/files`.
+#[cfg(test)]
+mod file_icon_assets {
+    use std::collections::BTreeSet;
+
+    use conn_theme::Appearance;
+    use conn_ui::file_icons::all_icons;
+    use gpui_kit::AssetSource as _;
+
+    use super::AppAssets;
+
+    fn returnable_file_icons() -> BTreeSet<&'static str> {
+        all_icons(Appearance::Dark)
+            .into_iter()
+            .chain(all_icons(Appearance::Light))
+            .map(|icon| icon.asset)
+            .collect()
+    }
+
+    /// Every asset the lookup can return is embedded, is a well-formed SVG, and is solid: one
+    /// fill colour, no translucent layers, no opacity attributes.
+    #[test]
+    fn every_returnable_asset_exists_and_is_solid_svg() {
+        let assets: BTreeSet<&str> = returnable_file_icons();
+        assert!(assets.len() > 100, "the full set is embedded");
+        for asset in assets {
+            let bytes = AppAssets
+                .load(asset)
+                .expect("asset load")
+                .unwrap_or_else(|| panic!("{asset} is not embedded"));
+            let text = std::str::from_utf8(&bytes).expect("utf-8 svg");
+            assert!(text.trim_start().starts_with("<svg"), "{asset}: not an svg");
+            // Pierre's Next.js mark fades its diagonal with a gradient stop; that is the source's.
+            assert!(
+                !text.replace("stop-opacity", "").contains("opacity"),
+                "{asset}: translucent layer"
+            );
+            assert!(
+                !text.contains("currentColor"),
+                "{asset}: needs a tint, not own colours"
+            );
+        }
+    }
+
+    #[test]
+    fn the_old_icon_sets_are_gone() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/files");
+        for entry in std::fs::read_dir(assets).expect("assets dir") {
+            let file = entry.expect("entry").file_name();
+            let file = file.to_string_lossy();
+            assert!(!file.starts_with("file-tree-builtin-"), "{file}");
+            assert!(!file.starts_with("t3-file-icon-"), "{file}");
+        }
+    }
+
+    /// Every SVG on disk is reachable from the lookup, so no orphan ships.
+    #[test]
+    fn no_asset_on_disk_is_orphaned() {
+        let reachable: BTreeSet<&str> = returnable_file_icons();
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/files");
+        for entry in std::fs::read_dir(assets).expect("assets dir") {
+            let file = entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned();
+            if file.ends_with(".svg") {
+                assert!(
+                    reachable.contains(format!("files/{file}").as_str()),
+                    "{file}"
+                );
+            }
+        }
+    }
+}

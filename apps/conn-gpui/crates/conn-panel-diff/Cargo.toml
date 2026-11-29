@@ -1,0 +1,24 @@
+[package]
+name = "conn-panel-diff"
+description = "GPUI Diff panel for Conn."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+conn-client.workspace = true
+conn-contract.workspace = true
+conn-state.workspace = true
+conn-theme = { workspace = true, features = ["highlight"] }
+conn-ui.workspace = true
+gpui-kit.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+conn-ui = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

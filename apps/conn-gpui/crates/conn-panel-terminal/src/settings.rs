@@ -19,24 +19,9 @@ struct Store {
 
 impl Global for Store {}
 
-/// Native appearance preferences live under `CONN_GPUI_CONFIG_DIR` or Application Support.
-pub(crate) fn settings_path(filename: &str) -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    if let Some(dir) = std::env::var_os("CONN_GPUI_CONFIG_DIR") {
-        return Some(PathBuf::from(dir).join(filename));
-    }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    Some(
-        home.join("Library/Application Support/conn-gpui")
-            .join(filename),
-    )
-}
-
 /// Loads the saved settings (the defaults when there is no file) into the app.
-pub(crate) fn init(cx: &mut App) {
-    let path = settings_path("terminal-settings.json");
+pub fn init(cx: &mut App) {
+    let path = conn_ui::prefs::settings_path("terminal-settings.json");
     let settings = path
         .as_deref()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -47,14 +32,14 @@ pub(crate) fn init(cx: &mut App) {
 
 /// The settings now in force (the defaults before [`init`]).
 #[must_use]
-pub(crate) fn current(cx: &App) -> TerminalSettings {
+pub fn current(cx: &App) -> TerminalSettings {
     cx.try_global::<Store>()
         .map(|store| store.settings.clone())
         .unwrap_or_default()
 }
 
 /// Changes the settings, saves them, and repaints every window.
-pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut TerminalSettings)) {
+pub fn update(cx: &mut App, change: impl FnOnce(&mut TerminalSettings)) {
     let store = cx.default_global::<Store>();
     let mut next = store.settings.clone();
     change(&mut next);
@@ -64,7 +49,7 @@ pub(crate) fn update(cx: &mut App, change: impl FnOnce(&mut TerminalSettings)) {
     }
     store.settings = next;
     if let Some(path) = &store.path {
-        let _ = crate::drafts::write_drafts_file(path, &store.settings.to_json());
+        let _ = conn_ui::prefs::write_private_file(path, &store.settings.to_json());
     }
     cx.refresh_windows();
 }

@@ -865,3 +865,45 @@ mod tests {
         }
     }
 }
+
+/// The highlight of a menu row under the pointer or the keyboard. Conn's menus are native macOS
+/// menus, which paint the row in the accent colour with white text, so every GPUI menu does the
+/// same: the theme's solid `primary` role (`--primary`) and its foreground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuHighlight {
+    pub bg: Hsla,
+    /// Text and icon colour of a highlighted row, destructive rows included.
+    pub fg: Hsla,
+}
+
+impl MenuHighlight {
+    #[must_use]
+    pub fn new(tokens: &Tokens) -> Self {
+        Self {
+            bg: crate::theme::hsla(tokens.primary),
+            fg: crate::theme::hsla(tokens.primary_foreground),
+        }
+    }
+
+    /// The `:hover` style of a pointer-only menu row.
+    pub fn hover_style(self, style: gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement {
+        style.bg(self.bg).text_color(self.fg)
+    }
+}
+
+/// `dropdown-glass` popup shadow: `shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)]`,
+/// `dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]` (`menu.tsx`).
+#[must_use]
+pub fn dropdown_glass_shadow(tokens: &Tokens) -> gpui_kit::BoxShadow {
+    let (offset_y, blur, alpha) = match tokens.appearance {
+        conn_theme::Appearance::Dark => (18.0, 44.0, 0.80),
+        conn_theme::Appearance::Light => (16.0, 40.0, 0.55),
+    };
+    gpui_kit::BoxShadow {
+        color: gpui_kit::hsla(0.0, 0.0, 0.0, alpha),
+        offset: gpui_kit::point(px(0.0), px(offset_y)),
+        blur_radius: px(blur),
+        spread_radius: px(-18.0),
+        inset: false,
+    }
+}

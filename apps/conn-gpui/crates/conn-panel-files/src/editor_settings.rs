@@ -1,14 +1,14 @@
 //! Saved appearance of native source editors.
 use std::sync::{Arc, LazyLock};
 
-use crate::theme::{MONO_FONT, hsla};
 use conn_theme::{Appearance, Tokens};
+use conn_ui::theme::{MONO_FONT, hsla};
 use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{App, Global, SharedString};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Palette {
+pub enum Palette {
     #[default]
     One,
     Ayu,
@@ -18,7 +18,7 @@ pub(crate) enum Palette {
 }
 
 impl Palette {
-    pub(crate) const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::One,
         Self::Ayu,
         Self::Gruvbox,
@@ -26,7 +26,7 @@ impl Palette {
         Self::Catppuccin,
     ];
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::One => "One",
             Self::Ayu => "Ayu",
@@ -36,7 +36,7 @@ impl Palette {
         }
     }
 
-    pub(crate) fn bytes(self) -> &'static [u8] {
+    pub fn bytes(self) -> &'static [u8] {
         match self {
             Self::One => {
                 include_bytes!("../assets/themes/one/one.json")
@@ -70,11 +70,11 @@ impl Palette {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct Preferences {
-    pub(crate) font_family: String,
-    pub(crate) palette: Palette,
-    pub(crate) font_size: f32,
-    pub(crate) line_height: f32,
+pub struct Preferences {
+    pub font_family: String,
+    pub palette: Palette,
+    pub font_size: f32,
+    pub line_height: f32,
 }
 
 impl Default for Preferences {
@@ -102,13 +102,13 @@ struct Store {
 }
 impl Global for Store {}
 
-pub(crate) fn current(cx: &App) -> Preferences {
+pub fn current(cx: &App) -> Preferences {
     cx.try_global::<Store>()
         .map(|s| s.prefs.clone())
         .unwrap_or_default()
 }
 
-pub(crate) fn family(cx: &App) -> SharedString {
+pub fn family(cx: &App) -> SharedString {
     cx.try_global::<Store>()
         .map(|s| s.family.clone())
         .unwrap_or_else(|| MONO_FONT.into())
@@ -127,8 +127,8 @@ fn resolve_family(value: &str, cx: &App) -> SharedString {
         .unwrap_or_else(|| MONO_FONT.into())
 }
 
-pub(crate) fn init(cx: &mut App) {
-    let mut prefs: Preferences = crate::terminal_settings::settings_path("editor-settings.json")
+pub fn init(cx: &mut App) {
+    let mut prefs: Preferences = conn_ui::prefs::settings_path("editor-settings.json")
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
@@ -139,7 +139,7 @@ pub(crate) fn init(cx: &mut App) {
     });
 }
 
-pub(crate) fn update(cx: &mut App, tokens: &Tokens, f: impl FnOnce(&mut Preferences)) {
+pub fn update(cx: &mut App, tokens: &Tokens, f: impl FnOnce(&mut Preferences)) {
     let previous = current(cx);
     let mut prefs = previous.clone();
     f(&mut prefs);
@@ -147,9 +147,9 @@ pub(crate) fn update(cx: &mut App, tokens: &Tokens, f: impl FnOnce(&mut Preferen
     if prefs == previous {
         return;
     }
-    if let Some(path) = crate::terminal_settings::settings_path("editor-settings.json")
+    if let Some(path) = conn_ui::prefs::settings_path("editor-settings.json")
         && let Ok(json) = serde_json::to_string_pretty(&prefs)
-        && let Err(error) = crate::drafts::write_drafts_file(&path, &json)
+        && let Err(error) = conn_ui::prefs::write_private_file(&path, &json)
     {
         eprintln!("Could not save editor settings: {error}");
     }
@@ -168,7 +168,7 @@ pub(crate) fn update(cx: &mut App, tokens: &Tokens, f: impl FnOnce(&mut Preferen
     cx.refresh_windows();
 }
 
-pub(crate) fn apply(tokens: &Tokens, cx: &mut App) {
+pub fn apply(tokens: &Tokens, cx: &mut App) {
     #[derive(Deserialize)]
     struct Family {
         themes: Vec<HighlightTheme>,
@@ -198,5 +198,5 @@ pub(crate) fn apply(tokens: &Tokens, cx: &mut App) {
         });
     }
     #[cfg(feature = "zed-files")]
-    crate::panels::zed_preview::apply(name, tokens, cx);
+    crate::zed_preview::apply(name, tokens, cx);
 }

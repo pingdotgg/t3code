@@ -290,7 +290,7 @@ impl ConnApp {
 
 /// Writes `json` with an atomic rename; `true` once it landed.
 fn write_layout(path: &Path, json: &str) -> bool {
-    match crate::drafts::write_drafts_file(path, json) {
+    match conn_ui::prefs::write_private_file(path, json) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("could not save thread panels: {error}");

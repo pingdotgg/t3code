@@ -8,7 +8,7 @@
 //! Repaints happen only on output (no continuous animation/blink loop), and a local PTY child is
 //! killed when its session is dropped.
 
-use crate::a11y::ConnA11yExt as _;
+use conn_ui::a11y::ConnA11yExt as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
@@ -46,14 +46,16 @@ use gpui_kit::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::color::{Rgb8, rgb8_to_hsla, to_hsla};
-use super::header::superhero_icon;
-use super::terminal_palette::{
-    KeyInput, TerminalKeyAction, TerminalPalette, dim_rgb8, encode_terminal_key,
-};
-use super::terminal_target::{
-    DEFAULT_TERMINAL_ID, SessionKey, TerminalTarget, attach_input, write_chunks,
-};
+use self::palette::{KeyInput, TerminalKeyAction, TerminalPalette, dim_rgb8, encode_terminal_key};
+use self::target::{DEFAULT_TERMINAL_ID, attach_input, write_chunks};
+pub use self::target::{SessionKey, TerminalTarget};
+use conn_ui::color::{Rgb8, rgb8_to_hsla, to_hsla};
+use conn_ui::icons::superhero_icon;
+
+pub mod demo;
+mod palette;
+pub mod settings;
+pub mod target;
 
 const TERMINAL_PAD_START_PX: f32 = 16.0;
 /// Smallest top padding above the first terminal row (very tall cells).
@@ -304,7 +306,7 @@ struct DrawnAt {
 
 /// Interactive terminal panel backed by `alacritty_terminal`. It shows the session of the thread
 /// on screen ([`TerminalTarget`]); sessions of other threads stay alive beside it.
-pub(crate) struct TerminalPanel {
+pub struct TerminalPanel {
     tokens: Tokens,
     palette: TerminalPalette,
     /// The thread on screen: its session key, folder, machine name and where its shell runs.
@@ -330,11 +332,11 @@ pub(crate) struct TerminalPanel {
 
 /// How many sessions of threads not on screen may stay before the least recently shown remote
 /// or exited ones go. A live local shell is never dropped this way: dropping it ends its jobs.
-pub(crate) const MAX_PARKED_SESSIONS: usize = 8;
+pub const MAX_PARKED_SESSIONS: usize = 8;
 
 /// Half a blink period: the cursor is visible for this long, then hidden for this long. The
 /// Settings example blinks on the same period (`terminal_demo`).
-pub(crate) const CURSOR_BLINK_MS: u64 = 530;
+pub const CURSOR_BLINK_MS: u64 = 530;
 
 impl fmt::Debug for TerminalPanel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -346,7 +348,7 @@ impl fmt::Debug for TerminalPanel {
 }
 
 impl TerminalPanel {
-    pub(crate) fn new(tokens: Tokens, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(tokens: Tokens, cx: &mut Context<'_, Self>) -> Self {
         let palette = TerminalPalette::from_tokens(&tokens);
         Self {
             tokens,
@@ -367,7 +369,7 @@ impl TerminalPanel {
         }
     }
 
-    pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
+    pub fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.palette = TerminalPalette::from_tokens(&tokens);
         self.tokens = tokens;
         cx.notify();
@@ -385,7 +387,7 @@ impl TerminalPanel {
     /// Points the terminal at the thread on screen: its machine, folder and connection. The
     /// thread's own session shows (a new one starts on the next [`Self::ensure_started`]); the
     /// sessions of other threads are kept but never shown here.
-    pub(crate) fn set_target(
+    pub fn set_target(
         &mut self,
         target: TerminalTarget,
         connection: Option<Connection>,
@@ -472,7 +474,7 @@ impl TerminalPanel {
     /// A deleted thread's terminal goes with it: its emulator and scrollback, and its shell (a
     /// local shell is hung up, as closing its window would). `environment` is the thread's linked
     /// environment, `None` for the primary one. Returns how many sessions went.
-    pub(crate) fn forget_thread(
+    pub fn forget_thread(
         &mut self,
         environment: Option<&str>,
         thread: &str,
@@ -498,7 +500,7 @@ impl TerminalPanel {
     /// Drops the parked sessions of threads that are gone from the lists (archived, settled
     /// away or deleted elsewhere), when they are droppable. A live local shell stays: the thread
     /// can come back and its jobs may still run. Returns how many went.
-    pub(crate) fn release_gone(&mut self, gone: impl Fn(&SessionKey) -> bool) -> usize {
+    pub fn release_gone(&mut self, gone: impl Fn(&SessionKey) -> bool) -> usize {
         let keys: Vec<SessionKey> = self
             .sessions
             .iter()
@@ -514,7 +516,7 @@ impl TerminalPanel {
     }
 
     /// The keys of the sessions that are not on screen.
-    pub(crate) fn parked_keys(&self) -> Vec<SessionKey> {
+    pub fn parked_keys(&self) -> Vec<SessionKey> {
         self.sessions
             .keys()
             .filter(|key| **key != self.target.key)
@@ -524,14 +526,14 @@ impl TerminalPanel {
 
     /// Test helper: adds a session for `key` that is not running a shell. `exited` makes it an
     /// ended one (droppable), else it stands for a live local shell.
-    #[cfg(test)]
-    pub(crate) fn insert_session_for_test(
+    #[doc(hidden)]
+    pub fn insert_session_for_test(
         &mut self,
         key: SessionKey,
         exited: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        let config = terminal_config(&crate::terminal_settings::current(cx));
+        let config = terminal_config(&settings::current(cx));
         let mut session = TerminalSession::empty(config, GridSize::default(), key.clone(), cx);
         session.exited = exited;
         self.sessions.insert(key, session);
@@ -539,14 +541,14 @@ impl TerminalPanel {
     }
 
     /// Test helper: what the panel shows now.
-    #[cfg(test)]
-    pub(crate) fn target_for_test(&self) -> &TerminalTarget {
+    #[doc(hidden)]
+    pub fn target_for_test(&self) -> &TerminalTarget {
         &self.target
     }
 
     /// Test helper: every session, with where its shell runs (`local` or `remote`), by key.
-    #[cfg(test)]
-    pub(crate) fn sessions_for_test(&self) -> Vec<(SessionKey, &'static str)> {
+    #[doc(hidden)]
+    pub fn sessions_for_test(&self) -> Vec<(SessionKey, &'static str)> {
         let mut sessions: Vec<_> = self
             .sessions
             .iter()
@@ -564,26 +566,26 @@ impl TerminalPanel {
     }
 
     /// Test helper: the thread on screen waits for its server's connection.
-    #[cfg(test)]
-    pub(crate) fn waiting_for_connection_for_test(&self) -> bool {
+    #[doc(hidden)]
+    pub fn waiting_for_connection_for_test(&self) -> bool {
         self.waiting_for_connection()
     }
 
     /// Test helper: the shown terminal lost its connection and attaches again.
-    #[cfg(test)]
-    pub(crate) fn reconnecting_for_test(&self) -> bool {
+    #[doc(hidden)]
+    pub fn reconnecting_for_test(&self) -> bool {
         self.session().is_some_and(|session| session.reconnecting)
     }
 
     /// Test helper: the shown terminal ended (the shell exited or failed).
-    #[cfg(test)]
-    pub(crate) fn exited_for_test(&self) -> bool {
+    #[doc(hidden)]
+    pub fn exited_for_test(&self) -> bool {
         self.session().is_some_and(|session| session.exited)
     }
 
     /// Test helper: the first screen row of the shown terminal, without trailing blanks.
-    #[cfg(test)]
-    pub(crate) fn first_row_for_test(&self) -> String {
+    #[doc(hidden)]
+    pub fn first_row_for_test(&self) -> String {
         self.session().map_or_else(String::new, |session| {
             let term = session.term.lock();
             (0..80)
@@ -595,13 +597,13 @@ impl TerminalPanel {
     }
 
     /// Test helper: types `text` into the shown terminal, as the keyboard does.
-    #[cfg(test)]
-    pub(crate) fn type_for_test(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+    #[doc(hidden)]
+    pub fn type_for_test(&mut self, text: &str, cx: &mut Context<'_, Self>) {
         self.send_text(text, cx);
     }
 
     /// The machine the shown terminal runs on, for the header (`Terminal · agent`).
-    pub(crate) fn machine_label(&self) -> Option<&str> {
+    pub fn machine_label(&self) -> Option<&str> {
         self.target.label.as_deref()
     }
 
@@ -654,7 +656,7 @@ impl TerminalPanel {
     /// Lazily starts the thread's shell on first display of the Terminal tab: a local PTY, or a
     /// shell on the thread's server. A remote thread whose server is not connected yet waits; it
     /// never falls back to this Mac.
-    pub(crate) fn ensure_started(&mut self, cx: &mut Context<'_, Self>) {
+    pub fn ensure_started(&mut self, cx: &mut Context<'_, Self>) {
         if self.session().is_some() {
             return;
         }
@@ -679,7 +681,7 @@ impl TerminalPanel {
     }
 
     /// Moves keyboard focus to the terminal.
-    pub(crate) fn focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         window.focus(&self.focus, cx);
     }
 
@@ -710,7 +712,7 @@ impl TerminalPanel {
         cwd: PathBuf,
         cx: &mut Context<'_, Self>,
     ) -> TerminalSession {
-        let config = terminal_config(&crate::terminal_settings::current(cx));
+        let config = terminal_config(&settings::current(cx));
         let mut session = TerminalSession::empty(config, GridSize::default(), key.clone(), cx);
 
         if let Err(err) = spawn_pty(&mut session, cwd) {
@@ -730,7 +732,7 @@ impl TerminalPanel {
         fresh: bool,
         cx: &mut Context<'_, Self>,
     ) -> TerminalSession {
-        let config = terminal_config(&crate::terminal_settings::current(cx));
+        let config = terminal_config(&settings::current(cx));
         let mut session = TerminalSession::empty(config, GridSize::default(), key.clone(), cx);
         let Some(thread_id) = key.thread.clone() else {
             session.exited = true;
@@ -1210,8 +1212,7 @@ impl Render for TerminalPanel {
 
         // The first terminal row centres on the floating toolbar: its top padding is the toolbar's
         // centre line minus half a cell, so it follows the font size and line height.
-        let cell_height =
-            measure_font(window, cx, &crate::terminal_settings::current(cx)).cell_height;
+        let cell_height = measure_font(window, cx, &settings::current(cx)).cell_height;
         let pad_top = terminal_pad_top(cell_height);
 
         // Floating top-right ToolbarGroup matching `ThreadTerminalDrawer.tsx` (`absolute right-2 top-2`).
@@ -1689,11 +1690,11 @@ impl CellRun {
     }
 }
 
-pub(super) struct FontMetrics {
-    pub(super) font: Font,
-    pub(super) size: Pixels,
-    pub(super) cell_width: f32,
-    pub(super) cell_height: f32,
+pub(crate) struct FontMetrics {
+    pub(crate) font: Font,
+    pub(crate) size: Pixels,
+    pub(crate) cell_width: f32,
+    pub(crate) cell_height: f32,
 }
 
 /// The terminal's cursor as Alacritty's default: Settings' shape and blink.
@@ -1713,7 +1714,7 @@ fn terminal_config(settings: &TerminalSettings) -> Config {
 
 /// Measures the terminal font from Settings → Terminal. A cell is one glyph advance plus the
 /// letter spacing wide, and the font size times the line height tall, each on the pixel grid.
-pub(super) fn measure_font(window: &Window, cx: &App, settings: &TerminalSettings) -> FontMetrics {
+pub(crate) fn measure_font(window: &Window, cx: &App, settings: &TerminalSettings) -> FontMetrics {
     let family: gpui_kit::SharedString = if settings.font_family.is_empty() {
         cx.theme().mono_font_family.clone()
     } else {
@@ -1789,7 +1790,7 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> PrepaintedTerminal {
-        let settings = crate::terminal_settings::current(cx);
+        let settings = settings::current(cx);
         let m = measure_font(window, cx, &settings);
         let (cw, ch) = (m.cell_width, m.cell_height);
         let cols = ((f32::from(bounds.size.width) / cw).floor() as u16).max(2);

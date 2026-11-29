@@ -540,22 +540,7 @@ fn header_icon_toggle(
         .child(superhero_icon(icon_path, HEADER_ICON_PX, icon_color))
 }
 
-/// `dropdown-glass` popup shadow: `shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)]`,
-/// `dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]` (`menu.tsx`).
-#[must_use]
-pub(crate) fn dropdown_glass_shadow(tokens: &Tokens) -> gpui_kit::BoxShadow {
-    let (offset_y, blur, alpha) = match tokens.appearance {
-        conn_theme::Appearance::Dark => (18.0, 44.0, 0.80),
-        conn_theme::Appearance::Light => (16.0, 40.0, 0.55),
-    };
-    gpui_kit::BoxShadow {
-        color: gpui_kit::hsla(0.0, 0.0, 0.0, alpha),
-        offset: gpui_kit::point(px(0.0), px(offset_y)),
-        blur_radius: px(blur),
-        spread_radius: px(-18.0),
-        inset: false,
-    }
-}
+pub(crate) use conn_ui::chrome::dropdown_glass_shadow;
 
 pub(crate) fn render_add_panel_menu(
     tokens: &Tokens,

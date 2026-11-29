@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use gpui_kit::{ParentElement as _, Render, Styled as _};
 
-use super::{CrumbMenu, FilesPanel, MenuLoad, PreviewState};
+use super::FilesPanel;
 use crate::file_icons::{self, FileIcon};
 use crate::panels::color::to_hsla;
 use crate::panels::header::{PanelHeaderCallbacks, PanelHeaderProps, render_panel_header};
@@ -81,14 +81,13 @@ fn directories() -> Vec<(&'static str, Vec<ProjectEntry>)> {
 
 fn files_panel(
     tokens: Tokens,
+    expanded: &[&str],
+    selected: Option<&str>,
     window: &mut Window,
     cx: &mut Context<'_, FilesPanel>,
 ) -> FilesPanel {
     let mut files = FilesPanel::new(tokens, None, window, cx);
-    files.workspace_root = Some("/project".into());
-    for (directory, entries) in directories() {
-        files.tree.set_directory_entries(directory, entries);
-    }
+    files.set_tree_for_test("/project", directories(), expanded, selected);
     files
 }
 
@@ -238,22 +237,23 @@ fn render_pierre_icon_screenshots() {
             let tokens = tokens.clone();
             gpui_kit::open_window(bounds(320.0, 760.0), cx, |window, cx| {
                 cx.new(|cx| {
-                    let mut files = files_panel(tokens, window, cx);
-                    for open in [
-                        "app",
-                        "app/Http",
-                        "app/Http/Controllers",
-                        "mock",
-                        "public",
-                        "public/images",
-                        "resources",
-                        "resources/views",
-                        "resources/views/orders",
-                    ] {
-                        files.tree.expand(open);
-                    }
-                    files.tree.select(Some("README.md".to_owned()));
-                    files
+                    files_panel(
+                        tokens,
+                        &[
+                            "app",
+                            "app/Http",
+                            "app/Http/Controllers",
+                            "mock",
+                            "public",
+                            "public/images",
+                            "resources",
+                            "resources/views",
+                            "resources/views/orders",
+                        ],
+                        Some("README.md"),
+                        window,
+                        cx,
+                    )
                 })
             })
             .expect("a window")
@@ -265,24 +265,18 @@ fn render_pierre_icon_screenshots() {
             let tokens = tokens.clone();
             gpui_kit::open_window(bounds(420.0, 420.0), cx, |window, cx| {
                 cx.new(|cx| {
-                    let mut files = files_panel(tokens, window, cx);
-                    files.showing_preview = true;
-                    files.preview = PreviewState::Loaded {
-                        path: "docs/notes/README.md".into(),
-                        raw_contents: "# Notes\n".into(),
-                        truncated: false,
-                    };
+                    let mut files = files_panel(tokens, &[], None, window, cx);
                     let entries = directories()
                         .into_iter()
                         .find(|(dir, _)| dir.is_empty())
                         .map(|(_, entries)| entries)
                         .unwrap_or_default();
-                    files.crumb_menu = Some(CrumbMenu {
-                        root: String::new(),
-                        directory: String::new(),
-                        position: point(px(60.0), px(48.0)),
-                        load: MenuLoad::Ready(entries),
-                    });
+                    files.show_crumb_menu_for_test(
+                        "docs/notes/README.md",
+                        "# Notes\n",
+                        entries,
+                        point(px(60.0), px(48.0)),
+                    );
                     files
                 })
             })
