@@ -144,7 +144,10 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
     sample !== undefined && (sample.cost !== null || measured?.status === "completed")
       ? costUnits(sample)
       : undefined;
-  if (measured?.status === "completed" && price !== undefined && price > rewrite) {
+  // One opening counts its first message as prefix, so a full miss can cost under `rewrite`.
+  const missed = (usage: typeof PingUsage.Type) =>
+    costUnits(usage) > rewrite || usage.read <= coldRead;
+  if (measured?.status === "completed" && sample !== undefined && missed(sample)) {
     // A real turn permits the retry; only another upkeep request can break its miss streak.
     const [previous] = yield* sql<{ status: string; tokens: string | null }>`
       SELECT status, tokens_json AS tokens FROM kin_wakeups
@@ -156,7 +159,8 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
       previous?.status === "completed"
         ? Option.getOrUndefined(decodeUsage(previous.tokens))
         : undefined;
-    if (prior === undefined || costUnits(prior) <= rewrite) price = undefined;
+    if (prior !== undefined && missed(prior)) return undefined;
+    price = undefined;
   }
   // A lone miss or unpriced failure waits for a newer turn before using the warm-opening estimate.
   if (price === undefined && measured !== undefined && measured.endedAt >= part.lastTurnAt)

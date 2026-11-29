@@ -210,6 +210,35 @@ it.effect("a new part waits after one measured miss and two misses stop across a
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a missed ping that rewrites only the prefix still counts as a miss on a new part", () =>
+  Effect.gen(function* () {
+    yield* seed([]);
+    const sql = yield* SqlClient.SqlClient;
+    // The opening also wrote its first message; a missed ping rewrites only the shared prefix.
+    const opening = { read: 0, written: 39_672, input: 3 };
+    const prefixMiss = { read: 0, written: 31_000, input: 4, output: 1, cost: 0.19 };
+    yield* sql`UPDATE kin_wakeups SET cache_measurement = ${JSON.stringify(opening)} WHERE wakeup_id = 'turn-0'`;
+    assert.deepEqual(yield* run({ outcome: { status: "completed", usage: prefixMiss } }), [
+      part.fingerprint,
+    ]);
+    yield* TestClock.adjust("50 minutes");
+    assert.deepEqual(yield* run(), [], "a lone miss waits");
+    yield* recordTurn(KinWakeupId.make("turn-after-miss"), now + 50 * minute, part, opening);
+    yield* TestClock.adjust("50 minutes");
+    assert.deepEqual(yield* run({ outcome: { status: "completed", usage: prefixMiss } }), [
+      part.fingerprint,
+    ]);
+    yield* recordTurn(
+      KinWakeupId.make("turn-after-second-miss"),
+      now + 101 * minute,
+      part,
+      opening,
+    );
+    yield* TestClock.adjust("51 minutes");
+    assert.deepEqual(yield* run(), [], "a second miss stops even after a real turn");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "writes a detached upkeep row only for the active company, and leaves history and the queue unchanged",
   () =>
