@@ -1,4 +1,4 @@
-use crate::{Result, active_turns_at, home, now_ms, output, quote, sqlite_has_writer, ssh};
+use crate::{Result, executing_turns_at, home, now_ms, output, quote, sqlite_has_writer, ssh};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -11,8 +11,8 @@ use std::{
 const HOLD_FILE: &str = "turn-admission-hold.json";
 /// Marks a waiting rollout without pausing turns, so a cancel can find and end it.
 const WAIT_FILE: &str = "fleet-activation-wait.json";
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-/// Covers activation after the wait; a dead deploy restores admission once this passes.
+const POLL_INTERVAL: Duration = Duration::from_secs(10);
+/// Holds are renewed every poll and cover activation; a dead deploy restores admission once this passes.
 pub const ACTIVATION_GRACE_SECONDS: u64 = 900;
 pub const MAX_WAIT_SECONDS: u64 = 4 * 60 * 60;
 
@@ -115,7 +115,7 @@ pub fn probe_at(hold: &Path, db: &Path, owner: &str, now: u64) -> Result<Probe> 
             ],
         )?;
     }
-    Ok(Probe::Active(active_turns_at(db)?))
+    Ok(Probe::Active(executing_turns_at(db)?))
 }
 
 pub trait DrainHost {
@@ -123,8 +123,6 @@ pub trait DrainHost {
     fn hold(&self, owner: &str, ttl_seconds: u64) -> Result<()>;
     fn release(&self, owner: &str) -> Result<()>;
     fn probe(&self, owner: &str) -> Result<Probe>;
-    /// Active turns without pausing admission; only the held probe can prove a host idle.
-    fn count(&self) -> Result<u64>;
 }
 
 pub struct LocalHost {
@@ -163,9 +161,6 @@ impl DrainHost for LocalHost {
             now_ms(),
         )
     }
-    fn count(&self) -> Result<u64> {
-        active_turns_at(&self.state_dir.join("statev2.sqlite"))
-    }
 }
 
 pub struct RemoteHost {
@@ -199,10 +194,6 @@ impl DrainHost for RemoteHost {
     }
     fn probe(&self, owner: &str) -> Result<Probe> {
         parse_probe(&self.command(&["host-probe", "--owner", owner])?)
-    }
-    fn count(&self) -> Result<u64> {
-        let runs: Vec<Value> = serde_json::from_str(&self.command(&["host-active"])?)?;
-        Ok(runs.len() as u64)
     }
 }
 pub fn format_probe(probe: &Probe) -> String {
@@ -239,21 +230,21 @@ pub enum DrainEnd {
     Cancelled(String),
 }
 
-/// Waits for every host to look idle without pausing anything, then pauses all of them and
-/// confirms under the write lock before activating. A turn that slipped in before the pause
-/// ends the pause and the wait goes on. Only `force_on_timeout` stops a turn, and every path
-/// that does not activate restores admission; a probe that cannot prove a host idle counts as busy.
+/// Pauses new turns on every host at once, then waits for the turns already running to finish.
+/// Work an admitted turn depends on still starts, and a run waiting on a person does not hold the
+/// switch. Without a timeout it waits as long as turns run. Every path that does not activate
+/// restores admission; a probe that cannot prove a host idle counts as busy.
 pub fn drain_and_activate(
     hosts: &[&dyn DrainHost],
     owner: &str,
-    timeout_seconds: u64,
-    force_on_timeout: bool,
+    timeout_seconds: Option<u64>,
     clock: &dyn Clock,
     cancelled: &dyn Fn() -> bool,
-    activate: &mut dyn FnMut(bool) -> Result<()>,
+    activate: &mut dyn FnMut() -> Result<()>,
 ) -> Result<DrainEnd> {
     let ttl = ACTIVATION_GRACE_SECONDS;
-    let release_all = |hosts: &[&dyn DrainHost]| {
+    // Release checks the owner, so releasing a host this rollout never held changes nothing.
+    let release_all = || {
         for host in hosts {
             if let Err(error) = host.release(owner) {
                 eprintln!(
@@ -263,54 +254,46 @@ pub fn drain_and_activate(
             }
         }
     };
-    let deadline = clock.now_ms() + timeout_seconds * 1000;
+    let deadline = timeout_seconds.map(|seconds| clock.now_ms() + seconds * 1000);
+    let mut reported = String::new();
     loop {
         if cancelled() {
+            release_all();
             return Ok(DrainEnd::Cancelled("interrupted".into()));
         }
-        let expired = clock.now_ms() >= deadline;
-        let mut waiting = Vec::new();
         for host in hosts {
-            match host.count() {
-                Ok(0) => {}
-                Ok(count) => waiting.push(format!("{}: {count}", host.name())),
-                Err(error) => waiting.push(format!("{}: {error}", host.name())),
-            }
-        }
-        if !waiting.is_empty() && !expired {
-            clock.sleep(POLL_INTERVAL);
-            continue;
-        }
-        if !waiting.is_empty() && !force_on_timeout {
-            return Ok(DrainEnd::TimedOut(waiting));
-        }
-        for (index, host) in hosts.iter().enumerate() {
             if let Err(error) = host.hold(owner, ttl) {
-                release_all(&hosts[..index]);
+                release_all();
                 return Err(error);
             }
         }
-        let mut busy = false;
+        let mut waiting = Vec::new();
         let mut lost = None;
         for host in hosts {
             match host.probe(owner) {
                 Ok(Probe::Active(0)) => {}
+                Ok(Probe::Active(count)) => waiting.push(format!("{}: {count}", host.name())),
                 Ok(Probe::HoldLost) => lost = Some(host.name().to_string()),
-                Ok(Probe::Active(_)) | Err(_) => busy = true,
+                Err(error) => waiting.push(format!("{}: {error}", host.name())),
             }
         }
-        let end = if let Some(name) = lost {
-            Some(Ok(DrainEnd::Cancelled(format!("the hold on {name} ended"))))
-        } else if !busy {
-            Some(activate(false).map(|()| DrainEnd::Activated))
-        } else if expired && force_on_timeout {
-            Some(activate(true).map(|()| DrainEnd::Activated))
-        } else {
-            None
-        };
-        release_all(hosts);
-        if let Some(end) = end {
+        if let Some(name) = lost {
+            release_all();
+            return Ok(DrainEnd::Cancelled(format!("the hold on {name} ended")));
+        }
+        if waiting.is_empty() {
+            let end = activate().map(|()| DrainEnd::Activated);
+            release_all();
             return end;
+        }
+        if deadline.is_some_and(|deadline| clock.now_ms() >= deadline) {
+            release_all();
+            return Ok(DrainEnd::TimedOut(waiting));
+        }
+        let status = waiting.join(", ");
+        if status != reported {
+            println!("New turns paused; waiting for running turns ({status})");
+            reported = status;
         }
         clock.sleep(POLL_INTERVAL);
     }
@@ -361,13 +344,6 @@ mod tests {
             self.log.borrow_mut().push("probe".into());
             self.next()
         }
-        fn count(&self) -> Result<u64> {
-            self.log.borrow_mut().push("count".into());
-            match self.next()? {
-                Probe::Active(count) => Ok(count),
-                Probe::HoldLost => Ok(0),
-            }
-        }
     }
     impl FakeHost {
         fn next(&self) -> Result<Probe> {
@@ -393,26 +369,18 @@ mod tests {
         }
     }
 
-    fn run_drain(hosts: &[&dyn DrainHost], timeout: u64) -> (Result<DrainEnd>, u32) {
+    fn run_drain(hosts: &[&dyn DrainHost], timeout: Option<u64>) -> (Result<DrainEnd>, u32) {
         let clock = FakeClock(Cell::new(0));
         let mut activations = 0;
-        let end = drain_and_activate(
-            hosts,
-            "owner",
-            timeout,
-            false,
-            &clock,
-            &|| false,
-            &mut |_| {
-                activations += 1;
-                Ok(())
-            },
-        );
+        let end = drain_and_activate(hosts, "owner", timeout, &clock, &|| false, &mut || {
+            activations += 1;
+            Ok(())
+        });
         (end, activations)
     }
 
     #[test]
-    fn waits_for_every_host_then_activates_once_and_restores_admission() {
+    fn pauses_every_host_first_then_activates_once_the_last_turn_ends() {
         let m5 = fake("m5", vec![Ok(Probe::Active(2)), Ok(Probe::Active(0))]);
         let j = fake(
             "j",
@@ -422,65 +390,39 @@ mod tests {
                 Ok(Probe::Active(0)),
             ],
         );
-        let (end, activations) = run_drain(&[&m5, &j], 60);
+        let (end, activations) = run_drain(&[&m5, &j], Some(60));
         assert_eq!(end.unwrap(), DrainEnd::Activated);
         assert_eq!(activations, 1);
         assert_eq!(
             *j.log.borrow(),
-            ["count", "count", "count", "hold", "probe", "release"],
-            "new turns stay allowed until every host looks idle"
+            ["hold", "probe", "hold", "probe", "hold", "probe", "release"],
+            "new turns are paused from the first poll and the hold is renewed while waiting"
         );
     }
     #[test]
-    fn a_turn_that_starts_before_the_pause_keeps_the_rollout_waiting() {
-        let m5 = fake(
-            "m5",
-            vec![
-                Ok(Probe::Active(0)),
-                Ok(Probe::Active(1)),
-                Ok(Probe::Active(1)),
-                Ok(Probe::Active(0)),
-            ],
-        );
-        let (end, activations) = run_drain(&[&m5], 60);
+    fn without_a_timeout_it_waits_as_long_as_turns_run() {
+        let mut probes: Vec<Result<Probe>> = (0..2_000).map(|_| Ok(Probe::Active(1))).collect();
+        probes.push(Ok(Probe::Active(0)));
+        let r = fake("r", probes);
+        let (end, activations) = run_drain(&[&r], None);
         assert_eq!(end.unwrap(), DrainEnd::Activated);
         assert_eq!(activations, 1);
-        assert_eq!(
-            *m5.log.borrow(),
-            [
-                "count", "hold", "probe", "release", "count", "count", "hold", "probe", "release"
-            ]
-        );
     }
     #[test]
     fn timeout_never_activates_and_restores_admission() {
         let m5 = fake("m5", vec![Ok(Probe::Active(0))]);
         let j = fake("j", vec![Ok(Probe::Active(3))]);
-        let (end, activations) = run_drain(&[&m5, &j], 10);
+        let (end, activations) = run_drain(&[&m5, &j], Some(30));
         assert_eq!(end.unwrap(), DrainEnd::TimedOut(vec!["j: 3".into()]));
         assert_eq!(activations, 0);
         for host in [&m5, &j] {
-            assert!(!host.log.borrow().contains(&"hold".to_string()));
+            assert_eq!(host.log.borrow().last().unwrap(), "release");
         }
     }
     #[test]
-    fn force_on_timeout_activates_as_forced_and_restores_admission() {
-        let m5 = fake("m5", vec![Ok(Probe::Active(1))]);
-        let clock = FakeClock(Cell::new(0));
-        let mut forced = Vec::new();
-        let end = drain_and_activate(&[&m5], "owner", 1, true, &clock, &|| false, &mut |force| {
-            forced.push(force);
-            Ok(())
-        });
-        assert_eq!(end.unwrap(), DrainEnd::Activated);
-        assert_eq!(forced, [true]);
-        assert_eq!(m5.log.borrow().last().unwrap(), "release");
-    }
-
-    #[test]
     fn an_unreadable_host_counts_as_busy() {
         let j = fake("j", vec![Err("ssh down".into())]);
-        let (end, activations) = run_drain(&[&j], 4);
+        let (end, activations) = run_drain(&[&j], Some(20));
         assert_eq!(end.unwrap(), DrainEnd::TimedOut(vec!["j: ssh down".into()]));
         assert_eq!(activations, 0);
     }
@@ -488,7 +430,7 @@ mod tests {
     fn a_removed_hold_cancels_without_activating() {
         let m5 = fake("m5", vec![Ok(Probe::Active(0))]);
         let j = fake("j", vec![Ok(Probe::HoldLost)]);
-        let (end, activations) = run_drain(&[&m5, &j], 60);
+        let (end, activations) = run_drain(&[&m5, &j], Some(60));
         assert_eq!(
             end.unwrap(),
             DrainEnd::Cancelled("the hold on j ended".into())
@@ -497,7 +439,7 @@ mod tests {
         assert_eq!(m5.log.borrow().last().unwrap(), "release");
     }
     #[test]
-    fn a_signal_cancels_without_activating() {
+    fn a_signal_cancels_without_activating_and_restores_admission() {
         let m5 = fake("m5", vec![Ok(Probe::Active(1))]);
         let clock = FakeClock(Cell::new(0));
         let polls = Cell::new(0);
@@ -505,35 +447,27 @@ mod tests {
             polls.set(polls.get() + 1);
             polls.get() > 2
         };
-        let mut activate = |_: bool| -> Result<()> { panic!("must not activate") };
-        let end = drain_and_activate(
-            &[&m5],
-            "owner",
-            60,
-            false,
-            &clock,
-            &cancelled,
-            &mut activate,
-        );
+        let mut activate = || -> Result<()> { panic!("must not activate") };
+        let end = drain_and_activate(&[&m5], "owner", None, &clock, &cancelled, &mut activate);
         assert_eq!(end.unwrap(), DrainEnd::Cancelled("interrupted".into()));
-        assert!(!m5.log.borrow().contains(&"hold".to_string()));
+        assert_eq!(m5.log.borrow().last().unwrap(), "release");
     }
     #[test]
     fn a_refused_hold_releases_earlier_hosts_without_waiting() {
         let m5 = fake("m5", vec![Ok(Probe::Active(0))]);
         let mut j = fake("j", vec![Ok(Probe::Active(0))]);
         j.refuse_hold = true;
-        let (end, activations) = run_drain(&[&m5, &j], 60);
+        let (end, activations) = run_drain(&[&m5, &j], Some(60));
         assert!(end.is_err());
         assert_eq!(activations, 0);
-        assert_eq!(*m5.log.borrow(), vec!["count", "hold", "release"]);
+        assert_eq!(*m5.log.borrow(), vec!["hold", "release"]);
     }
     #[test]
     fn a_failed_activation_still_restores_admission() {
         let m5 = fake("m5", vec![Ok(Probe::Active(0))]);
         let clock = FakeClock(Cell::new(0));
-        let mut activate = |_: bool| -> Result<()> { Err("activation failed".into()) };
-        let end = drain_and_activate(&[&m5], "owner", 60, false, &clock, &|| false, &mut activate);
+        let mut activate = || -> Result<()> { Err("activation failed".into()) };
+        let end = drain_and_activate(&[&m5], "owner", Some(60), &clock, &|| false, &mut activate);
         assert!(end.is_err());
         assert_eq!(m5.log.borrow().last().unwrap(), "release");
     }
@@ -617,7 +551,7 @@ mod tests {
             &[
                 crate::s(&db),
                 &format!(
-                    "PRAGMA journal_mode=WAL; {RUNS} INSERT INTO orchestration_v2_projection_runs VALUES ('t', 'running', '{{}}');"
+                    "PRAGMA journal_mode=WAL; {RUNS} INSERT INTO orchestration_v2_projection_runs VALUES ('t', 'running', '{{}}'), ('asks', 'waiting', '{{}}');"
                 ),
             ],
         )
@@ -633,15 +567,15 @@ mod tests {
             }
             fn sleep(&self, duration: Duration) {
                 assert!(
-                    !self.0.with_file_name(HOLD_FILE).exists(),
-                    "new turns stay allowed while a run is active"
+                    self.0.with_file_name(HOLD_FILE).exists(),
+                    "new turns stay paused while a run is active"
                 );
                 self.1.set(self.1.get() + duration.as_millis() as u64);
                 crate::run(
                     "sqlite3",
                     &[
                         crate::s(self.0),
-                        "UPDATE orchestration_v2_projection_runs SET status = 'completed';",
+                        "UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE status = 'running';",
                     ],
                 )
                 .unwrap();
@@ -650,17 +584,20 @@ mod tests {
         let clock = FinishingClock(&db, Cell::new(0));
         let hold = host.hold_path();
         let activated = Cell::new(0);
-        let mut activate = |_: bool| -> Result<()> {
+        let mut activate = || -> Result<()> {
             assert!(hold.exists(), "turns stay held through activation");
-            assert_eq!(active_turns_at(&db)?, 0);
+            assert_eq!(
+                executing_turns_at(&db)?,
+                0,
+                "a run waiting on a person does not block"
+            );
             activated.set(activated.get() + 1);
             Ok(())
         };
         let end = drain_and_activate(
             &[&host],
             "owner",
-            60,
-            false,
+            Some(60),
             &clock,
             &|| false,
             &mut activate,

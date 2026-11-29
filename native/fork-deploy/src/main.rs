@@ -195,11 +195,17 @@ fn publish(source: &Path, target: &Path) -> Result<()> {
 const DESKTOP_APP: &str = "T3 Code (Beta)";
 const SERVICE_LABEL: &str = "com.t3tools.t3code.service";
 
-/// How activation treats running turns. Neither set: refuse unless already idle.
+/// How activation treats running turns. Neither set: refuse unless already idle. Either set:
+/// pause new turns on every host and wait for running ones, up to the timeout or, forced, without one.
 #[derive(Clone, Copy, Default)]
 struct Activation {
     idle_timeout: Option<u64>,
     force: bool,
+}
+impl Activation {
+    fn drains(self) -> bool {
+        self.force || self.idle_timeout.is_some()
+    }
 }
 fn state_db() -> Result<PathBuf> {
     Ok(home()?.join(".t3/userdata/statev2.sqlite"))
@@ -308,6 +314,19 @@ fn held_threads(db: &Path) -> Vec<String> {
 }
 fn active_turns_at(db: &Path) -> Result<u64> {
     Ok(active_runs(db)?.len() as u64)
+}
+/// What a drain waits for: a run waiting on a person can wait for days, so it does not count.
+fn executing_turns_at(db: &Path) -> Result<u64> {
+    Ok(active_runs(db)?
+        .iter()
+        .filter(|run| run["status"] != "waiting")
+        .count() as u64)
+}
+fn runtime_ready(ver: &str) -> Result<()> {
+    if fs::read_to_string(runtime(ver)?.join(".install-complete"))?.trim() != ver {
+        return Err(format!("{ver} is not staged here; run fleet-stage first").into());
+    }
+    Ok(())
 }
 fn idle_at(db: &Path) -> Result<()> {
     let count = active_turns_at(db)?;
@@ -969,20 +988,24 @@ fn activate_local(ver: &str, builds: &Path, force: bool) -> Result<()> {
     run("open", &[s(&installed)])?;
     Err(format!("M5 failed ({failure}); restored the previous app and database").into())
 }
-fn activate_fleet(ver: &str, builds: &Path, helper: &str, force: bool) -> Result<()> {
+/// `drained`: the caller paused new turns and saw no running turn, so per-host idle checks
+/// (which also count runs waiting on a person) are skipped.
+fn activate_fleet(ver: &str, builds: &Path, helper: &str, drained: bool) -> Result<()> {
     env::set_current_dir(root())?;
     if fs::read_to_string(runtime(ver)?.join(".install-complete"))?.trim() != ver {
         return Err("Local staged runtime is incomplete".into());
     }
     let app = builds.join(format!("desktop/{DESKTOP_APP}.app"));
     run("codesign", &["--verify", "--deep", "--strict", s(&app)])?;
-    let interrupted = if force {
+    for host in remote_hosts() {
+        remote(host, helper, &["host-ready", "--version", ver])?;
+    }
+    let interrupted = if drained {
         let runs = fleet_active_runs(helper)?;
         if !runs.is_empty() {
             println!(
-                "Forcing the restart. These threads are interrupted and resume automatically where \
-                 supported. A resumed agent may re-run a command that had only partly finished, \
-                 such as a migration or a push; check them. A [waiting] thread needs you first.\n{}",
+                "These threads wait for a person; the restart interrupts them and they resume \
+                 where supported:\n{}",
                 describe_runs(&runs)
             );
         }
@@ -1000,7 +1023,7 @@ fn activate_fleet(ver: &str, builds: &Path, helper: &str, force: bool) -> Result
     };
     for host in remote_hosts() {
         let mut arguments = vec!["host-activate", "--version", ver];
-        if force {
+        if drained {
             arguments.push("--force");
         }
         remote(host, helper, &arguments)?;
@@ -1035,7 +1058,7 @@ fn activate_fleet(ver: &str, builds: &Path, helper: &str, force: bool) -> Result
             .into());
         }
     }
-    activate_local(ver, builds, force)?;
+    activate_local(ver, builds, drained)?;
     link_cli(ver)?;
     verify(ver)?;
     let source: Value =
@@ -1046,7 +1069,7 @@ fn activate_fleet(ver: &str, builds: &Path, helper: &str, force: bool) -> Result
             "version": ver,
             "hosts": std::iter::once("m5").chain(remote_hosts()).collect::<Vec<_>>(),
             "source": source["source"],
-            "forced": force,
+            "drained": drained,
             "interrupted": interrupted,
         }))?,
     )?;
@@ -1097,9 +1120,13 @@ fn parse_activation(flags: &BTreeMap<String, String>) -> Result<Activation> {
         )
         .into());
     }
+    let force = flags.contains_key("force");
+    if force && idle_timeout.is_some() {
+        return Err("--force waits without a limit; leave out --when-idle-timeout".into());
+    }
     Ok(Activation {
         idle_timeout,
-        force: flags.contains_key("force"),
+        force,
     })
 }
 /// Returns true when this process handed the work to a detached copy of itself.
@@ -1147,9 +1174,10 @@ fn activate_with(ver: &str, builds: &Path, helper: &str, activation: Activation)
         println!("Fleet {ver} is already active; no host was changed.");
         return Ok(());
     }
-    let Some(timeout_seconds) = activation.idle_timeout else {
-        return activate_fleet(ver, builds, helper, activation.force);
-    };
+    if !activation.drains() {
+        return activate_fleet(ver, builds, helper, false);
+    }
+    let timeout_seconds = activation.idle_timeout;
     drain::install_signal_handlers();
     let local = drain::LocalHost::current("m5")?;
     let remotes: Vec<drain::RemoteHost> = remote_hosts()
@@ -1163,25 +1191,33 @@ fn activate_with(ver: &str, builds: &Path, helper: &str, activation: Activation)
     hosts.extend(remotes.iter().map(|host| host as &dyn drain::DrainHost));
     let owner = format!("fleet:{ver}:{}", std::process::id());
     let wait = local.wait_path();
-    drain::acquire_hold(
-        &wait,
-        &owner,
-        timeout_seconds + drain::ACTIVATION_GRACE_SECONDS,
-        now_ms(),
-    )?;
-    println!(
-        "Waiting up to {timeout_seconds} seconds for running turns. New turns stay allowed until \
-         every host is idle, then pause only while switching."
-    );
-    let cancelled = || drain::interrupted() || !drain::holds(&wait, &owner, now_ms());
+    let ttl = drain::ACTIVATION_GRACE_SECONDS;
+    drain::acquire_hold(&wait, &owner, ttl, now_ms())?;
+    for host in remote_hosts() {
+        remote(host, helper, &["host-ready", "--version", ver])?;
+    }
+    match timeout_seconds {
+        Some(seconds) => println!(
+            "Pausing new turns on every host and waiting up to {seconds} seconds for running turns."
+        ),
+        None => println!(
+            "Pausing new turns on every host and waiting for running turns to finish, however long \
+             they take. `fork-deploy fleet-activate-cancel` ends the wait."
+        ),
+    }
+    // A cancel removes the marker; while it is ours, each poll extends it.
+    let cancelled = || {
+        drain::interrupted()
+            || !drain::holds(&wait, &owner, now_ms())
+            || drain::acquire_hold(&wait, &owner, ttl, now_ms()).is_err()
+    };
     let end = drain::drain_and_activate(
         &hosts,
         &owner,
         timeout_seconds,
-        activation.force,
         &drain::SystemClock,
         &cancelled,
-        &mut |force| activate_fleet(ver, builds, helper, force),
+        &mut || activate_fleet(ver, builds, helper, true),
     );
     let _ = drain::release_hold(&wait, &owner);
     let end = end?;
@@ -1265,7 +1301,7 @@ fn fleet(ver: &str, upstream: &str, stage_only: bool, activation: Activation) ->
     if base["dependencies"] != document["dependencies"] {
         return Err("Server dependencies differ from upstream runtime".into());
     }
-    if !stage_only && activation.idle_timeout.is_none() && !activation.force {
+    if !stage_only && !activation.drains() {
         idle()?;
     }
     for host in remote_hosts() {
@@ -1623,6 +1659,7 @@ fn main() {
                 Ok(())
             }
             "host-activate" => activate(get("version")?, flags.contains_key("force")),
+            "host-ready" => runtime_ready(get("version")?),
             "host-verify" => verify(get("version")?),
             "hash" => {
                 println!("{}", digest(Path::new(get("archive")?))?);
@@ -1630,7 +1667,7 @@ fn main() {
             }
             "help" | "--help" => {
                 println!(
-                    "fork-deploy ui [--app PATH] [--base-dir PATH] [--built-client PATH]\nfork-deploy fleet --version VERSION --upstream-tag TAG [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-stage --version VERSION --upstream-tag TAG\nfork-deploy fleet-activate --version VERSION [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-activate-cancel\nWithout flags, activation refuses unless every host is idle. --when-idle-timeout pauses new turns and waits for idle; on timeout it allows turns again and switches nothing. --force interrupts what is still running, after the wait if given. --detach runs in the background so a T3 turn can start it and end. fleet-stage never activates; UI updates never restart servers."
+                    "fork-deploy ui [--app PATH] [--base-dir PATH] [--built-client PATH]\nfork-deploy fleet --version VERSION --upstream-tag TAG [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-stage --version VERSION --upstream-tag TAG\nfork-deploy fleet-activate --version VERSION [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-activate-cancel\nWithout flags, activation refuses unless every host is idle. --force pauses new turns on every host, waits for running turns to finish however long they take, then switches; it never interrupts a turn. --when-idle-timeout does the same with a limit; on timeout it allows turns again and switches nothing. --detach runs in the background so a T3 turn can start it and end. fleet-stage never activates; UI updates never restart servers."
                 );
                 Ok(())
             }
@@ -1891,7 +1928,10 @@ mod tests {
             self.log.borrow_mut().push(format!("verify {ver}"));
             if ver == self.bad_version {
                 // What a failed version's migrations leave behind.
-                run("sqlite3", &[s(&self.db), "CREATE TABLE IF NOT EXISTS migrated(x);"])?;
+                run(
+                    "sqlite3",
+                    &[s(&self.db), "CREATE TABLE IF NOT EXISTS migrated(x);"],
+                )?;
                 return Err("never came up".into());
             }
             Ok(())

@@ -43,31 +43,28 @@ silently leaving every phone unable to connect after a restart.
 three hosts without activating. Then choose how to switch, with `fleet-activate
 --version VERSION` or the same flags on `fleet`:
 
-| Flags                                 | Behavior                                                                            |
-| ------------------------------------- | ----------------------------------------------------------------------------------- |
-| none                                  | Refuses unless every host is idle.                                                  |
-| `--when-idle-timeout SECONDS`         | Waits for idle, then pauses new turns and switches. On timeout it switches nothing. |
-| `--when-idle-timeout SECONDS --force` | The same, but on timeout it restarts anyway.                                        |
-| `--force`                             | Restarts now.                                                                       |
+| Flags                         | Behavior                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| none                          | Refuses unless every host is idle.                                                                 |
+| `--force`                     | Drains: pauses new turns on every host, waits for running turns to finish, then switches.          |
+| `--when-idle-timeout SECONDS` | The same drain with a limit (at most four hours). On timeout it allows turns and switches nothing. |
 
-The wait is at most four hours, and new turns stay allowed during it. When every
-host looks idle, the rollout pauses new turns everywhere, confirms that no turn started
-in between, and switches. If one did, it allows turns again and keeps waiting, so a
-fleet that never goes idle times out without switching. While paused, new sends are
-refused with a message saying so, and due scheduled tasks wait. A timeout, Ctrl+C, or `scripts/fork-deploy
-fleet-activate-cancel` from another terminal ends the rollout without switching
-anything. If the rollout itself dies during the switch, each host's pause expires by
-itself within 15 minutes. A host only enforces the pause once it runs a build that
-has it, so the first rollout to that build still needs an idle check at switch time.
+A drain never interrupts a turn. Work a running turn depends on still starts, such as
+its child tasks, wakes and steers; new sends are refused with a message saying so, and due
+scheduled tasks wait. A run waiting on a person does not hold the switch: it is listed
+and the restart interrupts it, so answer it first if it matters. Ctrl+C or
+`scripts/fork-deploy fleet-activate-cancel` from another terminal ends the drain and
+allows turns again without switching anything. The pause is renewed while waiting; if the
+rollout dies, each host's pause expires by itself within 15 minutes. A host only enforces
+the pause once it runs a build that has it.
 
-A forced restart relies on **Continue threads after restarts**. It prints the
-interrupted threads and records them in `fleet-complete.json`. Check them: a resumed
-agent may re-run a command that had only partly finished, such as a migration or
-a push. Threads shown as `[waiting]` need you before they continue.
+Every host's staged runtime is checked before anything switches. A server deletes a staged
+runtime it does not run once it is over an hour old and the server restarts, so after a
+long gap, or when the check says a version is not staged, run `fleet-stage` again.
 
 A process inside a T3 turn dies with the restart it requests, and its own turn
 keeps the fleet busy, so activation refuses to run there. Add `--detach` with
-`--when-idle-timeout` or `--force` to run in the background, logging to
+`--force` or `--when-idle-timeout` to run in the background, logging to
 `~/.t3/logs/fleet-VERSION.log`, then end the turn. Only Claude and Codex set the
 variable this check reads; from another provider's turn, always use `--detach`.
 Never wrap activation in `launchctl submit`: submitted jobs are KeepAlive, so the
@@ -81,8 +78,7 @@ The desktop cannot connect to a skipped host until a later rollout, with a new v
 With **Keep agents running across restarts** on (Settings → Maintenance, per host, off by
 default), Claude and Codex sessions run in a separate holder process, so a restart no longer
 interrupts their turns. Threads on a live holder don't count as busy, so plain `fleet` and
-`fleet-activate` switch without waiting for them, and `--force` doesn't list them as
-interrupted. Other providers still need one of the options above.
+`fleet-activate` switch without waiting for them, and a drain doesn't wait for them. Other providers still need one of the options above.
 
 Holders are registered under `<state dir>/agent-holders/`. A holder from an older version
 finishes the turn it has and exits; the next turn opens on the new version. A held agent can
