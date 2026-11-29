@@ -788,11 +788,10 @@ function permissionRuleEquals(
  * `previousParentRules` are the parent rules already written into `childRules`.
  */
 export function openCodeChildPermissionRules(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  parentRules: PermissionRuleset,
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
 ): PermissionRuleset {
-  const parentRules = openCodePermissionRules(runtimePolicy);
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
@@ -1067,6 +1066,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
 
+  // The user's skill switches ride along, or a turn would drop them. Subagents
+  // get their root thread's.
+  const parentPermissionRules = Effect.fnUntraced(function* (
+    state: OpenCodeThreadState,
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) {
+    let root = state;
+    while (root.parentSubagent !== null) root = root.parentSubagent.parentState;
+    const appThreadId = root.providerThread.appThreadId;
+    const tools = appThreadId === null ? undefined : (yield* mcpSessions.read(appThreadId))?.tools;
+    return openCodePermissionRules(policy, tools?.disabledSkills);
+  });
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver: OPENCODE_PROVIDER,
@@ -1129,10 +1141,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }),
           );
         }
-        // The user's servers are additions that do not need to reach T3, so
-        // an external server gets them too. One that fails to register must
-        // not stop the session, so each logs and moves on.
-        for (const server of mcpSession?.tools?.servers ?? []) {
+        // A server T3 starts serves this session alone. An external one shares
+        // added servers with every client in the directory, including threads
+        // that switched them off, so it gets none, like T3's own. One that fails
+        // to register must not stop the session.
+        for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
               name: server.name,
@@ -1150,10 +1163,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     },
             }),
           ).pipe(
+            Effect.flatMap((response) => {
+              const status = response.data?.[server.name]?.status;
+              return status === undefined || status === "connected"
+                ? Effect.void
+                : Effect.logWarning("OpenCode did not connect an MCP server.", {
+                    server: server.name,
+                    status,
+                  });
+            }),
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not add an MCP server to OpenCode.", {
                 server: server.name,
-                cause,
+                errorTag: causeErrorTag(cause),
+                reasonCount: cause.reasons.length,
               }),
             ),
           );
@@ -1606,8 +1629,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               () => client.session.get({ sessionID: childSessionId }),
             );
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
+            const parentRules = yield* parentPermissionRules(state, turn.runtimePolicy);
             const childPermission = openCodeChildPermissionRules(
-              turn.runtimePolicy,
+              parentRules,
               nativeChildSession.permission ?? [],
             );
             yield* sdkCall(
@@ -1643,7 +1667,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               wake: null,
               lifecyclePermit: Semaphore.makeUnsafe(1),
               permission: childPermission,
-              inheritedPermission: openCodePermissionRules(turn.runtimePolicy),
+              inheritedPermission: parentRules,
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3440,20 +3464,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           state: OpenCodeThreadState,
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
         ) {
-          // The user's skill switches ride along, or a turn would drop them.
-          const appThreadId = state.providerThread.appThreadId;
-          const disabledSkills =
-            appThreadId === null
-              ? []
-              : ((yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? []);
-          const parentRules = openCodePermissionRules(policy, disabledSkills);
+          const parentRules = yield* parentPermissionRules(state, policy);
           const pending = [state];
           for (let target = pending.pop(); target !== undefined; target = pending.pop()) {
             const previous = target.permission;
             const permission =
               target.parentSubagent === null
                 ? parentRules
-                : openCodeChildPermissionRules(policy, previous, target.inheritedPermission);
+                : openCodeChildPermissionRules(parentRules, previous, target.inheritedPermission);
             if (
               permission.length !== previous.length ||
               !permission.every((rule, index) => permissionRuleEquals(rule, previous[index]!))

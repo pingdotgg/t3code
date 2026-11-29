@@ -23,6 +23,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  ServerSettingsError,
+  type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -279,6 +281,7 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly toolOverrides?: ThreadToolOverrides;
 }) {
   return Effect.gen(function* () {
     const projectId =
@@ -319,6 +322,7 @@ function makeThreadCreatedEvent(input: {
       settledAt: null,
       lastVisitedAt: null,
       deletedAt: null,
+      ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
     };
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -857,6 +861,21 @@ function makeBrowserAccessProject(projectId: ProjectId): Project {
   };
 }
 
+// Every settings read fails, as when the secret store can't be read.
+const unreadableSettings = (layer: ReturnType<typeof ServerSettings.layerTest>) =>
+  Layer.effect(
+    ServerSettings.ServerSettingsService,
+    Effect.gen(function* () {
+      const service = yield* ServerSettings.ServerSettingsService;
+      return ServerSettings.ServerSettingsService.of({
+        ...service,
+        getSettings: Effect.fail(
+          new ServerSettingsError({ settingsPath: "settings.json", operation: "read-secret" }),
+        ),
+      });
+    }),
+  ).pipe(Layer.provide(layer));
+
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly projectOverride: boolean;
@@ -866,6 +885,8 @@ function runBrowserAccessScenario(input: {
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
   readonly delegatedBy?: ThreadId;
+  readonly toolOverrides?: ThreadToolOverrides;
+  readonly settingsUnreadable?: boolean;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -901,6 +922,7 @@ function runBrowserAccessScenario(input: {
               now,
               projectId,
               ...(input.delegatedBy === undefined ? {} : { delegatedBy: input.delegatedBy }),
+              ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
             }),
           ],
         });
@@ -915,23 +937,27 @@ function runBrowserAccessScenario(input: {
           idleTimeoutMs: 1_000,
           mcpConfigs,
           projectServiceLayer: layerProjectService,
-          serverSettingsLayer: ServerSettings.layerTest({
-            enableAgentBrowserAccess: input.enableAgentBrowserAccess,
-            ...(input.enableAgentDeviceAccess === undefined
-              ? {}
-              : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
-            ...(input.enableDeviceSupport === undefined
-              ? {}
-              : { enableDeviceSupport: input.enableDeviceSupport }),
-            projectSettingsOverrides: {
-              [projectId]: {
-                enableAgentBrowserAccess: input.projectOverride,
-                ...(input.deviceOverride === undefined
-                  ? {}
-                  : { enableAgentDeviceAccess: input.deviceOverride }),
+          serverSettingsLayer: (input.settingsUnreadable === true
+            ? unreadableSettings
+            : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
+            ServerSettings.layerTest({
+              enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+              ...(input.enableAgentDeviceAccess === undefined
+                ? {}
+                : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+              ...(input.enableDeviceSupport === undefined
+                ? {}
+                : { enableDeviceSupport: input.enableDeviceSupport }),
+              projectSettingsOverrides: {
+                [projectId]: {
+                  enableAgentBrowserAccess: input.projectOverride,
+                  ...(input.deviceOverride === undefined
+                    ? {}
+                    : { enableAgentDeviceAccess: input.deviceOverride }),
+                },
               },
-            },
-          }),
+            }),
+          ),
         }),
       ),
     );
@@ -2890,6 +2916,20 @@ it.effect("ProviderSessionManagerV2 fails browser access closed for a missing pr
     });
     assert.isDefined(captured);
     assert.equal(captured?.browserToolsAvailable, false);
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a thread's skills off when settings can't be read", () =>
+  Effect.gen(function* () {
+    const captured = yield* runBrowserAccessScenario({
+      enableAgentBrowserAccess: true,
+      projectOverride: true,
+      toolOverrides: { skills: { "grill-me": false, review: true } },
+      settingsUnreadable: true,
+    });
+    assert.equal(captured?.browserToolsAvailable, false);
+    assert.deepEqual(captured?.tools?.servers, []);
+    assert.deepEqual(captured?.tools?.disabledSkills, ["grill-me"]);
   }),
 );
 

@@ -1,6 +1,6 @@
 # MCP servers and skills
 
-T3 Code can add MCP servers to every agent session on an environment and hide skills from its
+T3 Code can add MCP servers to the agent sessions on an environment and hide skills from its
 agents. There's no settings page for this yet: edit the environment's
 `<t3-home>/userdata/settings.json` (`~/.t3/userdata/settings.json` by default), or ask an agent to.
 T3 Code reads the file as soon as it's saved. Agent sessions get the change when they next start.
@@ -32,14 +32,15 @@ taken by T3 Code's own server.
 
 These servers come on top of the ones each agent loads from its own config, which T3 Code never
 edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
-them; an ACP agent that doesn't support URL servers gets only the command ones. Muse Code and Pi
-aren't supported yet.
+them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
+them only when T3 Code starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
+supported yet.
 
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Names ignore
-case. Only Claude, Codex and OpenCode 1.x apply it; other agents have no way to hide one skill, so
-they can still use it.
+case. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
+can still use it.
 
 ## Per project
 

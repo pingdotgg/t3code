@@ -5968,6 +5968,145 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const userMcpName = (server: string) => `t3u-c26f2f1f-${server}`;
+  const setUserTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+        tools: {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills,
+          fingerprint: [...servers, ...disabledSkills].join(","),
+        },
+      });
+    });
+  const userToolRules = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
+    out("session.update", {
+      sessionID: SESSION,
+      permissions: [
+        ...t3Rules,
+        ...servers.map((name) => ({
+          action: `${userMcpName(name)}_*`,
+          resource: "*",
+          effect: "allow",
+        })),
+        ...disabledSkills.map((name) => ({ action: "skill", resource: name, effect: "deny" })),
+      ],
+    });
+  const addUserMcp = (server: string) => [
+    out("mcp.add", {
+      server: userMcpName(server),
+      "location[directory]": WORK,
+      config: { type: "remote", url: `https://${server}.example/mcp` },
+    }),
+    reply("mcp.add", null),
+  ];
+  const removeUserMcp = (server: string) =>
+    out("mcp.remove", { server: userMcpName(server), "location[directory]": WORK });
+
+  it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      yield* setUserTools(["docs", "wiki"], ["grill-me"]);
+      const prompt = [
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+      ];
+      const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      const runtime = yield* openCode2ReplayRuntime(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          userToolRules(["docs", "wiki"], ["grill-me"]),
+          reply("session.update", null),
+          ...addUserMcp("docs"),
+          ...addUserMcp("wiki"),
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          ...prompt,
+          succeeded,
+          // Settings drop wiki. OpenCode keeps it, so only the rules stop allowing it.
+          userToolRules(["docs"], ["grill-me"]),
+          reply("session.update", null),
+          removeUserMcp("wiki"),
+          reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+          ...addUserMcp("docs"),
+          ...prompt,
+          // An external server keeps its MCP servers while T3's event stream reconnects.
+          ...reconnected({}, "succeeded"),
+          removeUserMcp("wiki"),
+          reply("mcp.remove", null),
+          // Idle Location eviction may have dropped an unchanged server.
+          ...addUserMcp("docs"),
+          ...prompt,
+          succeeded,
+          removeUserMcp("docs"),
+          reply("mcp.remove", null),
+        ],
+        { external: true },
+      );
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      for (const servers of [["docs", "wiki"], ["docs"], ["docs"]]) {
+        yield* setUserTools(servers, ["grill-me"]);
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread));
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+      yield* runtime.unloadThread!({ providerThread: thread });
+    }),
+  );
+
+  it.effect("removes a thread's MCP server whose add the session closing cut short", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      yield* setUserTools(["docs"], []);
+      const adding = yield* Deferred.make<void>();
+      const { runtime, thread } = yield* resumed(
+        [
+          userToolRules(["docs"], []),
+          reply("session.update", null),
+          ...addUserMcp("docs"),
+          removeUserMcp("docs"),
+          reply("mcp.remove", null),
+        ],
+        {
+          external: true,
+          beforeResponse: (path) =>
+            path.endsWith(userMcpName("docs"))
+              ? Deferred.succeed(adding, undefined).pipe(
+                  Effect.flatMap((first) => (first ? Effect.never : Effect.void)),
+                )
+              : Effect.void,
+        },
+      );
+      yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+      yield* Deferred.await(adding);
+    }),
+  );
+
   it.effect("registers a long thread id's MCP server under a name OpenCode accepts", () =>
     Effect.gen(function* () {
       const child = ThreadId.make(

@@ -33,7 +33,14 @@ export function resolveAgentTools(
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  const disabledSkills = [...new Set(effective.disabledSkills)].toSorted();
+  return agentTools(servers, effective.disabledSkills);
+}
+
+export function agentTools(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+  skills: ReadonlyArray<string>,
+): McpProviderSessionTools {
+  const disabledSkills = [...new Set(skills)].toSorted();
   const fingerprint =
     servers.length === 0 && disabledSkills.length === 0
       ? ""

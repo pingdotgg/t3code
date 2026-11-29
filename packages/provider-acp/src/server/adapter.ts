@@ -1198,14 +1198,14 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
  */
 function acpUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
-  resolveCommand: (command: string) => string,
+  resolveCommand: (server: string, command: string) => string,
 ): ReadonlyArray<EffectAcpSchema.McpServer> {
   return servers.map((server) =>
     server.transport.type === "stdio"
       ? {
           // Untyped like T3's own entry: the shape every ACP version accepts.
           name: server.name,
-          command: resolveCommand(server.transport.command),
+          command: resolveCommand(server.name, server.transport.command),
           args: [...server.transport.args],
           env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
             ([name, value]) => ({ name, value }),
@@ -1228,7 +1228,7 @@ function acpMcpContext(
   mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
-  resolveCommand: (command: string) => string = (command) => command,
+  resolveCommand: (server: string, command: string) => string = (_server, command) => command,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
@@ -2565,22 +2565,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
   // Absolute paths for the user's stdio servers; one not found is sent as typed.
+  // Each server's own env (a PATH of its own, say) applies to finding its command.
   const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
     Effect.forEach(
-      new Set(
-        (session?.tools?.servers ?? []).flatMap((server) =>
-          server.transport.type === "stdio" ? [server.transport.command] : [],
-        ),
+      (session?.tools?.servers ?? []).flatMap((server) =>
+        server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
       ),
-      (command) =>
+      ({ name, command, env }) =>
         Effect.promise(async () => {
           try {
+            const environment = { ...hostEnvironment, ...mcpServerVariableRecord(env) };
             return [
-              command,
-              (await resolveExecutable(command, hostPlatform, hostEnvironment)) ?? command,
+              name,
+              (await resolveExecutable(command, hostPlatform, environment)) ?? command,
             ] as const;
           } catch {
-            return [command, command] as const;
+            return [name, command] as const;
           }
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
@@ -2598,7 +2598,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.mcpOverHttp,
             flavor.deferMcpTools,
             callLauncher,
-            (command) => commands.get(command) ?? command,
+            (server, command) => commands.get(server) ?? command,
           );
         });
   const driver = flavor.driver;

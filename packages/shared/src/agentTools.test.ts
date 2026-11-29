@@ -130,6 +130,10 @@ describe("thread tool overrides", () => {
         false,
       ),
     ).toEqual({});
+    // Skill names ignore case, as the sessions read them.
+    expect(
+      withThreadToolOverride({ skills: { Playwright: false } }, "skills", "playwright", true, true),
+    ).toEqual({});
   });
 });
 

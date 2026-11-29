@@ -1312,8 +1312,8 @@ const make = Effect.gen(function* () {
             if (change.kind === "write") value = change.value;
             if (change.kind === "copy") {
               const source = copied.get(change.secretName) ?? Option.none();
-              if (Option.isNone(source)) return;
-              value = source.value;
+              // With nothing to copy, the target is removed: its value belongs to the replaced config.
+              if (Option.isSome(source)) value = source.value;
             }
             const previousValue = yield* readSecret(change, change.secretName);
             // A store operation may mutate before reporting an error (for example chmod after rename).
@@ -1327,7 +1327,12 @@ const make = Effect.gen(function* () {
                 (cause) =>
                   new ServerSettingsError({
                     settingsPath,
-                    operation: change.kind === "remove" ? change.operation : "write-secret",
+                    operation:
+                      change.kind === "remove"
+                        ? change.operation
+                        : value === undefined
+                          ? "remove-secret"
+                          : "write-secret",
                     providerInstanceId: change.providerInstanceId,
                     environmentVariable: change.environmentVariable,
                     cause,
