@@ -1,22 +1,38 @@
 import type { SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
-import { assert, it } from "@effect/vitest";
-import { KinAgentId, KinChatId, KinOrgId, KinWakeupId, ThreadId } from "@t3tools/contracts";
-import * as Fiber from "effect/Fiber";
+import { assert, it, vi } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  KinAgentId,
+  KinChatId,
+  KinOrgId,
+  KinWakeupId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { KinChatRepository, layer as repositoryLayer } from "../chat/KinChatRepository.ts";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { ClaudeAgentSdkQuerySession } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { Scheduler } from "../../scheduling/Scheduler.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import * as Hub from "../chat/KinChatHub.ts";
+import { KinChatRepository, layer as repositoryLayer } from "../chat/KinChatRepository.ts";
 import * as Budget from "../lead/KinBudget.ts";
 import * as Queue from "../lead/KinEventQueue.ts";
-import * as Hub from "../chat/KinChatHub.ts";
+import { KEEP_WARM_PROMPT, KinLeadPrompt } from "../lead/LeadPrompt.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
-import * as CacheParts from "./cacheParts.ts";
-import * as Upkeep from "./sessionUpkeep.ts";
-import { collectPing, makeCompactionRequest, makePingRequest } from "./sessionUpkeepQuery.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
-import { KEEP_WARM_PROMPT } from "../lead/LeadPrompt.ts";
+import * as CacheParts from "./cacheParts.ts";
+import { KinCacheSessions } from "./cacheSessions.ts";
+import * as Compaction from "./sessionCompaction.ts";
+import * as Upkeep from "./sessionUpkeep.ts";
+import * as Query from "./sessionUpkeepQuery.ts";
 
 const minute = 60_000;
 const now = 1_794_009_600_000;
@@ -464,9 +480,12 @@ it.effect("uses the startup windows for just three at-risk gaps even with 25 tot
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("treats a failed ping without usage as a miss until newer real demand", () =>
+it.effect.each([
+  ["startup", []],
+  ["learned demand", [10, ...Array<number>(20).fill(65)]],
+] as const)("an unpriced failure waits for a real turn with %s", ([, gaps]) =>
   Effect.gen(function* () {
-    yield* seed([10, ...Array<number>(20).fill(65)]);
+    yield* seed(gaps);
     assert.deepEqual(yield* run({ outcome: { status: "failed", usage: null } }), [
       part.fingerprint,
     ]);
@@ -474,8 +493,9 @@ it.effect("treats a failed ping without usage as a miss until newer real demand"
     assert.deepEqual(yield* run(), []);
     const sql = yield* SqlClient.SqlClient;
     assert.isEmpty(yield* sql`SELECT * FROM kin_budget_charges`);
-    yield* sql`UPDATE kin_cache_parts SET last_turn_at = ${now + 15 * minute}, last_request_at = ${now + 15 * minute}`;
-    yield* TestClock.adjust("60 minutes");
+    yield* TestClock.adjust("10 minutes");
+    yield* recordTurn(KinWakeupId.make("after-unpriced-failure"), now + 15 * minute, part, miss);
+    yield* TestClock.adjust("50 minutes");
     assert.deepEqual(yield* run(), [part.fingerprint]);
   }).pipe(Effect.provide(layer)),
 );
@@ -496,6 +516,175 @@ const startFrame = {
     },
   },
 } as SDKMessage;
+
+it.effect("the registered job gates ticks, orders work and rechecks settings after restart", () =>
+  Effect.gen(function* () {
+    yield* seed([]);
+    const trace: string[] = [];
+    const cache = yield* KinCacheSessions;
+    let upkeepEnabled = true;
+    const hostSettings = () => ({ ...DEFAULT_SERVER_SETTINGS, kinSessionUpkeep: upkeepEnabled });
+    const settings = Layer.mock(ServerSettingsService)({
+      getSettings: Effect.sync(hostSettings),
+    });
+    const observed = {
+      ...cache,
+      prune: (at: number) => {
+        trace.push("prune");
+        cache.prune(at);
+      },
+      current: (...args: Parameters<typeof cache.current>) => {
+        trace.push("check");
+        return cache.current(...args);
+      },
+      keep: (...args: Parameters<typeof cache.keep>) => {
+        trace.push("keep");
+        cache.keep(...args);
+      },
+    };
+    using _compaction = vi.spyOn(Compaction, "tick").mockImplementation(() =>
+      Effect.sync(() => {
+        trace.push("compaction");
+      }),
+    );
+    let releases = 0;
+    using _send = vi.spyOn(Query, "send").mockImplementation((_cache, _session, stillDue) =>
+      Effect.gen(function* () {
+        trace.push("send");
+        if (++releases === 1) {
+          upkeepEnabled = false;
+          assert.isFalse(yield* stillDue);
+          return { status: "skipped" } as const;
+        }
+        assert.isTrue(yield* stillDue);
+        return { status: "completed", usage } as const;
+      }),
+    );
+    const jobs: Effect.Effect<void>[] = [];
+    const scheduler = Scheduler.of({
+      register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+        Effect.context<R>().pipe(
+          Effect.tap((context) =>
+            Effect.sync(() => {
+              assert.equal(name, "kin-session-upkeep");
+              jobs.push(work.pipe(Effect.provideContext(context), Effect.orDie));
+            }),
+          ),
+          Effect.asVoid,
+        ),
+    });
+    yield* Layer.build(
+      Upkeep.layer.pipe(
+        Layer.provide(Layer.succeed(Scheduler, scheduler)),
+        Layer.provide(Layer.succeed(KinCacheSessions, observed)),
+        Layer.provide(settings),
+        Layer.provide(Layer.mock(KinLeadPrompt)({})),
+      ),
+    );
+    assert.lengthOf(jobs, 1);
+    const tick = jobs[0]!;
+    yield* tick;
+    assert.deepEqual(trace.splice(0), ["prune", "compaction", "check"]);
+    yield* TestClock.adjust("4 minutes");
+    yield* tick;
+    assert.isEmpty(trace);
+    yield* TestClock.adjust("1 minute");
+    yield* tick;
+    assert.deepEqual(trace.splice(0), ["prune", "compaction", "check"]);
+    assert.equal(releases, 0, "stored rows alone cannot ping after restart");
+
+    const before = hostSettings();
+    const unused = Effect.die("unexpected SDK operation");
+    const query = yield* cache.observeQuery(
+      {
+        options: {
+          model,
+          sessionId: "fixture",
+          tools: [],
+          permissionMode: "default",
+          mcpServers: {
+            "t3-code": {
+              type: "http",
+              url: "http://127.0.0.1/kin/mcp",
+              headers: { Authorization: "Bearer invented-fixture" },
+            },
+          },
+        },
+        threadId,
+        seat: part.seat,
+        block: {
+          type: "text",
+          text: "Fixture instructions",
+          cache_control: { type: "ephemeral", ttl: "1h" },
+        },
+      },
+      before,
+      {
+        offer: () => Effect.void,
+        messages: Stream.make(startFrame),
+        setModel: () => unused,
+        applyFlagSettings: () => unused,
+        setPermissionMode: () => unused,
+        renameSession: () => unused,
+        stopTask: () => unused,
+        backgroundTasks: () => unused,
+        mcpServerStatus: unused,
+        readMcpResource: () => unused,
+        mcpAuthenticate: () => unused,
+        mcpSubmitOAuthCallbackUrl: () => unused,
+        reconnectMcpServer: () => unused,
+        callMcpTool: () => unused,
+        listPermissionRules: unused,
+        interrupt: unused,
+        close: unused,
+      } satisfies ClaudeAgentSdkQuerySession,
+    );
+    yield* cache.observeList(
+      {
+        environmentId: EnvironmentId.make("tidewater"),
+        requestNamespace: "fixture",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(),
+        thread: {
+          threadId,
+          providerSessionId: "fixture",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        },
+      },
+      "Bearer invented-fixture",
+      "fixture-roster",
+    );
+    const at = yield* Clock.currentTimeMillis;
+    const sql = yield* SqlClient.SqlClient;
+    const wakeupId = KinWakeupId.make("first-after-restart");
+    yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at, status, event_ids, thread_id, last_request_at)
+      VALUES (${wakeupId}, ${orgId}, ${agentId}, ${model}, ${at}, ${at}, 'completed', '[]', ${threadId}, ${at})`;
+    yield* query.offer({
+      type: "user",
+      message: { role: "user", content: "Ready?" },
+      session_id: "fixture",
+      parent_tool_use_id: null,
+    });
+    yield* Stream.runDrain(query.messages);
+    yield* cache.recordTurn({ orgId, agentId, threadId, wakeupId, lastRequestAt: at });
+    yield* TestClock.adjust("50 minutes");
+    yield* tick;
+    assert.deepEqual(trace.slice(0, 3), ["prune", "compaction", "check"]);
+    assert.equal(trace.at(-1), "send");
+    trace.length = 0;
+    assert.isEmpty(yield* sql`SELECT 1 FROM kin_wakeups WHERE kind = 'upkeep'`);
+    upkeepEnabled = true;
+    yield* TestClock.adjust("5 minutes");
+    yield* tick;
+    assert.equal(releases, 2);
+    assert.equal(trace.at(-1), "keep");
+    assert.deepEqual(yield* sql`SELECT status FROM kin_wakeups WHERE kind = 'upkeep'`, [
+      { status: "completed" },
+    ]);
+  }).pipe(Effect.provide(Layer.mergeAll(layer, KinCacheSessions.layer))),
+);
+
 const deltaFrame = {
   type: "stream_event",
   parent_tool_use_id: null,
@@ -509,7 +698,7 @@ it.effect("recovers reported usage on stream failure without charging frames twi
       yield deltaFrame;
       throw new Error("fixture disconnect");
     }
-    const billed = yield* collectPing(interrupted());
+    const billed = yield* Query.collectPing(interrupted());
     assert.deepEqual(billed, { status: "failed", usage: { ...usage, output: 2, cost: null } });
   }),
 );
@@ -547,7 +736,7 @@ it.effect(
           session_id: "saved-session",
         } satisfies SDKResultSuccess;
       }
-      const outcome = yield* collectPing(compacted(), {
+      const outcome = yield* Query.collectPing(compacted(), {
         counts: {
           read: 137_000 - usage.read,
           written: 6_000 - usage.written,
@@ -572,7 +761,7 @@ it.effect.each([false, true])("keeps exactly the recorded usage at timeout (know
       started.resolve();
       await done.promise;
     }
-    const collecting = yield* collectPing(stalled()).pipe(Effect.forkChild);
+    const collecting = yield* Query.collectPing(stalled()).pipe(Effect.forkChild);
     yield* Effect.promise(() => started.promise);
     yield* TestClock.adjust("90 seconds");
     done.resolve();
@@ -620,7 +809,7 @@ it.effect("charges a first-response tool-use limit result as one completed ping"
         },
       } as SDKMessage;
     }
-    const result = yield* collectPing(firstResponse());
+    const result = yield* Query.collectPing(firstResponse());
     assert.equal(requests, 1);
     assert.deepEqual(result, { status: "completed", usage });
     yield* seed([10, ...Array<number>(20).fill(65)]);
@@ -668,8 +857,8 @@ it.effect.each(["ping", "compaction"] as const)(
       const summaries: string[] = [];
       const request =
         kind === "ping"
-          ? makePingRequest(input, "new-session")
-          : makeCompactionRequest(input, "new-session", (text) => summaries.push(text));
+          ? Query.makePingRequest(input, "new-session")
+          : Query.makeCompactionRequest(input, "new-session", (text) => summaries.push(text));
       if ("resume" in request.options && "PostCompact" in request.options.hooks) {
         assert.equal(request.options.resume, "new-session");
         assert.notProperty(request.options, "maxTurns");

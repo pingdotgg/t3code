@@ -23,7 +23,7 @@ import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 const EVERY_MS = 5 * MINUTE_MS;
 const PING_AT = 50 * MINUTE_MS;
 const LOOKBACK = 14 * DAY_MS;
-// At about 1/40 of a rewrite per hit, three windows cover ordinary pauses for about $0.02 on Opus.
+// At about 1/12 of a cold Opus turn per hit, three windows cover ordinary pauses for about $0.075.
 const STARTUP_WINDOWS = 3;
 
 const UsageJson = Schema.fromJsonString(PingUsage);
