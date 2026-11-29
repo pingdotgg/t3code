@@ -68,7 +68,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
-import { pendingRequestKindForUser } from "@t3tools/shared/agentAwareness";
+import {
+  type RolledUpRequest,
+  pendingRequestKindForUser,
+  pendingSubagentRequestsByThread,
+  threadRequestDescendants,
+} from "@t3tools/shared/agentAwareness";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -991,6 +996,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  descendantRequest: RolledUpRequest | undefined,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1012,7 +1018,7 @@ function listItemFromShell(
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     // Always sent, null included: a linked environment reads its absence as a server that predates it.
-    pendingRequestKind: pendingRequestKindForUser(shell),
+    pendingRequestKind: pendingRequestKindForUser(shell, descendantRequest),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
@@ -3501,11 +3507,24 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
+      const descendants =
+        page.length === 0
+          ? []
+          : threadRequestDescendants(
+              yield* threadManagement.listActiveShellIndex().pipe(Effect.mapError(listFailure)),
+              page,
+            );
+      const descendantRequests = pendingSubagentRequestsByThread([
+        ...page,
+        ...(yield* shellsOf(descendants)),
+      ]);
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, descendantRequests.get(shell.id)),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;

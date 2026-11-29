@@ -42,10 +42,17 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
 /** What a thread's own pending request needs from the user. A credential refresh needs nothing. */
 export function pendingRequestKindForUser(
   thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
+  descendantRequest?: RolledUpRequest,
 ): "approval" | "user_input" | null {
   const kind = thread.pendingRuntimeRequest?.kind;
-  if (kind === undefined || kind === "auth_refresh") return null;
-  return kind === "user_input" ? "user_input" : "approval";
+  if (kind !== undefined && kind !== "auth_refresh") {
+    return kind === "user_input" ? "user_input" : "approval";
+  }
+  return descendantRequest === undefined
+    ? null
+    : descendantRequest === "approval"
+      ? "approval"
+      : "user_input";
 }
 
 /**
@@ -213,4 +220,134 @@ function headlineForPhase(phase: AgentAwarenessPhase): string {
     case "stale":
       return "Update delayed";
   }
+}
+
+const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map();
+
+// An async question outlives the subagent's run, but once that run ends the
+// parent is no longer waiting on the answer, so it stops counting as input.
+// The activity run stays set when a follow-up is queued behind a blocked run;
+// older servers omit it, so fall back to the latest run's status.
+const isChildRunLive = (
+  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
+) =>
+  thread.activityRunStatus !== undefined
+    ? thread.activityRunStatus !== null
+    : thread.status === "preparing" ||
+      thread.status === "starting" ||
+      thread.status === "running" ||
+      thread.status === "waiting";
+
+/** Provider-native
+    subagents ask on their parent, so they are skipped. */
+export function subagentRequest(
+  thread: OrchestrationV2ThreadShell,
+): "approval" | "user_input" | null {
+  const kind = thread.pendingRuntimeRequest?.kind;
+  if (
+    kind === undefined ||
+    kind === "auth_refresh" ||
+    (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom === undefined) ||
+    isProviderNativeSubagentThread(thread) ||
+    !isChildRunLive(thread)
+  ) {
+    return null;
+  }
+  return kind === "user_input" ? "user_input" : "approval";
+}
+
+/** A user-only card keeps its mark through roll-ups; clients see it as user_input. */
+export type RolledUpRequest = "approval" | "user_input" | "user_only_input";
+
+export const rolledUpRequest = (
+  thread: OrchestrationV2ThreadShell,
+  request: "approval" | "user_input" | null,
+): RolledUpRequest | null =>
+  request === "user_input" && thread.pendingRuntimeRequest?.userOnly === true
+    ? "user_only_input"
+    : request;
+
+/** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
+export function sideChatRequest(
+  thread: OrchestrationV2ThreadShell,
+): "approval" | "user_input" | null {
+  const kind = thread.pendingRuntimeRequest?.kind;
+  if (kind === undefined || kind === "auth_refresh" || thread.lineage.sideChat !== true) {
+    return null;
+  }
+  return kind === "user_input" ? "user_input" : "approval";
+}
+
+/**
+ * The threads to flag for a subagent's live approval, up its
+ * subagent chain and through a side chat to its parent. `delegated` are tasks this
+ * environment's threads delegated to linked environments, with what each one, or its
+ * own subagents, asks.
+ */
+export function pendingSubagentRequestsByThread(
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  delegated: ReadonlyArray<{
+    readonly parentThreadId: ThreadId;
+    readonly request: RolledUpRequest;
+  }> = [],
+): ReadonlyMap<ThreadId, RolledUpRequest> {
+  const requests = new Map<ThreadId, RolledUpRequest>();
+  let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
+  const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
+    // The coordinator answers child questions; approvals and user-only cards need the user.
+    if (request === "user_input") return;
+    byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
+    let parentId = firstParentId;
+    while (parentId !== null && !seen.has(parentId)) {
+      seen.add(parentId);
+      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
+      const parent = byId.get(parentId);
+      parentId =
+        parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
+          ? parent.lineage.parentThreadId
+          : null;
+    }
+  };
+  for (const child of threads) {
+    const parentId = child.lineage.parentThreadId;
+    if (child.lineage.sideChat === true) {
+      const request = sideChatRequest(child);
+      if (parentId !== null && request !== null && requests.get(parentId) !== "approval") {
+        requests.set(parentId, request);
+      }
+      continue;
+    }
+    if (child.lineage.relationshipToParent !== "subagent") continue;
+    const request = rolledUpRequest(child, subagentRequest(child));
+    if (request !== null) flag(parentId, request, new Set([child.id]));
+  }
+  for (const task of delegated) flag(task.parentThreadId, task.request, new Set());
+  return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;
+}
+
+/** Select only descendants whose requests can propagate to a listed row. */
+export function threadRequestDescendants<
+  T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">,
+>(threads: ReadonlyArray<T>, parents: ReadonlyArray<{ readonly id: ThreadId }>): ReadonlyArray<T> {
+  const children = new Map<ThreadId, T[]>();
+  for (const thread of threads) {
+    const { parentThreadId, relationshipToParent, sideChat } = thread.lineage;
+    if (parentThreadId === null || (relationshipToParent !== "subagent" && sideChat !== true))
+      continue;
+    const siblings = children.get(parentThreadId) ?? [];
+    siblings.push(thread);
+    children.set(parentThreadId, siblings);
+  }
+  const seen = new Set(parents.map(({ id }) => id));
+  const queue = [...seen];
+  const descendants: T[] = [];
+  for (let index = 0; index < queue.length; index++) {
+    for (const child of children.get(queue[index]!) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      queue.push(child.id);
+      descendants.push(child);
+    }
+  }
+  return descendants;
 }

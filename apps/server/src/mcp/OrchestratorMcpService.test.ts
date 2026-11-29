@@ -5306,7 +5306,7 @@ describe("OrchestratorMcpService thread list", () => {
         ]
       : [],
   });
-  const shells = [
+  const shells: OrchestrationV2ThreadShell[] = [
     shell("thread:a-snoozed", "project:a", true),
     shell("thread:a-awake", "project:a", false),
     shell("thread:b-snoozed", "project:b", true, true, true),
@@ -5353,6 +5353,49 @@ describe("OrchestratorMcpService thread list", () => {
       },
     })),
   ];
+  for (const kind of ["command", "user_input", "auth_refresh", "none"] as const) {
+    const parent = {
+      ...shell(`thread:parent-${kind}`, "project:children", false),
+      activityRunStatus: null,
+      pendingBackgroundTasks: [
+        { taskId: `task:${kind}`, kind: "command" as const, awaited: true as const },
+      ],
+    };
+    shells.push(parent);
+    const intermediate = {
+      ...shell(`thread:middle-${kind}`, "project:children", false),
+      lineage: {
+        ...parent.lineage,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    shells.push(intermediate);
+    shells.push({
+      ...shell(`thread:child-${kind}`, "project:children", false),
+      lineage: {
+        ...parent.lineage,
+        parentThreadId: intermediate.id,
+        relationshipToParent: "subagent" as const,
+      },
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest:
+        kind === "none"
+          ? null
+          : {
+              id: RuntimeRequestId.make(`child-request:${kind}`),
+              kind,
+              userOnly: true,
+              createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+            },
+    });
+  }
+  const approvalSibling = shells.find((thread) => thread.id === "thread:child-user_input")!;
+  shells.push({
+    ...approvalSibling,
+    id: ThreadId.make("thread:approval-sibling"),
+    lineage: { ...approvalSibling.lineage, parentThreadId: ThreadId.make("thread:parent-command") },
+  });
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
     Layer.provide(
@@ -5363,7 +5406,10 @@ describe("OrchestratorMcpService thread list", () => {
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
-                (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (input.includeSubagents !== false ||
+                    thread.lineage.relationshipToParent !== "subagent"),
               ),
             ),
           listActiveShellIndex: () =>
@@ -5522,6 +5568,26 @@ describe("OrchestratorMcpService thread list", () => {
             ),
           ),
         );
+      const parents = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:children"),
+        includeSubagents: false,
+      });
+      assert.deepStrictEqual(
+        parents.threads.map((thread) => [thread.threadId, thread.pendingRequestKind]),
+        [
+          ["thread:parent-command", "approval"],
+          ["thread:parent-user_input", "user_input"],
+          ["thread:parent-auth_refresh", null],
+          ["thread:parent-none", null],
+        ],
+      );
+      assert.equal(parents.total, 4);
+      assert.deepStrictEqual(yield* rollupStatuses(yield* encodeThreadList(parents)), [
+        "waiting_approval",
+        "waiting_input",
+        "running",
+        "running",
+      ]);
       // What a linked environment receives over the wire.
       const page = yield* encodeThreadList(listed);
       assert.deepStrictEqual(yield* rollupStatuses(page), [
