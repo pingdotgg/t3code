@@ -1,4 +1,6 @@
+import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { redirect, useLocation } from "@tanstack/react-router";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -58,8 +60,12 @@ describe("AppRouteModal", () => {
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
 
-  it("returns focus to the opener when Esc closes it", async () => {
+  it.each<[string, (actions: DialogPrimitive.Root.Actions | null) => Promise<void>]>([
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+    ["actionsRef.close()", (actions) => act(() => actions?.close())],
+  ])("returns focus to the opener when %s closes it", async (_trigger, close) => {
     const opener = <button type="button">Open usage</button>;
+    const actionsRef = createRef<DialogPrimitive.Root.Actions | null>();
     await using screen = await render(opener, { router: "/" });
     const openerButton = screen.getByRole("button", { name: "Open usage" });
     (openerButton.element() as HTMLElement).focus();
@@ -67,16 +73,43 @@ describe("AppRouteModal", () => {
     await screen.rerender(
       <>
         {opener}
-        <AppRouteModal label="Usage">
+        <AppRouteModal label="Usage" actionsRef={actionsRef}>
           <p>Usage</p>
         </AppRouteModal>
       </>,
     );
     await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
+    await close(actionsRef.current);
 
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     await expect.element(openerButton).toHaveFocus();
+  });
+
+  it("closes a menu the page left open when a shortcut opens it", async () => {
+    const pageMenu = (
+      <Menu>
+        <MenuTrigger>Branch</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>main</MenuItem>
+        </MenuPopup>
+      </Menu>
+    );
+    await using screen = await render(pageMenu, { router: "/" });
+    await userEvent.click(page.getByRole("button", { name: "Branch" }));
+    await expect.element(page.getByRole("menu")).toBeVisible();
+
+    await screen.rerender(
+      <>
+        {pageMenu}
+        <AppRouteModal label="Usage">
+          <p>Usage</p>
+        </AppRouteModal>
+      </>,
+    );
+
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+    // The modal hides the page from role queries, so look for the menu in the DOM.
+    await expect.poll(() => document.querySelector('[data-slot="menu-popup"]')).toBeNull();
   });
 
   it("stays open when Esc belongs to a modal outside Base UI", async () => {
