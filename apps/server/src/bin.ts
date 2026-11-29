@@ -70,6 +70,8 @@ if (
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
   } else {
+    // SSH launchers recognize managed servers by their serve arguments in ps.
+    process.title = ["t3code", ...process.argv.slice(2)].join(" ");
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();
   }
