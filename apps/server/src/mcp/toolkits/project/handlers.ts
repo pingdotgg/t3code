@@ -609,8 +609,8 @@ const launchesThread = McpToolAccess.startsThreads(
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
       const modelSelection =
-        validatedModelSelection ??
         launchedModel ??
+        validatedModelSelection ??
         caller?.modelSelection ??
         projectDefaults?.defaultModelSelection ??
         undefined;
