@@ -18,7 +18,11 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
+const state = vi.hoisted(() => ({
+  restoredPreview: null as unknown,
+  activity: null as unknown,
+  detail: null as unknown,
+}));
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   // The host has not answered the preview read yet.
@@ -28,11 +32,13 @@ vi.mock(import("~/state/query"), async (original) => ({
         ? null
         : typeof atom === "object" && "activity" in atom
           ? state.activity
-          : state.restoredPreview,
+          : typeof atom === "object" && "detail" in atom
+            ? state.detail
+            : state.restoredPreview,
     dataUpdatedAt: 0,
     error: null,
     failure: null,
-    isPending: atom !== null,
+    isPending: atom !== null && !(typeof atom === "object" && "detail" in atom && state.detail),
     isSuccess: false,
     refresh: () => undefined,
   })) as never,
@@ -45,6 +51,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
       activity: ((target: unknown) => ({ activity: target })) as never,
+      detail: ((target: unknown) => ({ detail: target })) as never,
     },
   };
 });
@@ -54,7 +61,7 @@ import { render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
 
 function setup(next: Partial<typeof state> = {}) {
-  Object.assign(state, { restoredPreview: null, activity: null }, next);
+  Object.assign(state, { restoredPreview: null, activity: null, detail: null }, next);
   // GTProvider leaves its locale in a cookie; this sets it back to English.
   initializeI18n(() => {});
 }
@@ -116,6 +123,7 @@ it("shows the known summary while the preview loads", async () => {
 it("shows who commented on a linked comment in the active language", async () => {
   const commentUrl = `${known.url}#issuecomment-2`;
   setup({
+    detail: { viewer: "reader" },
     activity: {
       comments: [
         {

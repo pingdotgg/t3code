@@ -1146,15 +1146,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
           }),
       });
-      if (
-        actionInput.expectedHeadSha !== undefined &&
-        detail.headSha !== actionInput.expectedHeadSha
-      ) {
-        return yield* new PullRequestOperationError({
-          operation: "runAction",
-          detail: "The pull request head changed. Refresh before merging.",
-        });
-      }
       // Without a head the caller showed, pin to the one this read judged mergeable.
       preparedInput = {
         ...actionInput,

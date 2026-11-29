@@ -6,7 +6,7 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const linkState = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
@@ -298,15 +298,16 @@ it("opens activity host links through the link-target setting", async () => {
       />
     </div>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Open activity on host" }));
+  await userEvent.click(screen.getByRole("button", { name: "Comment actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Open on host" }));
   expect(linkState.useOpenLink).toHaveBeenCalledWith(threadRef);
   expect(linkState.openLink).toHaveBeenLastCalledWith(reviewUrl, {
     event: expect.objectContaining({ metaKey: false, ctrlKey: false }),
   });
 
   await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
-  const buttons = screen.getByRole("button", { name: "Open activity on host" }).all();
-  await userEvent.click(buttons[1]!);
+  await userEvent.click(screen.getByRole("button", { name: "Comment actions" }).last());
+  await userEvent.click(page.getByRole("menuitem", { name: "Open on host" }));
   expect(linkState.openLink).toHaveBeenLastCalledWith(commentUrl, {
     event: expect.objectContaining({ metaKey: false, ctrlKey: false }),
   });

@@ -770,6 +770,7 @@ it("renders a safely quoted hosted recording link as a video", () => {
       kind: "attachment",
       url: "https://github.com/user-attachments/assets/1234-abcd",
       media: "video",
+      label: "recording.mp4",
     },
   ]);
 });

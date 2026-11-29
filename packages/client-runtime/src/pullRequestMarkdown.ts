@@ -161,13 +161,16 @@ function attachmentFromLine(
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
   const path = webUrl(url)?.pathname;
   if (path === undefined) return null;
+  const label = link?.label.trim();
+  const hostedKind = sourceControlClients.mediaUrl(url)?.kind;
   const media = VIDEO_EXTENSION_PATTERN.test(path)
     ? "video"
     : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
-      : sourceControlClients.mediaUrl(url)?.kind;
+      : hostedKind === "unknown" && label && VIDEO_EXTENSION_PATTERN.test(label)
+        ? "video"
+        : hostedKind;
   if (media === undefined) return null;
-  const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
 }
 
