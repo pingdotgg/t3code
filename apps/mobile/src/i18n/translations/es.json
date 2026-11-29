@@ -5852,5 +5852,8 @@
   "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "0d42104c6921fb4a": "Una línea",
   "c799f2ecb8c6429a": "Ajustar a dos líneas",
-  "b06ef4b2859a190c": "Mover este hilo"
+  "4a791f69eb18bcd7": "Este hilo se movió aquí a través de un vínculo limitado",
+  "50f243621ea03356": "Su agente solo puede cambiar lo que {origin} inició aquí y no puede usar los vínculos de esta máquina hasta que lo conviertas en un hilo normal.",
+  "c9df28d0ed60a48e": "No se pudo convertir en un hilo normal",
+  "028a5f6cf861a4da": "Convertir en hilo normal"
 }

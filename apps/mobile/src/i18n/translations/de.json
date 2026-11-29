@@ -5858,5 +5858,8 @@
   "f1fe5ff1f4c8bef4": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
   "0d42104c6921fb4a": "Eine Zeile",
   "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen",
-  "b06ef4b2859a190c": "Diesen Thread verschieben"
+  "4a791f69eb18bcd7": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
+  "50f243621ea03356": "Sein Agent kann nur ändern, was {origin} hier gestartet hat, und die Verknüpfungen dieses Rechners nicht nutzen, bis du ihn zu einem normalen Thread machst.",
+  "c9df28d0ed60a48e": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
+  "028a5f6cf861a4da": "Zu normalem Thread machen"
 }

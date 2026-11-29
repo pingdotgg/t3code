@@ -5860,5 +5860,8 @@
   "f1fe5ff1f4c8bef4": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
   "0d42104c6921fb4a": "One line",
   "c799f2ecb8c6429a": "Wrap to two lines",
-  "b06ef4b2859a190c": "Move this thread"
+  "4a791f69eb18bcd7": "This thread was moved here over a limited link",
+  "50f243621ea03356": "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
+  "c9df28d0ed60a48e": "Could not make it a normal thread",
+  "028a5f6cf861a4da": "Make it a normal thread"
 }

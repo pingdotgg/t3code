@@ -13276,5 +13276,9 @@
   "9a0d4e2bbb72187d": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
-  "f8dbc1bf18416476": "{item} är tillbaka på sin plats."
+  "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
+  "4a791f69eb18bcd7": "Den här tråden flyttades hit via en begränsad länk",
+  "50f243621ea03356": "Agenten kan bara ändra det som {origin} startade här och kan inte använda den här maskinens länkar förrän du gör den till en vanlig tråd.",
+  "c9df28d0ed60a48e": "Det gick inte att göra den till en vanlig tråd",
+  "028a5f6cf861a4da": "Gör till vanlig tråd"
 }

@@ -13269,5 +13269,9 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "4a791f69eb18bcd7": "Ce fil a été déplacé ici via un lien limité",
+  "50f243621ea03356": "Son agent ne peut modifier que ce que {origin} a lancé ici et ne peut pas utiliser les liens de cette machine tant que vous n’en faites pas un fil normal.",
+  "c9df28d0ed60a48e": "Impossible d’en faire un fil normal",
+  "028a5f6cf861a4da": "En faire un fil normal"
 }

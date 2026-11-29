@@ -13264,5 +13264,9 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "4a791f69eb18bcd7": "Este hilo se movió aquí a través de un vínculo limitado",
+  "50f243621ea03356": "Su agente solo puede cambiar lo que {origin} inició aquí y no puede usar los vínculos de esta máquina hasta que lo conviertas en un hilo normal.",
+  "c9df28d0ed60a48e": "No se pudo convertir en un hilo normal",
+  "028a5f6cf861a4da": "Convertir en hilo normal"
 }

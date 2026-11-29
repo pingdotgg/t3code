@@ -3,6 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -20,6 +21,54 @@ import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThr
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
 const followTried = new Set<string>();
+
+/**
+ * A thread that was moved here over a link below full access: its agent stays limited to what
+ * that link started until someone who may run agents here takes the thread over.
+ */
+function AdoptMovedThread(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly canAdopt: boolean;
+}) {
+  const gt = useGT();
+  const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
+  const [adopting, setAdopting] = useState(false);
+  const makeNormal = async () => {
+    setAdopting(true);
+    const result = await adopt({
+      environmentId: props.thread.environmentId,
+      input: { threadId: props.thread.id },
+    });
+    setAdopting(false);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    Dialog.alert(
+      gt("Could not make it a normal thread"),
+      failure instanceof Error ? failure.message : gt("Try again."),
+    );
+  };
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+      <Text className="text-sm font-t3-bold text-foreground">
+        {gt("This thread was moved here over a limited link")}
+      </Text>
+      <Text className="text-sm text-foreground-secondary">
+        {gt(
+          "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
+          { origin: props.thread.linkOrigin?.label ?? "" },
+        )}
+      </Text>
+      {props.canAdopt ? (
+        <Button
+          label={gt("Make it a normal thread")}
+          size="compact"
+          loading={adopting}
+          onPress={() => void makeNormal()}
+        />
+      ) : null}
+    </View>
+  );
+}
 
 /**
  * A thread's move to a linked machine: asked for by its agent, waiting for its turn to end (with a way to keep it here),
@@ -68,6 +117,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere);
   }, [movedId, connectedThere]);
+  if (handoff === null && threadAwaitsAdoption(thread)) {
+    return <AdoptMovedThread thread={thread} canAdopt={canMove} />;
+  }
   if (handoff === null || (handoff.state === "failed" && dismissed === handoff.handoffId)) {
     return null;
   }

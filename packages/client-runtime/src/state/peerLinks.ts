@@ -1,5 +1,7 @@
 import {
   type EnvironmentId,
+  isMovedThreadId,
+  linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
@@ -181,7 +183,13 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       readonly input: { threadId: string };
     }) => JSON.stringify([target.environmentId, target.input.threadId]),
   };
+  const adopt = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:adopt",
+    tag: WS_METHODS.threadHandoffAdopt,
+    concurrency: sameThread,
+  });
   return {
+    adopt,
     options: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:thread-handoff:options",
       tag: WS_METHODS.threadHandoffOptions,
@@ -192,6 +200,17 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,
       concurrency: sameThread,
+      // The user who moved the thread makes it theirs where it landed, when this client has
+      // its own connection there. Otherwise the thread offers that itself once they open it.
+      onSuccess: (_target, registry, moved) =>
+        moved.state === "departed"
+          ? adopt
+              .run(registry, {
+                environmentId: moved.environmentId,
+                input: { threadId: moved.threadId },
+              })
+              .pipe(Effect.ignore)
+          : Effect.void,
     }),
     cancel: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:cancel",
@@ -202,6 +221,16 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
 }
 
 type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
+
+/**
+ * Whether a thread was moved here over a link below full access and nobody here has taken it
+ * over yet: its agent may still change only what that link started.
+ */
+export const threadAwaitsAdoption = (thread: {
+  readonly id: string;
+  readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
+}): boolean =>
+  isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadAwaitsAdoption,
+  threadHandoffClosesComposer,
+} from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -27,7 +30,9 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff">;
+type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
+  readonly linkOrigin?: EnvironmentThreadShell["linkOrigin"];
+};
 
 /** Why the composer is closed while a thread moves away, or null when it is open. */
 export function threadHandoffSendBlockReason(
@@ -77,6 +82,8 @@ export function useThreadHandoffBannerItem(
   const gt = useGT();
   const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
+  const [adopting, setAdopting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
@@ -84,6 +91,50 @@ export function useThreadHandoffBannerItem(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
   const handoff = shell?.handoff ?? null;
+  if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
+    const origin = shell.linkOrigin?.label ?? "";
+    return {
+      id: `thread-handoff:${shell.id}:adopt`,
+      variant: "info",
+      icon: <MonitorUpIcon />,
+      title: gt("This thread was moved here over a limited link"),
+      description: gt(
+        "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
+        { origin },
+      ),
+      ...(canMove
+        ? {
+            actions: (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={adopting}
+                onClick={() => {
+                  setAdopting(true);
+                  void adopt({
+                    environmentId: shell.environmentId,
+                    input: { threadId: shell.id },
+                  }).then((result) => {
+                    setAdopting(false);
+                    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+                    const error = squashAtomCommandFailure(result);
+                    toastManager.add(
+                      stackedThreadToast({
+                        type: "error",
+                        title: gt("Could not make it a normal thread"),
+                        ...(error instanceof Error ? { description: error.message } : {}),
+                      }),
+                    );
+                  });
+                }}
+              >
+                {gt("Make it a normal thread")}
+              </Button>
+            ),
+          }
+        : {}),
+    };
+  }
   if (shell == null || handoff === null) return null;
   const id = `thread-handoff:${shell.id}:${handoff.handoffId}:${handoff.state}`;
   const icon = <MonitorUpIcon />;

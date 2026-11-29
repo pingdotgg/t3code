@@ -5859,5 +5859,9 @@
   "3f20afb36f9e7ad5": "Odpytywanie powiązanych komputerów…",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
-  "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce."
+  "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
+  "4a791f69eb18bcd7": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
+  "50f243621ea03356": "Jego agent może zmieniać tylko to, co {origin} tutaj uruchomił, i nie może używać powiązań tego komputera, dopóki nie zmienisz go w zwykły wątek.",
+  "c9df28d0ed60a48e": "Nie udało się zmienić go w zwykły wątek",
+  "028a5f6cf861a4da": "Zmień w zwykły wątek"
 }

@@ -13277,5 +13277,9 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "4a791f69eb18bcd7": "This thread was moved here over a limited link",
+  "50f243621ea03356": "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
+  "c9df28d0ed60a48e": "Could not make it a normal thread",
+  "028a5f6cf861a4da": "Make it a normal thread"
 }

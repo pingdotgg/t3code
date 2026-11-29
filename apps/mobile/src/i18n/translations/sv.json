@@ -5858,5 +5858,8 @@
   "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "0d42104c6921fb4a": "En rad",
   "c799f2ecb8c6429a": "Radbryt till två rader",
-  "b06ef4b2859a190c": "Flytta den här tråden"
+  "4a791f69eb18bcd7": "Den här tråden flyttades hit via en begränsad länk",
+  "50f243621ea03356": "Agenten kan bara ändra det som {origin} startade här och kan inte använda den här maskinens länkar förrän du gör den till en vanlig tråd.",
+  "c9df28d0ed60a48e": "Det gick inte att göra den till en vanlig tråd",
+  "028a5f6cf861a4da": "Gör till vanlig tråd"
 }

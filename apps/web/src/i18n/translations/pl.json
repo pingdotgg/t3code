@@ -13277,5 +13277,9 @@
   "b86bf0a7bb25c28a": "Przenieś na {machine}",
   "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
-  "619892264737e0aa": "Odpytywanie powiązanych komputerów…"
+  "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
+  "4a791f69eb18bcd7": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
+  "50f243621ea03356": "Jego agent może zmieniać tylko to, co {origin} tutaj uruchomił, i nie może używać powiązań tego komputera, dopóki nie zmienisz go w zwykły wątek.",
+  "c9df28d0ed60a48e": "Nie udało się zmienić go w zwykły wątek",
+  "028a5f6cf861a4da": "Zmień w zwykły wątek"
 }

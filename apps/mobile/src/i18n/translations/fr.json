@@ -5852,5 +5852,8 @@
   "f1fe5ff1f4c8bef4": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage.",
   "0d42104c6921fb4a": "Une ligne",
   "c799f2ecb8c6429a": "Sur deux lignes",
-  "b06ef4b2859a190c": "Déplacer ce fil"
+  "4a791f69eb18bcd7": "Ce fil a été déplacé ici via un lien limité",
+  "50f243621ea03356": "Son agent ne peut modifier que ce que {origin} a lancé ici et ne peut pas utiliser les liens de cette machine tant que vous n’en faites pas un fil normal.",
+  "c9df28d0ed60a48e": "Impossible d’en faire un fil normal",
+  "028a5f6cf861a4da": "En faire un fil normal"
 }
