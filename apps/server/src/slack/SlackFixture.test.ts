@@ -516,28 +516,50 @@ describe("SlackFixture", () => {
     );
   }
 
-  it.effect("fails every reconnecting stream before a frame and continues to serve reads", () =>
-    withFixture(
-      "reconnecting",
-      Effect.gen(function* () {
-        const source = yield* SlackEventSource;
-        const gateway = yield* SlackGateway;
-        const errors = yield* Effect.forEach(
-          ["fx-6", undefined, "fx-1"],
-          (lastEventId) =>
-            source
-              .connect({ ...connection, lastEventId })
-              .pipe(Stream.take(1), Stream.runCollect, Effect.flip),
-          { concurrency: "unbounded" },
-        );
-        expect(errors.map((error) => [error._tag, error.reason])).toEqual([
-          ["SlackError", "unavailable"],
-          ["SlackError", "unavailable"],
-          ["SlackError", "unavailable"],
-        ]);
-        const history = yield* gateway.call("slack_get_channel_history", { channel_id: benDm });
-        expect(history.messages?.map(({ ts }) => ts)).toEqual(["1799996700.123000"]);
-      }),
-    ),
+  it.effect(
+    "drops the reconnecting stream after the connected frames, then fails every later connection before a frame",
+    () =>
+      withFixture(
+        "reconnecting",
+        Effect.gen(function* () {
+          const source = yield* SlackEventSource;
+          const gateway = yield* SlackGateway;
+          const connected = yield* Effect.gen(function* () {
+            const connectedSource = yield* SlackEventSource;
+            return yield* connectedSource
+              .connect(connection)
+              .pipe(Stream.take(8), Stream.runCollect);
+          }).pipe(Effect.provide(SlackFixture.layer("connected")));
+          expect(connected).toHaveLength(8);
+
+          const first: Array<unknown> = [];
+          const dropped = yield* source.connect(connection).pipe(
+            Stream.runForEach((frame) => Effect.sync(() => first.push(frame))),
+            Effect.flip,
+          );
+          expect(first).toEqual(connected);
+          expect([dropped._tag, dropped.reason]).toEqual(["SlackError", "unavailable"]);
+
+          const later = yield* Effect.forEach(
+            ["fx-6", undefined],
+            (lastEventId) =>
+              Effect.gen(function* () {
+                const frames: Array<unknown> = [];
+                const error = yield* source.connect({ ...connection, lastEventId }).pipe(
+                  Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
+                  Effect.flip,
+                );
+                return [frames.length, error._tag, error.reason];
+              }),
+            { concurrency: "unbounded" },
+          );
+          expect(later).toEqual([
+            [0, "SlackError", "unavailable"],
+            [0, "SlackError", "unavailable"],
+          ]);
+          const history = yield* gateway.call("slack_get_channel_history", { channel_id: benDm });
+          expect(history.messages?.map(({ ts }) => ts)).toEqual(["1799996700.123000"]);
+        }),
+      ),
   );
 });

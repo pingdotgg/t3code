@@ -408,7 +408,7 @@ function makeResponses(
   };
 }
 
-function fixtureStream(messages: ReadonlyArray<FixtureMessage>, empty: boolean) {
+function fixtureFrames(messages: ReadonlyArray<FixtureMessage>, empty: boolean) {
   const frames: SlackSseFrame[] = [];
   if (!empty) frames.push({ _tag: "Retry", millis: 2_000 });
   const snapshot: SlackStreamSnapshot = { user_id: people.me.id, team_id: teamId };
@@ -433,7 +433,7 @@ function fixtureStream(messages: ReadonlyArray<FixtureMessage>, empty: boolean) 
     };
     frames.push({ _tag: "Event", event: "message", data: JSON.stringify(trigger), id });
   }
-  return Stream.fromIterable(frames).pipe(Stream.concat(Stream.never));
+  return frames;
 }
 
 export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | SlackEventSource> =>
@@ -471,16 +471,24 @@ export const layer = (state: SlackFixtureState): Layer.Layer<SlackGateway | Slac
           ),
         );
       });
-      const streamError =
-        offline ??
-        (state === "reconnecting"
-          ? new SlackError({ reason: "unavailable", message: "The fixture stream is unavailable." })
-          : undefined);
-      const stream =
-        streamError === undefined ? fixtureStream(messages, empty) : Stream.fail(streamError);
+      const unavailable = new SlackError({
+        reason: "unavailable",
+        message: "The fixture stream is unavailable.",
+      });
+      const frames = offline === undefined ? fixtureFrames(messages, empty) : [];
+      let connections = 0;
+      const connect = () => {
+        if (offline !== undefined) return Stream.fail(offline);
+        if (state !== "reconnecting") {
+          return Stream.fromIterable(frames).pipe(Stream.concat(Stream.never));
+        }
+        return Stream.suspend(() =>
+          ++connections === 1
+            ? Stream.fromIterable(frames).pipe(Stream.concat(Stream.fail(unavailable)))
+            : Stream.fail(unavailable),
+        );
+      };
 
-      return Context.make(SlackGateway, { call }).pipe(
-        Context.add(SlackEventSource, { connect: () => stream }),
-      );
+      return Context.make(SlackGateway, { call }).pipe(Context.add(SlackEventSource, { connect }));
     }),
   );
