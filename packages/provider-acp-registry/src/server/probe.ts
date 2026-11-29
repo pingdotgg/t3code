@@ -13,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -677,16 +676,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       }),
     );
     return yield* Effect.gen(function* () {
-      const setupStartedAt = yield* Clock.monotonicTimeNanos;
-      const { started, runtime } = yield* openSession;
+      const [setupDuration, { started, runtime }] = yield* Effect.timed(openSession);
       const hasInitialModels = acpRegistryAdvertisesModelCatalog(
         started.sessionSetupResult.configOptions,
         started.sessionSetupResult.models,
       );
 
-      const elapsedMs = Duration.toMillis(
-        Duration.nanos((yield* Clock.monotonicTimeNanos) - setupStartedAt),
-      );
       // Metadata is optional even when setup used nearly all of the probe budget.
       yield* Effect.all(
         [
@@ -700,7 +695,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ),
         ],
         { concurrency: "unbounded" },
-      ).pipe(Effect.timeoutOption(Math.max(0, probeTimeoutMs - elapsedMs)));
+      ).pipe(Effect.timeoutOption(Math.max(0, probeTimeoutMs - Duration.toMillis(setupDuration))));
 
       // config_option_update replaces the full option set, so an empty notice is authoritative.
       const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
