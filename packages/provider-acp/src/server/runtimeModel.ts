@@ -603,7 +603,7 @@ function filePathFromToolValue(value: unknown): string | undefined {
     return undefined;
   }
   const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  return trimmed.length > 0 ? value : undefined;
 }
 
 function locationsFromToolCallInput(input: {
