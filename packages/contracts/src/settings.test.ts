@@ -69,6 +69,7 @@ describe("storage cleanup settings", () => {
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
       cloudMachinesAfterDays: 1,
+      subagentChatsAfterDays: null,
     });
   });
 

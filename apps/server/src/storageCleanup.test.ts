@@ -6,13 +6,14 @@ import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { SCAN_CACHE_FILE_NAME } from "./usage/usageScanCache.ts";
 import { TestClock } from "effect/testing";
@@ -41,6 +42,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -345,6 +347,8 @@ const cleanupFixture = (
   // Moves the sweep's clock forward so freshly written files look idle. A
   // file's ctime cannot be backdated, only outwaited.
   clockOffsetMs = 0,
+  dispatch?: (command: OrchestrationV2ServerCommand) => Effect.Effect<unknown, unknown>,
+  awaitSettled: (effectId: string) => Effect.Effect<void, string> = () => Effect.void,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -501,8 +505,12 @@ const cleanupFixture = (
             return sessionLive;
           }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
+      Effect.provideService(EffectOutbox.EffectOutboxV2, {
+        awaitSettled,
+      } as unknown as EffectOutbox.EffectOutboxV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
+        ...(dispatch === undefined ? {} : { dispatch }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
@@ -601,6 +609,9 @@ const cleanupFixture = (
             logsAfterDays: 8,
           },
         };
+      },
+      advanceClock: (ms: number) => {
+        clockOffsetMs += ms;
       },
       setSettings: (next: Partial<typeof settings>) => {
         settings = { ...settings, ...next };
@@ -801,6 +812,437 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
       })
       .pipe(Effect.map(({ stdout }) => stdout.trim().split("\n").filter(Boolean).sort()));
   return { ...fixture, sql, addThread, listRefs };
+});
+
+const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
+  days: number | null = 3,
+  rules: Partial<StorageCleanupSettings> = {},
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const dispatched: OrchestrationV2ServerCommand[] = [];
+  const deletedAt = DateTime.formatIso(yield* DateTime.now);
+  const events: string[] = [];
+  let refuse = new Set<string>();
+  let purgeSettles: (effectId: string) => Effect.Effect<void, string> = () => Effect.void;
+  // Stands in for the orchestrator: a delete tombstones the row, as the real projection does,
+  // and a refused command id stays refused, as the real receipt does.
+  const rejected = new Set<string>();
+  const dispatch = (command: OrchestrationV2ServerCommand) =>
+    Effect.gen(function* () {
+      dispatched.push(command);
+      events.push(`dispatch:${command.commandId}`);
+      if (command.type !== "thread.delete") return yield* Effect.die("unexpected command");
+      if (rejected.has(command.commandId)) return yield* Effect.fail("previously rejected");
+      if (refuse.has(command.threadId)) {
+        rejected.add(command.commandId);
+        return yield* Effect.fail("refused");
+      }
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET deleted_at = ${deletedAt}
+        WHERE thread_id = ${command.threadId}
+      `;
+      return { sequence: 1, storedEvents: [] };
+    });
+  const fixture = yield* cleanupFixture(
+    { ...DEFAULT_SERVER_SETTINGS.storageCleanup, ...rules, subagentChatsAfterDays: days },
+    sql,
+    0,
+    dispatch,
+    (effectId) => {
+      events.push(`purge:${effectId}`);
+      return purgeSettles(effectId);
+    },
+  );
+  const day = 24 * 60 * 60 * 1_000;
+  const startedAt = yield* Clock.currentTimeMillis;
+  const iso = (daysAgo: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(startedAt - daysAgo * day));
+  const addThread = Effect.fn("test.addSubagentChatThread")(function* (
+    id: string,
+    options: {
+      parent?: string;
+      relationship?: "subagent" | "fork";
+      settled?: boolean;
+      updatedDaysAgo?: number;
+      pinned?: boolean;
+      snoozedForDays?: number;
+      run?: "running" | "completed";
+    } = {},
+  ) {
+    const settledAt = options.settled === false ? null : iso(10);
+    yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+      thread_id: id,
+      project_id: "project-1",
+      title: id,
+      default_provider: "codex",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: iso(30),
+      updated_at: iso(options.updatedDaysAgo ?? 10),
+      archived_at: null,
+      deleted_at: null,
+      payload_json: JSON.stringify({
+        lineage: {
+          parentThreadId: options.parent ?? null,
+          relationshipToParent:
+            options.parent === undefined ? null : (options.relationship ?? "subagent"),
+          rootThreadId: options.parent ?? id,
+        },
+        settledAt,
+        pinnedAt: options.pinned ? iso(10) : null,
+        snoozedUntil: options.snoozedForDays === undefined ? null : iso(-options.snoozedForDays),
+      }),
+    })}`;
+    if (options.run !== undefined)
+      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+        run_id: `run:${id}`,
+        thread_id: id,
+        ordinal: 1,
+        provider: "codex",
+        status: options.run,
+        requested_at: iso(10),
+        payload_json: "{}",
+      })}`;
+  });
+  // A pass runs in its own fiber, so a sweep's report is final only once the pass has ended.
+  const settle = () =>
+    fixture.service.runNow.pipe(
+      Effect.andThen(fixture.service.drain),
+      Effect.andThen(fixture.service.latestReport),
+      Effect.map((report) => report!),
+    );
+  const deletedIds = () =>
+    sql<{ thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NOT NULL ORDER BY thread_id
+    `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
+  return {
+    ...fixture,
+    settle,
+    addThread,
+    dispatched,
+    events,
+    deletedIds,
+    refuse: (...ids: string[]) => {
+      refuse = new Set(ids);
+    },
+    onPurge: (next: (effectId: string) => Effect.Effect<void, string>) => {
+      purgeSettles = next;
+    },
+  };
+});
+
+describe("subagent chat cleanup", () => {
+  it.live("deletes an old finished subagent chat and keeps every chat that should stay", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        yield* addThread("old-grandchild", { parent: "old-child" });
+        yield* addThread("recent-child", { parent: "root", updatedDaysAgo: 1 });
+        yield* addThread("pinned-child", { parent: "root", pinned: true });
+        yield* addThread("snoozed-child", { parent: "root", snoozedForDays: 2 });
+        yield* addThread("running-child", { parent: "root", run: "running" });
+        yield* addThread("unsettled-child", { parent: "root", settled: false });
+        yield* addThread("fork-child", { parent: "root", relationship: "fork" });
+        yield* addThread("old-completed-run", { parent: "root", run: "completed" });
+        yield* addThread("open-root", { settled: false });
+        yield* addThread("child-of-open-root", { parent: "open-root" });
+        yield* addThread("pinned-root", { pinned: true });
+        yield* addThread("child-of-pinned-root", { parent: "pinned-root" });
+        const report = yield* settle();
+        expect(yield* deletedIds()).toEqual(["old-child", "old-completed-run", "old-grandchild"]);
+        expect(
+          dispatched.map((command) => command.commandId.split(":").slice(0, 3).join(":")).sort(),
+        ).toEqual([
+          "storage-cleanup:subagent-chat:old-child",
+          "storage-cleanup:subagent-chat:old-completed-run",
+          "storage-cleanup:subagent-chat:old-grandchild",
+        ]);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 3 finished subagent chats",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("deletes nothing while the setting is off", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture(null);
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        const report = yield* settle();
+        expect(dispatched).toEqual([]);
+        expect(yield* deletedIds()).toEqual([]);
+        expect(report.entries.some((entry) => entry.kind === "subagent-chats")).toBe(false);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("finds nothing to do the second time", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, dispatched } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("old-child", { parent: "root" });
+        yield* settle();
+        expect(dispatched).toHaveLength(1);
+        const second = yield* settle();
+        expect(dispatched).toHaveLength(1);
+        expect(second.entries).toContainEqual(
+          expect.objectContaining({ kind: "subagent-chats", outcome: "kept" }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("skips a delete the orchestrator refuses and still deletes the rest", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, deletedIds, refuse } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-refused", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-deleted", { parent: "root" });
+        refuse("a-refused");
+        const report = yield* settle();
+        expect(yield* deletedIds()).toEqual(["b-deleted"]);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 1 finished subagent chat; 1 could not be deleted",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("keeps a subagent of a fork whose source chat is finished while the fork is live", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, deletedIds } = yield* subagentChatFixture();
+        yield* addThread("source");
+        yield* addThread("pinned-fork", { parent: "source", relationship: "fork", pinned: true });
+        yield* addThread("sub-of-pinned-fork", { parent: "pinned-fork" });
+        yield* addThread("running-fork", {
+          parent: "source",
+          relationship: "fork",
+          settled: false,
+          run: "running",
+        });
+        yield* addThread("sub-of-running-fork", { parent: "running-fork" });
+        yield* addThread("snoozed-fork", {
+          parent: "source",
+          relationship: "fork",
+          snoozedForDays: 2,
+        });
+        yield* addThread("sub-of-snoozed-fork", { parent: "snoozed-fork" });
+        yield* addThread("deep-sub-of-pinned-fork", { parent: "sub-of-pinned-fork" });
+        // A finished fork owns its subagents even when its source chat is still open.
+        yield* addThread("open-source", { settled: false });
+        yield* addThread("settled-fork", { parent: "open-source", relationship: "fork" });
+        yield* addThread("sub-of-settled-fork", { parent: "settled-fork" });
+        yield* settle();
+        expect(yield* deletedIds()).toEqual(["sub-of-settled-fork"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("waits for each delete's purge before the next delete", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, events } = yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        yield* settle();
+        const commandIds = events.flatMap((event) =>
+          event.startsWith("dispatch:") ? [event.slice("dispatch:".length)] : [],
+        );
+        expect(commandIds).toHaveLength(2);
+        expect(events).toEqual([
+          `dispatch:${commandIds[0]}`,
+          `purge:effect:${commandIds[0]}:thread-content.purge`,
+          `dispatch:${commandIds[1]}`,
+          `purge:effect:${commandIds[1]}:thread-content.purge`,
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("ends the pass when a purge cannot be watched and leaves the rest for the next one", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, deletedIds, onPurge, advanceClock } =
+          yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        onPurge(() => Effect.fail("outbox unavailable"));
+        const stopped = yield* settle();
+        expect(yield* deletedIds()).toEqual(["a-child"]);
+        expect(stopped.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            reason: "Deleted 1 finished subagent chat; stopped early because a purge was slow",
+          }),
+        );
+        onPurge(() => Effect.void);
+        advanceClock(1_000);
+        yield* settle();
+        expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("retries a delete the orchestrator refused on the next pass", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, deletedIds, refuse, advanceClock } =
+          yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("child", { parent: "root" });
+        refuse("child");
+        yield* settle();
+        expect(yield* deletedIds()).toEqual([]);
+        refuse();
+        advanceClock(1_000);
+        yield* settle();
+        expect(yield* deletedIds()).toEqual(["child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("finishes the sweep's other rules while a subagent pass is still running", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, onPurge, events, deletedIds, fs, worktree } =
+          yield* subagentChatFixture(3, { worktreeAfterDays: 8 });
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        const purgeMayFinish = yield* Deferred.make<void>();
+        onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(purgeMayFinish)),
+          ),
+        );
+        const report = yield* service.runNow;
+        yield* Deferred.await(purgeStarted);
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({ kind: "worktree", outcome: "removed" }),
+        );
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            reason: "Looking for finished subagent chats to delete",
+          }),
+        );
+        // The pass is parked on its first purge.
+        expect(events.filter((event) => event.startsWith("dispatch:"))).toHaveLength(1);
+        yield* Deferred.succeed(purgeMayFinish, undefined);
+        yield* service.drain;
+        expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
+        // The rule's last result replaces the in-progress line once the pass ends.
+        expect((yield* service.latestReport)?.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 2 finished subagent chats",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("does not start a second pass while one is running", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, onPurge, dispatched, deletedIds } =
+          yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        const purgeMayFinish = yield* Deferred.make<void>();
+        onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(purgeMayFinish)),
+          ),
+        );
+        yield* service.runNow;
+        yield* Deferred.await(purgeStarted);
+        // A manual run and a settings-style request both arrive mid-pass.
+        const again = yield* service.runNow;
+        expect(again.entries).toContainEqual(
+          expect.objectContaining({ kind: "subagent-chats", outcome: "removed" }),
+        );
+        expect(dispatched).toHaveLength(1);
+        yield* Deferred.succeed(purgeMayFinish, undefined);
+        yield* service.drain;
+        // One pass handled both chats, once each, and nothing queued a repeat after it.
+        expect(dispatched.map((command) => command.commandId.split(":")[2])).toEqual([
+          "a-child",
+          "b-child",
+        ]);
+        expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("stops a running pass when the server shuts down", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const fixture = yield* subagentChatFixture().pipe(Scope.provide(scope));
+        yield* fixture.addThread("root");
+        yield* fixture.addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* fixture.addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        fixture.onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        );
+        yield* fixture.service.runNow;
+        yield* Deferred.await(purgeStarted);
+        yield* Scope.close(scope, Exit.void);
+        expect(fixture.dispatched).toHaveLength(1);
+        expect(yield* fixture.deletedIds()).toEqual(["a-child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("pages past candidates it keeps and deletes at most 2,000 per pass", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        yield* addThread("open-root", { settled: false });
+        yield* addThread("root");
+        // The oldest candidates sit under an open root, so the first page has nothing to delete.
+        for (let i = 0; i < 520; i++)
+          yield* addThread(`kept-${String(i).padStart(4, "0")}`, {
+            parent: "open-root",
+            updatedDaysAgo: 40,
+          });
+        for (let i = 0; i < 2_010; i++)
+          yield* addThread(`gone-${String(i).padStart(4, "0")}`, { parent: "root" });
+        yield* settle();
+        expect(dispatched).toHaveLength(2_000);
+        expect(yield* deletedIds()).toHaveLength(2_000);
+        yield* settle();
+        expect(dispatched).toHaveLength(2_010);
+        expect(dispatched.some((command) => command.commandId.includes(":kept-"))).toBe(false);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
 });
 
 describe("checkpoint ref cleanup", () => {

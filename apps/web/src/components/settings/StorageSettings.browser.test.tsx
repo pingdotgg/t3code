@@ -116,6 +116,7 @@ function setup() {
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
       cloudMachinesAfterDays: null,
+      subagentChatsAfterDays: null,
     },
     projectSettingsOverrides: {},
   };

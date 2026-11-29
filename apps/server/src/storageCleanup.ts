@@ -2,12 +2,15 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
+  CommandId,
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  ThreadId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -19,7 +22,6 @@ import type {
   TerminalSummary,
   WorktreeCleanupRules,
   StorageCleanupReport,
-  ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -33,10 +35,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as TxRef from "effect/TxRef";
 import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -46,6 +51,7 @@ import { parse as parseYaml } from "yaml";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -57,7 +63,7 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
-import { forkParked } from "./serverActivation.ts";
+import { forkParked, ParkedWork, withoutParentSpan } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
@@ -119,6 +125,15 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// A pass deletes at most this many subagent chats, so the first one on a large backlog stays short.
+const SUBAGENT_CHATS_PER_PASS = 2_000;
+const SUBAGENT_CHAT_PAGE = 500;
+// A purge that has not settled by then is competing with real work, so the pass ends.
+const SUBAGENT_PURGE_TIMEOUT_MS = 60_000;
+// Sweeps that deletions themselves request must not each delete another batch.
+const SUBAGENT_PRUNE_INTERVAL_MS = 50 * 60 * 1_000;
+// Sleeping this many times the work (dispatch plus the wait for its purge) holds a pass at 25% duty.
+const SUBAGENT_PRUNE_SLEEP_FACTOR = 3;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -343,6 +358,7 @@ const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
+  const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
@@ -2231,6 +2247,185 @@ const make = Effect.gen(function* () {
     return removed;
   });
 
+  /**
+   * Finished subagent chats under a finished owner. A page is one read-only query: the
+   * candidates after `cursor`, oldest first, each with whether its owner is settled and neither
+   * pinned nor snoozed. The owner is the first ancestor that is not itself a subagent, so a
+   * fork or side chat owns its subagents instead of the chat it was forked from.
+   */
+  const readSubagentChatPage = Effect.fn("StorageCleanup.readSubagentChatPage")(function* (
+    cutoff: string,
+    now: string,
+    cursor: { readonly updatedAt: string; readonly threadId: string },
+  ) {
+    return yield* sql<{ threadId: string; updatedAt: string; rootFinished: number }>`
+      WITH RECURSIVE
+      candidates AS (
+        SELECT t.thread_id, t.updated_at,
+          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL
+          AND json_valid(t.payload_json)
+          AND t.updated_at < ${cutoff}
+          AND (t.updated_at, t.thread_id) > (${cursor.updatedAt}, ${cursor.threadId})
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+          AND (t.archived_at IS NOT NULL OR json_extract(t.payload_json, '$.settledAt') IS NOT NULL)
+          AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
+          AND COALESCE(json_extract(t.payload_json, '$.snoozedUntil'), '') <= ${now}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+            WHERE r.thread_id = t.thread_id
+              AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+          )
+        ORDER BY t.updated_at, t.thread_id
+        LIMIT ${SUBAGENT_CHAT_PAGE}
+      ),
+      ancestry(candidate_id, ancestor_id, depth) AS (
+        SELECT thread_id, parent_id, 1 FROM candidates
+        UNION ALL
+        SELECT a.candidate_id, json_extract(p.payload_json, '$.lineage.parentThreadId'), a.depth + 1
+        FROM ancestry a
+        JOIN orchestration_v2_projection_threads p ON p.thread_id = a.ancestor_id
+        WHERE a.depth < 32
+          AND json_extract(p.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+          AND json_extract(p.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+      )
+      SELECT c.thread_id AS "threadId", c.updated_at AS "updatedAt",
+        EXISTS (
+          SELECT 1 FROM ancestry a
+          JOIN orchestration_v2_projection_threads root ON root.thread_id = a.ancestor_id
+          WHERE a.candidate_id = c.thread_id
+            AND json_extract(root.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            AND (
+              root.deleted_at IS NOT NULL
+              OR root.archived_at IS NOT NULL
+              OR json_extract(root.payload_json, '$.settledAt') IS NOT NULL
+            )
+            AND json_extract(root.payload_json, '$.pinnedAt') IS NULL
+            AND COALESCE(json_extract(root.payload_json, '$.snoozedUntil'), '') <= ${now}
+        ) AS "rootFinished"
+      FROM candidates c
+      ORDER BY c.updated_at, c.thread_id
+    `.pipe(NodeSqliteClient.readOnly);
+  });
+
+  // What the subagent rule reports. A pass runs in its own fiber, so the sweep only reads this.
+  const subagentPrune = {
+    running: false,
+    ran: false,
+    deleted: 0,
+    failed: 0,
+    stopped: false,
+    error: null as string | null,
+  };
+  const subagentChatsEntry = (): StorageCleanupReportEntry => {
+    const { running, ran, deleted, failed, stopped, error } = subagentPrune;
+    const count = (n: number) => n.toLocaleString("en-US");
+    const detail = [
+      deleted > 0
+        ? `Deleted ${count(deleted)} finished subagent ${deleted === 1 ? "chat" : "chats"}`
+        : null,
+      failed > 0 ? `${count(failed)} could not be deleted` : null,
+      stopped ? "stopped early because a purge was slow" : null,
+    ]
+      .filter(Boolean)
+      .join("; ");
+    return {
+      kind: "subagent-chats",
+      outcome:
+        error !== null || (failed > 0 && deleted === 0 && !running)
+          ? "failed"
+          : deleted > 0
+            ? "removed"
+            : "kept",
+      reason:
+        error !== null
+          ? error
+          : running
+            ? detail === ""
+              ? "Looking for finished subagent chats to delete"
+              : `In progress. ${detail}`
+            : !ran
+              ? "No pass has run yet"
+              : detail === ""
+                ? "No finished subagent chats are old enough"
+                : detail,
+      path: null,
+      projectPath: null,
+      threadId: null,
+      threadTitle: null,
+      bytes: null,
+      files: null,
+    };
+  };
+
+  const pruneSubagentChats = Effect.fn("StorageCleanup.pruneSubagentChats")(function* (
+    days: number,
+    now: number,
+  ) {
+    const cutoff = DateTime.formatIso(DateTime.makeUnsafe(now - days * DAY_MS));
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
+    const state = subagentPrune;
+    let cursor = { updatedAt: "", threadId: "" };
+    // Sleeping a multiple of the dispatch and purge time keeps the pass at 25% duty, so a large
+    // backlog cannot stall the server. The purge wait counts: it runs in the shared slots.
+    let sliceStarted = yield* Clock.monotonicTimeNanos;
+    const pace = Effect.gen(function* () {
+      const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
+      if (elapsed < 25_000_000n) return;
+      yield* Effect.sleep((Number(elapsed) / 1_000_000) * SUBAGENT_PRUNE_SLEEP_FACTOR);
+      sliceStarted = yield* Clock.monotonicTimeNanos;
+    });
+    while (!state.stopped && state.deleted + state.failed < SUBAGENT_CHATS_PER_PASS) {
+      // A pass can run for hours; turning the setting off must end it.
+      const current = yield* settingsService.getSettings;
+      if (current.storageCleanup.subagentChatsAfterDays === null) return;
+      const page = yield* readSubagentChatPage(cutoff, nowIso, cursor);
+      yield* pace;
+      for (const row of page) {
+        if (row.rootFinished === 0) continue;
+        if (state.deleted + state.failed >= SUBAGENT_CHATS_PER_PASS) break;
+        // A rejected command id is refused forever, so each pass uses its own. The candidate
+        // query re-reads state, which is what keeps a retry from deleting anything twice.
+        const commandId = CommandId.make(`storage-cleanup:subagent-chat:${row.threadId}:${now}`);
+        const accepted = yield* engine
+          .dispatch({ type: "thread.delete", commandId, threadId: ThreadId.make(row.threadId) })
+          .pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("storage cleanup could not delete a subagent chat", {
+                threadId: row.threadId,
+                error,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (accepted) {
+          state.deleted++;
+          // The purge runs in the shared background slots, so wait for it before the next delete.
+          const purged = yield* effectOutbox
+            .awaitSettled(`effect:${commandId}:thread-content.purge`)
+            .pipe(
+              Effect.timeoutOption(SUBAGENT_PURGE_TIMEOUT_MS),
+              Effect.catch((error) =>
+                Effect.logWarning("storage cleanup could not watch a chat purge", { error }).pipe(
+                  Effect.as(Option.none<void>()),
+                ),
+              ),
+            );
+          if (Option.isNone(purged)) {
+            state.stopped = true;
+            break;
+          }
+        } else state.failed++;
+        yield* pace;
+      }
+      const last = page.at(-1);
+      if (page.length < SUBAGENT_CHAT_PAGE || last === undefined) break;
+      cursor = { updatedAt: last.updatedAt, threadId: last.threadId };
+    }
+  });
+
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
@@ -2348,6 +2543,96 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  let lastSubagentPruneAt = 0;
+  // The last sweep's entries without the subagent rule, so a finished pass can restate its result.
+  let lastSweep: {
+    readonly trigger: StorageCleanupReport["trigger"];
+    readonly startedAtMs: number;
+    readonly entries: ReadonlyArray<StorageCleanupReportEntry>;
+  } | null = null;
+  const publishReport = Effect.fn("StorageCleanup.publishReport")(function* (
+    trigger: StorageCleanupReport["trigger"],
+    startedAtMs: number,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const counts = { removed: 0, kept: 0, failed: 0 };
+    let bytesFreed = 0;
+    for (const entry of entries) {
+      counts[entry.outcome]++;
+      if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;
+    }
+    const priority = (entry: StorageCleanupReportEntry) =>
+      entry.outcome === "failed"
+        ? 0
+        : entry.outcome === "removed"
+          ? 1
+          : entry.kind === "worktree" && entry.threadId === null
+            ? 2
+            : 3;
+    const latestReport: StorageCleanupReport = {
+      trigger,
+      startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAtMs)),
+      finishedAt: DateTime.formatIso(yield* DateTime.now),
+      entries: entries.sort((a, b) => priority(a) - priority(b)).slice(0, REPORT_ENTRY_LIMIT),
+      counts,
+      bytesFreed,
+      omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
+    };
+    yield* SubscriptionRef.set(reportRef, latestReport);
+    return latestReport;
+  });
+
+  // Subagent chat deletion runs in its own fiber so a pass that lasts hours never holds up the
+  // sweep (worktree cleanup and the other rules). At most one pass exists; a request that
+  // arrives while one is active is dropped, and the next hourly sweep asks again.
+  const subagentPassActive = yield* TxRef.make(false);
+  const subagentPassRequests = yield* Queue.dropping<void>(1);
+  const requestSubagentPass = Effect.gen(function* () {
+    const claimed = yield* TxRef.get(subagentPassActive).pipe(
+      Effect.flatMap((active) =>
+        active ? Effect.succeed(false) : TxRef.set(subagentPassActive, true).pipe(Effect.as(true)),
+      ),
+      Effect.tx,
+    );
+    if (!claimed) return;
+    Object.assign(subagentPrune, {
+      running: true,
+      deleted: 0,
+      failed: 0,
+      stopped: false,
+      error: null,
+    });
+    yield* Queue.offer(subagentPassRequests, undefined);
+  });
+  const runSubagentPass = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const days = (yield* settingsService.getSettings).storageCleanup.subagentChatsAfterDays;
+    if (days !== null) yield* pruneSubagentChats(days, now);
+  }).pipe(
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) =>
+        Effect.logWarning("subagent chat cleanup failed", { cause }).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              subagentPrune.error = cleanupFailureReason({ message: Cause.pretty(cause) });
+            }),
+          ),
+        ),
+    ),
+    Effect.ensuring(
+      Effect.gen(function* () {
+        subagentPrune.running = false;
+        subagentPrune.ran = true;
+        yield* TxRef.set(subagentPassActive, false).pipe(Effect.tx);
+        if (lastSweep !== null)
+          yield* publishReport(lastSweep.trigger, lastSweep.startedAtMs, [
+            ...lastSweep.entries,
+            subagentChatsEntry(),
+          ]);
+      }),
+    ),
+  );
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
@@ -2449,31 +2734,17 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const counts = { removed: 0, kept: 0, failed: 0 };
-    let bytesFreed = 0;
-    for (const entry of entries) {
-      counts[entry.outcome]++;
-      if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;
+    // Deletions request sweeps of their own, so only the hourly cadence or a manual run starts a pass.
+    // The pass runs in its own fiber; this sweep reports where it stands and moves on.
+    if (settings.subagentChatsAfterDays !== null) {
+      if (trigger === "manual" || now - lastSubagentPruneAt >= SUBAGENT_PRUNE_INTERVAL_MS) {
+        lastSubagentPruneAt = now;
+        yield* requestSubagentPass;
+      }
+      lastSweep = { trigger, startedAtMs: now, entries: [...entries] };
+      entries.push(subagentChatsEntry());
     }
-    const priority = (entry: StorageCleanupReportEntry) =>
-      entry.outcome === "failed"
-        ? 0
-        : entry.outcome === "removed"
-          ? 1
-          : entry.kind === "worktree" && entry.threadId === null
-            ? 2
-            : 3;
-    const latestReport: StorageCleanupReport = {
-      trigger,
-      startedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-      finishedAt: DateTime.formatIso(yield* DateTime.now),
-      entries: entries.sort((a, b) => priority(a) - priority(b)).slice(0, REPORT_ENTRY_LIMIT),
-      counts,
-      bytesFreed,
-      omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
-    };
-    yield* SubscriptionRef.set(reportRef, latestReport);
-    return latestReport;
+    return yield* publishReport(trigger, now, entries);
   });
   const automaticSweepQueued = yield* Ref.make(false);
   const worker = yield* makeDrainableWorker(
@@ -2521,6 +2792,15 @@ const make = Effect.gen(function* () {
     const changes = yield* settingsService.subscribeChanges;
     const events = engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
+    // Only a sweep requests a pass, and sweeps wait for activation, so this loop needs no gate of
+    // its own. It still joins the parked work, so shutdown stops a pass before it saves restart state.
+    const passFiber = yield* Effect.forkScoped(
+      withoutParentSpan(
+        Queue.take(subagentPassRequests).pipe(Effect.andThen(runSubagentPass), Effect.forever),
+      ),
+    );
+    const parkedWork = yield* ParkedWork;
+    if (parkedWork !== undefined) yield* FiberSet.add(parkedWork, passFiber);
     yield* forkParked(
       requestSweep.pipe(
         Effect.andThen(worker.drain),
@@ -2576,7 +2856,14 @@ const make = Effect.gen(function* () {
     runNow,
     latestReport: SubscriptionRef.get(reportRef),
     reports: SubscriptionRef.changes(reportRef),
-    drain: worker.drain,
+    drain: worker.drain.pipe(
+      Effect.andThen(
+        TxRef.get(subagentPassActive).pipe(
+          Effect.flatMap((active) => (active ? Effect.txRetry : Effect.void)),
+          Effect.tx,
+        ),
+      ),
+    ),
   });
 });
 
