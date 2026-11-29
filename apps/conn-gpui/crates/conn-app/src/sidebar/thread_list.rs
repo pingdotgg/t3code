@@ -2058,12 +2058,13 @@ fn render_thread_card(row: &RowCtx<'_>, cx: &mut Context<'_, ConnApp>) -> gpui_k
     } else if recede && matches!(status, Some(RowStatus::Working | RowStatus::Goal)) {
         card = card
             .border_color(gpui_kit::transparent_black())
-            .opacity(0.7)
-            .hover(move |s| s.bg(hover_bg).opacity(1.0));
+            .opacity(0.7);
         if row.unsent_draft {
             card = card
                 .bg(unsent_surface(tokens))
                 .hover(move |s| s.bg(unsent_surface_hover(tokens_warning)).opacity(1.0));
+        } else {
+            card = card.hover(move |s| s.bg(hover_bg).opacity(1.0));
         }
     } else if row.unsent_draft {
         // `draftSurfaceClassName`: `bg-warning/4 hover:bg-warning/8`.
