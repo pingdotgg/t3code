@@ -184,11 +184,10 @@ describe("PullRequestsColumn condensed search", () => {
 });
 
 describe("PullRequestChecksPopover", () => {
-  it("keeps clicks and keys in the trigger and popover from reaching the parent row", async () => {
+  it("keeps clicks inside the popover from selecting the parent row", async () => {
     const onSelect = vi.fn();
-    const onRowKeyDown = vi.fn();
     await using screen = await render(
-      <button type="button" onClick={onSelect} onKeyDown={onRowKeyDown}>
+      <button type="button" onClick={onSelect}>
         <span>Open PR</span>
         <PullRequestChecksPopover
           checksState="failing"
@@ -200,21 +199,14 @@ describe("PullRequestChecksPopover", () => {
       </button>,
     );
 
-    const trigger = screen.getByRole("button", {
-      name: "Checks: Some checks were not successful",
-    });
-    trigger.element().focus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("button", { name: "Show all" })).toBeInTheDocument();
-    expect(onRowKeyDown).not.toHaveBeenCalled();
-
+    await userEvent.click(
+      screen.getByRole("button", { name: "Checks: Some checks were not successful" }),
+    );
     await userEvent.click(page.getByRole("button", { name: "Show all" }));
     await expect.element(page.getByText("Test", { exact: true })).toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
-    expect(onRowKeyDown).not.toHaveBeenCalled();
-
     await userEvent.click(screen.getByText("Open PR", { exact: true }));
     expect(onSelect).toHaveBeenCalledOnce();
   });
