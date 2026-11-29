@@ -21,5 +21,10 @@ export function projectMonogram(projectName: string): string {
     glyphs.slice(1).find((glyph) => /\p{N}/u.test(glyph)) ??
     (words.length > 1 ? splitGlyphs(words.at(-1) ?? "")[0] : glyphs.at(-1)) ??
     first;
-  return splitGlyphs(`${first}${second}`.toUpperCase()).slice(0, 2).join("");
+  return `${upperInitial(first)}${upperInitial(second)}`;
+}
+
+// Some letters uppercase to several (ß → SS); keep one per slot so neither initial is lost.
+function upperInitial(glyph: string) {
+  return splitGlyphs(glyph.toUpperCase())[0] ?? glyph;
 }
