@@ -1056,7 +1056,7 @@ it.effect(
           }),
         )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
       );
-      const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+      const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript, "Skills"));
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1175,7 +1175,9 @@ it.effect("does not count a delegated prompt as a requested skill", () =>
         }),
       )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
     );
-    const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+    const driver = yield* CodexReplay.makeReplayDriver(
+      withConfigReads(transcript, "Delegated skill"),
+    );
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1398,7 +1400,9 @@ it.effect("counts native and nested Codex child skill reads on the owning run", 
         }),
       )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
     );
-    const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+    const driver = yield* CodexReplay.makeReplayDriver(
+      withConfigReads(transcript, "Skill children"),
+    );
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
