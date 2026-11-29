@@ -546,13 +546,8 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
+      // With nothing linked the user's client may still offer a machine it can link itself.
       const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
-      if (listed.length === 0) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: "No environment is linked. Link one with t3_environment_link first.",
-        });
-      }
       const suggested =
         input.environmentId === undefined
           ? undefined
