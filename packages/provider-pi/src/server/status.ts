@@ -76,6 +76,21 @@ const decodePiAuthCheck = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.optional(Schema.String) })),
 );
 
+const decodeCodeySpeed = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      auth: Schema.Literal("chatgpt-oauth"),
+      eligibility: Schema.Literal("unverified"),
+      models: Schema.Record(
+        Schema.String,
+        Schema.Array(Schema.Literals(["priority", "ultrafast"])),
+      ),
+    }),
+  ),
+);
+type CodeySpeedModels = Readonly<Record<string, ReadonlyArray<"priority" | "ultrafast">>>;
+
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly authenticated: boolean;
@@ -108,6 +123,7 @@ function piModelsFromSettings(
 function parseDiscoveredModels(
   data: unknown,
   state: unknown,
+  codeySpeed?: CodeySpeedModels,
 ): Result.Result<ReadonlyArray<ServerProviderModel>, PiRpcError> {
   const models = recordField(data, "models");
   if (!Array.isArray(models)) {
@@ -131,6 +147,14 @@ function parseDiscoveredModels(
     const slug = `${provider}/${id}`;
     if (seen.has(slug)) continue;
     seen.add(slug);
+    const codexSpeedRoute = codeySpeed !== undefined && provider === "openai-codex";
+    const tiers =
+      codexSpeedRoute &&
+      recordString(model, "api") === "openai-codex-responses" &&
+      recordString(model, "baseUrl") === "https://chatgpt.com/backend-api" &&
+      Object.hasOwn(codeySpeed, id)
+        ? codeySpeed[id]
+        : undefined;
     parsed.push({
       slug,
       name: recordString(model, "name") ?? slug,
@@ -140,6 +164,16 @@ function parseDiscoveredModels(
         model,
         provider === activeProvider && id === activeModelId
           ? recordString(state, "thinkingLevel")
+          : undefined,
+        codexSpeedRoute
+          ? {
+              tiers: tiers?.map((id) => ({
+                id,
+                name: id === "priority" ? "Fast" : "Ultrafast",
+                description:
+                  "Requests this speed for ChatGPT. Account eligibility is unverified. May use more of your allowance.",
+              })),
+            }
           : undefined,
       ),
     });
@@ -268,6 +302,30 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
           }),
           Effect.forkScoped,
         );
+  const speedCatalog =
+    family === "codey" && !launchArgs.includes("--api-key")
+      ? yield* runPiVersionCommand(piSettings, environment, cwd, family, [
+          "--codex-speed-capabilities",
+          "--mode",
+          "rpc",
+          "--no-session",
+          "--no-extensions",
+          "--no-tools",
+          "--no-mcp",
+          "--no-approve",
+          "--offline",
+        ]).pipe(
+          Effect.map((result) =>
+            result.code !== 0 || result.stdout.length > 16_384
+              ? undefined
+              : Option.getOrUndefined(decodeCodeySpeed(result.stdout))?.models,
+          ),
+          Effect.timeoutOption("5 seconds"),
+          Effect.map((result) => Option.getOrUndefined(result) ?? {}),
+          Effect.orElseSucceed(() => ({})),
+          Effect.forkScoped,
+        )
+      : undefined;
   const { stateData, modelsData, commandsData } = yield* readPiInventory(
     piSettings,
     environment,
@@ -295,7 +353,13 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ),
     ),
   );
-  const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
+  const discoveredModels = yield* Effect.fromResult(
+    parseDiscoveredModels(
+      modelsData,
+      stateData,
+      speedCatalog ? yield* Fiber.join(speedCatalog) : family === "codey" ? {} : undefined,
+    ),
+  );
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
   const textGenerationModelSlugs =
     textGenerationModelSlugsFiber === undefined
@@ -377,12 +441,16 @@ export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionComma
   environment: NodeJS.ProcessEnv,
   cwd?: string,
   family: PiFamily = "pi",
-  versionFlag = "--version",
+  flags: string | ReadonlyArray<string> = "--version",
 ) {
   const command = piSettings.binaryPath || family;
-  const spawnCommand = yield* resolveSpawnCommand(command, [versionFlag], {
-    env: environment,
-  });
+  const spawnCommand = yield* resolveSpawnCommand(
+    command,
+    typeof flags === "string" ? [flags] : [...flags],
+    {
+      env: environment,
+    },
+  );
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {

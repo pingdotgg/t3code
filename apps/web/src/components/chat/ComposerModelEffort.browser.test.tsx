@@ -12,7 +12,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, fakeTimers, render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -197,4 +201,87 @@ it("focuses a reasoning level by its first letter without selecting it", async (
   await expect
     .element(screen.getByRole("radio", { name: "High" }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+const speedModel: ServerProviderModel = {
+  slug: "openai-codex/gpt-6.2-sol",
+  name: "GPT-6.2 Sol",
+  isCustom: false,
+  capabilities: createModelCapabilities({
+    optionDescriptors: [
+      {
+        id: "thinking",
+        label: "Thinking",
+        type: "select",
+        options: [
+          { id: "low", label: "Low", isDefault: true },
+          { id: "high", label: "High" },
+        ],
+      },
+      {
+        id: "serviceTier",
+        label: "Service Tier",
+        type: "select",
+        currentValue: "default",
+        options: [
+          { id: "default", label: "Standard", isDefault: true },
+          { id: "priority", label: "Fast", description: "Account eligibility is unverified." },
+          {
+            id: "ultrafast",
+            label: "Ultrafast",
+            description: "Account eligibility is unverified.",
+          },
+        ],
+      },
+    ],
+  }),
+};
+
+function CodeySpeedPicker() {
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+  const traits: TraitsSelectionInput = {
+    ...traitsInput(options, (next) => setOptions(next ?? [])),
+    provider: ProviderDriverKind.make("codey"),
+    instanceId: ProviderInstanceId.make("codey"),
+    model: speedModel.slug,
+    models: [speedModel],
+  };
+  return (
+    <>
+      <div data-model-picker-effort>
+        <ComposerEffortColumn traits={traits} />
+      </div>
+      <ComposerPickerFooter
+        traits={traits}
+        runtimeMode="auto"
+        runtimeModeOptions={[]}
+        onRuntimeModeChange={() => {}}
+      />
+      <p role="status">{options.map(({ id, value }) => `${id}=${value}`).join(",")}</p>
+    </>
+  );
+}
+
+it("sets Codey ChatGPT speed separately from thinking and restores Standard", async () => {
+  // Renders just the model picker controls, with no routes involved.
+  await using screen = await render(<CodeySpeedPicker />, { router: false });
+  const tiers = screen.getByRole("radiogroup", { name: "Service Tier" });
+  const standard = tiers.getByRole("radio", { name: "Standard", exact: true });
+  const fast = tiers.getByRole("radio", { name: "Fast", exact: true });
+  const ultra = tiers.getByRole("radio", { name: "Ultrafast", exact: true });
+  const high = screen.getByRole("radio", { name: "High", exact: true });
+  await expect.element(standard).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(high);
+  await userEvent.click(fast);
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("thinking=high,serviceTier=priority");
+  await userEvent.click(ultra);
+  await expect.element(ultra).toHaveAttribute("aria-checked", "true");
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("thinking=high,serviceTier=ultrafast");
+  await userEvent.click(standard);
+  await expect.element(high).toHaveAttribute("aria-checked", "true");
+  await expect.element(standard).toHaveAttribute("aria-checked", "true");
 });

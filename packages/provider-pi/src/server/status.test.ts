@@ -28,7 +28,7 @@ const STARTUP_DIALOG = `${encodeJsonLine({
 })}\n`;
 
 function processHandle(input: {
-  readonly stdout?: string;
+  readonly stdout?: string | undefined;
   readonly stderr?: string;
   readonly exitCode?: number;
   /** Holds stdout and the exit back until it completes, like a CLI slow to answer. */
@@ -125,6 +125,7 @@ const piDiscoverySpawner = (
     readonly version?: string;
     readonly state?: unknown;
     readonly authCheck?: string | undefined;
+    readonly codeySpeed?: string;
     /** Without `--no-approve`, print a project-trust dialog and exit 0 as Pi 1.x does. */
     readonly startupDialog?: boolean;
     /** What `--no-approve` lists once project-local extensions are skipped. */
@@ -136,6 +137,15 @@ const piDiscoverySpawner = (
       const args = ChildProcess.isStandardCommand(command) ? command.args : [];
       if (args.includes("--version")) {
         return Effect.succeed(processHandle({ stdout: `pi ${options.version ?? "0.84.3"}\n` }));
+      }
+      if (args[0] === "--pi-version") return Effect.succeed(processHandle({ stdout: "1.7.0\n" }));
+      if (args[0] === "--codex-speed-capabilities") {
+        return Effect.succeed(
+          processHandle({
+            stdout: options.codeySpeed,
+            exitCode: options.codeySpeed === undefined ? 1 : 0,
+          }),
+        );
       }
       if (args[0] === "auth") {
         const expected = ["auth", "check", "--provider", "openai", "--json", "--no-refresh"];
@@ -478,6 +488,78 @@ describe("PiProvider", () => {
         ["thinking"],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    { launchArgs: "", enabled: true },
+    { launchArgs: "--api-key synthetic-key", enabled: false },
+  ])(
+    "only offers ChatGPT speed for stock Codey OAuth routes ($launchArgs)",
+    ({ launchArgs, enabled }) =>
+      Effect.gen(function* () {
+        const model = {
+          id: "gpt-6.2-sol",
+          api: "openai-codex-responses",
+          baseUrl: "https://chatgpt.com/backend-api",
+          reasoning: true,
+          serviceTiers: [{ id: "priority" }],
+        };
+        const spawner = yield* piDiscoverySpawner(
+          {
+            models: [
+              { ...model, provider: "openai-codex" },
+              {
+                ...model,
+                provider: "openai-codex",
+                id: "unknown-id",
+                baseUrl: "https://example.test/v1",
+              },
+              { ...model, provider: "openai", api: "openai-responses", serviceTiers: [] },
+            ],
+          },
+          undefined,
+          Effect.void,
+          {
+            version: "0.1.0",
+            codeySpeed: JSON.stringify({
+              version: 1,
+              auth: "chatgpt-oauth",
+              eligibility: "unverified",
+              models: { "gpt-6.2-sol": ["priority", "ultrafast"], "unknown-id": ["priority"] },
+            }),
+          },
+        );
+        const snapshot = yield* checkPiProviderStatus(
+          { ...settings, binaryPath: "codey", launchArgs },
+          {},
+          undefined,
+          undefined,
+          "codey",
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const options = (slug: string) =>
+          snapshot.models.find((entry) => entry.slug === slug)?.capabilities?.optionDescriptors;
+        const offered = options("openai-codex/gpt-6.2-sol")?.find(
+          (entry) => entry.id === "serviceTier",
+        );
+        if (enabled) {
+          assert.deepEqual(
+            offered?.type === "select" && offered.options.map((entry) => entry.label),
+            ["Standard", "Fast", "Ultrafast"],
+          );
+          assert.include(
+            offered?.type === "select" ? offered.options[1]?.description : "",
+            "eligibility is unverified",
+          );
+        } else assert.isUndefined(offered);
+        assert.deepEqual(
+          options("openai/gpt-6.2-sol")?.map((entry) => entry.id),
+          ["thinking"],
+        );
+        assert.deepEqual(
+          options("openai-codex/unknown-id")?.map((entry) => entry.id),
+          ["thinking"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each([

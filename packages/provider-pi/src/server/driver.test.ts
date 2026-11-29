@@ -58,13 +58,17 @@ const makePiSpawner = Effect.fnUntraced(function* (
       const piVersion = command.args.includes("--pi-version");
       const codey = command.command === "codey";
       const version = piVersion || command.args.includes("--version");
+      const unsupported = command.args.includes("--codex-speed-capabilities");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
-        exitCode: version ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
-        isRunning: Effect.succeed(!version),
+        exitCode:
+          version || unsupported
+            ? Effect.succeed(ChildProcessSpawner.ExitCode(unsupported ? 1 : 0))
+            : Effect.never,
+        isRunning: Effect.succeed(!version && !unsupported),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) => {
@@ -107,7 +111,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
         }),
         stdout: version
           ? Stream.succeed(encoder.encode(codey && !piVersion ? "0.1.0\n" : "1.0.2\n"))
-          : Stream.fromQueue(stdout),
+          : unsupported
+            ? Stream.empty
+            : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -163,7 +169,15 @@ it.layer(layerTest)("Pi-family workspace discovery", (it) => {
           [["--version"], ["--pi-version"]],
         );
         yield* instance.snapshotForCwd!("/project");
-        const rpc = launches.filter((launch) => launch.args.includes("rpc"));
+        const probe = launches.find((launch) => launch.args.includes("--codex-speed-capabilities"));
+        assert.includeMembers(
+          [...(probe?.args ?? [])],
+          ["--no-mcp", "--no-extensions", "--no-tools", "--offline"],
+        );
+        const rpc = launches.filter(
+          (launch) =>
+            launch.args.includes("rpc") && !launch.args.includes("--codex-speed-capabilities"),
+        );
         assert.lengthOf(rpc, 2);
         for (const launch of rpc) {
           assert.equal(launch.command, "codey");
