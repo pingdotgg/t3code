@@ -141,10 +141,6 @@ const txt = (text: string) => ({ type: "text", text });
 const date = txt("Today's date is 2026-11-26.");
 const instructionText = kinInstructions("owner", "claudeAgent").text;
 const markedInstructions = { ...txt(instructionText), cache_control: KIN_SESSION_CACHE };
-const compactInstructions = {
-  role: "system" as const,
-  content: [txt(`SessionStart hook additional context: ${instructionText}`)],
-};
 const caseBase = () => ({
   ...buildBase(
     {
@@ -323,6 +319,10 @@ const summary = "Rhea asked about invoices before compaction.";
 const summaryBlock = txt(
   `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n${summary}`,
 );
+const compactReminder = (value: string) => txt(`<system-reminder>\n${value}\n</system-reminder>`);
+const compactHarness = compactReminder(
+  `${harness(true).content[0]!.text}\n\nSessionStart hook additional context: ${instructionText}`,
+);
 const compactAt = (compactedBefore: number) => ({
   ...carryCase,
   setup: {
@@ -331,21 +331,53 @@ const compactAt = (compactedBefore: number) => ({
   },
 });
 
+it("the eval replays the captured compaction shape as user content", () => {
+  const cases = readCases("kin-carry.ndjson").filter(({ id }) =>
+    id.startsWith("kin-carry-after-compaction-"),
+  );
+  assert.lengthOf(cases, 2);
+  for (const testCase of cases) {
+    const messages = rendered("session", testCase);
+    assert.notInclude(
+      messages.map(({ role }) => role),
+      "system",
+      testCase.id,
+    );
+    const withInstructions = messages.flatMap(({ role, content }) =>
+      content
+        .filter(({ text }) => typeof text === "string" && text.includes(instructionText))
+        .map((block) => ({ role, block })),
+    );
+    assert.lengthOf(withInstructions, 1, testCase.id);
+    assert.strictEqual(withInstructions[0]!.role, "user", testCase.id);
+    const restored = withInstructions[0]!.block;
+    assert.match(String(restored.text), /^<system-reminder>\n/);
+    assert.include(
+      String(restored.text),
+      `SessionStart hook additional context: ${instructionText}`,
+    );
+    assert.notProperty(restored, "cache_control", testCase.id);
+    assert.match(String(messages[0]?.content[0]?.text), /^This session is being continued/);
+    const tail = kinSessionWireMessages(messages).at(-1)?.content;
+    assert.isArray(tail);
+    if (Array.isArray(tail)) assert.deepEqual(tail.at(-1)?.cache_control, KIN_SESSION_CACHE);
+  }
+});
+
 it("starts again with a full wake after compaction and carries from that wake", () => {
   assert.deepEqual(rendered("session", compactAt(1)), [
-    { role: "user", content: [summaryBlock] },
-    compactInstructions,
-    { role: "user", content: [txt(earlier[1]!.prompt)] },
-    harness(true),
+    { role: "user", content: [summaryBlock, txt(earlier[1]!.prompt), compactHarness] },
     { role: "assistant", content: [txt("Yes, it includes INV-7.")] },
-    { role: "user", content: [txt("# Events\n\nAnd INV-9?")] },
-    { role: "system", content: [context(`${CARRIED_TURN_NOTE}\n\n${header}`)] },
+    {
+      role: "user",
+      content: [
+        txt("# Events\n\nAnd INV-9?"),
+        compactReminder(context(`${CARRIED_TURN_NOTE}\n\n${header}`).text),
+      ],
+    },
   ]);
   assert.deepEqual(rendered("session", compactAt(2)), [
-    { role: "user", content: [summaryBlock] },
-    compactInstructions,
-    { role: "user", content: [txt(carryCase.prompt)] },
-    harness(true),
+    { role: "user", content: [summaryBlock, txt(carryCase.prompt), compactHarness] },
   ]);
   assert.throws(
     () =>
@@ -368,13 +400,14 @@ it("puts the changes on the full wake when compaction cuts at the final turn", (
     setup: { ...fresh.setup, carry: { ...fresh.setup.carry, changes: changes! } },
   };
   assert.deepEqual(rendered("session", testCase), [
-    { role: "user", content: [summaryBlock] },
-    compactInstructions,
     {
       role: "user",
-      content: [txt(carryCase.prompt.replace("# Events", `${changes}\n\n# Events`))],
+      content: [
+        summaryBlock,
+        txt(carryCase.prompt.replace("# Events", `${changes}\n\n# Events`)),
+        compactHarness,
+      ],
     },
-    harness(true),
   ]);
 });
 

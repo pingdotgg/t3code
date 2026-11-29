@@ -3480,17 +3480,15 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
 
   it.effect("a T3 thread's first message and a /goal are unchanged", () =>
     Effect.gen(function* () {
-      const ordinary = ClaudeAdapterV2.makeClaudeUserMessage({ text: "Original T3 prompt." });
+      const text = "Original T3 prompt.";
+      const ordinary = ClaudeAdapterV2.makeClaudeUserMessage({ text });
       const goal = ClaudeAdapterV2.makeClaudeUserMessage({ text: "/goal Stay on task" });
       const plain = yield* captureOffers({});
       assert.deepEqual(yield* plain(ordinary), ordinary.message.content);
       const offer = yield* captureOffers({ leading: openingBlock });
       assert.deepEqual(yield* offer(goal), goal.message.content);
       // The session's rules are only ever in its first block: a goal must not use it up.
-      assert.deepEqual(yield* offer(ordinary), [
-        openingBlock,
-        { type: "text", text: ordinary.message.content },
-      ]);
+      assert.deepEqual(yield* offer(ordinary), [openingBlock, { type: "text", text }]);
       assert.deepEqual(yield* offer(ordinary), ordinary.message.content);
     }).pipe(Effect.scoped),
   );

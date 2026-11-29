@@ -1411,16 +1411,18 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
     base.gitStatusAt === undefined
       ? base.reminders
       : base.reminders.toSpliced(base.gitStatusAt, 0, reminder(gitStatus(testCase)));
-  const session = kinSessionReplay(testCase, layout, base.codex !== undefined, reminders);
   const leading = base.leadingInstructions;
+  const session = kinSessionReplay(testCase, layout, base.codex !== undefined, reminders, leading);
+  const compacted = session?.summary !== undefined;
   const initial = [
-    ...(leading === undefined || session?.summary !== undefined
+    ...(leading === undefined || compacted
       ? []
       : [{ ...text(leading), cache_control: KIN_SESSION_CACHE }]),
     ...(session?.reminders ?? reminders),
     ...notes.flatMap((note) => (note ? [reminder(note)] : [])),
   ];
-  if (initial.length > 0 || leading === undefined) push("user", ...initial);
+  if (session?.summary !== undefined) push("user", text(session.summary));
+  if (initial.length > 0 || (leading === undefined && !compacted)) push("user", ...initial);
   const toolSearch = findTool(base, "ToolSearch")?.name ?? "ToolSearch";
   let nextId = 0;
   const replayCalls = (toolCalls: ReadonlyArray<typeof PriorToolCall.Type> = []) => {
@@ -1465,11 +1467,15 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
     if (turn.text) push(turn.role, text(fillKinRules(turn.text)));
   }
   let firstWake = true;
+  // The CLI's per-turn system position does not replay across all Messages routes. Keep its
+  // context beside the same user content instead; the tail mark still follows the context.
+  const pushContext = (context: string) => {
+    if (compacted) push("user", reminder(context));
+    else push("system", text(context));
+  };
   const pushPrompt = (prompt: string, files?: KinTurnFiles, context?: string) => {
-    if (firstWake && leading !== undefined && session?.summary !== undefined) {
-      push("system", text(`SessionStart hook additional context: ${leading}`));
-    }
     push("user", ...kinTurnBlocks(files, prompt, base.codex !== undefined));
+    const restoration = firstWake ? session?.restoration : undefined;
     if (firstWake && base.kinClaude && !appServer && kinSeatOf(testCase) === undefined) {
       const { cwd, platform, date } = base.environment;
       const environment = [
@@ -1477,11 +1483,15 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
         base.deferredAnnouncement,
         "<total_tokens>15000000 tokens left</total_tokens>",
         context ?? (date === undefined ? undefined : `Today's date is ${date}.`),
+        restoration,
       ]
         .filter(Boolean)
         .join("\n\n");
-      push("system", text(environment));
-    } else if (context) push("system", text(context));
+      pushContext(environment);
+    } else {
+      const perTurn = [context, restoration].filter(Boolean).join("\n\n");
+      if (perTurn) pushContext(perTurn);
+    }
     firstWake = false;
   };
   for (const turn of session?.earlier ?? []) {
@@ -1508,12 +1518,11 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
       sample.kinFiles,
       session?.last.context,
     );
-  else if (session?.last.context) push("system", text(session.last.context));
+  else if (session?.last.context) pushContext(session.last.context);
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
     push("user", reminder(`SubagentStart hook additional context: ${base.subagentContext}`));
   }
-  if (session?.summary) messages.unshift({ role: "user", content: [text(session.summary)] });
   return messages;
 };
 
