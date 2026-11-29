@@ -3239,7 +3239,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3251,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -13239,5 +13245,28 @@
   "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
-  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce."
+  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
+  "823e4a35ba91a124": "Rozmowa głosowa została przeniesiona do innego okna lub na inne urządzenie.",
+  "5f1973fa3f60dd9b": "Rozmowa głosowa została zakończona.",
+  "a53db1aa31b7b8a5": "Rozmowa głosowa została zakończona: {reason}.",
+  "91ed2a58f11e1a25": "Odmówiono dostępu do mikrofonu.",
+  "2790ccdd22d4ae74": "Nie znaleziono mikrofonu.",
+  "f0629e45d48ce196": "Rozmowa głosowa nie powiodła się.",
+  "42c5bdf1d551212a": "Sesja dostawcy nie jest już aktywna. Najpierw wyślij wiadomość.",
+  "d394fce5a1b98ea8": "Rozpocznij rozmowę głosową",
+  "c8064012b82f0849": "Zakończ rozmowę głosową",
+  "2bb4255e60242a94": "Włącz mikrofon",
+  "b11faf835fd94171": "Wycisz mikrofon",
+  "e53c1992c68ba598": "Rozmowa głosowa została zakończona",
+  "ed4268280d2ed2b2": "Nie udało się rozpocząć rozmowy głosowej",
+  "f09eef7d73da2dca": "Mówi",
+  "695ac7932f6e78e3": "Wyciszono",
+  "1568aaf4ef22264b": "Połączono głosowo",
+  "d0cb139f3129d239": "Łączenie rozmowy głosowej…",
+  "87f43ab4913275da": "Poziom mikrofonu",
+  "030556dd13f9b181": "Poziom głośnika",
+  "4acd198d86a05fe1": "Włącz dźwięk",
+  "7c9d104d5fc75704": "Wycisz",
+  "5907f334f138e7af": "Zakończ rozmowę głosową",
+  "326dd639b2afc02f": "Rozpocznij rozmowę głosową"
 }

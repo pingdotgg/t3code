@@ -82,4 +82,3 @@ Voice needs a microphone and permission to use it. When you open T3 Code from
 another device, the page must be served over HTTPS for the browser to allow the
 microphone. Live captions are not saved: the thread keeps only the requests
 handed to Codex and Codex's replies.
-

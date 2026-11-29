@@ -148,7 +148,6 @@
   "devDependencies": {
     "@babel/core": "^7.29.7",
     "@config-plugins/react-native-webrtc": "15.0.2",
-    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@pierre/trees": "catalog:",
     "@types/mdast": "^4.0.4",

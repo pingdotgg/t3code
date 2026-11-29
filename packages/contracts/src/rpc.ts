@@ -1859,13 +1859,6 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
-const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
-  payload: VcsStatusInput,
-  success: VcsBranchStatus,
-  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
-  stream: true,
-});
-
 const WsProviderVoiceSessionRpc = Rpc.make(WS_METHODS.providerVoiceSession, {
   payload: ProviderVoiceSessionInput,
   success: ProviderVoiceSessionEvent,
