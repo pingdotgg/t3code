@@ -35,7 +35,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
 import {
   SlackEventSource,
   SlackGateway,
@@ -46,8 +46,12 @@ import * as SlackLiveEvents from "./SlackLiveEvents.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
 import {
+  conversationKindFromId,
+  historyMessageText,
+  knownSlackCount,
   rowFromHistoryMessage,
   rowFromSearchMessage,
+  searchMessageText,
   tsAfter,
   tsBefore,
   unreadableRow,
@@ -79,7 +83,17 @@ export class SlackActivity extends Context.Service<
 interface Markers {
   readonly latestTs: SlackTs | undefined;
   readonly slackLastReadTs: SlackTs | undefined;
+  /** Slack's unread count for a DM row; absent where Slack gives none. */
+  readonly slackCount?: number | undefined;
 }
+
+const unreadFields = (
+  { slackCount, ...markers }: Markers,
+  seenTs: SlackTs | undefined,
+): Pick<SlackRow, "unread" | "unreadCount"> => {
+  const unread = isSlackUnread({ ...markers, seenTs });
+  return { unread, unreadCount: slackCount === undefined ? null : unread ? slackCount : 0 };
+};
 
 interface Entry {
   readonly row: SlackRow;
@@ -270,7 +284,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
 
   const withUnread = Effect.fnUntraced(function* (row: SlackRow, markers: Markers) {
     const seenTs = yield* store.seenTs(slackConversationKey(row.ref));
-    return { row: { ...row, unread: isSlackUnread({ ...markers, seenTs }) }, markers };
+    return { row: { ...row, ...unreadFields(markers, seenTs) }, markers };
   });
 
   /**
@@ -358,6 +372,9 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       .conversation(channelId)
       .pipe(Effect.orElseSucceed((): SlackConversationInfo | undefined => undefined));
 
+  const dmCount = (channelId: SlackChannelId, info: SlackConversationInfo | undefined) =>
+    conversationKindFromId(channelId) === "channel" ? undefined : knownSlackCount(info);
+
   const rowFromTrigger = Effect.fn("SlackActivity.readTriggerMessage")(function* (
     trigger: SlackTrigger,
     reason: SlackActivityReason | undefined,
@@ -429,12 +446,17 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       info,
       author,
       seenTs: undefined,
+      userNames: yield* mentionNames(directory, historyMessageText(message)),
       ...(reason === undefined ? {} : { reason }),
     });
     // A thread's read state is its parent's last_read; the channel's marker says nothing about it.
     const markers: Markers =
       threadTs === undefined
-        ? { latestTs: ts, slackLastReadTs: info?.slackLastReadTs }
+        ? {
+            latestTs: ts,
+            slackLastReadTs: info?.slackLastReadTs,
+            slackCount: dmCount(channel, info),
+          }
         : {
             latestTs: ts,
             slackLastReadTs: Option.getOrUndefined(
@@ -465,11 +487,13 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       info,
       author,
       seenTs: undefined,
+      userNames: yield* mentionNames(directory, searchMessageText(message)),
       reason: channelId.value.startsWith("D") ? "dm" : "mention",
     });
     return yield* withUnread(row, {
       latestTs: row.ts,
       slackLastReadTs: info?.slackLastReadTs,
+      slackCount: dmCount(channelId.value, info),
     });
   });
 
@@ -784,9 +808,11 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const shown: Array<SlackRow> = [];
       for (const [key, entry] of current) {
         if (slackConversationKey(entry.row.ref) !== conversationKey) continue;
-        const unread = isSlackUnread({ ...entry.markers, seenTs });
-        if (unread === entry.row.unread) continue;
-        const updated = { ...entry, row: { ...entry.row, unread } };
+        const fields = unreadFields(entry.markers, seenTs);
+        if (fields.unread === entry.row.unread && fields.unreadCount === entry.row.unreadCount) {
+          continue;
+        }
+        const updated = { ...entry, row: { ...entry.row, ...fields } };
         next.set(key, updated);
         if (!updated.dismissed) shown.push(updated.row);
       }

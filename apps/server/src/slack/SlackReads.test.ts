@@ -99,7 +99,7 @@ const hit = (
 
 const adaLunch = hit("DADA", "20.000000", "Lunch <@UME|me>?", ada);
 const adaMorning = hit("DADA", "10.000000", "Morning", ada);
-const groupPlanning = hit("GGROUP", "15.000000", "Planning", ben);
+const groupPlanning = hit("GGROUP", "15.000000", "Planning with <@UADA> and <@UGHOST>", ben);
 
 const directoryHandlers: Handlers = {
   slack_get_channel_info: ({ channel_id }) => {
@@ -118,9 +118,11 @@ const directoryHandlers: Handlers = {
     return Effect.succeed({ channel: { id: channel_id, name: channel_id.toLowerCase() } });
   },
   slack_get_user_profile: ({ user_id }) =>
-    Effect.succeed({
-      profile: { display_name: user_id === "UADA" ? "Ada Park" : "Ben Ortiz" },
-    }),
+    user_id === "UGHOST"
+      ? Effect.fail(channelNotFound)
+      : Effect.succeed({
+          profile: { display_name: user_id === "UADA" ? "Ada Park" : "Ben Ortiz" },
+        }),
 };
 
 const adaRow = {
@@ -154,7 +156,7 @@ describe("SlackReads.listConversations dms", () => {
             conversation: { id: "GGROUP", kind: "group-dm", name: null },
             author: ben,
             ts: "15.000000",
-            preview: "Planning",
+            preview: "Planning with @Ada Park and @UGHOST",
             unread: true,
             unreadCount: null,
             readable: true,
@@ -168,6 +170,11 @@ describe("SlackReads.listConversations dms", () => {
       expect(argsOf("slack_search")).toStrictEqual([
         { query: "*", channel_types: ["im", "mpim"], sort: "timestamp", limit: 20 },
       ]);
+      expect(
+        argsOf("slack_get_user_profile")
+          .map((args) => (args as { readonly user_id: string }).user_id)
+          .sort(),
+      ).toStrictEqual(["UADA", "UGHOST"]);
     }),
   );
 

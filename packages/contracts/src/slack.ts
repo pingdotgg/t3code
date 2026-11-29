@@ -101,7 +101,10 @@ export const SlackRow = Schema.Struct({
   preview: Schema.String,
   reason: Schema.optional(SlackActivityReason),
   unread: Schema.Boolean,
-  /** Only DM list rows carry counts Slack provided. A read DM with a known count shows zero. */
+  /**
+   * Slack's unread count for DM and group-DM rows (DMs list and Activity). A read row with a known
+   * count shows zero; thread and channel rows, and rows Slack refused, carry null.
+   */
   unreadCount: Schema.NullOr(NonNegativeInt),
   /** A row Slack refuses to read can still link to the conversation in Slack. */
   readable: Schema.Boolean,
@@ -266,9 +269,24 @@ export function slackMessageKey(channelId: SlackChannelId, ts: SlackTs): string 
 
 const slackEntities = { amp: "&", lt: "<", gt: ">" };
 
-export function slackPreviewText(mrkdwn: string): string {
+const slackUserMention = () => /<@([UW][A-Z0-9]{2,})(?:\|([^<>]*))?>/g;
+
+/** Ids of mentions that carry no label, in order of appearance without repeats. */
+export function slackUnlabelledMentionIds(mrkdwn: string): ReadonlyArray<string> {
+  const ids = new Set<string>();
+  for (const [, id, label] of mrkdwn.matchAll(slackUserMention())) {
+    if (id !== undefined && !label) ids.add(id);
+  }
+  return [...ids];
+}
+
+/** `userNames` maps user ids to display names for mentions that carry no label of their own. */
+export function slackPreviewText(mrkdwn: string, userNames?: ReadonlyMap<string, string>): string {
   const text = mrkdwn
-    .replace(/<@([UW][A-Z0-9]{2,})(?:\|([^<>]*))?>/g, (_match, id, name) => `@${name || id}`)
+    .replace(
+      slackUserMention(),
+      (_match, id: string, label: string | undefined) => `@${label || userNames?.get(id) || id}`,
+    )
     .replace(/<#([CDG][A-Z0-9]{2,})(?:\|([^<>]*))?>/g, (_match, id, name) => `#${name || id}`)
     .replace(
       /<([a-z][a-z\d+.-]*:[^<>\s|]+)(?:\|([^<>]*))?>/gi,

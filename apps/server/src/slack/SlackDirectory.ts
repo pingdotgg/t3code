@@ -4,6 +4,7 @@ import {
   type SlackError,
   type SlackPerson,
   slackPreviewText,
+  slackUnlabelledMentionIds,
   SlackTs,
   SlackUserId,
 } from "@t3tools/contracts";
@@ -164,4 +165,27 @@ export const make = Effect.gen(function* () {
   });
 
   return SlackDirectory.of({ person, conversation, invalidateConversation });
+});
+
+/** Names for the unlabelled mentions in `mrkdwn`; an id Slack cannot name is left out. */
+export const mentionNames = Effect.fn("SlackDirectory.mentionNames")(function* (
+  directory: SlackDirectory["Service"],
+  mrkdwn: string,
+) {
+  const names = new Map<string, string>();
+  yield* Effect.forEach(
+    slackUnlabelledMentionIds(mrkdwn),
+    (id) =>
+      Option.match(decodeUserId(id), {
+        onNone: () => Effect.void,
+        onSome: (userId) =>
+          directory.person(userId).pipe(
+            Effect.map(({ name }) => {
+              if (name !== null) names.set(id, name);
+            }),
+          ),
+      }),
+    { concurrency: 4, discard: true },
+  );
+  return names;
 });

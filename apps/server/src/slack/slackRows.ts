@@ -50,6 +50,7 @@ interface RowContext {
   readonly seenTs: SlackTs | undefined;
   readonly reason?: SlackActivityReason;
   readonly withUnreadCount?: boolean;
+  readonly userNames?: ReadonlyMap<string, string> | undefined;
 }
 
 interface RowFields extends RowContext {
@@ -61,6 +62,18 @@ interface RowFields extends RowContext {
   readonly permalink?: string | undefined;
   readonly replyCount?: number | undefined;
   readonly readable?: boolean;
+}
+
+export function searchMessageText(message: SearchMessage): string {
+  return message.content ?? "";
+}
+
+export function historyMessageText(message: HistoryMessage): string {
+  return message.text_resolved ?? message.text ?? "";
+}
+
+export function knownSlackCount(info: SlackConversationInfo | undefined): number | undefined {
+  return info?.degraded ? undefined : info?.unreadCountDisplay;
 }
 
 function buildRow(input: RowFields): SlackRow {
@@ -78,15 +91,14 @@ function buildRow(input: RowFields): SlackRow {
     slackLastReadTs: info?.slackLastReadTs,
     seenTs: input.seenTs,
   });
-  const slackCount =
-    input.withUnreadCount && readable && !info?.degraded ? info?.unreadCountDisplay : undefined;
+  const slackCount = input.withUnreadCount && readable ? knownSlackCount(info) : undefined;
   return {
     key: slackMessageKey(channelId, ts),
     ref,
     conversation: { ...summary, ...(teamId === undefined ? {} : { teamId }) },
     author: input.author,
     ts,
-    preview: readable ? slackPreviewText(input.text) : "",
+    preview: readable ? slackPreviewText(input.text, input.userNames) : "",
     ...(input.reason === undefined ? {} : { reason: input.reason }),
     unread,
     unreadCount: slackCount === undefined ? null : unread ? slackCount : 0,
@@ -107,7 +119,7 @@ export function rowFromSearchMessage(
     teamId: input.teamId ?? Option.getOrUndefined(decodeTeamId(message.team_id)),
     threadTs: input.threadTs ?? threadTsFromPermalink(message.permalink),
     name: message.channel_name,
-    text: message.content ?? "",
+    text: searchMessageText(message),
     permalink: message.permalink,
   });
 }
@@ -126,7 +138,7 @@ export function rowFromHistoryMessage(
     threadTs:
       Option.getOrUndefined(decodeOptionalTs(message.thread_ts)) ??
       threadTsFromPermalink(input.permalink),
-    text: message.text_resolved ?? message.text ?? "",
+    text: historyMessageText(message),
     replyCount: message.reply_count,
   });
 }

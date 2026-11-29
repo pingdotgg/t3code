@@ -37,11 +37,14 @@ const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const ME = "U0000000001";
 const ADA = "U0000000002";
+const BEN = "U0000000003";
+const STRANGER = "U9999999999";
 const TEAM = "T0000000001";
 const DEPLOYS = SlackChannelId.make("C0000000001");
 const INCIDENTS = SlackChannelId.make("C0000000003");
 const DM_ADA = SlackChannelId.make("D0000000001");
 const DM_SLACKBOT = SlackChannelId.make("D0000000009");
+const GROUP_DM = SlackChannelId.make("G0000000001");
 const TS_A = SlackTs.make("1799999000.000100");
 const TS_B = SlackTs.make("1799999100.000200");
 const TS_C = SlackTs.make("1799999200.000300");
@@ -200,8 +203,22 @@ describe("SlackActivity live triggers", () => {
     Effect.gen(function* () {
       const slack = yield* start({
         handlers: {
+          slack_get_user_profile: ({ user_id }) =>
+            user_id === STRANGER
+              ? Effect.fail(new SlackError({ reason: "not-found", message: "user_not_found" }))
+              : Effect.succeed({
+                  profile: { display_name: user_id === BEN ? "Ben Ortiz" : "Ada Park" },
+                }),
           slack_get_channel_history: () =>
-            Effect.succeed(history([{ ts: TS_A, user: ADA, text: "deploy? <@U0000000001|me>" }])),
+            Effect.succeed(
+              history([
+                {
+                  ts: TS_A,
+                  user: ADA,
+                  text: `deploy? <@U0000000001|me> <@${BEN}> <@${BEN}> <@${STRANGER}>`,
+                },
+              ]),
+            ),
         },
       });
       const subscription = yield* slack.subscribe();
@@ -220,7 +237,7 @@ describe("SlackActivity live triggers", () => {
         key: "C0000000001@1799999000.000100",
         ref: { channelId: DEPLOYS },
         reason: "mention",
-        preview: "deploy? @me",
+        preview: "deploy? @me @Ben Ortiz @Ben Ortiz @U9999999999",
         author: { id: ADA, name: "Ada Park", isBot: false },
         readable: true,
         unread: true,
@@ -230,6 +247,12 @@ describe("SlackActivity live triggers", () => {
       expect(slack.callsTo("slack_get_channel_history")).toEqual([
         { channel_id: DEPLOYS, latest: "1799999000.000101", limit: 1, resolve_names: true },
       ]);
+      expect(
+        slack
+          .callsTo("slack_get_user_profile")
+          .map((args) => (args as { readonly user_id: string }).user_id)
+          .sort(),
+      ).toEqual([ADA, BEN, STRANGER]);
       expect(yield* Queue.take(slack.invalidations)).toEqual(["channels"]);
     }),
   );
@@ -576,6 +599,59 @@ describe("SlackActivity unread state", () => {
       expect(Object.fromEntries(state.rows.map((row) => [row.ts, row.unread]))).toEqual({
         [TS_A]: false,
         [TS_C]: true,
+      });
+    }),
+  );
+
+  it.effect("carries Slack's unread count on DM rows only, and zero once the DM is seen", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_info: ({ channel_id }) =>
+            channel_id === GROUP_DM
+              ? Effect.fail(new SlackError({ reason: "missing-scope", message: "missing_scope" }))
+              : Effect.succeed({
+                  channel: {
+                    id: channel_id,
+                    name: "deploys",
+                    ...(channel_id === DM_ADA ? { is_im: true, user: ADA } : {}),
+                    last_read: TS_A,
+                    latest: { ts: TS_B },
+                    unread_count_display: channel_id === DM_ADA ? 3 : 4,
+                  },
+                }),
+          slack_get_channel_history: () => Effect.succeed(history([{ ts: TS_B, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DM_ADA, ts: TS_B, reasons: ["dm"] }),
+        trigger("Ev2", { channel: GROUP_DM, ts: TS_B, reasons: ["dm"] }),
+        trigger("Ev3", { channel: DEPLOYS, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until(
+        (current) =>
+          current.rows.length === 3 &&
+          current.listsVersion.dms === 2 &&
+          current.listsVersion.channels === 1,
+      );
+      const countOf = (channelId: SlackChannelId) =>
+        state.rows.find((row) => row.ref.channelId === channelId)?.unreadCount;
+
+      expect([countOf(DM_ADA), countOf(GROUP_DM), countOf(DEPLOYS)]).toEqual([3, null, null]);
+
+      yield* slack.activity.markSeen({ channelId: DM_ADA, ts: TS_B });
+      expect(yield* subscription.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { ref: { channelId: DM_ADA }, unread: false, unreadCount: 0 },
+      });
+      yield* subscription.next;
+
+      yield* slack.activity.markUnseen({ channelId: DM_ADA });
+      expect(yield* subscription.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { ref: { channelId: DM_ADA }, unread: true, unreadCount: 3 },
       });
     }),
   );
