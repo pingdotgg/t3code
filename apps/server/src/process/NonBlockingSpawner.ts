@@ -109,7 +109,8 @@ const findExecutable = Effect.fnUntraced(function* (
   // Joined as text: the kernel resolves `..` after a symlink differently from a normalized path.
   const fromCwd = (path: string) =>
     cwd === undefined || path.startsWith("/") ? path : `${cwd}/${path}`;
-  const candidates = command.command.includes("/")
+  const explicitPath = command.command.includes("/");
+  const candidates = explicitPath
     ? [fromCwd(command.command)]
     : (childPath(command.options) ?? DEFAULT_PATH)
         .split(":")
@@ -121,6 +122,8 @@ const findExecutable = Effect.fnUntraced(function* (
       candidate,
       NodeFS.constants.X_OK,
     );
+    // Like execvp, skip PATH entries that cannot be traversed as directories.
+    if (!explicitPath && error?.code === "ENOTDIR") continue;
     // Any other errno is left for `env` to report through its exit code.
     if (error === undefined || (error.code !== "ENOENT" && error.code !== "EACCES")) return;
     denied ||= error.code === "EACCES";
