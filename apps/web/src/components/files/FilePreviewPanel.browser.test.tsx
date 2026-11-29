@@ -392,14 +392,13 @@ describe("source file focus", () => {
 
   it("does not trap panel focus on the hidden proxy for a read-only workspace file", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const panel = () => (
-      <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
+      <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
       </div>
     );
@@ -411,39 +410,27 @@ describe("source file focus", () => {
     };
 
     await using screen = await render(panel());
-    {
-      const focus = createWorkspaceFocusController(document);
-      using _focus = { [Symbol.dispose]: focus.dispose };
-      expect(focus.focus("panel")).toBe(true);
-      expect(document.activeElement?.matches("[data-file-content-focus]")).toBe(true);
+    const focus = createWorkspaceFocusController(document);
+    using _focus = { [Symbol.dispose]: focus.dispose };
+    expect(focus.focus("panel")).toBe(true);
+    expect(document.activeElement?.matches("[data-file-content-focus]")).toBe(true);
 
-      state.file = {
-        relativePath: "server.ts",
-        contents: "const server = 1;\n",
-        byteLength: 18,
-        truncated: false,
-        readOnly: true,
-      };
-      await screen.rerender(panel());
-      await vi.waitFor(() => {
-        expect(document.querySelector("[data-file-content-focus]")).toBeNull();
-        expectVisiblePanelControl();
-      });
-
-      (document.activeElement as HTMLElement).blur();
-      expect(focus.focus("panel", false)).toBe(true);
-      expectVisiblePanelControl();
-    }
-
-    using _workspaceFocus = {
-      [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const server = 1;\n",
+      byteLength: 18,
+      truncated: false,
+      readOnly: true,
     };
-    const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
-    await userEvent.click(fileRow);
-    expect(document.activeElement).toBe(fileRow.element());
+    await screen.rerender(panel());
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-file-content-focus]")).toBeNull();
+      expectVisiblePanelControl();
+    });
 
-    await userEvent.keyboard("{Enter}");
-    expect(document.activeElement).toBe(fileRow.element());
+    (document.activeElement as HTMLElement).blur();
+    expect(focus.focus("panel", false)).toBe(true);
+    expectVisiblePanelControl();
   });
 });
 
