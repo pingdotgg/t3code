@@ -31,7 +31,7 @@ fields, projection column, and replay support.
 
 Provider-specific behavior belongs behind an adapter. Orchestration works with normalized commands
 and events, so adding a provider should not require branches throughout the domain or clients.
-See [provider constraints](./providers.md).
+See [providers](./03_providers.md).
 
 ## Settings ownership
 
