@@ -62,8 +62,9 @@ export function resolveProviderInstallCommand(
   >,
   platform: ExecutionEnvironmentPlatformOs | null | undefined,
 ): string | null {
-  // Disabled and unavailable snapshots report installed: false without having checked.
-  if (!provider.enabled || provider.status === "disabled") return null;
+  // Disabled, unavailable and not-yet-checked snapshots report installed: false without having
+  // looked; a check that found no CLI always reports an error.
+  if (!provider.enabled || provider.status !== "error") return null;
   if (provider.availability === "unavailable") return null;
   if (provider.installed || provider.setup?.canInstall) return null;
   // Driver kinds come from the server, so names like "constructor" must not hit Object.prototype.

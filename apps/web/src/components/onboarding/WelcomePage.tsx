@@ -626,7 +626,9 @@ function AgentsSection({
           name={name}
           signIn={state === "signIn"}
           disabled={
-            terminalSession?.providerInstanceId === provider.instanceId ||
+            // An install terminal left open after the CLI lands must not block signing in.
+            (terminalSession?.providerInstanceId === provider.instanceId &&
+              terminalSession.signIn === provider.installed) ||
             serverConfig === null ||
             !canOperateTerminal
           }

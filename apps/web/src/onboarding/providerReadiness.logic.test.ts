@@ -227,6 +227,7 @@ describe("resolveProviderTerminalCommand", () => {
     ["constructor", "darwin", {}, null],
     ["opencode", "darwin", { enabled: false, status: "disabled" }, null],
     ["opencode", "darwin", { availability: "unavailable" }, null],
+    ["claudeAgent", "darwin", { status: "warning", auth: { status: "unknown" } }, null],
   ] as const)("installs a missing %s on %s", (driver, platform, extra, expected) => {
     expect(
       resolveProviderTerminalCommand(missing(driver, extra), DEFAULT_SERVER_SETTINGS, platform),

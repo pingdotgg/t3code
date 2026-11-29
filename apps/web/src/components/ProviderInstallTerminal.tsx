@@ -232,6 +232,8 @@ export function ProviderInstallTerminal({
           variant="ghost-muted"
           className="absolute top-1 right-1 z-10"
           aria-label={gt("Close terminal")}
+          // Without the grant the shell cannot be closed, and dropping it here would orphan it.
+          disabled={!canOperateTerminal}
           onClick={onClose}
         >
           <XIcon />
@@ -244,7 +246,6 @@ export function ProviderInstallTerminal({
             <Button
               size="xs"
               variant="ghost"
-              disabled={!canOperateTerminal}
               onClick={() => {
                 if (readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
                   setSetupAttempt((value) => value + 1);
