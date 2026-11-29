@@ -56,6 +56,7 @@ interface FeedState {
   ignoreScrollFromMVCP?: { lt?: number; gt?: number };
   lastLayout?: { x: number; y: number; width: number; height: number };
   otherAxisSize?: number;
+  reflowLengthBeforeLayout?: number;
   containerItemKeys: Map<string, number>;
   enableScrollForNextCalculateItemsInView?: boolean;
   scrollForNextCalculateItemsInView?: object;
@@ -72,6 +73,7 @@ interface CaptureOptions {
   readonly topOffset?: number;
   readonly bottomOffset?: number;
   readonly position?: number;
+  readonly scrollLength?: number;
 }
 
 interface ReflowKeyRef {
@@ -106,6 +108,11 @@ interface ListInternals {
     options: { fromNativeScrollEvent: boolean; nativeGeometryChanged?: boolean },
   ) => void;
   readonly setHeaderSize: (ctx: FeedCtx, size: number) => void;
+  readonly handleLayout: (
+    ctx: FeedCtx,
+    layout: { x: number; y: number; width: number; height: number },
+    setCanRender: (canRender: boolean) => void,
+  ) => void;
   readonly stopIgnoringScrollFromMVCP: (state: FeedState) => void;
   readonly advanceReflowKey: (
     previousRef: ReflowKeyRef,
@@ -122,6 +129,7 @@ const internalNames = [
   "createImperativeHandle",
   "updateScroll",
   "setHeaderSize",
+  "handleLayout",
   "stopIgnoringScrollFromMVCP",
   "advanceReflowKey",
 ] as const;
@@ -248,6 +256,7 @@ function createFeed({
       lastLayout: { x: 0, y: 0, width: 800, height: scrollLength },
       refScroller: { current: null },
       otherAxisSize: 800,
+      reflowLengthBeforeLayout: undefined as number | undefined,
       scheduledWork: {
         cancel: (name: string) => timers.delete(name),
         has: (name: string) => timers.has(name),
@@ -623,6 +632,19 @@ describe("patched LegendList reflow anchor", () => {
     setData(appended.ctx, [...thread, { id: "user-11", height: { split: 140, full: 90 } }]);
     appended.internals.prepareMVCP(appended.ctx, true);
     expect(appended.ctx.state.visibleContentAnchor).toBeUndefined();
+  });
+
+  it("reads the line from the pane height on screen when the fold lays the list out first", () => {
+    const feed = createFeed({ width: "full" });
+    scrollToContent(feed, "assistant-3", 0.4);
+
+    feed.internals.handleLayout(feed.ctx, { x: 0, y: 0, width: 400, height: 600 }, () => {});
+    capture(feed, { scrollLength: feed.ctx.state.reflowLengthBeforeLayout });
+    feed.width = "split";
+    measurePass(feed, "split");
+
+    expect(contentAt(feed, readingOffsetFor(600)).id).toBe("assistant-3");
+    expect(contentAt(feed, readingOffsetFor(600)).fraction).toBeCloseTo(0.4, 6);
   });
 
   it("re-centers late header and inset changes through the real calculateItemsInView", () => {

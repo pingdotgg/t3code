@@ -22,7 +22,7 @@ index 4c3bc016daca018a1334bf42996254249bb66b15..053b8b53a54579a3e4855b8bd5dcbbee
       * If true, aligns items at the end of the list.
       * @default false
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506de411174 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d138985658c 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -79,9 +79,9 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
 +}
 +// Read from the current viewport and insets, so a rotation, fold or composer resize while the
 +// anchor is held moves the reading line with them.
-+function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0 }) {
++function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0, scrollLength = ctx.state.scrollLength }) {
 +  const insetEnd = bottomOffset != null ? bottomOffset : getReflowReadingInsetEnd(ctx);
-+  const visibleLength = Math.max(0, ctx.state.scrollLength - topOffset - insetEnd);
++  const visibleLength = Math.max(0, scrollLength - topOffset - insetEnd);
 +  return topOffset + visibleLength * Math.min(1, Math.max(0, position));
 +}
 +// The anchored row reported its size after the anchor was taken, so it has rewrapped.
@@ -281,7 +281,16 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
    }
    state.didMeasureHeader = true;
    if (didChange) checkThresholds(ctx);
-@@ -7465,12 +7657,15 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7459,18 +7651,24 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+   const prevOtherAxisSize = state.otherAxisSize;
+   const didChange = scrollLength !== state.scrollLength || otherAxisSize !== prevOtherAxisSize;
+   if (didChange || hadEstimatedInitialLayout) {
++    // T3 patch: a fold can lay the list out before the render that changes reflowKey; the
++    // reflow capture in that render reads the line from the length that was on screen.
++    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0) state.reflowLengthBeforeLayout = previousLength;
+     state.scrollLength = scrollLength;
+     state.otherAxisSize = otherAxisSize;
+     updateContentMetricsState(ctx);
      state.lastBatchingAction = Date.now();
      state.scrollForNextCalculateItemsInView = void 0;
      const didAllocate = scrollLength > 0 && doInitialAllocateContainers(ctx);
@@ -299,7 +308,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
      }
      const scrollTarget = state.scrollingTo;
      if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
-@@ -8209,9 +8404,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8209,9 +8407,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
    };
    const refScroller = state.refScroller;
    const clearCaches = (options) => {
@@ -313,7 +322,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
        const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
        const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
        if (index !== void 0) {
-@@ -8243,11 +8440,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8243,11 +8443,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        state.columnSpans.length = 0;
      }
      triggerMountedContainerLayouts(ctx);
@@ -331,7 +340,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
      if (didChange && follow) {
        const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
        if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
-@@ -8288,7 +8490,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8493,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -343,7 +352,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
-@@ -8325,10 +8530,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8325,10 +8533,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      reportViewabilityInsetEndInternal: (inset) => {
        var _a3;
        const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
@@ -357,7 +366,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8723,6 +8930,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8723,6 +8933,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -368,7 +377,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9280,6 +9491,24 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9280,6 +9494,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -384,8 +393,16 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
 +  const previousReflowKey = React2.useRef({ dataKey, reflowKey });
 +  React2.useLayoutEffect(() => {
 +    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
-+    captureReflowAnchor(ctx, previousReflowArea.current, reflowArea);
++    const { reflowLengthBeforeLayout } = ctx.state;
++    captureReflowAnchor(
++      ctx,
++      { ...previousReflowArea.current, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : ctx.state.scrollLength },
++      reflowArea
++    );
 +  }, [reflowKey, dataKey]);
++  React2.useLayoutEffect(() => {
++    ctx.state.reflowLengthBeforeLayout = void 0;
++  });
 +  React2.useLayoutEffect(() => {
 +    previousReflowArea.current = reflowArea;
 +    setReflowAnchorArea(ctx, reflowArea);
@@ -393,7 +410,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
    const previousGetFixedItemSize = React2.useRef(getFixedItemSize);
    React2.useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9290,7 +9519,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9290,7 +9530,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -406,7 +423,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9378,6 +9611,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9378,6 +9622,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          state.userScrollContentSize = void 0;
          state.scheduledWork.cancel("endFollowRearm");
          state.isDragging = true;
@@ -415,7 +432,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5cb7a86ba5d0f9fe342f434b3d893506
          (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
          prepareReachedEdgeForNextUserScroll(ctx);
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada03461b24a 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d7bed1795 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -472,9 +489,9 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
 +}
 +// Read from the current viewport and insets, so a rotation, fold or composer resize while the
 +// anchor is held moves the reading line with them.
-+function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0 }) {
++function getReflowViewportOffset(ctx, { topOffset = 0, bottomOffset, position = 0, scrollLength = ctx.state.scrollLength }) {
 +  const insetEnd = bottomOffset != null ? bottomOffset : getReflowReadingInsetEnd(ctx);
-+  const visibleLength = Math.max(0, ctx.state.scrollLength - topOffset - insetEnd);
++  const visibleLength = Math.max(0, scrollLength - topOffset - insetEnd);
 +  return topOffset + visibleLength * Math.min(1, Math.max(0, position));
 +}
 +// The anchored row reported its size after the anchor was taken, so it has rewrapped.
@@ -674,7 +691,16 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
    }
    state.didMeasureHeader = true;
    if (didChange) checkThresholds(ctx);
-@@ -7444,12 +7636,15 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7438,18 +7630,24 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+   const prevOtherAxisSize = state.otherAxisSize;
+   const didChange = scrollLength !== state.scrollLength || otherAxisSize !== prevOtherAxisSize;
+   if (didChange || hadEstimatedInitialLayout) {
++    // T3 patch: a fold can lay the list out before the render that changes reflowKey; the
++    // reflow capture in that render reads the line from the length that was on screen.
++    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0) state.reflowLengthBeforeLayout = previousLength;
+     state.scrollLength = scrollLength;
+     state.otherAxisSize = otherAxisSize;
+     updateContentMetricsState(ctx);
      state.lastBatchingAction = Date.now();
      state.scrollForNextCalculateItemsInView = void 0;
      const didAllocate = scrollLength > 0 && doInitialAllocateContainers(ctx);
@@ -692,7 +718,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
      }
      const scrollTarget = state.scrollingTo;
      if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
-@@ -8188,9 +8383,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8188,9 +8386,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
    };
    const refScroller = state.refScroller;
    const clearCaches = (options) => {
@@ -706,7 +732,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
        const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
        const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
        if (index !== void 0) {
-@@ -8222,11 +8419,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8222,11 +8422,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        state.columnSpans.length = 0;
      }
      triggerMountedContainerLayouts(ctx);
@@ -724,7 +750,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
      if (didChange && follow) {
        const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
        if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
-@@ -8267,7 +8469,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8472,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -736,7 +762,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
-@@ -8304,10 +8509,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8304,10 +8512,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      reportViewabilityInsetEndInternal: (inset) => {
        var _a3;
        const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
@@ -750,7 +776,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8702,6 +8909,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8702,6 +8912,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -761,7 +787,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9259,6 +9470,24 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9259,6 +9473,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -777,8 +803,16 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
 +  const previousReflowKey = useRef({ dataKey, reflowKey });
 +  useLayoutEffect(() => {
 +    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
-+    captureReflowAnchor(ctx, previousReflowArea.current, reflowArea);
++    const { reflowLengthBeforeLayout } = ctx.state;
++    captureReflowAnchor(
++      ctx,
++      { ...previousReflowArea.current, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : ctx.state.scrollLength },
++      reflowArea
++    );
 +  }, [reflowKey, dataKey]);
++  useLayoutEffect(() => {
++    ctx.state.reflowLengthBeforeLayout = void 0;
++  });
 +  useLayoutEffect(() => {
 +    previousReflowArea.current = reflowArea;
 +    setReflowAnchorArea(ctx, reflowArea);
@@ -786,7 +820,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
    const previousGetFixedItemSize = useRef(getFixedItemSize);
    useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9269,7 +9498,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9269,7 +9509,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -799,7 +833,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a95eac0ae28e25fa315d9cc3b512ada0
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9357,6 +9590,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9357,6 +9601,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          state.userScrollContentSize = void 0;
          state.scheduledWork.cancel("endFollowRearm");
          state.isDragging = true;
