@@ -1,67 +1,39 @@
 # fx
 
-T3 Code can run [fx](https://fx.sh). fx uses the login on the machine that runs the T3 Code server.
+Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on your server machine. Requires **fx 0.0.13+** (macOS 15+ for releases after 0.0.13).
 
-## Set up fx
+## Set up and update
 
-1. Install fx on that machine:
-
+1. Install fx on the server machine:
    ```bash
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
+2. Run `fx login` on that machine.
+3. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
 
-2. Run `fx login` in a terminal on that machine.
-3. Open **Settings → Providers**, enable fx, and refresh the provider.
+All fx instances on a machine share that machine's fx login.
 
-If `fx` is not on the server's `PATH`, set **Binary path** to the executable.
+- **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
-T3 Code supports fx 0.0.13 and later. Use the latest release when you can; macOS needs version 15 or later for fx releases after 0.0.13.
+## Backends, models, skills, and MCP
 
-Every fx instance on the same machine shares that machine's fx login. T3 Code does not keep a separate login per instance.
+- **Backends**: fx supports Vercel AI Gateway, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`).
+- **Default model & effort**: **Default** uses fx's configured default for that project folder. **Effort** defaults to Medium.
+- **Skills & MCP**: Type `$` to invoke skills discovered by fx (case-insensitive deduplication; type exact case if two skills differ only in casing). MCP servers load from `~/.fx/mcp.json`.
 
-## Update fx
+## Permission modes and steering
 
-When a newer fx release is out, the fx card in **Settings → Providers** shows it. For standalone installs, **Update now** runs the instance's selected executable with `upgrade`, including one set in **Binary path**. For Homebrew's `fx-agent` formula, it uses the owning Homebrew installation to run `brew upgrade fx-agent` and checks Homebrew's release version. If that ownership cannot be confirmed, update through your package manager yourself. For mise-managed installs, T3 Code checks stable releases but leaves updates to your mise configuration. MacPorts and Nix installs are also left to their package manager.
+| Mode            | Behavior                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| **Supervised**  | Asks before edits and commands; reads proceed without asking.                                |
+| **Auto**        | Handles routine actions automatically; forwards remaining prompts to you.                    |
+| **Full access** | Runs all actions without asking (requires **fx 0.0.14+**; refresh provider after upgrading). |
 
-To update a standalone install manually, run `fx upgrade` on the server's machine. If **Binary path** is set, run that exact executable instead, for example `"/path/to/fx" upgrade`. Standalone version checks cover stable releases only; use the same manual command to get newer dev builds on fx's dev channel. On macOS 14 or earlier, which newer fx releases do not support, T3 Code does not offer fx updates.
+- **Auto-accept edits** is not supported (falls back to Supervised). Changing modes reloads the fx session.
+- On fx 0.0.14+, setting a mode in T3 Code also updates fx's saved default permission mode.
+- Steering into a running turn stops that turn and answers the new message in the same session.
 
-## Models and effort
+## Sub-agents and limitations
 
-The model picker lists **Default** first. That option runs the model `fx status` reports on the server's machine. A model set only for one project in fx's settings is not picked up, so choose it from the list instead. If the thread's fx backend does not offer that model, the thread keeps its current one. The other entries come from `fx models`. A custom model you add in the provider settings goes to fx as is, and fx reports an error if its backend does not offer it.
-
-fx also has an **Effort** control. A new thread starts at Medium.
-
-T3 Code does not show fx's backend selector. To use Codex, Grok, or Vercel AI Gateway, run `fx provider` on the environment's machine.
-
-Type `$` in the composer to list the skills fx finds in its skill folders, in the order fx's own skill menu shows them. When two different skills share a name, the menu lists the one fx loads for that name: the first copy in fx's folder order, starting with the workspace. The menu shows one skill per name regardless of case; to run a skill whose name differs only in case, such as `Review` next to `review`, type its exact name.
-
-fx threads load the MCP servers from fx's profile config, `~/.fx/mcp.json`, on the machine that runs the T3 Code server.
-
-## Permission modes
-
-fx offers two composer modes.
-
-| Mode           | Behavior                                                                            |
-| -------------- | ----------------------------------------------------------------------------------- |
-| **Supervised** | fx asks before it changes files or runs commands. Read requests run without asking. |
-| **Auto**       | fx handles routine actions itself. Anything it still asks about reaches you.        |
-
-T3 Code does not offer **Full access** or **Auto-accept edits** for fx. A thread already set to one of those runs in **Supervised**. Changing the permission mode restarts the connection and reloads the same fx session.
-
-On fx 0.0.14 and later, fx saves the mode T3 Code sets as its default permission mode. T3 Code sets it each time it opens an fx thread, so fx in the terminal then starts in that thread's mode.
-
-A message steered into a running turn stops that turn, and fx answers the new message in the same session.
-
-## Sub-agents
-
-When fx hands work to a sub-agent, it opens in its own thread under the parent. That thread shows the sub-agent's task and its reply, which fx shortens to a couple of lines. fx doesn't share the sub-agent's individual steps.
-
-fx doesn't pass on a sub-agent's permission requests, so a sub-agent that needs one waits until you press **Stop**. This mostly happens in **Supervised**. In **Auto**, sub-agents can finish routine work by themselves.
-
-## Not supported yet
-
-- **Full access**.
-- **Auto-accept edits**.
-- Commit messages, pull request text, branch names, and thread titles. Pick another provider for those.
-
-See [provider setup](./install.md#providers) and [Permission modes](./permission-modes.md).
+- **Sub-agents**: Shown as child threads with their task and summarized reply (individual steps are hidden). fx does not forward sub-agent permission prompts—use **Auto** or **Full access** so sub-agents don't stall waiting for approval.
+- **Not supported**: **Auto-accept edits**, and T3 Code text generation (titles, commit messages, PR descriptions, branch names)—pick another provider for those.
