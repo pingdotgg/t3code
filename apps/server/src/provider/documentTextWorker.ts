@@ -628,20 +628,28 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
-    if (
-      odf &&
-      node.name === "frame" &&
-      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
-      children(node).some((child) => child.name === "image")
-    ) {
-      // An image frame's SVG title and description are its alternative text.
-      const description = children(node)
-        .filter((child) => child.name === "title" || child.name === "desc")
+    const frameImage =
+      odf && node.name === "frame" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+        ? children(node).find((child) => child.name === "image")
+        : undefined;
+    if (frameImage) {
+      // An image frame's SVG title and description are its alternative text. They label the
+      // image, not the frame, so a text box in the same frame still reads as its own text.
+      const labels = children(node).filter(
+        (child) => child.name === "title" || child.name === "desc",
+      );
+      const description = labels
         .map((child) => child.children.filter((part) => typeof part === "string").join(""))
         .join(" ")
         .replaceAll(/\s+/g, " ")
         .trim();
-      if (description) node.imageDescription = description;
+      if (description) {
+        frameImage.imageDescription = description;
+        frameImage.hasText = true;
+        node.children = node.children.filter(
+          (child) => typeof child === "string" || !labels.includes(child),
+        );
+      }
     }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
     if (HIDDEN.has(node.name) || (!hasContent && !node.docxHiddenContent)) return;
