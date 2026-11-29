@@ -323,9 +323,6 @@ function ManagedCodexSetup({
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
-  );
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
@@ -1117,7 +1114,7 @@ function ManagedCodexSetup({
             <Button
               size="sm"
               variant="outline"
-              disabled={unavailable || busy || !canStartInstall}
+              disabled={unavailable || busy}
               onClick={() => void run(() => startInstall(target))}
             >
               <T>Update Codex</T>
