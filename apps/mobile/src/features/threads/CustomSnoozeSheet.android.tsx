@@ -1,8 +1,5 @@
 import {
-  BasicAlertDialog,
   Column,
-  CompositionLocalProvider,
-  DateTimePicker,
   Host,
   FilledTonalIconButton,
   Row,
@@ -15,7 +12,6 @@ import {
 import {
   padding,
   size,
-  width,
   fillMaxWidth,
   testID,
   verticalScroll,
@@ -29,8 +25,9 @@ import {
 import { requireNativeModule } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { AppState, useWindowDimensions } from "react-native";
+import { AppState } from "react-native";
 
+import { CalendarDialog, CalendarDialogPicker } from "../../components/ui/CalendarDialog.android";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -54,10 +51,6 @@ const modes = [
   { value: "date", label: msg("Date and time") },
   { value: "duration", label: msg("Duration") },
 ] as const;
-// Material's calendar has seven day cells and 12 dp of padding on each side.
-const calendarPadding = 24;
-const calendarDayCellSize = 48;
-
 const units = [
   { value: "minutes", label: msg("Minutes") },
   { value: "hours", label: msg("Hours") },
@@ -83,9 +76,6 @@ export function CustomSnoozeSheet(props: Props) {
   }, []);
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
-  const { width: windowWidth } = useWindowDimensions();
-  const dialogWidth = Math.min(windowWidth, calendarPadding + 7 * calendarDayCellSize);
-  const dayCellSize = Math.floor((dialogWidth - calendarPadding) / 7);
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(() => new Date(Date.now() + 3_600_000));
   const [picker, setPicker] = useState<"date" | "time">("date");
@@ -143,11 +133,7 @@ export function CustomSnoozeSheet(props: Props) {
     // Recycled thread rows can detach a zero-sized native dialog host.
     <OverlayPortal>
       <Host colorScheme={themeAppearance} style={{ height: 0, width: 0 }}>
-        <BasicAlertDialog
-          onDismissRequest={props.onClose}
-          properties={{ usePlatformDefaultWidth: false }}
-          modifiers={[width(dialogWidth)]}
-        >
+        <CalendarDialog onDismissRequest={props.onClose}>
           <Surface
             color={colors["--color-card-alt"]}
             contentColor={colors["--color-foreground"]}
@@ -193,7 +179,6 @@ export function CustomSnoozeSheet(props: Props) {
                     date={date}
                     picker={picker}
                     is24Hour={is24Hour}
-                    dayCellSize={dayCellSize}
                     colors={pickerColors}
                     onChange={(selected) => {
                       setDate((current) =>
@@ -279,7 +264,7 @@ export function CustomSnoozeSheet(props: Props) {
               </Column>
             </Column>
           </Surface>
-        </BasicAlertDialog>
+        </CalendarDialog>
       </Host>
     </OverlayPortal>
   );
@@ -289,16 +274,15 @@ function SnoozeDateTimePicker(props: {
   readonly date: Date;
   readonly picker: "date" | "time";
   readonly is24Hour: boolean;
-  readonly dayCellSize: number;
-  readonly colors: React.ComponentProps<typeof DateTimePicker>["elementColors"];
+  readonly colors: React.ComponentProps<typeof CalendarDialogPicker>["elementColors"];
   readonly onChange: (date: Date) => void;
 }) {
   // Changing initialDate resets Compose's picker state, including its active clock dial.
   const [initialDate] = useState(() =>
     props.picker === "date" ? snoozeDateToPickerDate(props.date) : props.date.toISOString(),
   );
-  const picker = (
-    <DateTimePicker
+  return (
+    <CalendarDialogPicker
       initialDate={initialDate}
       displayedComponents={props.picker === "date" ? "date" : "hourAndMinute"}
       is24Hour={props.is24Hour}
@@ -309,12 +293,5 @@ function SnoozeDateTimePicker(props: {
         if (date) props.onChange(date);
       }}
     />
-  );
-  if (props.picker !== "date") return picker;
-  // Day cells take their size from the minimum touch target; shrink it so seven fit narrow windows.
-  return (
-    <CompositionLocalProvider values={{ minimumInteractiveComponentSize: props.dayCellSize }}>
-      {picker}
-    </CompositionLocalProvider>
   );
 }
