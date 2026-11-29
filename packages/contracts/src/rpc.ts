@@ -54,6 +54,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -1014,13 +1015,16 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     threadId: ThreadId,
     environmentId: EnvironmentId,
     projectId: Schema.optional(ProjectId),
+    /** The agent's request this accepts, when the move answers one. */
+    turnItemId: Schema.optional(TurnItemId),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
-  payload: Schema.Struct({ threadId: ThreadId }),
+  /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
+  payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });

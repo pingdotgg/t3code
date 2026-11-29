@@ -2930,9 +2930,9 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.start(input)),
           ),
-        [WS_METHODS.threadHandoffCancel]: ({ threadId }) =>
-          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-            Effect.andThen(threadHandoff.cancel(threadId)),
+        [WS_METHODS.threadHandoffCancel]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
         [WS_METHODS.serverGetSettings]: (_input) =>

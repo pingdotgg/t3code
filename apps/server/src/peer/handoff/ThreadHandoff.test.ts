@@ -569,20 +569,57 @@ it.live(
         const handoffState = a.orchestrator
           .getThreadProjection(threadId)
           .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
-        // The agent only asks; the user accepts in a client, picking the machine.
-        const askToMove = a.handoff.propose({
-          threadId,
-          continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
-        });
-        const accept = a.handoff.start({ threadId, environmentId: box.environmentId });
+        // The agent only asks, with a card in its turn; the user answers it in a client.
+        const askToMove = a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there." },
+        );
+        const cards = a.orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map((projection) =>
+              projection.turnItems.flatMap((item) =>
+                item.type === "handoff_request"
+                  ? [{ id: item.id, status: item.handoffStatus }]
+                  : [],
+              ),
+            ),
+          );
+        const openCard = cards.pipe(
+          Effect.map((all) => all.filter((card) => card.status === "pending")),
+          Effect.flatMap((open) =>
+            open.length === 1 ? Effect.succeed(open[0]!.id) : Effect.die("not one open card"),
+          ),
+        );
+        const accept = Effect.flatMap(openCard, (turnItemId) =>
+          a.handoff.start({ threadId, environmentId: box.environmentId, turnItemId }),
+        );
+        const runTurn = (id: string, text: string) =>
+          send(id, text).pipe(
+            Effect.andThen(
+              until(a.orchestrator, threadId, (projection) =>
+                projection.runs.some((run) => run.status === "running"),
+              ),
+            ),
+          );
 
         // Mid-turn, the agent asks to move: nothing moves yet.
-        yield* send("turn-1", "Wrap up and move this to the box.");
-        yield* until(a.orchestrator, threadId, (projection) =>
-          projection.runs.some((run) => run.status === "running"),
-        );
-        expect((yield* askToMove).state).toBe("proposed");
+        yield* runTurn("turn-1", "Wrap up and move this to the box.");
+        yield* askToMove;
+        expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
+        expect((yield* cards).map((card) => card.status)).toEqual(["accepted"]);
         // An agent the user works through steers the same turn before it ends:
         // new instructions win.
         yield* until(a.orchestrator, threadId, (projection) =>
@@ -612,21 +649,28 @@ it.live(
         yield* idle(a.orchestrator, threadId);
         expect(yield* handoffState).toBe(null);
 
-        // Declined, the thread stays; a second ask is a new card to decline or accept.
+        // Declined, the thread stays and the card cannot be answered again. A newer ask
+        // replaces one still open.
+        yield* runTurn("turn-2", "Ask again.");
         yield* askToMove;
-        yield* a.handoff.cancel(threadId);
-        expect(yield* handoffState).toBe(null);
+        const declined = yield* openCard;
+        yield* a.handoff.cancel({ threadId, turnItemId: declined });
+        expect(
+          yield* Effect.flip(a.handoff.cancel({ threadId, turnItemId: declined })),
+        ).toMatchObject({ reason: "refused" });
         yield* askToMove;
-        yield* a.handoff.cancel(threadId);
-        expect(yield* handoffState).toBe(null);
-
+        yield* askToMove;
+        expect((yield* cards).map((card) => card.status)).toEqual([
+          "accepted",
+          "declined",
+          "cancelled",
+          "pending",
+        ]);
         // An unanswered ask moves nothing and holds nothing up: the thread still takes turns.
-        yield* askToMove;
-        yield* send("turn-3", "Now move it.");
-        yield* until(a.orchestrator, threadId, (projection) =>
-          projection.runs.some((run) => run.status === "running"),
-        );
-        expect(yield* handoffState).toBe("proposed");
+        yield* releaseTurn;
+        yield* idle(a.orchestrator, threadId);
+        expect(yield* handoffState).toBe(null);
+        yield* runTurn("turn-3", "Now move it.");
         // Accepted with nothing after it: it moves once the turn ends.
         expect((yield* accept).state).toBe("pending");
         // Settling it while the turn still runs, as a restart's sweep does, leaves it waiting.

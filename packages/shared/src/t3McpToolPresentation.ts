@@ -405,7 +405,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "environment-read",
   ),
   t3_thread_handoff: tool(
-    ["Ask", "Asking", "Asked", "to move a thread to another environment"],
+    ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",
   ),
   t3_environment_links: tool(

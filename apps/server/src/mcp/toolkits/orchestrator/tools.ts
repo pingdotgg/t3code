@@ -325,14 +325,14 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
 
 const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   description:
-    "Ask the user to move a thread to a linked environment (`t3_environment_links`) with its conversation and git work, uncommitted edits included. A card lets them confirm and pick the machine; `environmentId` only suggests one. Omit `threadId` for THIS thread: call last, then end your turn. If they accept, it continues there in a new worktree with `continuationPrompt` as its first message, and this copy becomes read-only.",
+    "Ask the user to move THIS thread to a linked environment (`t3_environment_links`) with its conversation and git work, uncommitted edits included. A card lets them confirm and pick the machine; `environmentId` only suggests one. Call it yourself, don't ask in chat; call last, then end your turn. If they accept, it continues there in a new worktree with `continuationPrompt` as its first message, and this copy becomes read-only.",
   parameters: OrchestratorMcpThreadHandoffInput,
   success: OrchestratorMcpThreadHandoffResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [...dependencies, ThreadHandoff.ThreadHandoff],
 })
-  .annotate(Tool.Title, "Ask to move a thread to a linked environment")
+  .annotate(Tool.Title, "Ask to move this thread to a linked environment")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);

@@ -734,8 +734,6 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
-  /** The thread to move; omit for the calling thread. */
-  threadId: Schema.optional(ThreadId),
   environmentId: Schema.optional(
     EnvironmentId.annotate({
       description:

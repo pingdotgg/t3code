@@ -201,15 +201,14 @@ const handlers = {
     }),
   ),
   t3_thread_handoff: McpToolAccess.writesThreads(
-    (input) => [input.threadId],
+    () => [],
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const handoff = yield* ThreadHandoff.ThreadHandoff;
         // An agent only asks: the user confirms in the thread and picks the machine.
         const proposed = yield* handoff
-          .propose({
-            threadId: input.threadId ?? scope.thread?.threadId,
+          .propose(scope, {
             environmentId: input.environmentId,
             projectId: input.projectId,
             continuationPrompt: input.continuationPrompt,
