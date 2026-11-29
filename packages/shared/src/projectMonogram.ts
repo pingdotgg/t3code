@@ -7,7 +7,7 @@ const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx
 const CONJUNCT_BOUNDARY =
   /(?:\u0A4D\u200D?[ਯਰਵਹ]|\u0CCD\u200D?[\u0C95-\u0CB9]|(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6])$/u;
 
-function joinsConjunct(pending: string, next: string): boolean {
+function joinsConjunct(pending: string, next: string) {
   // Tamil usually retains a visible pulli. Only kṣa and the two spellings of śrī join here.
   return (
     CONJUNCT_BOUNDARY.test(pending.slice(-2) + next[0]) ||
