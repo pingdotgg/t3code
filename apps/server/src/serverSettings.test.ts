@@ -2357,7 +2357,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               url: "https://mcp.linear.app/mcp",
               headers: { Authorization: "Bearer hand-edited" },
             },
-            docs: { command: "npx", args: ["-y", "docs-mcp"] },
+            docs: {
+              command: "npx",
+              args: ["-y", "docs-mcp"],
+              env: {
+                DOCS_TOKEN: "${DOCS_TOKEN}",
+                DOCS_AUTH: "Bearer ${DOCS_TOKEN}",
+                DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}",
+                DOCS_LOGIN: "docs-literal-key:${DOCS_USER}",
+              },
+            },
           },
           projectSettingsOverrides: {
             "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
@@ -2385,9 +2394,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ],
           },
         },
+        // A value naming an environment variable isn't a secret.
         docs: {
           enabled: true,
-          transport: { type: "stdio", command: "npx", args: ["-y", "docs-mcp"], env: [] },
+          transport: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "docs-mcp"],
+            env: [
+              { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
+              { name: "DOCS_AUTH", value: "Bearer ${DOCS_TOKEN}", sensitive: false },
+              // Other literal text, a default included, may be a secret.
+              {
+                name: "DOCS_KEY",
+                value: "${DOCS_KEY:-docs-fallback-key}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+              {
+                name: "DOCS_LOGIN",
+                value: "docs-literal-key:${DOCS_USER}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
+          },
         },
       });
       // A project's server is added, not read as a switch for one it lacks.
@@ -2395,7 +2426,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
         { enabled: true, transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] } },
       );
-      assert.notInclude(yield* fileSystem.readFileString(serverConfig.settingsPath), "hand-edited");
+      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.notInclude(persisted, "hand-edited");
+      assert.include(persisted, "${DOCS_TOKEN}");
+      assert.notInclude(persisted, "docs-fallback-key");
+      assert.notInclude(persisted, "docs-literal-key");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
