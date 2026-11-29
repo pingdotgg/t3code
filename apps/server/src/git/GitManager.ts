@@ -885,6 +885,13 @@ export const make = Effect.gen(function* () {
       (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
         Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
         Effect.orElseSucceed(() => null),
+      )) ??
+      (yield* threads.readShellSnapshot({ worktreePath: input.cwd }).pipe(
+        Effect.flatten,
+        Effect.map(
+          (snapshot) => [...snapshot.threads, ...snapshot.archivedThreads][0]?.projectId ?? null,
+        ),
+        Effect.orElseSucceed(() => null),
       ))
     );
   });
@@ -4350,6 +4357,22 @@ export const make = Effect.gen(function* () {
             changeRequestTerms.shortLabelWithArticle,
           );
         }
+        const draftProjectId =
+          changeRequestTerms && input.draft === true ? yield* projectIdFor(input) : null;
+        // Refuse before anything is committed, pushed or opened: a host that drafts only after
+        // opening needs a project to do it, so the request would otherwise open ready for review.
+        if (
+          changeRequestTerms &&
+          input.draft === true &&
+          draftProjectId === null &&
+          (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests !== true
+        ) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: `This host makes ${changeRequestTerms.shortLabelWithArticle} a draft only after opening it, which needs this folder to belong to a project. Add it as a project, or open a regular ${changeRequestTerms.shortLabel}.`,
+          });
+        }
 
         const commit = commitAction
           ? yield* Ref.set(currentPhase, Option.some("commit")).pipe(
@@ -4406,9 +4429,7 @@ export const make = Effect.gen(function* () {
                 ),
                 Effect.tap((result) =>
                   input.draft === true
-                    ? projectIdFor(input).pipe(
-                        Effect.flatMap((projectId) => ensureDraft(input.cwd, projectId, result)),
-                      )
+                    ? ensureDraft(input.cwd, draftProjectId, result)
                     : Effect.void,
                 ),
               )
