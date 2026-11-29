@@ -62,6 +62,10 @@ export interface PreviewAutomationConnectOptions {
 export class PreviewAutomationBroker extends Context.Service<
   PreviewAutomationBroker,
   {
+    /** Installed by the in-process server browser without making the broker depend on it. */
+    readonly setServerBrowserInitializer: (
+      initializer: () => Effect.Effect<void>,
+    ) => Effect.Effect<void>;
     readonly connect: (
       host: PreviewAutomationHost,
       options?: PreviewAutomationConnectOptions,
@@ -371,6 +375,7 @@ const classifyResponseError = (
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const random = yield* SecureRandom.SecureRandom;
+  let serverBrowserInitializer: (() => Effect.Effect<void>) | undefined;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     assignments: new Map(),
@@ -527,6 +532,9 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    // The in-process host registers itself while ServerBrowser initializes. Start that
+    // initialization before selecting a host so the first local automation request can use it.
+    if (serverBrowserInitializer !== undefined) yield* serverBrowserInitializer();
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
@@ -738,7 +746,18 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  const setServerBrowserInitializer = (initializer: () => Effect.Effect<void>) =>
+    Effect.sync(() => {
+      serverBrowserInitializer = initializer;
+    });
+
+  return PreviewAutomationBroker.of({
+    connect,
+    focusHost,
+    respond,
+    invoke,
+    setServerBrowserInitializer,
+  });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

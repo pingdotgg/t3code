@@ -23,11 +23,15 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
@@ -127,7 +131,7 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
-import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as ServerBrowserContract from "./preview/ServerBrowserContract.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
@@ -923,6 +927,113 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerServerBrowser = Layer.effect(
+  ServerBrowserContract.ServerBrowser,
+  Effect.gen(function* () {
+    const serverScope = yield* Effect.scope;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    type Service = ServerBrowserContract.ServerBrowser["Service"];
+    type InitializationState =
+      | { readonly _tag: "idle" }
+      | { readonly _tag: "pending"; readonly result: Deferred.Deferred<Service> }
+      | { readonly _tag: "ready"; readonly service: Service };
+    const state = yield* Ref.make<InitializationState>({ _tag: "idle" });
+
+    const build = Effect.gen(function* () {
+      const attemptScope = yield* Scope.fork(serverScope);
+      const context = yield* Effect.gen(function* () {
+        const module = yield* Effect.promise(() => import("./preview/ServerBrowser.ts"));
+        return yield* Layer.buildWithScope(module.layer, attemptScope);
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void,
+        ),
+      );
+      return Context.get(context, ServerBrowserContract.ServerBrowser);
+    }).pipe(Effect.orDie);
+    const services = yield* Effect.context<Effect.Services<typeof build>>();
+
+    const ensure = Effect.suspend(() =>
+      Ref.modify(state, (current) => {
+        if (current._tag === "ready") {
+          return [Effect.succeed(Effect.succeed(current.service)), current] as const;
+        }
+        if (current._tag === "pending") {
+          return [Effect.succeed(Deferred.await(current.result)), current] as const;
+        }
+        const result = Deferred.makeUnsafe<Service>();
+        const run = build.pipe(
+          Effect.provideContext(services),
+          Effect.onExit((exit) =>
+            Effect.uninterruptible(
+              Ref.set(
+                state,
+                Exit.isSuccess(exit)
+                  ? { _tag: "ready" as const, service: exit.value }
+                  : { _tag: "idle" as const },
+              ).pipe(Effect.andThen(Deferred.done(result, exit))),
+            ),
+          ),
+          Effect.interruptible,
+          Effect.forkIn(serverScope),
+          Effect.as(Deferred.await(result)),
+        );
+        return [run, { _tag: "pending" as const, result }] as const;
+      }).pipe(Effect.flatten, Effect.uninterruptible, Effect.flatten),
+    );
+
+    const profileReporter = Effect.gen(function* () {
+      const lock = yield* Semaphore.make(1);
+      let reporter: ServerBrowserContract.ProfileReporter | undefined;
+      let reporterScope: Scope.Closeable | undefined;
+      let closed = false;
+      yield* Effect.addFinalizer(() =>
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            closed = true;
+            if (reporterScope !== undefined) yield* Scope.close(reporterScope, Exit.void);
+          }),
+        ),
+      );
+      return (input: Parameters<ServerBrowserContract.ProfileReporter>[0]) =>
+        lock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              if (closed) return;
+              if (reporter === undefined) {
+                const service = yield* ensure.pipe(Effect.interruptible);
+                reporterScope = yield* Scope.make();
+                reporter = yield* service.profileReporter.pipe(
+                  Effect.provideService(Scope.Scope, reporterScope),
+                );
+              }
+              yield* reporter(input);
+            }),
+          )
+          .pipe(Effect.uninterruptible);
+    });
+
+    yield* broker.setServerBrowserInitializer(() => ensure.pipe(Effect.asVoid));
+
+    return ServerBrowserContract.ServerBrowser.of({
+      // The live operations own their spans and retain the caller's scope.
+      attachViewer: Effect.fnUntraced(function* (input) {
+        return yield* (yield* ensure).attachViewer(input);
+      }),
+      answerFileChooser: Effect.fnUntraced(function* (input) {
+        return yield* (yield* ensure).answerFileChooser(input);
+      }),
+      openDownload: Effect.fnUntraced(function* (input) {
+        return yield* (yield* ensure).openDownload(input);
+      }),
+      clearProfile: Effect.fnUntraced(function* (profileId) {
+        return yield* (yield* ensure).clearProfile(profileId);
+      }),
+      profileReporter,
+    });
+  }),
+).pipe(Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)));
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -999,11 +1110,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   // The same activity instance RunExecutionService reports to, by layer memoization.
-  Layer.provide(
-    ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
-    ),
-  ),
+  Layer.provide(layerServerBrowser),
   Layer.provide(PreviewBrowser.layer),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(

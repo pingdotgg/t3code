@@ -34,7 +34,6 @@ import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
@@ -170,6 +169,9 @@ const make = Effect.gen(function* () {
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
+  const loadProjectToolkit = yield* Effect.cached(
+    Effect.promise(async () => (await import("../mcp/toolkits/project/tools.ts")).ProjectToolkit),
+  );
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -205,10 +207,11 @@ const make = Effect.gen(function* () {
       });
     }
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const projectToolkit = yield* loadProjectToolkit;
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
-        yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
+      const listed: Tool.Success<typeof projectToolkit.tools.t3_project_list> =
+        yield* forwarding.call(scope, projectToolkit.tools.t3_project_list, environmentId, {
           cursor,
           limit: 100,
         });
@@ -360,6 +363,7 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
+      const projectToolkit = yield* loadProjectToolkit;
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -368,7 +372,7 @@ const make = Effect.gen(function* () {
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding.call(
         scope,
-        ProjectToolkit.tools.t3_thread_launch,
+        projectToolkit.tools.t3_thread_launch,
         target.environmentId,
         {
           projectId,

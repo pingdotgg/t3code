@@ -60,8 +60,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
@@ -92,6 +92,15 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
+import {
+  ServerBrowser,
+  ServerBrowserLaunchError,
+  ServerBrowserTabNotFoundError,
+  type ProfileReporter,
+  type ServerBrowserViewer,
+  type ServerBrowserViewerOutput,
+} from "./ServerBrowserContract.ts";
+export * from "./ServerBrowserContract.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -276,15 +285,6 @@ const STATUS_READ_MS = 250;
 const VIEWER_NAVIGATION_OPTIONS = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
 const ACTION_TIMELINE_LIMIT = 50;
 
-export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrowserTabNotFoundError>()(
-  "ServerBrowserTabNotFoundError",
-  { threadId: Schema.String, tabId: Schema.String },
-) {
-  override get message(): string {
-    return "The server preview tab does not exist.";
-  }
-}
-
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
 const isHostSetupError = Schema.is(
   Schema.Union([
@@ -302,124 +302,6 @@ class ServerBrowserDownloadsCleanupError extends Schema.TaggedError<ServerBrowse
     return "The server preview could not clear earlier downloads.";
   }
 }
-
-export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLaunchError>()(
-  "ServerBrowserLaunchError",
-  { cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return "The server preview browser could not start.";
-  }
-}
-
-export type ServerBrowserViewerOutput =
-  | {
-      readonly _tag: "frame";
-      readonly data: Uint8Array;
-      readonly ack: Effect.Effect<void>;
-    }
-  | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
-  | {
-      readonly _tag: "control";
-      readonly canOperate: boolean;
-      readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
-      readonly generation: number;
-      readonly dialog: {
-        readonly dialogId: string;
-        readonly type: string;
-        readonly message: string;
-        readonly defaultValue: string;
-        readonly authChallengeId?: string;
-      } | null;
-    }
-  | {
-      readonly _tag: "probe";
-      readonly x: number;
-      readonly y: number;
-      readonly editable: boolean;
-    }
-  | { readonly _tag: "clipboard"; readonly text: string }
-  | {
-      readonly _tag: "pointer";
-      readonly phase: "move" | "click";
-      readonly x: number;
-      readonly y: number;
-      readonly sequence: number;
-    }
-  | {
-      readonly _tag: "fileChooser";
-      readonly id: string;
-      readonly multiple: boolean;
-      readonly accept: string;
-    }
-  | { readonly _tag: "fileChooserClosed"; readonly id: string }
-  | {
-      readonly _tag: "selectMenu";
-      readonly id: string;
-      readonly options: ReadonlyArray<{ readonly label: string; readonly disabled: boolean }>;
-      readonly selectedIndex: number;
-      readonly x: number;
-      readonly y: number;
-      readonly width: number;
-      readonly height: number;
-    }
-  | { readonly _tag: "selectMenuClosed"; readonly id: string }
-  | { readonly _tag: "popup"; readonly tabId: string }
-  | {
-      readonly _tag: "download";
-      readonly id: string;
-      readonly fileName: string;
-      readonly sizeBytes: number;
-    }
-  | { readonly _tag: "gone" }
-  | { readonly _tag: "reconnect" };
-
-export interface ServerBrowserViewer {
-  readonly output: Queue.Dequeue<ServerBrowserViewerOutput>;
-  readonly input: (message: unknown) => Effect.Effect<void>;
-  readonly setPaused: (paused: boolean) => Effect.Effect<void>;
-}
-
-export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
-
-export class ServerBrowser extends Context.Service<
-  ServerBrowser,
-  {
-    readonly attachViewer: (input: {
-      readonly threadId: string;
-      readonly tabId: string;
-      readonly maxWidth: number;
-      readonly maxHeight: number;
-      readonly quality: number;
-      readonly canOperate: boolean;
-      readonly paused?: boolean;
-    }) => Effect.Effect<
-      ServerBrowserViewer,
-      ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
-      Scope.Scope
-    >;
-
-    readonly answerFileChooser: (input: {
-      readonly threadId: string;
-      readonly tabId: string;
-      readonly chooserId: string;
-      readonly files: ReadonlyArray<{
-        readonly name: string;
-        readonly mimeType: string;
-        readonly buffer: Buffer;
-      }>;
-    }) => Effect.Effect<boolean>;
-    readonly openDownload: (input: {
-      readonly threadId: string;
-      readonly tabId: string;
-      readonly downloadId: string;
-    }) => Effect.Effect<Option.Option<{ readonly path: string; readonly fileName: string }>>;
-
-    readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
-
-    readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
-  }
->()("t3/preview/ServerBrowser") {}
 
 interface ViewerState {
   readonly id: string;
@@ -806,6 +688,7 @@ const make = Effect.gen(function* () {
       }
     },
   });
+  yield* Effect.addFinalizer(() => Effect.promise(() => contexts.close()));
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
   const reopenCrashedTab = async (tab: ServerTab) => {
@@ -4077,8 +3960,17 @@ const make = Effect.gen(function* () {
   // Subscribe before forking: a forked stream subscribes only once it runs, so a tab opened
   // right after startup would publish its `opened` event to no one and never load.
   const managerEvents = yield* manager.subscribeEvents;
-  yield* Stream.fromSubscription(managerEvents).pipe(
-    Stream.runForEach(mirrorManagerEvent),
+  const existing = yield* manager.listAll;
+  // Replay the snapshot before later events so tabs opened before initialization are mirrored.
+  yield* Stream.fromIterable(existing.sessions).pipe(
+    Stream.filter((snapshot) => snapshot.runtime === "server"),
+    Stream.runForEach((snapshot) => Effect.promise(() => ensureTab(snapshot).catch(constVoid))),
+    Effect.andThen(
+      Stream.fromSubscription(managerEvents).pipe(
+        Stream.filter((event) => event.revision > existing.revision),
+        Stream.runForEach(mirrorManagerEvent),
+      ),
+    ),
     Effect.forkScoped,
   );
   if (
@@ -4123,6 +4015,7 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   const environmentId = yield* environment.getEnvironmentId;
+  const hostReady = yield* Deferred.make<void>();
   const hostSession = broker
     .connect(
       {
@@ -4138,7 +4031,10 @@ const make = Effect.gen(function* () {
           Stream.runForEach((event) => {
             if (event.type === "connected") {
               hostConnectionId = event.connectionId;
-              return Effect.sync(reportLiveTabs);
+              return Effect.sync(reportLiveTabs).pipe(
+                Effect.andThen(Deferred.succeed(hostReady, undefined)),
+                Effect.asVoid,
+              );
             }
             return handleRequest(event.connectionId, event.request).pipe(
               Effect.forkScoped,
@@ -4155,11 +4051,7 @@ const make = Effect.gen(function* () {
     Effect.forever,
     Effect.forkScoped,
   );
-  yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
-      await contexts.close();
-    }),
-  );
+  yield* Deferred.await(hostReady);
 
   const clearProfile = (profileId: string) =>
     Effect.tryPromise({

@@ -65,6 +65,7 @@ export class PreviewManager extends Context.Service<
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
+    readonly listAll: Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
@@ -463,6 +464,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     },
   );
 
+  const listAll: PreviewManager["Service"]["listAll"] = SynchronizedRef.get(stateRef).pipe(
+    Effect.map((state) => ({
+      sessions: [...state.sessions.values()].map((session) => session.snapshot),
+      serverEpoch,
+      revision: state.revision,
+    })),
+  );
+
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
@@ -505,6 +514,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     close,
     registerBeforeClose,
     list,
+    listAll,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });
