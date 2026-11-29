@@ -602,6 +602,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly port: number;
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
+    readonly tailscaleServe: Pick<
+      DesktopServerExposure.DesktopServerExposureBackendConfig,
+      "tailscaleServeEnabled" | "tailscaleServePort"
+    >;
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
@@ -628,9 +632,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
     desktopReadinessSecret: input.readiness.secret,
-    // PortSchema rejects 0 even when Tailscale Serve is disabled.
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
+    tailscaleServeEnabled: input.tailscaleServe.tailscaleServeEnabled,
+    tailscaleServePort: input.tailscaleServe.tailscaleServePort,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 
@@ -855,6 +858,7 @@ export const make = Effect.gen(function* () {
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
       readiness: yield* makeLaunchReadiness,
+      tailscaleServe: backendExposure,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
@@ -928,7 +932,15 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const shared = yield* sharedInputs;
         const readiness = yield* makeLaunchReadiness;
-        return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
+        return yield* resolveWslStartConfig({
+          ...shared,
+          ...input,
+          readiness,
+          tailscaleServe: {
+            tailscaleServeEnabled: false,
+            tailscaleServePort: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.tailscaleServePort,
+          },
+        }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
           Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
