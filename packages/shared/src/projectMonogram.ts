@@ -8,7 +8,6 @@ function monogramWords(name: string): string[][] {
   for (const run of name.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}\u200D]*/gu)) {
     let word: string[] = [];
     for (const grapheme of splitGraphemes(run[0])) {
-      if (!/^[\p{L}\p{N}]/u.test(grapheme)) continue;
       // A joiner without a following letter in its grapheme forms a word boundary.
       const glyph = grapheme.replace(/\u200D[\p{M}\u200D]*$/u, "");
       word.push(glyph);
