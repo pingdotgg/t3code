@@ -191,6 +191,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("treats env -a and --argv0 as options so the icon follows the program", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        // GNU env takes the next word as argv[0], the same way -u takes a name.
+        const argv0Script = "#!/usr/bin/env -a myapp node\nconsole.log('hello')\n";
+        yield* writeTextFile(cwd, "run-env-argv0", argv0Script);
+        const longArgv0Script = "#!/usr/bin/env --argv0 myapp node\nconsole.log('hello')\n";
+        yield* writeTextFile(cwd, "run-env-argv0-long", longArgv0Script);
+        expect(
+          (yield* service.getMetadata({
+            paths: [path.join(cwd, "run-env-argv0"), path.join(cwd, "run-env-argv0-long")],
+          })).entries,
+        ).toEqual([
+          { kind: "file", byteLength: argv0Script.length, mimeType: "text/javascript" },
+          { kind: "file", byteLength: longArgv0Script.length, mimeType: "text/javascript" },
+        ]);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>
