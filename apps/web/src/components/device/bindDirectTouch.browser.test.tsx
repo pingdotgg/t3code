@@ -134,6 +134,7 @@ it("presses an enabled control over the canvas once, only for a still single-fin
   await touch("begin", 3, button);
   await touch("begin", 4, canvas);
   await touch("end", 3, button);
+  await touch("end", 4, canvas);
   await touch("begin", 5, button);
   await touch("cancel", 5, button);
   await touch("end", 5, button);
