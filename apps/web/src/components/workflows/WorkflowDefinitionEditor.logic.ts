@@ -33,3 +33,7 @@ export const isSaveChord = (
   !event.shiftKey &&
   !event.altKey &&
   resolveEventKeys(event).has("s");
+
+/** Whether a key in the new file name field drops the name. An Escape that ends IME composition does not. */
+export const cancelsNaming = (event: Pick<KeyboardEvent, "key" | "isComposing" | "keyCode">) =>
+  event.key === "Escape" && !event.isComposing && event.keyCode !== 229;
