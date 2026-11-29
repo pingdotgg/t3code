@@ -1282,17 +1282,22 @@ server.listen(0, "127.0.0.1", () => {
 
 const AGENT_COMMAND_ENV = "T3CODE_TEST_AGENT_COMMAND";
 
-/**
- * An agent CLI: it starts a command as a group leader named in the command's environment, the way
- * Codex runs `zsh -lc`, and exits once the command has.
- */
+const AGENT_JOB_SCRIPT = `
+const server = require("node:child_process").spawn(process.execPath, ["-e", process.argv[1]], {
+  stdio: ["ignore", "inherit", "ignore"],
+});
+// Reap the server before exiting so kill(pid, 0) cannot see an orphaned zombie.
+process.on("SIGTERM", () => {});
+server.once("exit", () => process.exit());
+`;
+
 const AGENT_CLI_SCRIPT = `
 const command = require("node:child_process").spawn(
-  "/bin/sh",
-  ["-c", '"$0" -e "$1" | cat', process.execPath, process.argv[1]],
+  process.execPath,
+  ["-e", process.argv[1], process.argv[2]],
   {
     detached: true,
-    env: { ...process.env, [process.argv[2]]: "command-live" },
+    env: { ...process.env, [process.argv[3]]: "command-live" },
     stdio: ["ignore", "pipe", "ignore"],
   },
 );
@@ -1300,11 +1305,6 @@ command.stdout.pipe(process.stdout);
 command.once("exit", () => process.exit());
 `;
 
-/**
- * A real HTML server with an agent's environment, run by an agent CLI's command whose shell stays
- * to pipe its output, so on macOS, which hides `/bin/sh`'s environment, the shell leading the
- * group is unreadable. Release kills only the pids it started.
- */
 const agentServer = () =>
   Effect.acquireRelease(
     Effect.callback<{
@@ -1316,7 +1316,7 @@ const agentServer = () =>
       const env = { ...process.env, [PortScanner.AGENT_THREAD_ENV]: "thread-live" };
       const child = NodeChildProcess.spawn(
         process.execPath,
-        ["-e", AGENT_CLI_SCRIPT, AGENT_SERVER_SCRIPT, AGENT_COMMAND_ENV],
+        ["-e", AGENT_CLI_SCRIPT, AGENT_JOB_SCRIPT, AGENT_SERVER_SCRIPT, AGENT_COMMAND_ENV],
         { env, stdio: ["ignore", "pipe", "ignore"] },
       );
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
