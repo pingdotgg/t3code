@@ -11,6 +11,8 @@ export const VOICE_SERVER_RECORDING_LIMIT_SECONDS = 30 * 60;
 const POLL_INTERVAL_MS = 1_000;
 /** As long as the delivery service keeps the app alive; past it the app waits for its return. */
 const BACKGROUND_POLL_LIMIT_MS = 30 * 60_000;
+/** Long enough for a full upload of a long recording on a slow network. */
+const UPLOAD_STALL_MS = 5 * 60_000;
 
 export type VoiceJob = {
   readonly status: "queued" | "transcribing" | "sending" | "done" | "failed";
@@ -71,6 +73,8 @@ export type VoiceOutboxItem = {
   readonly queuePosition: number | null;
   readonly error: string | null;
   readonly createdAt: number;
+  /** When the current upload attempt began; items of older apps fall back to createdAt. */
+  readonly uploadingSince?: number;
   /**
    * Environment whose voice service has this recording; missing in items of older apps, which
    * knew only one. The job lives there, so every later call for it goes there too.
@@ -355,16 +359,21 @@ export class VoiceOutbox {
         await this.deliver(item);
         return;
       }
+      if (item.remoteStatus === null) {
+        await this.upload(item);
+        return;
+      }
       await this.dependencies.getClient(item.environmentId)?.retry(id);
       await this.persist({ ...item, phase: "processing", error: null });
       this.schedulePoll();
     });
   }
 
+  /** An upload can be given up too: the service may never take it, see failStalledUpload. */
   dismiss(id: string): Promise<void> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
-      if (!item || isInFlight(item) || item.phase === "recording") return;
+      if (!item || item.phase === "processing" || item.phase === "recording") return;
       if (item.heldMessage) await this.settleHeldMessage(item, item.heldMessage);
       else if (item.prefixText) {
         await this.dependencies.appendDraft(item.ownerKey, item.prefixText);
@@ -441,7 +450,14 @@ export class VoiceOutbox {
 
   private async pollItem(client: VoiceServerClient, stored: VoiceOutboxItem): Promise<void> {
     const item = await this.releaseLegacySteer(stored);
-    const job = await client.fetchJob(item.id);
+    let job: VoiceJob | null;
+    try {
+      job = await client.fetchJob(item.id);
+    } catch (error) {
+      // A host without the voice service answers with its web page, which never parses.
+      if (await this.failStalledUpload(item)) return;
+      throw error;
+    }
     if (
       job?.mode !== undefined &&
       item.mode === "send" &&
@@ -453,8 +469,15 @@ export class VoiceOutbox {
       return;
     }
     if (!job) {
+      if (await this.failStalledUpload(item)) return;
       client.enqueueUpload(item);
-      if (item.phase !== "uploading") await this.persist({ ...item, phase: "uploading" });
+      if (item.phase !== "uploading") {
+        await this.persist({
+          ...item,
+          phase: "uploading",
+          uploadingSince: this.dependencies.now(),
+        });
+      }
       return;
     }
     if (job.status === "failed") {
@@ -541,15 +564,33 @@ export class VoiceOutbox {
       });
       return;
     }
+    await this.upload({ ...item, sourceUri: null });
+  }
+
+  private async upload(item: VoiceOutboxItem): Promise<void> {
     const uploading: VoiceOutboxItem = {
       ...item,
-      sourceUri: null,
       phase: "uploading",
       error: null,
+      uploadingSince: this.dependencies.now(),
     };
     await this.persist(uploading);
     this.dependencies.getClient(uploading.environmentId)?.enqueueUpload(uploading);
     this.schedulePoll();
+  }
+
+  /** Gives the user Retry and Dismiss instead of an upload that never ends; the audio stays. */
+  private async failStalledUpload(item: VoiceOutboxItem): Promise<boolean> {
+    const since = item.uploadingSince ?? item.createdAt;
+    if (item.phase !== "uploading" || this.dependencies.now() - since < UPLOAD_STALL_MS) {
+      return false;
+    }
+    await this.persist({
+      ...item,
+      phase: "failed",
+      error: m(msg("The voice service did not take the recording.")),
+    });
+    return true;
   }
 
   private async persist(item: VoiceOutboxItem): Promise<void> {
