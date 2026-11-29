@@ -477,6 +477,23 @@ export class VoiceOutbox {
     });
   }
 
+  /**
+   * Drops a recording in any phase but recording, words and audio included: its chat was deleted
+   * before the service finished, so nothing of it is wanted anymore. The caller removes the held
+   * message itself.
+   */
+  discard(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      const item = this.items.get(id);
+      if (!item || item.phase === "recording") return;
+      await this.dependencies
+        .getClient(item.environmentId)
+        ?.acknowledge(id)
+        .catch(() => {});
+      await this.forget(id);
+    });
+  }
+
   poll(): Promise<void> {
     return this.enqueue(async () => {
       for (const item of [...this.items.values()].filter(isInFlight)) {

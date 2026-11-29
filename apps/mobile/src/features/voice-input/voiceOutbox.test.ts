@@ -584,6 +584,22 @@ describe("VoiceOutbox", () => {
     expect(h.stored.size).toBe(0);
   });
 
+  it("discards a recording the service still processes, without touching the draft", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.jobs.set("voice-1", h.queued({ status: "transcribing" }));
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+
+    await h.outbox.dismiss("voice-1");
+    expect(h.stored.size).toBe(1);
+
+    await h.outbox.discard("voice-1");
+    expect(h.client.acknowledge).toHaveBeenCalledWith("voice-1");
+    expect(h.stored.size).toBe(0);
+    expect(h.drafts.get("owner")).toBeUndefined();
+  });
+
   it("says when a delivery the chat refused tries again, and tries now on request", async () => {
     const h = harness();
     await h.finish("send");
