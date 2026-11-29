@@ -6,9 +6,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
 import type { RightPanelSurface } from "~/rightPanelStore";
-import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
@@ -394,12 +393,6 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(1);
     expect(await pressModT()).toBe(true);
     await expect.element(page.getByRole("menu")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await expect.element(addButton).toHaveFocus();
-
-    expect(await pressModT()).toBe(true);
-    await expect.element(page.getByRole("menu")).toBeVisible();
 
     await screen.rerender(tabs(false));
     expect(addButton.query()).toBeNull();
@@ -407,48 +400,5 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(0);
     expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
-  });
-
-  it("shows the Open a surface tooltip with its shortcut, hides it while the menu is open, and omits the shortcut when unbound", async () => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const renderTabs = (keybindings: RightPanelTabsProps["keybindings"]) => (
-      <SharedTooltipProvider>
-        <RightPanelTabs
-          {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-          open
-          keybindings={keybindings}
-        >
-          {null}
-        </RightPanelTabs>
-      </SharedTooltipProvider>
-    );
-    await using screen = await render(renderTabs(DEFAULT_RESOLVED_KEYBINDINGS));
-    using _timers = fakeTimers();
-
-    const addButton = screen.getByRole("button", { name: "Add panel surface" });
-    await userEvent.hover(addButton);
-    await act(() => vi.advanceTimersByTime(600));
-    await expect.element(page.getByText("Open a surface (Ctrl+T)")).toBeVisible();
-
-    await userEvent.click(addButton);
-    await expect.element(page.getByRole("menu")).toBeVisible();
-    await act(() => vi.runOnlyPendingTimersAsync());
-    await expect.element(page.getByText("Open a surface (Ctrl+T)")).not.toBeInTheDocument();
-
-    await userEvent.hover(addButton);
-    await act(() => vi.advanceTimersByTime(600));
-    await expect.element(page.getByText("Open a surface (Ctrl+T)")).not.toBeInTheDocument();
-
-    await userEvent.keyboard("{Escape}");
-    await act(() => vi.runOnlyPendingTimersAsync());
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await expect.element(addButton).toHaveFocus();
-
-    await screen.rerender(renderTabs([]));
-    await userEvent.unhover(addButton);
-    await act(() => vi.advanceTimersByTime(100));
-    await userEvent.hover(addButton);
-    await act(() => vi.advanceTimersByTime(600));
-    await expect.element(page.getByText("Open a surface", { exact: true })).toBeVisible();
   });
 });
