@@ -93,7 +93,7 @@ Run the native-adapter smoke test with an isolated HOME and a loopback model by 
 paths to pinned Codey and stock Pi binaries:
 
 ```sh
-node packages/provider-pi/scripts/codey-auto.integration.ts /path/to/codey /path/to/pi
+pnpm --filter @t3tools/provider-pi run test:native-codey-auto /path/to/codey /path/to/pi
 ```
 
 ## Model manifest

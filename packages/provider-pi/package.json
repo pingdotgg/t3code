@@ -22,7 +22,8 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "test:native-codey-auto": "node scripts/codey-auto.integration.ts"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
