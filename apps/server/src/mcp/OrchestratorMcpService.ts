@@ -3443,8 +3443,7 @@ const make = Effect.gen(function* () {
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
       const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every(isUnfinishedRunStatus)
+        statuses !== null && [...statuses].every(isUnfinishedRunStatus)
           ? new Set(
               (yield* threadManagement
                 .listActiveShellIndex()

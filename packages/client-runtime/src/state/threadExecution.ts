@@ -417,9 +417,7 @@ export function deriveThreadStructureRuntime(
   const usageLimitedRun = presentedUsageLimitRun(projection);
   const latestRunProjection = presentedLatestRun(projection);
   const activityRun = deriveThreadActivityRun(projection);
-  const liveActivityRun = latestMatchingRun(projection, (run) =>
-    isActiveRunStatus(run.status),
-  );
+  const liveActivityRun = latestMatchingRun(projection, (run) => isActiveRunStatus(run.status));
   const backgroundWorkHoldsRun = backgroundWorkHoldsCompletion(
     derivePendingBackgroundWork({
       latestRun: latestRunProjection,
