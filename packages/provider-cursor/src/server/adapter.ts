@@ -1142,9 +1142,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runtime: string | undefined;
         } | null>(null);
         // User definitions can be edited. The built-in server's credentials rotate independently.
-        const blockedMcpServers = yield* Ref.make<
-          ReadonlyMap<string, McpServerConfig | "built-in">
-        >(new Map());
+        const blockedMcpServers = yield* Ref.make<{
+          readonly builtIn: boolean;
+          readonly definitions: ReadonlyMap<string, McpServerConfig>;
+        }>({ builtIn: false, definitions: new Map() });
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
@@ -3127,19 +3128,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const rejected = yield* Ref.get(blockedMcpServers);
             const prepareServers = (skip: ReadonlyArray<string>) => {
               const mcpServers =
-                rejected.get(T3_MCP_SERVER) === "built-in" || skip.includes(T3_MCP_SERVER)
-                  ? undefined
-                  : sessionMcpServers;
+                rejected.builtIn || skip.includes(T3_MCP_SERVER) ? undefined : sessionMcpServers;
               const turnMcpServers: Record<string, McpServerConfig> = {
                 ...workspaceMcpServers,
                 ...mcpServers,
               };
               for (const [name, config] of Object.entries(turnMcpServers)) {
-                const previous = rejected.get(name);
+                const builtIn = name === T3_MCP_SERVER && mcpServers !== undefined;
                 if (
                   skip.includes(name) ||
-                  previous === "built-in" ||
-                  Equal.equals(previous, config)
+                  (!builtIn && Equal.equals(rejected.definitions.get(name), config))
                 ) {
                   delete turnMcpServers[name];
                 }
@@ -3241,18 +3239,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   // Kept only once a turn starts without them, so a failed retry still warns next time.
                   Effect.tap(() =>
                     Ref.update(blockedMcpServers, (previous) => {
-                      const next = new Map(previous);
+                      const definitions = new Map(previous.definitions);
+                      let builtIn = previous.builtIn;
                       for (const name of servers) {
                         if (!Object.hasOwn(offered.turnMcpServers, name)) continue;
-                        const config = offered.turnMcpServers[name]!;
-                        next.set(
-                          name,
-                          name === T3_MCP_SERVER && offered.mcpServers !== undefined
-                            ? "built-in"
-                            : config,
-                        );
+                        if (name === T3_MCP_SERVER && offered.mcpServers !== undefined) {
+                          builtIn = true;
+                        } else {
+                          definitions.set(name, offered.turnMcpServers[name]!);
+                        }
                       }
-                      return next;
+                      return { builtIn, definitions };
                     }).pipe(
                       Effect.andThen(
                         Effect.sync(() => {
