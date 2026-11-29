@@ -1,4 +1,12 @@
-import { Children, isValidElement, type ReactNode, useEffect, useState } from "react";
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import {
   createListDataSource,
   List,
@@ -26,6 +34,17 @@ const renderers: ListRenderers<Blocks> = {
   ),
 };
 
+/** Children, with fragments opened up so each block inside one gets its own cell and gap. */
+function flattenFragments(children: ReactNode, prefix = ""): ReactNode[] {
+  return Children.toArray(children).flatMap((child) =>
+    isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment
+      ? flattenFragments(child.props.children, `${prefix}${String(child.key)}/`)
+      : isValidElement(child) && prefix !== ""
+        ? [cloneElement(child, { key: `${prefix}${String(child.key)}` })]
+        : [child],
+  );
+}
+
 /**
  * A vertically scrolling page whose children are stacked with `gap`. Alpha.17's layout measures
  * a ScrollView's content against the screen's height, so anything longer overflows a screen-tall
@@ -50,7 +69,7 @@ export function ScrollPage(props: {
       isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
     }),
   );
-  const blocks = Children.toArray(props.children);
+  const blocks = flattenFragments(props.children);
   const gap = props.gap ?? 0;
   const inset = props.paddingHorizontal ?? 0;
 

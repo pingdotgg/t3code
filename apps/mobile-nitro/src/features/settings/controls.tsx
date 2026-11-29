@@ -117,7 +117,12 @@ export function SwitchGlyph(props: { readonly on: boolean; readonly disabled: bo
         alignItems: props.on ? "flex-end" : "flex-start",
       }}
       style={{
-        background: props.on ? theme.online : theme.border,
+        // UISwitch's off track is the system fill, not a border color.
+        background: props.on
+          ? theme.online
+          : theme.appearance === "light"
+            ? "rgba(120, 120, 128, 0.16)"
+            : "rgba(120, 120, 128, 0.32)",
         cornerRadius: 15.5,
         opacity: props.disabled ? 0.5 : 1,
       }}

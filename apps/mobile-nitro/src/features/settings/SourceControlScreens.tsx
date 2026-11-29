@@ -262,13 +262,14 @@ export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
 }) {
+  // One page block, so it spaces its own sections like SettingsPage does.
   return (
-    <>
+    <View layout={{ gap: 28 }}>
       <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
       {props.target.serverConfig.environment.capabilities.issues === true ? (
         <EnvironmentTrackers target={props.target} />
       ) : null}
-    </>
+    </View>
   );
 }
 
