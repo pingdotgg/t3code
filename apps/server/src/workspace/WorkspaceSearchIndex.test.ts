@@ -656,6 +656,54 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+// Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
+it.live("content search while indexing finds files a .ignore re-includes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-reinclude-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "notes/\nbuild/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!notes/\nnotes/*.txt\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "notes"));
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "standup.md"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "skip.txt"), "needle\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "build"));
+    yield* fileSystem.writeFileString(path.join(cwd, "build", "out.js"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "top.ts"), "needle\n");
+    const grep = vi.fn();
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: true, isWarmupComplete: false },
+        }),
+        watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+        grepAsync: grep,
+      } as unknown as FileFinder,
+    });
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result.matches.map((match) => match.path).toSorted()).toEqual([
+      "notes/standup.md",
+      "top.ts",
+    ]);
+    expect(grep).not.toHaveBeenCalled();
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 function fakeSymlinkFinder(
   directories: ReadonlyArray<string>,
   options: {
