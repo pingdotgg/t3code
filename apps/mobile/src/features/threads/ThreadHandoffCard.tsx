@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -103,9 +103,10 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     label: moved?.label ?? "",
     title: thread.title,
   });
-  const follow = useEffectEvent((reachable: boolean) => {
-    // Another screen the user opened on top is theirs to keep.
-    if (moved === null || !navigation.isFocused()) return;
+  const screenFocused = useIsFocused();
+  const follow = useEffectEvent((reachable: boolean, focused: boolean) => {
+    // Another screen the user opened on top is theirs to keep; coming back follows then.
+    if (moved === null || !focused) return;
     if (reachable) {
       navigation.dispatch(
         StackActions.replace("Thread", {
@@ -121,8 +122,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
-    if (movedId !== undefined) follow(connectedThere);
-  }, [movedId, connectedThere]);
+    if (movedId !== undefined) follow(connectedThere, screenFocused);
+  }, [movedId, connectedThere, screenFocused]);
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }
