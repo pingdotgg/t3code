@@ -78,6 +78,7 @@ import {
   inheritOutside,
   markFileRead,
   markOutside,
+  outsideRead,
   renderSource,
 } from "../lead/OutsideContent.ts";
 import * as KinRecords from "./KinRecords.ts";
@@ -3106,7 +3107,12 @@ it.effect.each([
     yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
       created_at, definition_json)
       VALUES (${orgId}, 'expenses', 'Expenses', 'EXP', 0, 0, ${JSON.stringify(presetDefinition("expenses", "INR"))})`;
-    if (read !== undefined) yield* markFileRead({ orgId, wakeupId: "wake" }, read);
+    if (read !== undefined) {
+      const wake = { orgId, wakeupId: KinWakeupId.make("wake") };
+      yield* markFileRead(wake, read);
+      assert.isFalse(yield* KinEventQueue.didVisibleWork(wake));
+      assert.isFalse(yield* outsideRead(wake));
+    }
     if (read === undefined) {
       yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model,
         started_at, status, event_ids, audience)

@@ -42,22 +42,20 @@ export const REPO_READ_REFUSAL = (name: string | undefined) =>
 
 const EXPENSE_FILE_REFUSAL = "This turn read a file or photo. Use bills_add to enter the expense.";
 
+// A read is not visible work and must not suppress recovery of an interrupted wake.
+const fileReadKey = (wakeupId: string) => `read-file:${wakeupId}`;
+
 export const markFileRead = Effect.fn("KinOutsideContent.markFileRead")(function* (
   turn: Pick<Turn, "orgId" | "wakeupId">,
   kind: "file" | "photo",
 ) {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO kin_lead_tool_calls (org_id, wakeup_id, call_key, request_hash)
-    VALUES (${turn.orgId}, ${turn.wakeupId}, ${`shown:${kind}`}, ${kind})
-    ON CONFLICT DO NOTHING`;
+  yield* stampEvent(turn.orgId, fileReadKey(turn.wakeupId), kind);
 });
 
 export const expenseFileRefusal = Effect.fn("KinOutsideContent.expenseFileRefusal")(function* (
   turn: Pick<Turn, "orgId" | "wakeupId">,
 ) {
-  const sql = yield* SqlClient.SqlClient;
-  const [read] = yield* sql`SELECT 1 FROM kin_lead_tool_calls WHERE org_id = ${turn.orgId}
-    AND wakeup_id = ${turn.wakeupId} AND call_key IN ('shown:file', 'shown:photo') LIMIT 1`;
+  const read = yield* storedStamp(turn.orgId, fileReadKey(turn.wakeupId));
   return read === undefined ? undefined : EXPENSE_FILE_REFUSAL;
 });
 
