@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
 import * as NetService from "./Net.ts";
@@ -144,7 +145,8 @@ it.layer(NetService.layer)("NetService", (it) => {
     it.effect("findAvailablePort accepts a bracketed IPv6 loopback host", (ctx) =>
       Effect.gen(function* () {
         const net = yield* NetService.NetService;
-        if (!(yield* net.canListenOnHost(0, "::1"))) return ctx.skip();
+        // canListenOnHost treats ::1 bind failures as available, so probe with a real bind.
+        if (Option.isNone(yield* Effect.option(net.reserveLoopbackPort("::1")))) return ctx.skip();
         const selected = yield* net.findAvailablePort(0, "[::1]");
         assert.equal(yield* net.canListenOnHost(selected, "::1"), true);
       }),
