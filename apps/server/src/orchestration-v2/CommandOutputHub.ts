@@ -116,6 +116,7 @@ export const make = Effect.gen(function* () {
   const finished = new Map<string, TerminalOutputState>();
   const subscribers = new Map<string, Set<Subscriber>>();
   const backgroundByOwner = new Map<string, ReadonlySet<string>>();
+  const ranInBackground = new Map<string, true>();
   const runsInBackground = (key: string) => {
     for (const keys of backgroundByOwner.values()) if (keys.has(key)) return true;
     return false;
@@ -179,6 +180,7 @@ export const make = Effect.gen(function* () {
       const next = new Set(targets.map(commandKey));
       if (next.size === 0) backgroundByOwner.delete(owner);
       else backgroundByOwner.set(owner, next);
+      for (const key of next) setBounded(ranInBackground, key, true, MAX_LIVE_COMMANDS);
       const ended = [...previous].filter((key) => !next.has(key) && !runsInBackground(key));
       for (const key of ended) release(key);
       return Effect.forEach(
@@ -290,7 +292,7 @@ export const make = Effect.gen(function* () {
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined && !runsInBackground(key)) {
-            if (settled.output === undefined && tail !== undefined) {
+            if (tail !== undefined && (settled.output === undefined || ranInBackground.has(key))) {
               return {
                 kind: "replace",
                 text: tail.text,

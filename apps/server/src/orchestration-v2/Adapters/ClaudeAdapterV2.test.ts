@@ -21017,7 +21017,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const TOOL_USE_ID = "toolu-live-idle";
       const STRADDLING_BASH = "toolu-live-straddling-bash";
       const IDLE_BASH = "toolu-live-idle-bash";
-      const harness = yield* makeWakeHarness;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-idle-shell-" });
+      const tasks = path.join(
+        root,
+        `claude-${process.getuid?.()}`,
+        "project",
+        WAKE_NATIVE_SESSION,
+        "tasks",
+      );
+      yield* fileSystem.makeDirectory(tasks, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(tasks, "idle-shell.output"), "commit 1\n");
+      const harness = yield* makeWakeHarnessWithOptions({ environment: { TMPDIR: root } });
       const now = yield* DateTime.now;
       const latestToolItem = (nativeId: string) =>
         harness.events.findLast(
@@ -21122,6 +21134,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       );
       const idleShell = latestToolItem(IDLE_BASH);
+      if (process.getuid !== undefined) {
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "command_output.delta" &&
+              idleShell?.type === "turn_item.updated" &&
+              event.itemId === idleShell.turnItem.id &&
+              event.chunk === "commit 1\n",
+          ),
+        );
+      }
       assert.deepInclude(
         harness.events
           .findLast((event) => event.type === "provider_thread.updated")
@@ -21203,6 +21226,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         "completed",
       );
     }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,

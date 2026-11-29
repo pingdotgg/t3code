@@ -381,10 +381,12 @@ layer("CommandOutputHub", (it) => {
 
       yield* TestClock.adjust("1 second");
       yield* hub.setBackgroundCommands({ owner: "provider-thread", targets: [] });
-      assert.isFalse((yield* takeFrame(frames)).running);
+      const ended = { kind: "replace", text: "row 1\nrow 2\n", truncated: false, running: false };
+      assert.deepEqual(yield* takeFrame(frames), ended);
       assert.equal(yield* Queue.take(frames), "ended");
-      assert.isFalse((yield* takeFrame(late)).running);
+      assert.deepEqual(yield* takeFrame(late), ended);
       assert.equal(yield* Queue.take(late), "ended");
+      assert.deepEqual(yield* takeFrame(yield* subscribeFrames(threadId)), ended);
     }),
   );
 
