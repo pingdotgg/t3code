@@ -2304,8 +2304,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           issuedPairingToken: pairingToken !== null,
         });
         return {
-          // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
-          target: { ...entry.target, port: target.port },
+          // Callers save this target; a user or port ssh -G resolved would pin the alias's
+          // current User or Port.
+          target: { ...entry.target, username: target.username, port: target.port },
           httpBaseUrl: entry.httpBaseUrl,
           wsBaseUrl: entry.wsBaseUrl,
           pairingToken,
