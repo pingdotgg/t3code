@@ -64,6 +64,8 @@ export function useOpenIssueLink(
         selectedEnvironmentId: environmentId,
         selectedProjectId: target.ref.projectId,
         ...(target.ref.host === undefined ? {} : { selectedHost: target.ref.host }),
+        // A link resolves through the project's binding; never keep another issue's account.
+        selectedAccountId: undefined,
         tracker: target.ref.tracker,
         scope: target.ref.scope,
         key: target.ref.key,

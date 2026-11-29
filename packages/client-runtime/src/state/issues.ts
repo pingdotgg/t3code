@@ -221,10 +221,12 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
+  // Keep the account selector, explicit null included: the detail atom is keyed by it.
+  const detailRef = ({ projectId, tracker, host, accountId, scope, key }: IssueRef): IssueRef => ({
     projectId,
     tracker,
     ...(host === undefined ? {} : { host }),
+    ...(accountId === undefined ? {} : { accountId }),
     scope,
     key,
   });

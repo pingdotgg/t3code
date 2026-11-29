@@ -15,6 +15,7 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   type IssueTrackerAccountId,
+  issueScopeSelected,
   SourceControlProviderKind,
   type IssueCandidates,
   type IssueCandidatesInput,
@@ -507,10 +508,35 @@ const make = Effect.gen(function* () {
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
     const continuing = input.cursors;
+    // Picked scopes, `KEY` or `KEY@workspace`; see `issueScopeSelection`.
     const requestedScopes =
       input.scopes && input.scopes.length > 0
-        ? new Set(input.scopes.map((scope) => scope.trim().toLowerCase()))
+        ? input.scopes.map((scope) => scope.trim()).filter((scope) => scope.length > 0)
         : null;
+    const accountKey = (tracker: IssueTrackerKind, accountId: IssueTrackerAccountId | null) =>
+      `${tracker}\u0000${accountId ?? ""}`;
+    /** The workspace each connected account reaches, so a bound scope matches `KEY@workspace`. */
+    const workspaceByAccount = new Map<string, string | undefined>();
+    /**
+     * Hosts a scope selection is aimed at: one of their scopes is picked. Their reads keep only
+     * the picked scopes; another tracker's reads stay whole, since the picker serves one tracker.
+     */
+    const targetedHosts = new Set<string>();
+    const addBoundTargets = () => {
+      if (requestedScopes === null) return;
+      for (const project of projectSupported) {
+        if (
+          isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+          issueScopeSelected(
+            requestedScopes,
+            project.scope,
+            workspaceByAccount.get(accountKey(project.tracker, project.accountId)),
+          )
+        ) {
+          targetedHosts.add(project.host.toLowerCase());
+        }
+      }
+    };
     const coveredScopeKey = (
       tracker: IssueTrackerKind,
       accountId: IssueTrackerAccountId | null,
@@ -596,7 +622,19 @@ const make = Effect.gen(function* () {
         ...(connectionList?.trackers ?? []),
         ...(connectionList?.accounts ?? []),
       ].filter((conn) => conn.connected);
-      for (const conn of connectedAccounts) standaloneHosts.add(conn.host.toLowerCase());
+      for (const conn of connectedAccounts) {
+        standaloneHosts.add(conn.host.toLowerCase());
+        workspaceByAccount.set(accountKey(conn.tracker, conn.accountId ?? null), conn.workspace);
+        if (
+          requestedScopes !== null &&
+          conn.scopes.some((scope) =>
+            issueScopeSelected(requestedScopes, scope.key, conn.workspace),
+          )
+        ) {
+          targetedHosts.add(conn.host.toLowerCase());
+        }
+      }
+      addBoundTargets();
 
       for (const conn of connectedAccounts) {
         const api = registry.get(conn.tracker);
@@ -647,9 +685,9 @@ const make = Effect.gen(function* () {
         const activeScopes = (() => {
           if (requestedScopes === null) return eligibleScopes;
           const matching = eligibleScopes.filter((scope) =>
-            requestedScopes.has(scope.key.toLowerCase()),
+            issueScopeSelected(requestedScopes, scope.key, conn.workspace),
           );
-          if (host === connHost || matching.length > 0 || standaloneHosts.size === 1) {
+          if (host === connHost || targetedHosts.has(connHost) || standaloneHosts.size === 1) {
             return matching;
           }
           return eligibleScopes;
@@ -700,6 +738,17 @@ const make = Effect.gen(function* () {
           for (const scope of eligibleScopes) {
             coveredDirectScopes.add(coveredScopeKey(conn.tracker, accountId, scope.key));
           }
+          if (activeScopes.length === 0 && continuing?.[cursorKey] !== undefined) {
+            // The account no longer has a picked or reachable scope the cursor was paging; say so
+            // rather than ending the list as if it were exhausted.
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: conn.displayName,
+              message: "Available projects changed; refresh the list to load more.",
+              tracker: conn.tracker,
+              host: conn.host,
+            });
+          }
           if (activeScopes.length > 0) {
             directReads.push({
               conn,
@@ -714,21 +763,17 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const hostsWithMatchedBoundScope = new Set<string>();
-    if (requestedScopes !== null) {
-      for (const project of projectSupported) {
-        if (
-          isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
-          requestedScopes.has(project.scope.toLowerCase())
-        ) {
-          hostsWithMatchedBoundScope.add(project.host.toLowerCase());
-        }
-      }
-    }
+    // Without discovery the bound scopes alone say which hosts a selection is aimed at.
+    addBoundTargets();
 
     const supported = projectSupported.filter((project) => {
       if (
-        coveredDirectScopes.has(coveredScopeKey(project.tracker, project.accountId, project.scope))
+        coveredDirectScopes.has(
+          coveredScopeKey(project.tracker, project.accountId, project.scope),
+        ) &&
+        // A page that started on the bound read carries on there, even once discovery covers it:
+        // the account's direct read only continues from its own wildcard cursor.
+        continuing?.[listCursorKey(project)] === undefined
       ) {
         return false;
       }
@@ -738,8 +783,12 @@ const make = Effect.gen(function* () {
         (input.projectId !== undefined ||
           host === project.host.toLowerCase() ||
           standaloneHosts.size <= 1 ||
-          hostsWithMatchedBoundScope.has(project.host.toLowerCase())) &&
-        !requestedScopes.has(project.scope.toLowerCase())
+          targetedHosts.has(project.host.toLowerCase())) &&
+        !issueScopeSelected(
+          requestedScopes,
+          project.scope,
+          workspaceByAccount.get(accountKey(project.tracker, project.accountId)),
+        )
       ) {
         return false;
       }

@@ -5,6 +5,7 @@ import {
   ISSUE_LIST_MAX_SCOPES,
   type EnvironmentId,
   type IssueListInput,
+  type IssueTrackerAccountId,
   type ProjectId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -39,6 +40,31 @@ const scopes = (raw: unknown): ReadonlyArray<string> | undefined => {
   return picked.length === 0 ? undefined : picked;
 };
 
+/** `_` names a tracker's first account, which has no id; no account id can be `_`. */
+const FIRST_ISSUE_TRACKER_ACCOUNT = "_";
+const ACCOUNT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const accountSelector = (raw: unknown): string | undefined =>
+  raw === FIRST_ISSUE_TRACKER_ACCOUNT || (typeof raw === "string" && ACCOUNT_ID.test(raw))
+    ? raw
+    : undefined;
+
+/** The URL form of an issue's account: absent, `_` for the first account, or the account id. */
+export const issueAccountToUrl = (accountId: string | null | undefined): string | undefined =>
+  accountId === undefined
+    ? undefined
+    : accountId === null
+      ? FIRST_ISSUE_TRACKER_ACCOUNT
+      : accountId;
+
+export const issueAccountFromUrl = (
+  value: string | undefined,
+): IssueTrackerAccountId | null | undefined =>
+  value === undefined
+    ? undefined
+    : value === FIRST_ISSUE_TRACKER_ACCOUNT
+      ? null
+      : (value as IssueTrackerAccountId);
+
 const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   const pairs = (Array.isArray(raw) ? raw : []).flatMap((pair) => {
     const environmentId = Array.isArray(pair) ? bounded(pair[0]) : undefined;
@@ -70,6 +96,7 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   selectedEnvironmentId: bounded(raw.selectedEnvironmentId) as EnvironmentId | undefined,
   selectedProjectId: bounded(raw.selectedProjectId) as ProjectId | undefined,
   selectedHost: bounded(raw.selectedHost),
+  selectedAccountId: accountSelector(raw.selectedAccountId),
   tracker: bounded(raw.tracker),
   scope: bounded(raw.scope),
   key: bounded(raw.key),

@@ -371,7 +371,14 @@ function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["
   const environment =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
   const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
-  const account = target.accountId ? `${encodeURIComponent(target.accountId)}:` : "";
+  // Absent (resolved through the project's binding), the first account (`_`, which no account id
+  // can be), and a named account each open their own tab.
+  const account =
+    target.accountId === undefined
+      ? ""
+      : target.accountId === null
+        ? "_:"
+        : `${encodeURIComponent(target.accountId)}:`;
   return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${account}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
 }
 

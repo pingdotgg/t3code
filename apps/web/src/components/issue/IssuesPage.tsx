@@ -26,6 +26,7 @@ import type {
   IssueTrackerSummary,
   ProjectId,
 } from "@t3tools/contracts";
+import { issueScopeSelected, issueScopeSelection } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
@@ -72,7 +73,13 @@ import { PullRequestActorAvatar } from "~/components/pullRequest/pullRequestPres
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  issueAccountFromUrl,
+  issueAccountToUrl,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
@@ -133,6 +140,11 @@ export interface IssuesSearch extends IssueListPreferences {
   readonly selectedProjectId?: ProjectId | undefined;
   /** Part of the panel tab's identity, so a link reopens the tab a row press opened. */
   readonly selectedHost?: string | undefined;
+  /**
+   * The issue's account, so a link opens the same workspace's issue: absent when the project's
+   * binding decides, `_` for a tracker's first account, otherwise the account id.
+   */
+  readonly selectedAccountId?: string | undefined;
   readonly tracker?: string | undefined;
   readonly scope?: string | undefined;
   readonly key?: string | undefined;
@@ -415,6 +427,7 @@ export function IssuesPage() {
         : {}),
       ...(merged.selectedProjectId ? { selectedProjectId: merged.selectedProjectId } : {}),
       ...(merged.selectedHost ? { selectedHost: merged.selectedHost } : {}),
+      ...(merged.selectedAccountId ? { selectedAccountId: merged.selectedAccountId } : {}),
       ...(merged.tracker ? { tracker: merged.tracker } : {}),
       ...(merged.scope ? { scope: merged.scope } : {}),
       ...(merged.key ? { key: merged.key } : {}),
@@ -426,6 +439,7 @@ export function IssuesPage() {
     selectedEnvironmentId: undefined,
     selectedProjectId: undefined,
     selectedHost: undefined,
+    selectedAccountId: undefined,
     tracker: undefined,
     scope: undefined,
     key: undefined,
@@ -481,6 +495,7 @@ export function IssuesPage() {
             selectedEnvironmentId: surface.environmentId as EnvironmentId | undefined,
             selectedProjectId: surface.projectId as ProjectId,
             selectedHost: surface.host,
+            selectedAccountId: issueAccountToUrl(surface.accountId),
             tracker: surface.tracker,
             scope: surface.scope,
             key: surface.key,
@@ -495,6 +510,7 @@ export function IssuesPage() {
       selectedEnvironmentId: entry.environmentId,
       selectedProjectId: entry.projectId,
       selectedHost: entry.host,
+      selectedAccountId: issueAccountToUrl(entry.accountId),
       tracker: entry.tracker,
       scope: entry.scope,
       key: entry.key,
@@ -518,6 +534,9 @@ export function IssuesPage() {
         : { environmentId: search.selectedEnvironmentId }),
       projectId: search.selectedProjectId,
       ...(search.selectedHost === undefined ? {} : { host: search.selectedHost }),
+      ...(search.selectedAccountId === undefined
+        ? {}
+        : { accountId: issueAccountFromUrl(search.selectedAccountId) }),
       tracker: search.tracker,
       scope: search.scope,
       key: search.key,
@@ -529,6 +548,7 @@ export function IssuesPage() {
     search.key,
     search.selectedProjectId,
     search.selectedHost,
+    search.selectedAccountId,
     search.selectedEnvironmentId,
   ]);
 
@@ -1163,6 +1183,14 @@ function SortAndGroupMenu({
   );
 }
 
+interface ScopeOption {
+  /** What the list request names: `KEY@workspace`, or a remembered bare `KEY`. */
+  readonly value: string;
+  readonly key: string;
+  readonly name: string;
+  readonly workspace?: string | undefined;
+}
+
 function ScopeFilterMenu({
   tracker,
   selected,
@@ -1176,30 +1204,41 @@ function ScopeFilterMenu({
   const [query, setQuery] = useState("");
   const presentation = issueTrackerPresentation(tracker.tracker);
   const isTeam = tracker.scopeNoun === "team";
-  const available: Array<{ readonly key: string; readonly name: string }> = [];
-  const knownKeys = new Set<string>();
+  // One choice per workspace's scope: two Jira sites' `ENG` projects are different projects.
+  const available: ScopeOption[] = [];
+  const knownValues = new Set<string>();
+  const workspacesByKey = new Map<string, Set<string>>();
   for (const scope of tracker.availableScopes ?? []) {
-    const normalized = scope.key.toLowerCase();
-    if (knownKeys.has(normalized)) continue;
-    knownKeys.add(normalized);
-    available.push(scope);
+    const value = issueScopeSelection(scope.key, scope.workspace);
+    if (knownValues.has(value.toLowerCase())) continue;
+    knownValues.add(value.toLowerCase());
+    available.push({ value, key: scope.key, name: scope.name, workspace: scope.workspace });
+    const workspaces = workspacesByKey.get(scope.key.toLowerCase()) ?? new Set<string>();
+    workspaces.add((scope.workspace ?? "").toLowerCase());
+    workspacesByKey.set(scope.key.toLowerCase(), workspaces);
   }
-  // Keep any remembered scope key visible so the user can always uncheck it.
-  const allOptions = [
-    ...available,
-    ...selected
-      .filter((key) => !knownKeys.has(key.toLowerCase()))
-      .map((key) => ({ key, name: key })),
-  ];
-  const selectedSet = new Set(selected.map((key) => key.toLowerCase()));
-  const orderedSelected = allOptions
-    .filter((scope) => selectedSet.has(scope.key.toLowerCase()))
-    .map((scope) => scope.key);
+  const isChecked = (option: ScopeOption) =>
+    issueScopeSelected(selected, option.key, option.workspace);
+  // A remembered pick that matches no listed scope stays visible so it can be unchecked.
+  const unmatched: ScopeOption[] = selected
+    .filter(
+      (value) =>
+        !available.some((option) => issueScopeSelected([value], option.key, option.workspace)),
+    )
+    .map((value) => ({ value, key: value, name: value }));
+  const allOptions = [...available, ...unmatched];
+  const checkedOptions = [...available.filter(isChecked), ...unmatched];
+  const orderedSelected = checkedOptions.map((option) => option.key);
+  const ambiguous = (option: ScopeOption) =>
+    option.workspace !== undefined &&
+    (workspacesByKey.get(option.key.toLowerCase())?.size ?? 0) > 1;
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? allOptions.filter(
         (scope) =>
-          scope.name.toLowerCase().includes(needle) || scope.key.toLowerCase().includes(needle),
+          scope.name.toLowerCase().includes(needle) ||
+          scope.key.toLowerCase().includes(needle) ||
+          (scope.workspace?.toLowerCase().includes(needle) ?? false),
       )
     : allOptions;
 
@@ -1223,13 +1262,14 @@ function ScopeFilterMenu({
     : gt("Search {provider} projects", { provider: presentation.providerName });
   const sourceLabel = tracker.workspace ?? presentation.providerName;
 
-  const toggleScope = (scopeKey: string, checked: boolean) => {
-    const next = new Set(selected.map((key) => key.toLowerCase()));
-    if (checked) next.add(scopeKey.toLowerCase());
-    else next.delete(scopeKey.toLowerCase());
+  // Picks are stored per workspace; a remembered bare key becomes the choices it covered.
+  const toggleScope = (option: ScopeOption, checked: boolean) => {
+    const next = new Set(checkedOptions.map((scope) => scope.value.toLowerCase()));
+    if (checked) next.add(option.value.toLowerCase());
+    else next.delete(option.value.toLowerCase());
     const ordered = allOptions
-      .filter((scope) => next.has(scope.key.toLowerCase()))
-      .map((scope) => scope.key);
+      .filter((scope) => next.has(scope.value.toLowerCase()))
+      .map((scope) => scope.value);
     onChange(ordered.length > 0 ? ordered : undefined);
   };
 
@@ -1284,14 +1324,16 @@ function ScopeFilterMenu({
         ) : null}
         {visible.map((scope) => (
           <MenuCheckboxItem
-            key={scope.key}
+            key={scope.value}
             closeOnClick={false}
-            checked={selectedSet.has(scope.key.toLowerCase())}
-            onCheckedChange={(checked) => toggleScope(scope.key, checked)}
+            checked={checkedOptions.includes(scope)}
+            onCheckedChange={(checked) => toggleScope(scope, checked)}
           >
             <span className="flex min-w-0 items-center gap-2">
               <span className="min-w-0 flex-1 truncate">{scope.name}</span>
-              <MenuItemDetail>{scope.key}</MenuItemDetail>
+              <MenuItemDetail>
+                {ambiguous(scope) ? `${scope.key} · ${scope.workspace}` : scope.key}
+              </MenuItemDetail>
             </span>
           </MenuCheckboxItem>
         ))}

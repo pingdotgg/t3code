@@ -3,9 +3,26 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
-import { issueFilterProjects, issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+import {
+  issueAccountFromUrl,
+  issueAccountToUrl,
+  issueFilterProjects,
+  issueListTargets,
+  issuesSearchFromUrl,
+} from "./issuesSearch.logic";
 
 describe("issuesSearchFromUrl", () => {
+  it("keeps the selected issue's account, telling the first account from none", () => {
+    expect(issuesSearchFromUrl({ selectedAccountId: "_" }).selectedAccountId).toBe("_");
+    expect(issuesSearchFromUrl({ selectedAccountId: "second" }).selectedAccountId).toBe("second");
+    expect(issuesSearchFromUrl({}).selectedAccountId).toBeUndefined();
+    // Not an account id: dropped rather than resolved through some other account.
+    expect(issuesSearchFromUrl({ selectedAccountId: "Bad Id" }).selectedAccountId).toBeUndefined();
+    for (const accountId of [undefined, null, "second"] as const) {
+      expect(issueAccountFromUrl(issueAccountToUrl(accountId))).toBe(accountId);
+    }
+  });
+
   it("replaces a malformed filter instead of letting the raw value through", () => {
     // The router lays the validated keys over the raw search, so a key left out keeps its raw value.
     const raw = { label: true, order: "oldest", assignee: "   ", host: true };

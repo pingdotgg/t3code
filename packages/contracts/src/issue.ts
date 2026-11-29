@@ -311,6 +311,44 @@ export type IssueListCursors = typeof IssueListCursors.Type;
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
 export const ISSUE_LIST_MAX_SCOPES = 250;
 
+/**
+ * One picked standalone tracker scope. `KEY@workspace` names one workspace's scope, so two Jira
+ * sites' `ENG` projects stay separate choices; a bare `KEY` matches that key in every workspace.
+ * Jira project keys and Linear team keys never contain `@`.
+ */
+export function issueScopeSelection(key: string, workspace?: string | undefined): string {
+  return workspace === undefined ? key : `${key}@${workspace}`;
+}
+
+function parseIssueScopeSelection(selection: string): {
+  readonly key: string;
+  readonly workspace: string | undefined;
+} {
+  const at = selection.indexOf("@");
+  return at > 0
+    ? { key: selection.slice(0, at), workspace: selection.slice(at + 1) || undefined }
+    : { key: selection, workspace: undefined };
+}
+
+/** Whether a picked scope list names this scope, matching case-insensitively. */
+export function issueScopeSelected(
+  selections: ReadonlyArray<string>,
+  key: string,
+  workspace: string | undefined,
+): boolean {
+  const wantedKey = key.toLowerCase();
+  const wantedWorkspace = workspace?.toLowerCase();
+  return selections.some((selection) => {
+    const picked = parseIssueScopeSelection(selection.trim());
+    return (
+      picked.key.toLowerCase() === wantedKey &&
+      (picked.workspace === undefined ||
+        wantedWorkspace === undefined ||
+        picked.workspace.toLowerCase() === wantedWorkspace)
+    );
+  });
+}
+
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),

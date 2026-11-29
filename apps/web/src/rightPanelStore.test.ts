@@ -41,6 +41,34 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("opens the same key from the binding, the first account, and a named account as three tabs", () => {
+    const store = useRightPanelStore.getState();
+    const issue = {
+      projectId: "p",
+      tracker: "linear",
+      host: "linear.app",
+      scope: "ENG",
+      key: "ENG-1",
+    };
+    store.openIssue(refA, issue);
+    store.openIssue(refA, { ...issue, accountId: null });
+    store.openIssue(refA, { ...issue, accountId: "second" });
+    const surfaces = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refA,
+    ).surfaces.filter((surface) => surface.kind === "issue");
+    expect(surfaces.map((surface) => surface.id)).toEqual([
+      "issue:p:linear:linear.app:eng:ENG-1",
+      "issue:p:linear:linear.app:_:eng:ENG-1",
+      "issue:p:linear:linear.app:second:eng:ENG-1",
+    ]);
+    expect(surfaces.map((surface) => (surface.kind === "issue" ? surface.accountId : 0))).toEqual([
+      undefined,
+      null,
+      "second",
+    ]);
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
