@@ -390,9 +390,11 @@ function SidebarRowLayoutEditor() {
         </p>
         <RowHeightChoice layout={layout} />
       </div>
-      {/* The dialog animates with a transform, which would offset a fixed overlay inside it. */}
+      {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
+          Outside the dialog, the overlay must not take the pointer, or the drop's mouseup and
+          click land on <body> and the dialog dismisses as an outside press. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100}>
+        <DragOverlay className="pointer-events-none" dropAnimation={null} zIndex={100}>
           {draggedToken ? <ItemChip token={draggedToken} lifted /> : null}
         </DragOverlay>,
         document.body,

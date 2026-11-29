@@ -201,9 +201,16 @@ export function ThreadDetailsBlocks(props: {
           })}
         </div>
       </SortableContext>
-      {/* The popover positions with a transform, which would offset a fixed overlay inside it. */}
+      {/* The popover positions with a transform, which would offset a fixed overlay inside it.
+          Outside the popover, the overlay must not take the pointer, or the drop's mouseup and
+          click land on <body> and the popover dismisses as an outside press. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100} modifiers={[restrictToVerticalAxis]}>
+        <DragOverlay
+          className="pointer-events-none"
+          dropAnimation={null}
+          zIndex={100}
+          modifiers={[restrictToVerticalAxis]}
+        >
           {dragged ? (
             <div
               className={cn(
