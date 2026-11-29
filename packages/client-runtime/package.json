@@ -275,6 +275,10 @@
       "types": "./src/state/commandOutput.ts",
       "default": "./src/state/commandOutput.ts"
     },
+    "./state/guest-share": {
+      "types": "./src/state/guestShare.ts",
+      "default": "./src/state/guestShare.ts"
+    },
     "./state/item-support": {
       "types": "./src/state/itemSupport.ts",
       "default": "./src/state/itemSupport.ts"
