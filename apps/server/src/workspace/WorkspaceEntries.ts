@@ -252,9 +252,10 @@ const isMissingDirectory = (cause: PlatformError.PlatformError) =>
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
-const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 // Leave one of Node's default four libuv workers free for unrelated filesystem calls.
 const MAX_CONCURRENT_BOUNDED_FS_CALLS = 3;
+// Across all browse requests, so stalled link stats always leave a slot for folder reads.
+const MAX_PENDING_SYMLINK_TARGET_STATS = MAX_CONCURRENT_BOUNDED_FS_CALLS - 1;
 // Browse reads leave capacity for the picker's other operations.
 const MAX_PENDING_BROWSE_READS = 2;
 // Allow time for a slow disk to spin up without hanging the picker on a dead mount.
@@ -278,6 +279,20 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   const boundedFsCall = makeBoundedFsCall(MAX_CONCURRENT_BOUNDED_FS_CALLS);
+  // A stat holds its link slot until it settles in the shared pool, even after timing out.
+  const symlinkTargetStatSlots = makeBoundedFsCall(MAX_PENDING_SYMLINK_TARGET_STATS);
+  const statSymlinkTarget = (target: string) =>
+    Effect.suspend(() => {
+      let innerRequest: { cancelPending(): boolean } | undefined;
+      return symlinkTargetStatSlots(() => {
+        const request = boundedFsCall.enqueue(() => NodeFSP.stat(target));
+        innerRequest = request;
+        return request?.promise ?? Promise.resolve({ status: "busy" } as const);
+      }, SYMLINK_TARGET_STAT_TIMEOUT).pipe(
+        Effect.ensuring(Effect.sync(() => void innerRequest?.cancelPending())),
+        Effect.map((result) => (result.status === "done" ? result.value : result)),
+      );
+    });
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
@@ -447,7 +462,7 @@ export const make = Effect.gen(function* () {
         const resolvedSymlinks = yield* Effect.forEach(
           symlinkCandidates,
           (candidate) =>
-            boundedFsCall(() => NodeFSP.stat(candidate.fullPath), SYMLINK_TARGET_STAT_TIMEOUT).pipe(
+            statSymlinkTarget(candidate.fullPath).pipe(
               Effect.map((result) =>
                 result.status === "done" && result.value.isDirectory() ? candidate : null,
               ),

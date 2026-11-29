@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -899,6 +900,71 @@ it.effect.each(["ordinary", "physical", "alias", "different symlink"] as const)(
                     new GitCommandError({ command: "git", cwd, operation, detail: "init failed" }),
                   ),
                 ),
+              ),
+          }),
+        },
+      );
+    }),
+);
+
+it.effect.each(["stalls", "fails"] as const)(
+  "keeps the folder and returns the error when another project's root probe %s",
+  (probe) =>
+    Effect.gen(function* () {
+      const probed = yield* Deferred.make<void>();
+      yield* withScratch(
+        ({ baseDir }) =>
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const projects = yield* ProjectService.ProjectService;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* projects.create({
+              commandId: CommandId.make("command:hung-owner"),
+              projectId: ProjectId.make("project:hung-owner"),
+              title: "Elsewhere",
+              workspaceRoot: path.join(baseDir, "hung"),
+              createWorkspaceRootIfMissing: true,
+            });
+
+            const fiber = yield* folders
+              .createNamedProject({ name: "Kept" })
+              .pipe(Effect.flip, Effect.forkChild);
+            yield* Deferred.await(probed);
+            yield* TestClock.adjust("2 seconds");
+
+            assert.equal((yield* Fiber.join(fiber))._tag, "NamedProjectFolderError");
+            assert.deepEqual(yield* fileSystem.readDirectory(folders.namedProjectsRoot), ["kept"]);
+          }),
+        {
+          fileSystem: (real) => {
+            const hung = /[/\\]hung$/;
+            const stall = (target: string) =>
+              Deferred.succeed(probed, undefined).pipe(
+                Effect.andThen(
+                  probe === "stalls"
+                    ? Effect.never
+                    : Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "PermissionDenied",
+                          module: "FileSystem",
+                          method: "lstat",
+                          pathOrDescriptor: target,
+                        }),
+                      ),
+                ),
+              );
+            return {
+              ...real,
+              lstat: (target) => (hung.test(target) ? stall(target) : real.lstat(target)),
+              realPath: (target) => (hung.test(target) ? stall(target) : real.realPath(target)),
+            };
+          },
+          git: Layer.mock(GitVcsDriver.GitVcsDriver)({
+            readConfigValue: () => Effect.succeed(null),
+            execute: ({ cwd, operation }) =>
+              Effect.fail(
+                new GitCommandError({ command: "git", cwd, operation, detail: "init failed" }),
               ),
           }),
         },

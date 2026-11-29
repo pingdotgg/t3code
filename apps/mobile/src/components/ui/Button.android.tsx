@@ -113,7 +113,14 @@ export function Button(props: ButtonProps) {
                     <Box modifiers={[size(8 * scale, 1)]} />
                   </>
                 ) : null}
-                <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
+                <Text
+                  style={{ ...typography, fontWeight: "500" }}
+                  {...(props.numberOfLines !== undefined && props.numberOfLines > 0
+                    ? { maxLines: props.numberOfLines, overflow: "ellipsis" as const }
+                    : {})}
+                >
+                  {props.label}
+                </Text>
               </Row>
             </Component>
           </CompositionLocalProvider>

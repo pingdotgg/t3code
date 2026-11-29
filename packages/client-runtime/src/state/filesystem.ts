@@ -8,6 +8,7 @@ import {
 import { normalizeProjectPathForDispatch } from "@t3tools/shared/path";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
@@ -263,14 +264,19 @@ export function createFilesystemEnvironmentAtoms<R, E>(
     createDirectory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:filesystem:create-directory",
       tag: WS_METHODS.filesystemCreateDirectory,
-      onSuccess: ({ environmentId, input }, registry, result) =>
+      // A failed create (say, a timeout whose mkdir still lands) may have made the folder too.
+      onSettled: ({ environmentId, input }, registry, exit) =>
         Effect.sync(() => {
-          const absoluteParent = getBrowseDirectoryPath(result.path);
-          const parents = [
+          const parents: Array<{ readonly path: string; readonly cwd: string | undefined }> = [
             { path: input.parentPath, cwd: input.cwd },
-            { path: absoluteParent, cwd: input.cwd },
-            { path: absoluteParent, cwd: undefined },
           ];
+          if (Exit.isSuccess(exit)) {
+            const absoluteParent = getBrowseDirectoryPath(exit.value.path);
+            parents.push(
+              { path: absoluteParent, cwd: input.cwd },
+              { path: absoluteParent, cwd: undefined },
+            );
+          }
           const cachedListings = new Set(
             parents.flatMap(({ path, cwd }) =>
               [path, normalizeProjectPathForDispatch(path), ensureBrowseDirectoryPath(path)].map(

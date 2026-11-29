@@ -75,6 +75,9 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   }
 }
 
+/** How long a failed create may spend proving its folder has no other owner. */
+const ROLLBACK_OWNERSHIP_TIMEOUT = Duration.seconds(2);
+
 /** Where No project threads keep their folders, whether or not this T3 home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
@@ -568,17 +571,17 @@ const make = Effect.gen(function* () {
     identity,
   }: Effect.Success<ReturnType<typeof claimNamedFolder>>) => {
     const canonicalRoot = path.join(canonicalParent, path.basename(workspaceRoot));
-    const removeUnownedFolder = Effect.gen(function* () {
+    const isUnowned = Effect.gen(function* () {
       const parent = yield* resolveLocalDirectory(path.dirname(workspaceRoot), path, fileSystem);
-      if (parent.kind !== "local") return;
+      if (parent.kind !== "local") return false;
       const realParent = yield* fileSystem.realPath(parent.path);
-      if (path.relative(canonicalParent, realParent) !== "") return;
-      if (Option.isSome(yield* projects.getByWorkspaceRoot(canonicalRoot))) return;
+      if (path.relative(canonicalParent, realParent) !== "") return false;
+      if (Option.isSome(yield* projects.getByWorkspaceRoot(canonicalRoot))) return false;
       if (
         workspaceRoot !== canonicalRoot &&
         Option.isSome(yield* projects.getByWorkspaceRoot(workspaceRoot))
       ) {
-        return;
+        return false;
       }
       for (const project of (yield* projects.snapshot).projects) {
         const target = yield* resolveLocalDirectory(project.workspaceRoot, path, fileSystem).pipe(
@@ -589,18 +592,25 @@ const make = Effect.gen(function* () {
         );
         if (target.kind !== "local") continue;
         const resolved = yield* fileSystem.realPath(target.path);
-        if (path.relative(canonicalRoot, resolved) === "") return;
+        if (path.relative(canonicalRoot, resolved) === "") return false;
       }
       const current = yield* fileSystem.lstat(canonicalRoot);
-      if (
-        current.type !== "Directory" ||
-        current.dev !== identity.dev ||
-        !Option.exists(identity.ino, (ino) => ino !== 0n && Option.contains(current.ino, ino))
-      ) {
-        return;
-      }
-      yield* fileSystem.remove(canonicalRoot, { recursive: true });
+      return (
+        current.type === "Directory" &&
+        current.dev === identity.dev &&
+        Option.exists(identity.ino, (ino) => ino !== 0n && Option.contains(current.ino, ino))
+      );
     });
+    // Another project's root on a hung mount must not hold the lock (and the original error)
+    // forever. Ownership that cannot be settled in time, or at all, keeps the folder.
+    const removeUnownedFolder = isUnowned.pipe(
+      Effect.timeoutOption(ROLLBACK_OWNERSHIP_TIMEOUT),
+      Effect.flatMap((unowned) =>
+        Option.getOrElse(unowned, () => false)
+          ? fileSystem.remove(canonicalRoot, { recursive: true })
+          : Effect.void,
+      ),
+    );
     // ProjectService also accepts and stores the original path through a symlink.
     return projects
       .withWorkspaceLock(

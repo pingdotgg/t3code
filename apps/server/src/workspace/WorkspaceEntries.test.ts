@@ -1673,6 +1673,119 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         );
       }),
     );
+
+    it.effect("keeps a slot for folder reads while link stats stall across browse requests", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const target = yield* makeTempDir();
+        const linked = [yield* makeTempDir(), yield* makeTempDir()];
+        for (const folder of linked) {
+          yield* fileSystem.symlink(target, path.join(folder, "first-link"));
+          yield* fileSystem.symlink(target, path.join(folder, "second-link"));
+        }
+        const healthy = yield* makeTempDir();
+        yield* writeTextFile(healthy, "child/readme.md", "hi");
+        const stats = yield* Effect.promise(() => NodeFSP.stat(target));
+        const linkStat = makeHang(stats);
+        const actualStat = NodeFSP.stat;
+        const stat = vi
+          .spyOn(NodeFSP, "stat")
+          .mockImplementation(((statPath: string, options?: unknown) =>
+            linked.some((folder) => statPath.startsWith(folder))
+              ? linkStat.hang()
+              : actualStat(statPath, options as never)) as typeof NodeFSP.stat);
+        const browse = (folder: string) =>
+          appendSeparator(folder).pipe(
+            Effect.flatMap((partialPath) => workspaceEntries.browse({ partialPath })),
+          );
+
+        yield* Effect.gen(function* () {
+          const first = yield* Effect.forkChild(browse(linked[0]!));
+          yield* Effect.promise(() => linkStat.called);
+          yield* TestClock.adjust("1 second");
+          expect(yield* Fiber.join(first)).toMatchObject({ entries: [] });
+
+          // Both of the first request's stats are still stalled: a second request skips its links
+          // rather than taking the last shared slot.
+          expect(yield* browse(linked[1]!)).toMatchObject({ entries: [] });
+          expect(stat).toHaveBeenCalledTimes(2);
+          expect(yield* browse(healthy)).toMatchObject({
+            entries: [{ name: "child", fullPath: path.join(healthy, "child") }],
+          });
+        }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(linkStat.release)));
+      }),
+    );
+
+    it.effect("cancels a queued link stat that times out before a shared slot frees up", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentPath = yield* makeTempDir();
+        const target = yield* makeTempDir();
+        const linked = yield* makeTempDir();
+        yield* fileSystem.symlink(target, path.join(linked, "first-link"));
+        yield* fileSystem.symlink(target, path.join(linked, "second-link"));
+        const stats = yield* Effect.promise(() => NodeFSP.stat(target));
+        const mkdirHang = makeHang(undefined);
+        const realpathHang = makeHang(parentPath);
+        const linkStat = makeHang(stats);
+        const actualStat = NodeFSP.stat;
+        const stat = vi
+          .spyOn(NodeFSP, "stat")
+          .mockImplementation(((statPath: string, options?: unknown) =>
+            statPath.startsWith(linked)
+              ? linkStat.hang()
+              : actualStat(statPath, options as never)) as typeof NodeFSP.stat);
+        vi.spyOn(NodeFSP, "mkdir").mockImplementationOnce(
+          mkdirHang.hang as unknown as typeof NodeFSP.mkdir,
+        );
+
+        yield* Effect.gen(function* () {
+          const firstCreate = yield* Effect.forkChild(
+            workspaceEntries.createDirectory({ parentPath, name: "first" }).pipe(Effect.exit),
+          );
+          yield* Effect.promise(() => mkdirHang.called);
+          vi.spyOn(NodeFSP, "realpath").mockImplementationOnce(realpathHang.hang);
+          const secondCreate = yield* Effect.forkChild(
+            workspaceEntries.createDirectory({ parentPath, name: "second" }).pipe(Effect.exit),
+          );
+          yield* Effect.promise(() => realpathHang.called);
+
+          // Two shared slots are busy with mkdir/realpath. Browse uses the third slot for readdir,
+          // starts one link stat on the third slot, and queues the second link stat in the shared pool.
+          const browsing = yield* Effect.forkChild(
+            appendSeparator(linked).pipe(
+              Effect.flatMap((partialPath) => workspaceEntries.browse({ partialPath })),
+            ),
+          );
+          yield* Effect.promise(() => linkStat.called);
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("1 second");
+          expect(yield* Fiber.join(browsing)).toMatchObject({ entries: [] });
+
+          // Releasing the two shared slots must not launch the timed-out queued link stat.
+          mkdirHang.release();
+          realpathHang.release();
+          yield* Fiber.join(firstCreate);
+          yield* Fiber.join(secondCreate);
+          expect(stat).toHaveBeenCalledTimes(1);
+        }).pipe(
+          Effect.provide(TestClock.layer()),
+          Effect.ensuring(
+            Effect.sync(() => {
+              mkdirHang.release();
+              realpathHang.release();
+              linkStat.release();
+            }),
+          ),
+        );
+      }),
+    );
   });
 
   it.effect("shares a three-call budget and holds a timed-out mkdir's slot until it settles", () =>
