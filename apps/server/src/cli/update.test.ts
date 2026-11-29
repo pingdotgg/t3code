@@ -117,9 +117,9 @@ it.effect(
           ),
         ),
       );
-      assert.include(
+      assert.equal(
         unauthenticated.message,
-        "t3 update --channel preview --github-token=$(gh auth token)",
+        "No published preview release was found. If it's behind auth, run `t3 update --channel preview --github-token $(gh auth token)`.",
       );
 
       const rejected = yield* resolveNewestVersion("preview", "bad-token").pipe(
@@ -911,6 +911,61 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       ]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, { PATH: "" }),
+    ),
+  );
+
+  it.effect("suggests rerunning with --github-token when an unauthenticated release 404s", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-404-" });
+      const service = Layer.mock(BootService.BootService, {
+        status: Effect.succeed<BootService.BootServiceStatus>({
+          supported: true,
+          installed: false,
+          current: false,
+          unitPath: path.join(baseDir, "t3code.service"),
+          logPath: path.join(baseDir, "boot-service.log"),
+        }),
+      });
+
+      const error = yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
+        requestedVersion: "99.0.0",
+        allowDowngrade: false,
+        assumeYes: true,
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            service,
+            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+                ),
+              ),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      assert.equal(
+        error.message,
+        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update 99.0.0 --yes --github-token $(gh auth token)`.",
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );

@@ -90,9 +90,28 @@ const resolveGithubToken = (
   environment.GITHUB_TOKEN?.trim() ||
   undefined;
 
+const buildAuthenticatedUpdateCommand = (input: {
+  readonly requestedVersion?: string | undefined;
+  readonly channel?: CliReleaseChannel | undefined;
+  readonly allowDowngrade?: boolean;
+  readonly assumeYes?: boolean;
+}): string => {
+  const parts = ["t3", "update"];
+  if (input.requestedVersion !== undefined) {
+    parts.push(input.requestedVersion);
+  } else if (input.channel !== undefined) {
+    parts.push("--channel", input.channel);
+  }
+  if (input.allowDowngrade) parts.push("--allow-downgrade");
+  if (input.assumeYes) parts.push("--yes");
+  parts.push("--github-token", "$(gh auth token)");
+  return parts.join(" ");
+};
+
 export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
   channel: CliReleaseChannel,
   explicitGithubToken?: string | undefined,
+  retryCommand?: string | undefined,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
@@ -138,11 +157,12 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     if (releases.length === 0) break;
   }
   if (channel === "preview") {
+    const command = retryCommand ?? buildAuthenticatedUpdateCommand({ channel: "preview" });
     return yield* new CliUpdateError({
       reason:
         githubToken === undefined
-          ? "No published preview release was found. Preview releases are unlisted on GitHub and require authentication. Use `t3 update --channel preview --github-token=$(gh auth token)` (or set GH_TOKEN / GITHUB_TOKEN)."
-          : "No preview release was found. Preview releases are unlisted on GitHub; make sure your GitHub token has access to pingdotgg/t3code.",
+          ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
+          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/t3code.",
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
@@ -435,13 +455,19 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
     });
   }
+  const retryCommand = buildAuthenticatedUpdateCommand({
+    requestedVersion: input.requestedVersion,
+    channel: input.channel,
+    allowDowngrade: input.allowDowngrade,
+    assumeYes: input.assumeYes,
+  });
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveNewestVersion(channel, githubToken)
+        ? resolveNewestVersion(channel, githubToken, retryCommand)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -610,23 +636,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           }),
         );
       }
-      if (targetChannel === "preview") {
-        const retryCommand =
-          input.requestedVersion !== undefined
-            ? `t3 update ${targetVersion} --github-token=$(gh auth token)`
-            : "t3 update --channel preview --github-token=$(gh auth token)";
+      if (githubToken === undefined) {
         return Effect.fail(
           new CliUpdateError({
-            reason:
-              githubToken === undefined
-                ? `No release archive was published for t3@${targetVersion}. Preview releases are unlisted on GitHub and require authentication. Use \`${retryCommand}\` (or set GH_TOKEN / GITHUB_TOKEN).`
-                : `No release archive was found for t3@${targetVersion}. Make sure the preview release exists and your GitHub token has access to pingdotgg/t3code.`,
+            reason: `No release archive was found for t3@${targetVersion}. If it's behind auth, run \`${retryCommand}\`.`,
           }),
         );
       }
       return Effect.fail(
         new CliUpdateError({
-          reason: `No release archive was published for t3@${targetVersion}.`,
+          reason: `No release archive was found for t3@${targetVersion}. Make sure the release exists and your GitHub token has access to pingdotgg/t3code.`,
         }),
       );
     }),
