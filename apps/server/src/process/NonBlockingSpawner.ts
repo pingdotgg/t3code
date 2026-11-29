@@ -144,8 +144,16 @@ const make = Effect.gen(function* () {
   // Runs inside the NonBlockingSpawner.spawn span.
   const prepareStandard = Effect.fnUntraced(function* (input: ChildProcess.StandardCommand) {
     const { cwd: givenCwd, shell, ...options } = input.options;
-    // Effect rejects a shell command with arguments, and a NUL, itself.
-    if ((shell && input.args.length > 0) || input.command.includes("\0")) return input;
+    // Let Effect validate shell arguments and reject NULs before checking the executable.
+    if (
+      (shell && input.args.length > 0) ||
+      input.command.includes("\0") ||
+      input.args.some((arg) =>
+        (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("\0"),
+      )
+    ) {
+      return input;
+    }
     // Node's shell mode on Unix, spelled out so the trampoline can run it.
     const command = shell
       ? ChildProcess.make(typeof shell === "string" ? shell : "/bin/sh", ["-c", input.command])
