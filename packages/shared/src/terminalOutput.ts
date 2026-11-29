@@ -1140,12 +1140,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
 
 function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
   const replayEdits = mode === "edits";
-  let columnLimit = line.length;
-  if (replayEdits) {
-    for (let tab = line.indexOf("\t"); tab !== -1; tab = line.indexOf("\t", tab + 1)) {
-      columnLimit += SAVED_TAB_WIDTH - 1;
-    }
-  }
+  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
