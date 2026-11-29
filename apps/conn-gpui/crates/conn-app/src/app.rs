@@ -936,6 +936,7 @@ impl ConnApp {
         Self::pump_preview_requests(preview_ui_rx, cx);
         cx.on_app_quit(|app, cx| {
             app.preview_host.close_all();
+            crate::panels::annotator_surfaces::shutdown();
             app.quit_saves(cx)
         })
         .detach();

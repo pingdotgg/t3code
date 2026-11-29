@@ -3,6 +3,7 @@
 
 mod address;
 pub(crate) mod annotations;
+pub(crate) mod annotator_surfaces;
 #[cfg(feature = "panel-api")]
 use conn_panel_api as api;
 mod browser;

@@ -197,14 +197,16 @@ impl WebPanelHost {
         };
         let target_url = build_panel_url(base_url, bridge.as_ref());
         let surface = cx.new(|cx| {
-            IsolatedSurface::new_url(
+            let mut surface = IsolatedSurface::new_url(
                 target_url,
                 "web-panel-api",
                 "API Panel",
                 tokens.clone(),
                 window,
                 cx,
-            )
+            );
+            surface.set_annotator_surface("web-panel.api", "API Panel");
+            surface
         });
         let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| {
             if matches!(event, SurfaceEvent::PageLoaded) {
