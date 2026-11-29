@@ -343,6 +343,10 @@
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"
     },
+    "./reviewCommentFormat": {
+      "types": "./src/reviewCommentFormat.ts",
+      "import": "./src/reviewCommentFormat.ts"
+    },
     "./composerContextLegacy": {
       "types": "./src/composerContextLegacy.ts",
       "import": "./src/composerContextLegacy.ts"

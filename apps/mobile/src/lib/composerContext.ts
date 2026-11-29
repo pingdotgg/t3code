@@ -30,9 +30,7 @@ import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
-  formatComposerContextReference,
   isImageReferencesOnly,
-  replaceComposerContextReferences,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -41,6 +39,8 @@ import {
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+
+export { reidentifyComposerContext } from "@t3tools/shared/composerContextReferences";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
@@ -285,40 +285,6 @@ export function uploadedComposerContext(
         ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
         : record,
     ),
-  };
-}
-
-/** Imports with fresh identities so a pasted record cannot overwrite an existing snapshot. */
-export function reidentifyComposerContext(
-  text: string,
-  records: readonly ComposerContextRecord[],
-  createId: () => string,
-) {
-  const ids = new Map(
-    records.map((record) => [record.contextId, ComposerContextId.make(createId())]),
-  );
-  return {
-    text: replaceComposerContextReferences(text, (ref) =>
-      formatComposerContextReference({
-        ...ref,
-        contextId: ids.get(ref.contextId) ?? ref.contextId,
-      }),
-    ),
-    context: {
-      version: 1 as const,
-      records: records.map((record) => ({
-        ...record,
-        contextId: ids.get(record.contextId)!,
-        ...(record.kind === "preview-annotation" &&
-        "screenshotContextId" in record &&
-        record.screenshotContextId
-          ? {
-              screenshotContextId:
-                ids.get(record.screenshotContextId) ?? record.screenshotContextId,
-            }
-          : {}),
-      })),
-    },
   };
 }
 

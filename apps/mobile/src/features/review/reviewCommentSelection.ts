@@ -5,18 +5,21 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
+import type { ReviewCommentTarget as SharedReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
+
 import type { ReviewRenderableLineRow } from "./reviewModel";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-export interface ReviewCommentTarget {
-  readonly sectionId: string;
-  readonly sectionTitle: string;
-  readonly filePath: string;
-  readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
-  readonly startIndex: number;
-  readonly endIndex: number;
-}
+export {
+  buildReviewCommentTarget,
+  formatReviewCommentContext,
+  formatReviewSelectedRangeLabel,
+  getReviewUnifiedLineNumber,
+  getSelectedReviewCommentLines,
+} from "@t3tools/shared/reviewCommentFormat";
+
+export type ReviewCommentTarget = SharedReviewCommentTarget<ReviewRenderableLineRow>;
 
 export interface ReviewInlineComment {
   readonly id: string;
@@ -174,101 +177,6 @@ export function useReviewCommentTarget(): ReviewCommentTarget | null {
   ).target;
 }
 
-export function getSelectedReviewCommentLines(
-  target: ReviewCommentTarget,
-): ReadonlyArray<ReviewRenderableLineRow> {
-  return target.lines.slice(target.startIndex, target.endIndex + 1);
-}
-
-export function getReviewUnifiedLineNumber(line: ReviewRenderableLineRow): number | null {
-  return line.newLineNumber ?? line.oldLineNumber;
-}
-
-function getReviewChangeMarker(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
-
-export function buildReviewCommentTarget(
-  target: Pick<ReviewCommentTarget, "sectionId" | "sectionTitle" | "filePath" | "lines">,
-  anchorIndex: number,
-  lineIndex: number,
-): ReviewCommentTarget {
-  return {
-    sectionId: target.sectionId,
-    sectionTitle: target.sectionTitle,
-    filePath: target.filePath,
-    lines: target.lines,
-    startIndex: Math.min(anchorIndex, lineIndex),
-    endIndex: Math.max(anchorIndex, lineIndex),
-  };
-}
-
-export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): string {
-  const lines = getSelectedReviewCommentLines(target);
-  const firstLine = lines[0]!;
-  const lastLine = lines[lines.length - 1]!;
-  const firstNumber = getReviewUnifiedLineNumber(firstLine);
-  const lastNumber = getReviewUnifiedLineNumber(lastLine);
-
-  if (firstNumber === null || lastNumber === null || firstNumber > lastNumber) {
-    return lines.length === 1 ? "line" : `${lines.length} lines`;
-  }
-
-  const firstMarker = getReviewChangeMarker(firstLine.change).trim();
-  const consistentMarker =
-    lines.every((line) => line.change === firstLine.change) && firstMarker.length > 0
-      ? getReviewChangeMarker(firstLine.change)
-      : "";
-
-  if (firstNumber === lastNumber) {
-    return `${consistentMarker}${firstNumber}`;
-  }
-
-  return `${consistentMarker}${firstNumber} to ${consistentMarker}${lastNumber}`;
-}
-
-function getDiffHunkRange(
-  selectedLines: ReadonlyArray<ReviewRenderableLineRow>,
-  key: "oldLineNumber" | "newLineNumber",
-): {
-  readonly start: number;
-  readonly count: number;
-} {
-  const numberedLines = selectedLines.filter((line) => line[key] !== null);
-  if (numberedLines.length === 0) {
-    return { start: 0, count: 0 };
-  }
-
-  return {
-    start: numberedLines[0]![key] ?? 0,
-    count: numberedLines.length,
-  };
-}
-
-function formatReviewSelectedDiff(target: ReviewCommentTarget): string {
-  const selectedLines = getSelectedReviewCommentLines(target);
-  const oldRange = getDiffHunkRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffHunkRange(selectedLines, "newLineNumber");
-  const diffBody = selectedLines
-    .map((line) => `${getReviewChangeMarker(line.change)}${line.content}`)
-    .join("\n");
-
-  return [
-    `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-    diffBody.length > 0 ? diffBody : " ",
-  ].join("\n");
-}
-
-function escapeReviewCommentAttribute(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
 function unescapeReviewCommentAttribute(value: string): string {
   return value
     .replace(/&lt;/g, "<")
@@ -338,33 +246,6 @@ function parseReviewInlineComment(
     diff: body.contents,
     fenceLanguage: body.language,
   };
-}
-
-export function formatReviewCommentContext(target: ReviewCommentTarget, comment: string): string {
-  const rangeLabel = formatReviewSelectedRangeLabel(target);
-  const diff = formatReviewSelectedDiff(target);
-  const longestBacktickRun = Math.max(
-    0,
-    ...Array.from(diff.matchAll(/`+/g), (match) => match[0].length),
-  );
-  const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
-  return [
-    [
-      "<review_comment",
-      ` sectionId="${escapeReviewCommentAttribute(target.sectionId)}"`,
-      ` sectionTitle="${escapeReviewCommentAttribute(target.sectionTitle)}"`,
-      ` filePath="${escapeReviewCommentAttribute(target.filePath)}"`,
-      ` startIndex="${target.startIndex}"`,
-      ` endIndex="${target.endIndex}"`,
-      ` rangeLabel="${escapeReviewCommentAttribute(rangeLabel)}"`,
-      ">",
-    ].join(""),
-    comment.trim(),
-    `${fence}diff`,
-    diff,
-    fence,
-    "</review_comment>",
-  ].join("\n");
 }
 
 export function parseReviewInlineComments(
