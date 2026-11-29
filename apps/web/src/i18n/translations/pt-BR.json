@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "O ambiente SSH não emitiu uma credencial de pareamento.",
   "69c97cece949d88c": "Esse host leva a {label}, outra máquina. Adicione-a como um ambiente próprio.",
   "2e79897eb713ed26": "{label} roda o T3 Code {serverVersion}, mas este desktop está na versão {appVersion}, e aquele servidor não conseguiu aceitar o pareamento. Reinicie o servidor T3 em {label} para que ele rode a {appVersion} e tente novamente.",
+  "915206daf7d56db6": "{label} executa uma build do T3 Code mais antiga que este desktop (servidor {serverVersion}, desktop {appVersion}), então não pode ser pareado com este desktop. Atualize o T3 Code em {label} para a build deste desktop, reinicie o servidor e tente novamente.",
   "e6d4dfcbbe956abf": "Entre no T3 Connect para conectar este ambiente.",
   "e28e8b992d54132a": "A sessão do T3 Connect não está disponível.",
   "4701a911bb621b61": "Não foi possível carregar a credencial principal do desktop: {cause}",

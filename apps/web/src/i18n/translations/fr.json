@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "L’environnement SSH n’a pas émis d’identifiant d’appairage.",
   "69c97cece949d88c": "Cet hôte mène à {label}, une autre machine. Ajoutez-la plutôt comme environnement à part entière.",
   "2e79897eb713ed26": "{label} exécute T3 Code {serverVersion}, mais cette app desktop est en {appVersion}, et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur {label} pour qu’il exécute {appVersion}, puis réessayez.",
+  "915206daf7d56db6": "{label} exécute une version de T3 Code plus ancienne que ce bureau (serveur {serverVersion}, bureau {appVersion}) et ne peut donc pas s’appairer avec ce bureau. Mettez à jour T3 Code sur {label} vers la version de ce bureau, redémarrez son serveur, puis réessayez.",
   "e6d4dfcbbe956abf": "Connectez-vous à T3 Connect pour connecter cet environnement.",
   "e28e8b992d54132a": "La session T3 Connect est indisponible.",
   "4701a911bb621b61": "Impossible de charger l’identifiant principal de l’app desktop : {cause}",

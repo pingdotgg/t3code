@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "El entorno SSH no emitió una credencial de emparejamiento.",
   "69c97cece949d88c": "Ese host lleva a {label}, otra máquina. Añádelo como un entorno propio.",
   "2e79897eb713ed26": "{label} ejecuta T3 Code {serverVersion}, pero este escritorio tiene la {appVersion}, y ese servidor no pudo aceptar su emparejamiento. Reinicia el servidor T3 en {label} para que ejecute la {appVersion} y vuelve a intentarlo.",
+  "915206daf7d56db6": "{label} ejecuta una compilación de T3 Code más antigua que este escritorio (servidor {serverVersion}, escritorio {appVersion}), así que no puede vincularse con este escritorio. Actualiza T3 Code en {label} a la compilación de este escritorio, reinicia su servidor y vuelve a intentarlo.",
   "e6d4dfcbbe956abf": "Inicia sesión en T3 Connect para conectar este entorno.",
   "e28e8b992d54132a": "La sesión de T3 Connect no está disponible.",
   "4701a911bb621b61": "No se pudo cargar la credencial principal del escritorio: {cause}",

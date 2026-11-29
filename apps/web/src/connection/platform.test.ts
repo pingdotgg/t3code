@@ -312,27 +312,31 @@ describe("desktop SSH pairing", () => {
 
   it.effect("blocks with both versions when an older server's CLI refuses to pair", () =>
     Effect.gen(function* () {
-      const bridge = makeBridge([]);
-      const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;
-      vi.spyOn(bridge, "fetchSshEnvironmentDescriptor").mockImplementation(async (url) => ({
-        ...(await fetchDescriptor(url)),
-        serverVersion: "0.1.13",
-      }));
-      const ensure = bridge.ensureSshEnvironment;
-      vi.spyOn(bridge, "ensureSshEnvironment").mockImplementation(async (target, options) => {
-        if (options?.issuePairingToken) {
-          throw new Error(
-            "[ssh_pairing:server_older] The running remote T3 server is older than this desktop.",
-          );
-        }
-        return ensure(target, options);
-      });
+      // Builds of one release share a version number; the older build still blocks pairing.
+      for (const serverVersion of ["0.1.12", APP_VERSION]) {
+        const bridge = makeBridge([]);
+        const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;
+        vi.spyOn(bridge, "fetchSshEnvironmentDescriptor").mockImplementation(async (url) => ({
+          ...(await fetchDescriptor(url)),
+          serverVersion,
+        }));
+        const ensure = bridge.ensureSshEnvironment;
+        vi.spyOn(bridge, "ensureSshEnvironment").mockImplementation(async (target, options) => {
+          if (options?.issuePairingToken) {
+            throw new Error(
+              "[ssh_pairing:server_older] The running remote T3 server is older than this desktop.",
+            );
+          }
+          return ensure(target, options);
+        });
 
-      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+        const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
 
-      expect(error).toBeInstanceOf(ConnectionBlockedError);
-      expect(error.detail).toContain("0.1.13");
-      expect(error.detail).toContain(APP_VERSION);
+        expect(error).toBeInstanceOf(ConnectionBlockedError);
+        expect(error.detail).toContain(`server ${serverVersion}, desktop ${APP_VERSION}`);
+        expect(error.detail).toContain("older build");
+        expect(error.detail).not.toContain("so it runs");
+      }
     }),
   );
 

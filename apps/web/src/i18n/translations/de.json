@@ -2873,6 +2873,7 @@
   "e0465384c9425d24": "Die SSH-Umgebung hat keine Kopplungsdaten ausgestellt.",
   "69c97cece949d88c": "Dieser Host erreicht {label}, einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu.",
   "2e79897eb713ed26": "{label} verwendet T3 Code {serverVersion}, dieser Desktop aber {appVersion}, und der Server konnte die Kopplung nicht annehmen. Starte den T3-Server auf {label} neu, damit er {appVersion} verwendet, und versuche es dann erneut.",
+  "915206daf7d56db6": "{label} läuft mit einem älteren Build von T3 Code als dieser Desktop (Server {serverVersion}, Desktop {appVersion}) und kann sich daher nicht mit diesem Desktop koppeln. Aktualisiere T3 Code auf {label} auf den Build dieses Desktops, starte den Server neu und versuche es dann erneut.",
   "e6d4dfcbbe956abf": "Melde dich bei T3 Connect an, um diese Umgebung zu verbinden.",
   "e28e8b992d54132a": "Die T3-Connect-Sitzung ist nicht verfügbar.",
   "4701a911bb621b61": "Die primären Anmeldedaten des Desktops konnten nicht geladen werden: {cause}",

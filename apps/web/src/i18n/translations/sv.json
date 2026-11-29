@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "SSH-miljön utfärdade ingen parkopplingsuppgift.",
   "69c97cece949d88c": "Den värden når {label}, en annan dator. Lägg till den som en egen miljö i stället.",
   "2e79897eb713ed26": "{label} kör T3 Code {serverVersion}, men den här skrivbordsappen är {appVersion}, och servern kunde inte ta emot parkopplingen. Starta om T3-servern på {label} så att den kör {appVersion} och försök sedan igen.",
+  "915206daf7d56db6": "{label} kör en äldre version av T3 Code än det här skrivbordet (server {serverVersion}, skrivbord {appVersion}) och kan därför inte parkopplas med det. Uppdatera T3 Code på {label} till det här skrivbordets version, starta om servern och försök igen.",
   "e6d4dfcbbe956abf": "Logga in på T3 Connect för att ansluta den här miljön.",
   "e28e8b992d54132a": "T3 Connect-sessionen är inte tillgänglig.",
   "4701a911bb621b61": "Kunde inte läsa in skrivbordsappens primära autentiseringsuppgift: {cause}",

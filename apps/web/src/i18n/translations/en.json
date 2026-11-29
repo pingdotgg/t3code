@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "The SSH environment did not issue a pairing credential.",
   "69c97cece949d88c": "That host reaches {label}, a different machine. Add it as its own environment instead.",
   "2e79897eb713ed26": "{label} runs T3 Code {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the T3 server on {label} so it runs {appVersion}, then retry.",
+  "915206daf7d56db6": "{label} runs an older build of T3 Code than this desktop (server {serverVersion}, desktop {appVersion}), so it cannot pair with this desktop. Update T3 Code on {label} to this desktop's build and restart its server, then retry.",
   "e6d4dfcbbe956abf": "Sign in to T3 Connect to connect this environment.",
   "e28e8b992d54132a": "The T3 Connect session is unavailable.",
   "4701a911bb621b61": "Could not load the desktop primary credential: {cause}",

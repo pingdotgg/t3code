@@ -2876,6 +2876,7 @@
   "e0465384c9425d24": "SSH 环境没有签发配对凭据。",
   "69c97cece949d88c": "该主机连接到的是另一台机器 {label}。请将其作为单独的环境添加。",
   "2e79897eb713ed26": "{label} 运行的是 T3 Code {serverVersion}，但此桌面应用为 {appVersion}，该服务器无法接受其配对。请重启 {label} 上的 T3 服务器使其运行 {appVersion}，然后重试。",
+  "915206daf7d56db6": "{label} 运行的 T3 Code 构建版本比此桌面端旧（服务器 {serverVersion}，桌面端 {appVersion}），因此无法与此桌面端配对。请将 {label} 上的 T3 Code 更新到此桌面端的构建版本并重启其服务器，然后重试。",
   "e6d4dfcbbe956abf": "请登录 T3 Connect 以连接此环境。",
   "e28e8b992d54132a": "T3 Connect 登录状态不可用。",
   "4701a911bb621b61": "无法加载桌面主凭据：{cause}",
