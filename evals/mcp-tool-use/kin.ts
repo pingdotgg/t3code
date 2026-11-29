@@ -1084,11 +1084,7 @@ const fillNotes = (text: string) =>
       (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) =>
         renderSessionChanges(
           input.notes.map((note) =>
-            changeNoteLine(
-              { ...note, at: Date.parse(note.at) },
-              Date.parse(input.now),
-              input.zone,
-            ),
+            changeNoteLine({ ...note, at: Date.parse(note.at) }, Date.parse(input.now), input.zone),
           ),
           [],
         ) ?? "",
