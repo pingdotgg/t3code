@@ -219,6 +219,8 @@ export const RUN_DROPPED = [
   "T3CODE_PORT_DISCOVERY",
   // A rehearsal copy's switch (`serve.rs`): a test server must run its providers.
   "CONN_SERVER_INERT",
+  // preview_run's TypeSafe Jev API (conn-mcp): a real credential and endpoint of this machine.
+  "TYPESAFE_API_KEY", "TYPESAFE_API_URL", "TYPESAFE_MODEL",
 ];
 
 /** The prefix of the cargo runner's temp folders: `conn-run-<runner pid>-XXXXXX`. */
