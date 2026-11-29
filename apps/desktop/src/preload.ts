@@ -196,6 +196,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ...(options === undefined ? {} : { options }),
       }),
     ),
+  finishSshTunnelClaim: (claim, retain) =>
+    ipcRenderer.invoke(IpcChannels.FINISH_SSH_TUNNEL_CLAIM_CHANNEL, { claim, retain }),
   disconnectSshEnvironment: (target) =>
     ipcRenderer.invoke(IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL, target),
   fetchSshEnvironmentDescriptor: (httpBaseUrl) =>

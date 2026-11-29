@@ -72,7 +72,7 @@ function makeBridge(
     getLocalEnvironmentEnabled: () => true,
     ensureSshEnvironment: async (
       target: DesktopSshEnvironmentTarget,
-      ensureOptions?: { issuePairingToken?: boolean },
+      ensureOptions?: { issuePairingToken?: boolean; claimTunnel?: boolean },
     ) => {
       calls.push("ensure");
       return {
@@ -80,7 +80,11 @@ function makeBridge(
         httpBaseUrl: "http://127.0.0.1:3201/",
         wsBaseUrl: "ws://127.0.0.1:3201/",
         pairingToken: ensureOptions?.issuePairingToken === true ? "pairing-token" : null,
+        ...(ensureOptions?.claimTunnel === true ? { tunnelClaim: "claim" } : {}),
       };
+    },
+    finishSshTunnelClaim: async (claim: string, retain: boolean) => {
+      calls.push(`finish:${claim}:${retain}`);
     },
     disconnectSshEnvironment: async () => {
       calls.push("disconnect");
@@ -124,18 +128,45 @@ function makeBridge(
 }
 
 describe("desktop SSH pairing", () => {
-  it.effect("does not consume the credential when adding a route to a different machine", () =>
+  it.effect(
+    "releases the tunnel without consuming the credential when adding a route to a different machine",
+    () =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+
+        const error = yield* provisionDesktopSshEnvironment(
+          makeBridge(calls),
+          TARGET,
+          EnvironmentId.make("some-other-machine"),
+          true,
+        ).pipe(Effect.flip);
+
+        expect(error).toMatchObject({ reason: "configuration" });
+        expect(calls).toEqual(["ensure", "descriptor", "finish:claim:false"]);
+      }),
+  );
+
+  it.effect("releases a tunnel returned after onboarding was interrupted", () =>
     Effect.gen(function* () {
-      const calls: string[] = [];
+      const bridge = makeBridge([]);
+      const setup = pendingSetup();
+      vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
+      const finished = Promise.withResolvers<{ claim: string; retain: boolean }>();
+      vi.spyOn(bridge, "finishSshTunnelClaim").mockImplementation(async (claim, retain) => {
+        finished.resolve({ claim, retain });
+      });
 
-      const error = yield* provisionDesktopSshEnvironment(
-        makeBridge(calls),
-        TARGET,
-        EnvironmentId.make("some-other-machine"),
-      ).pipe(Effect.flip);
+      const pending = yield* Effect.forkChild(
+        provisionDesktopSshEnvironment(bridge, TARGET, undefined, true),
+        { startImmediately: true },
+      );
+      yield* Fiber.interrupt(pending);
+      setup.resolve({ ...SSH_BOOTSTRAP, tunnelClaim: "late-claim" });
 
-      expect(error).toMatchObject({ reason: "configuration" });
-      expect(calls).toEqual(["ensure", "descriptor"]);
+      expect(yield* Effect.promise(() => finished.promise)).toEqual({
+        claim: "late-claim",
+        retain: false,
+      });
     }),
   );
 

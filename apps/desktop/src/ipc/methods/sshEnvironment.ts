@@ -11,6 +11,7 @@ import {
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
   DesktopSshEnvironmentEnsureInputSchema,
+  DesktopSshTunnelClaimResultSchema,
   DesktopSshEnvironmentEnsureResultSchema,
   DesktopSshEnvironmentTargetSchema,
   DesktopSshHttpBaseUrlInputSchema,
@@ -145,6 +146,16 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
         }),
       ),
     );
+  }),
+});
+
+export const finishSshTunnelClaim = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.FINISH_SSH_TUNNEL_CLAIM_CHANNEL,
+  payload: DesktopSshTunnelClaimResultSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.sshEnvironment.finishTunnelClaim")(function* ({ claim, retain }) {
+    const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+    yield* sshEnvironment.finishTunnelClaim(claim, retain);
   }),
 });
 
