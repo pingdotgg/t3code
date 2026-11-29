@@ -6592,16 +6592,22 @@ it.each([
   );
 });
 
-it.each([
-  "user",
-  "approval",
-  "question",
-  "failure",
-  "notification-failure",
-  "system-notice",
-  "pending",
-  "thread-error",
-] as const)("keeps the original response visible for %s", (condition) => {
+function wakeWithLiveItem(
+  condition:
+    | "user"
+    | "approval"
+    | "question"
+    | "turn-failure"
+    | "stopped"
+    | "notification-failure"
+    | "system-notice"
+    | "pending"
+    | "thread-error"
+    | "tool-failure"
+    | "retried-error"
+    | "info-notice"
+    | "mcp-sign-in",
+) {
   const fixture = makeStreamingTimelineFixture("Response");
   const visibleTurnItems = fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem => {
     if (row.item.runId !== fixture.runId) return row;
@@ -6651,7 +6657,40 @@ it.each([
           questions: [],
         },
       };
-    if (condition === "failure") return { ...row, item: { ...row.item, status: "failed" } };
+    if (condition === "tool-failure") return { ...row, item: { ...row.item, status: "failed" } };
+    if (condition === "turn-failure" || condition === "retried-error")
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "error",
+          status: condition === "turn-failure" ? "failed" : "completed",
+          failure: {
+            class: "provider_error",
+            message: "Provider failed",
+            code: null,
+            retryable: true,
+          },
+        },
+      };
+    if (condition === "stopped")
+      return {
+        ...row,
+        item: { ...row.item, type: "run_interrupt_result", message: "Stopped" },
+      };
+    if (condition === "info-notice" || condition === "mcp-sign-in")
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "system_notice",
+          status: "completed",
+          message: "The linear MCP server needs a sign-in.",
+          ...(condition === "info-notice"
+            ? { level: "info" as const }
+            : { mcpSignIn: { server: "linear" } }),
+        },
+      };
     return row;
   });
   const entries = deriveTimelineEntriesFromVisibleTurnItems({
@@ -6668,7 +6707,21 @@ it.each([
     hasPendingRequest: condition === "pending",
     hasThreadError: condition === "thread-error",
   };
-  const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+  return { input, original: applyWorkingWindow(deriveMessagesTimelineRows(input), input) };
+}
+
+it.each([
+  "user",
+  "approval",
+  "question",
+  "turn-failure",
+  "stopped",
+  "notification-failure",
+  "system-notice",
+  "pending",
+  "thread-error",
+] as const)("keeps the original response visible for %s", (condition) => {
+  const { input, original } = wakeWithLiveItem(condition);
   expect(applyBackgroundActivityGroups(original, input)).toBe(original);
   if (condition === "system-notice") {
     expect(original).toContainEqual(
@@ -6818,6 +6871,22 @@ describe("scheduled runs in the wake-ups fold", () => {
     });
   });
 });
+
+it.each(["tool-failure", "retried-error", "info-notice", "mcp-sign-in"] as const)(
+  "folds a wake that carried on past %s",
+  (condition) => {
+    const { input, original } = wakeWithLiveItem(condition);
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    const fold = collapsed.find((row) => row.kind === "background-activity");
+    expect(fold).toMatchObject({ updateCount: 1, runIds: [RunId.make("live-run")] });
+    const opened = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([fold!.id]),
+    });
+    // Opened, the fold hands back the original rows, failed tool look included.
+    expect(opened.filter((row) => row.kind !== "background-activity")).toEqual(original);
+  },
+);
 
 describe("live subagents after their parent turn settles", () => {
   const runId = RunId.make("parent-run");

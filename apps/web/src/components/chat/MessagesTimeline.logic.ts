@@ -3915,20 +3915,20 @@ export function applyBackgroundActivityGroups(
     if (runId == null) continue;
     entryRuns.set(entry.id, runId);
     if (runId === activeRunId) activeRunHasEntries = true;
+    // Failed tool calls the agent carried on from fold; the turn's own failure or stop does not.
     if (
       (entry.kind === "message" &&
         entry.message.role === "user" &&
         entry.message.scheduledTaskId === undefined) ||
       entry.kind === "proposed-plan" ||
-      item?.type === "error" ||
-      item?.type === "system_notice" ||
-      item?.status === "failed" ||
+      (item?.type === "error" && item.status === "failed" && item.parentItemId === null) ||
+      item?.type === "run_interrupt_result" ||
+      // Info notices and MCP sign-in prompts repeat on every run; warnings and errors need a look.
+      (item?.type === "system_notice" && item.level !== "info" && item.mcpSignIn === undefined) ||
       // A failed check is the wake's subject, not a failure of the agent's response.
       (item?.type === "notification" && item.outcome === "failed" && runId === activeRunId) ||
       ((item?.type === "approval_request" || item?.type === "user_input_request") &&
-        (item.status === "pending" || item.status === "running" || item.status === "waiting")) ||
-      (entry.kind === "work" &&
-        (entry.entry.tone === "error" || workEntryDisplayIndicatesToolFailure(entry.entry)))
+        (item.status === "pending" || item.status === "running" || item.status === "waiting"))
     ) {
       excluded.add(runId);
     }
