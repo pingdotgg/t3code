@@ -7,6 +7,8 @@ import {
   type PluginLiveDecision,
   type PluginLiveInitiative,
   type PluginLiveState,
+  type PluginRun,
+  type PluginRunRoleState,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import {
@@ -317,6 +319,63 @@ it("sidebar groups for two environments with the same slug stay separate", () =>
   ]);
   expect(groups.map((g) => g.key)).toEqual(["env-a:alpha", "env-b:alpha"]);
   expect(groups.map((g) => g.environmentId)).toEqual([envA, envB]);
+});
+
+it("a run replaces its own initiative sidebar group while the Board still lists the initiative", () => {
+  const alpha = initiative({ title: "Alpha", orchestratorThreadId: t("orch") });
+  const beta = initiative({ slug: "beta", orchestratorThreadId: t("beta-chat") });
+  const driver: PluginRunRoleState = {
+    role: "driver",
+    threadId: t("driver"),
+    threadIds: [t("driver")],
+    sessionId: null,
+    incarnation: 1,
+    incarnations: 1,
+    model: null,
+    name: null,
+    paneId: null,
+    attachCommand: null,
+  };
+  const run: PluginRun = {
+    slug: "alpha",
+    dir: "/repo",
+    state: "running",
+    stateReason: null,
+    stateAt: null,
+    admission: "open",
+    done: false,
+    needsPersonCount: 0,
+    flags: [],
+    flagsAt: null,
+    lastCheckIn: null,
+    spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
+    roles: {
+      driver,
+      supervisor: {
+        ...driver,
+        role: "supervisor",
+        threadId: t("supervisor"),
+        threadIds: [t("supervisor")],
+      },
+    },
+    messages: [],
+    updatedAt: at,
+    closedAt: null,
+  };
+  const states = [
+    { environmentId: envA, state: live({ initiatives: [alpha, beta], runs: [run] }) },
+    { environmentId: envB, state: live({ initiatives: [alpha], runs: [] }) },
+  ];
+
+  expect(initiativeSidebarGroups(states).map(({ key }) => key)).toEqual([
+    "env-b:alpha",
+    "env-a:beta",
+  ]);
+  expect(boardInitiatives(states).map(({ key }) => key)).toEqual([
+    "env-a:alpha",
+    "env-a:beta",
+    "env-b:alpha",
+  ]);
 });
 
 it("sidebar groups use the title, else the slug, as the label and sort by it", () => {

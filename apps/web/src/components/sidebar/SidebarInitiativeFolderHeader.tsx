@@ -1,16 +1,23 @@
 import type { ContextMenuSource, EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, LayoutDashboardIcon } from "lucide-react";
+import { BanIcon, ChevronDownIcon, EllipsisIcon, LayoutDashboardIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { useEnvironment } from "~/state/environments";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import type { DropInitiativeRequest } from "../../pluginCards/live/DropInitiativeDialog";
 import { useLiveInitiative } from "../../pluginCards/live/liveAtoms";
 import { initiativeProgress } from "../../pluginCards/live/liveStateIndex";
 import type { SidebarGroupStatus } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  useInitiativeDropAvailability,
+  useInitiativeDropReasonText,
+} from "./initiativeDropAvailability";
 import { SidebarGroupStatusText, useSidebarGroupStatusLabel } from "./SidebarGroupStatusText";
 import {
   initiativeGroupHeaderId,
@@ -59,6 +66,70 @@ function useInitiativeWaveText(environmentId: EnvironmentId, slug: string) {
   return { wave, progressLine: merged === null ? wave : `${wave} · ${merged}`, accessibleName };
 }
 
+// Its own component so a live snapshot re-renders only the menu, not the whole header.
+function InitiativeActionsMenu(props: {
+  initiative: SidebarInitiativeRef;
+  rowId: string;
+  onDropInitiative: (request: DropInitiativeRequest) => void;
+}) {
+  const { environmentId, slug, label } = props.initiative;
+  const gt = useGT();
+  const navigate = useNavigate();
+  const drop = useInitiativeDropAvailability(environmentId);
+  const environmentLabel = useEnvironment(environmentId)?.label ?? environmentId;
+  const dropReasonText = useInitiativeDropReasonText();
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={props.rowId}
+                  data-initiative-actions
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("Initiative actions")}
+                />
+              }
+            />
+          }
+        >
+          <EllipsisIcon aria-hidden />
+        </TooltipTrigger>
+        <TooltipPopup>{gt("Initiative actions")}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup side="bottom" align="end">
+        <MenuItem onClick={() => void navigate({ to: "/board", search: { environmentId, slug } })}>
+          <LayoutDashboardIcon aria-hidden />
+          {gt("Open board")}
+        </MenuItem>
+        {drop.kind === "hidden" ? null : (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              disabled={drop.kind === "disabled"}
+              onClick={() => props.onDropInitiative({ environmentId, slug, title: label })}
+            >
+              <BanIcon aria-hidden />
+              <span className="flex min-w-0 flex-col">
+                <span>{gt("Drop initiative…")}</span>
+                {drop.kind === "disabled" ? (
+                  <span className="text-xs text-muted-foreground">
+                    {dropReasonText(drop.reason, environmentLabel)}
+                  </span>
+                ) : null}
+              </span>
+            </MenuItem>
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 /**
  * An initiative drawn as a folder, shaped like a project folder header. In Projects it sits in
  * its project's folder with its wave progress on a line under it; in List it stands alone with
@@ -82,14 +153,24 @@ export function SidebarInitiativeFolderHeader(props: {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  /** Without it the header draws no actions button. */
+  onDropInitiative?: ((request: DropInitiativeRequest) => void) | undefined;
 }) {
-  const { initiative, layout, collapsed } = props;
+  const { initiative, layout, collapsed, onDropInitiative } = props;
   const gt = useGT();
   const rowId = initiativeGroupRowId(initiative.key);
   const waveText = useInitiativeWaveText(initiative.environmentId, initiative.slug);
   const status = layout === "projects" && collapsed ? props.status : null;
   const statusLabel = useSidebarGroupStatusLabel(status, null);
   const boardSearch = { environmentId: initiative.environmentId, slug: initiative.slug };
+  const actionsMenu =
+    onDropInitiative === undefined ? null : (
+      <InitiativeActionsMenu
+        initiative={initiative}
+        rowId={rowId}
+        onDropInitiative={onDropInitiative}
+      />
+    );
   return (
     <SortableSidebarMarker
       sortableId={initiativeGroupHeaderId(initiative.key)}
@@ -152,28 +233,40 @@ export function SidebarInitiativeFolderHeader(props: {
             className={cn(
               "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
               collapsed && "-rotate-90",
+              // In List the actions button is drawn over the chevron.
+              layout === "list" &&
+                actionsMenu !== null &&
+                "group-hover/initiative-folder:invisible group-has-[[data-initiative-actions]:focus-visible]/initiative-folder:invisible group-has-[[data-initiative-actions][data-popup-open]]/initiative-folder:invisible pointer-coarse:invisible",
             )}
           />
         </TooltipTrigger>
         <TooltipPopup>{`${props.projectName} · ${initiative.label}`}</TooltipPopup>
       </Tooltip>
       {layout === "list" ? (
-        // The row's inset, the chevron and its gap: the right edge of the held width.
-        <span className="absolute inset-y-0 right-8 flex items-center">
-          <Link
-            to="/board"
-            search={boardSearch}
-            aria-label={waveText.accessibleName}
-            data-testid="sidebar-initiative-board-link"
-            data-sidebar-action-for={rowId}
-            className="rounded-sm text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            {waveText.wave}
-          </Link>
-        </span>
+        <>
+          {/* The row's inset, the chevron and its gap: the right edge of the held width. */}
+          <span className="absolute inset-y-0 right-8 flex items-center">
+            <Link
+              to="/board"
+              search={boardSearch}
+              aria-label={waveText.accessibleName}
+              data-testid="sidebar-initiative-board-link"
+              data-sidebar-action-for={rowId}
+              className="rounded-sm text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              {waveText.wave}
+            </Link>
+          </span>
+          {actionsMenu === null ? null : (
+            <span className="absolute inset-y-0 right-1 flex items-center opacity-0 focus-within:opacity-100 group-hover/initiative-folder:opacity-100 pointer-coarse:opacity-100 has-[[data-popup-open]]:opacity-100">
+              {actionsMenu}
+            </span>
+          )}
+        </>
       ) : (
         <>
-          <span className="absolute top-0 right-6 flex h-8 items-center opacity-0 focus-within:opacity-100 group-hover/initiative-folder:opacity-100 pointer-coarse:opacity-100">
+          <span className="absolute top-0 right-6 flex h-8 items-center opacity-0 focus-within:opacity-100 group-hover/initiative-folder:opacity-100 pointer-coarse:opacity-100 has-[[data-popup-open]]:opacity-100">
+            {actionsMenu}
             <Tooltip>
               <TooltipTrigger
                 render={

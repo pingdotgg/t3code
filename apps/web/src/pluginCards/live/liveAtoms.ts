@@ -5,10 +5,13 @@ import type {
   PluginLiveCliSession,
   PluginLiveInitiative,
   PluginLiveState,
+  PluginRun,
+  PluginRunRole,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { findRunForThread } from "@t3tools/client-runtime/runs/presentation";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -29,6 +32,7 @@ import {
   type InitiativeNeedsYouItem,
   type InitiativeSidebarGroup,
 } from "./liveStateIndex";
+import { runSidebarGroups, type RunSidebarGroup } from "./runsIndex";
 
 interface EnvironmentLiveSnapshot {
   readonly status: "loading" | "ready" | "failed";
@@ -60,10 +64,16 @@ const environmentLiveAtom = Atom.family((environmentId: EnvironmentId) => {
 // re-renders only when its own answer changes.
 const liveSelectorAtom = <Key extends string, A>(
   select: (state: PluginLiveState | null, key: Key) => A,
+  equal?: (previous: A, next: A) => boolean,
 ) =>
   Atom.family((environmentId: EnvironmentId) =>
     Atom.family((key: Key) =>
-      Atom.make((get): A => select(get(environmentLiveAtom(environmentId)).state, key)),
+      Atom.make((get): A => {
+        const next = select(get(environmentLiveAtom(environmentId)).state, key);
+        if (equal === undefined) return next;
+        const previous = get.self<A>();
+        return Option.isSome(previous) && equal(previous.value, next) ? previous.value : next;
+      }),
     ),
   );
 
@@ -71,6 +81,36 @@ const threadHasOpenDecisionAtom = liveSelectorAtom(hasOpenDecision);
 const threadInitiativeAtom = liveSelectorAtom(initiativeForThread);
 const threadCliSessionAtom = liveSelectorAtom(cliSessionForThread);
 const liveInitiativeAtom = liveSelectorAtom(liveInitiative);
+
+/** @public */
+export interface EnvironmentRuns {
+  readonly status: "loading" | "ready" | "failed";
+  readonly live: PluginLiveState | null;
+  readonly runs: ReadonlyArray<PluginRun>;
+}
+
+const EMPTY_RUNS: ReadonlyArray<PluginRun> = [];
+const loadingEnvironmentRunsAtom = Atom.make<EnvironmentRuns>({
+  status: "loading",
+  live: null,
+  runs: EMPTY_RUNS,
+});
+const environmentRunsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): EnvironmentRuns => {
+    const { status, state } = get(environmentLiveAtom(environmentId));
+    return { status, live: state, runs: state?.runs ?? EMPTY_RUNS };
+  }),
+);
+
+const noThreadRunAtom = Atom.make(null);
+const threadRunAtom = liveSelectorAtom(
+  (state, threadId: ThreadId) => {
+    if (state === null) return null;
+    const match = findRunForThread(state.runs ?? EMPTY_RUNS, threadId);
+    return match === null ? null : { ...match, live: state };
+  },
+  (previous, next) => previous?.role === next?.role && Equal.equals(previous?.run, next?.run),
+);
 
 const anyThreadHasOpenDecisionAtom = Atom.family((key: string) => {
   const threads: ReadonlyArray<ScopedThreadRef> = JSON.parse(key);
@@ -114,6 +154,32 @@ const sidebarGroupsAtom = Atom.family((key: string) => {
     const next = initiativeSidebarGroups(environmentStates(get, environmentIds));
     const previous = get.self<ReadonlyArray<InitiativeSidebarGroup>>();
     // An as-of-only change must not re-partition the sidebar.
+    return Option.isSome(previous) && Equal.equals(previous.value, next) ? previous.value : next;
+  });
+});
+
+const runSidebarStateAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): PluginLiveState | null => {
+    const { state } = get(environmentLiveAtom(environmentId));
+    if (!state?.runs?.length) return null;
+    const previous = Option.getOrNull(get.self<PluginLiveState | null>());
+    // Snapshot timestamps alone must not re-partition the sidebar.
+    return previous !== null && Equal.equals(previous, { ...state, asOf: previous.asOf })
+      ? previous
+      : state;
+  }),
+);
+
+const runSidebarGroupsAtom = Atom.family((key: string) => {
+  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
+  return Atom.make((get): ReadonlyArray<RunSidebarGroup> => {
+    const next = runSidebarGroups(
+      environmentIds.map((environmentId) => ({
+        environmentId,
+        state: get(runSidebarStateAtom(environmentId)),
+      })),
+    );
+    const previous = get.self<ReadonlyArray<RunSidebarGroup>>();
     return Option.isSome(previous) && Equal.equals(previous.value, next) ? previous.value : next;
   });
 });
@@ -219,6 +285,41 @@ export function useInitiativeSidebarGroups(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlyArray<InitiativeSidebarGroup> {
   return useAtomValue(sidebarGroupsAtom(environmentIdsKey(environmentIds)));
+}
+
+/** @public */
+export function useEnvironmentRuns(environmentId: EnvironmentId | null): EnvironmentRuns {
+  return useAtomValue(
+    environmentId === null ? loadingEnvironmentRunsAtom : environmentRunsAtom(environmentId),
+  );
+}
+
+/** @public */
+export function readEnvironmentRuns(environmentId: EnvironmentId): EnvironmentRuns {
+  return appAtomRegistry.get(environmentRunsAtom(environmentId));
+}
+
+/** @public */
+export function useThreadRun(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
+): {
+  readonly run: PluginRun;
+  readonly role: PluginRunRole;
+  readonly live: PluginLiveState;
+} | null {
+  return useAtomValue(
+    environmentId === null || threadId === null
+      ? noThreadRunAtom
+      : threadRunAtom(environmentId)(threadId),
+  );
+}
+
+/** @public */
+export function useRunSidebarGroups(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<RunSidebarGroup> {
+  return useAtomValue(runSidebarGroupsAtom(environmentIdsKey(environmentIds)));
 }
 
 export function useBoardInitiatives(environmentIds: ReadonlyArray<EnvironmentId>): BoardState {

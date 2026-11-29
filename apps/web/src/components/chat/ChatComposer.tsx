@@ -289,6 +289,10 @@ import {
   usePreparingComposerImages,
 } from "./preparingComposerImages";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { runMessageDraft } from "@t3tools/client-runtime/runs/presentation";
+import { RunComposerControls, useRunComposerHintText } from "./runs/RunComposerControls";
+import { runComposerHint, runComposerHintBlocksSend } from "./runs/runComposer.logic";
+import type { RunComposerSteering } from "./runs/useRunComposer";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -399,6 +403,8 @@ export interface ChatComposerProps {
   sideChatDisabledReason?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Set in a run's thread: the composer steers the run instead of starting a turn. */
+  runSteering?: RunComposerSteering | null;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -516,10 +522,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
-    isSendBusy,
+    isSendBusy: externalIsSendBusy,
     canResume,
     isRevertingCheckpoint = false,
     sendDisabledReason: externalSendDisabledReason,
+    runSteering = null,
     isPreparingWorktree,
     canSteer,
     environmentUnavailable,
@@ -579,6 +586,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     editingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
   } = props;
+  const isSendBusy = externalIsSendBusy || runSteering?.sending === true;
   const {
     activePendingProgress: incomingPendingProgress,
     activePendingResolvedAnswers,
@@ -920,8 +928,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     lockedInstanceId:
       activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,
   });
+  // A run message goes to the run's terminal session, not through a provider on this thread.
   const noProviderAvailable =
-    selectedProviderEntry === undefined && multipleModelSelections === null;
+    runSteering === null && selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
@@ -930,6 +939,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
+  const runHint =
+    runSteering === null
+      ? null
+      : runComposerHint({
+          draft: runMessageDraft({
+            text: prompt,
+            to: runSteering.recipient,
+            attachmentSizes: [...composerImages, ...composerFiles].map(
+              (attachment) => attachment.sizeBytes,
+            ),
+          }),
+          blockedReason: runSteering.blockedReason,
+          stuckRecipient: runSteering.stuckRecipient,
+        });
+  const runHintText = useRunComposerHintText(runHint, runSteering?.blockedReason ?? null);
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -955,13 +979,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
   );
   const sendDisabledReason =
-    externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? "Select at least one model." : null) ??
-    (activePendingProgress
-      ? attachmentBlockReason
-      : (attachmentBlockReason ??
-        runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
+    runSteering !== null
+      ? (externalSendDisabledReason ?? (runComposerHintBlocksSend(runHint) ? runHintText : null))
+      : (externalSendDisabledReason ??
+        (multipleModelSelections?.length === 0 ? "Select at least one model." : null) ??
+        (activePendingProgress
+          ? attachmentBlockReason
+          : (attachmentBlockReason ??
+            runtimeModeCeilingDenial ??
+            (multipleModelSelections === null ? providerSendBlockReason : null))));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
@@ -1009,7 +1035,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
   const {
-    trigger: composerTrigger,
+    trigger: detectedComposerTrigger,
     setTrigger: setComposerTrigger,
     resolveTrigger: resolveComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
@@ -1017,6 +1043,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerTriggerState(() =>
     isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
   );
+  // A run session refuses a leading "/", and its skills are not this thread's provider's.
+  const composerTrigger =
+    runSteering !== null &&
+    (detectedComposerTrigger?.kind === "slash-command" || detectedComposerTrigger?.kind === "skill")
+      ? null
+      : detectedComposerTrigger;
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -2376,6 +2408,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
   const offeredPromptSuggestion =
+    runSteering === null &&
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -2505,7 +2538,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
-  const composerControls = (
+  const composerControls = runSteering ? (
+    <RunComposerControls steering={runSteering} hint={runHint} hintText={runHintText} />
+  ) : (
     <ComposerControlsBar
       environmentId={environmentId}
       workspaceCwd={gitCwd}
@@ -3734,11 +3769,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             : activePendingProgress.activeQuestion?.options.length === 0
                               ? "Type your answer"
                               : "Type your own answer, or leave this blank to use the selected option"
-                          : projectSelectionRequired
-                            ? "Choose a project above to start a thread"
-                            : showProviderUnavailable
-                              ? "Enable a provider in Settings to send a message"
-                              : (offeredPromptSuggestion ?? DEFAULT_COMPOSER_PLACEHOLDER)
+                          : runSteering
+                            ? runSteering.placeholder
+                            : projectSelectionRequired
+                              ? "Choose a project above to start a thread"
+                              : showProviderUnavailable
+                                ? "Enable a provider in Settings to send a message"
+                                : (offeredPromptSuggestion ?? DEFAULT_COMPOSER_PLACEHOLDER)
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

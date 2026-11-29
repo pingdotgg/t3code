@@ -55,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -187,6 +188,7 @@ import {
   groupSidebarFolders,
   nestSpawnedThreads,
   partitionInitiativeThreads,
+  partitionRunThreads,
   placeListInitiatives,
   isSidebarThreadNeedingYou,
   selectNeedsYouThreads,
@@ -295,6 +297,16 @@ import {
   type SidebarInitiativeRef,
 } from "./sidebar/SidebarInitiativeFolderHeader";
 import { SidebarSpawnedChildRow, spawnedChildItemId } from "./sidebar/SidebarSpawnedChildRow";
+import { runGroupSortableId, SidebarRunGroup } from "./sidebar/SidebarRunGroup";
+import {
+  foldedGroupRowId,
+  foldedGroupSortableId,
+  SidebarFoldedGroupRow,
+} from "./sidebar/SidebarFoldedGroupRow";
+import {
+  readInitiativeDropAvailability,
+  useInitiativeDropReasonText,
+} from "./sidebar/initiativeDropAvailability";
 import {
   initiativeGroupHeaderId,
   initiativeGroupRowId,
@@ -306,7 +318,12 @@ import {
   readThreadCliSession,
   useInitiativeSidebarGroups,
   useOpenDecisionThreadKeys,
+  useRunSidebarGroups,
 } from "../pluginCards/live/liveAtoms";
+import {
+  DropInitiativeDialog,
+  type DropInitiativeRequest,
+} from "../pluginCards/live/DropInitiativeDialog";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -373,6 +390,10 @@ const SPAWNED_EXPANDED_KEY = "t3code:sidebar:spawned-expanded";
 const SpawnedExpandedSchema = Schema.Record(Schema.String, Schema.Literal(true));
 const NO_EXPANDED_SPAWNED: Readonly<Record<string, true>> = {};
 const NO_SPAWNED_CHILDREN: readonly EnvironmentThreadShell[] = [];
+const FOLDED_EXPANDED_KEY = "t3code:sidebar:folded-expanded";
+const FoldedExpandedSchema = Schema.Record(Schema.String, Schema.Literal(true));
+const NO_EXPANDED_FOLDED: Readonly<Record<string, true>> = {};
+const DROP_INITIATIVE_MENU_ID = "drop-initiative";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -424,6 +445,8 @@ type SidebarRenderItem =
       readonly groupKey: string;
     }
   | { readonly kind: "spawned-child"; readonly key: string }
+  | { readonly kind: "run-group"; readonly groupKey: string }
+  | { readonly kind: "folded-group"; readonly groupKey: string; readonly expanded: boolean }
   | { readonly kind: "needs-you-header" }
   | { readonly kind: "needs-you-row"; readonly key: string; readonly section: SidebarSection };
 
@@ -433,6 +456,10 @@ function sidebarRenderItemId(item: SidebarRenderItem): string {
       return spawnedChildItemId(item.key);
     case "initiative-header":
       return initiativeGroupHeaderId(item.groupKey);
+    case "run-group":
+      return runGroupSortableId(item.groupKey);
+    case "folded-group":
+      return foldedGroupSortableId(item.groupKey);
     case "initiative-row":
     case "needs-you-row":
       return item.key;
@@ -564,6 +591,7 @@ function useSidebarThreads(input: {
     Schema.Boolean,
   );
   const liveInitiativeGroups = useInitiativeSidebarGroups(connectedEnvironmentIds);
+  const liveRunGroups = useRunSidebarGroups(connectedEnvironmentIds);
   const openDecisionThreadKeys = useOpenDecisionThreadKeys(connectedEnvironmentIds);
   const [collapsedInitiatives, setCollapsedInitiatives] = useLocalStorage(
     INITIATIVE_COLLAPSED_KEY,
@@ -574,6 +602,11 @@ function useSidebarThreads(input: {
     SPAWNED_EXPANDED_KEY,
     NO_EXPANDED_SPAWNED,
     SpawnedExpandedSchema,
+  );
+  const [expandedFolded, setExpandedFolded] = useLocalStorage(
+    FOLDED_EXPANDED_KEY,
+    NO_EXPANDED_FOLDED,
+    FoldedExpandedSchema,
   );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
@@ -611,9 +644,17 @@ function useSidebarThreads(input: {
     snoozed: partition.snoozedThreads,
     settled: partition.settledThreads,
   };
+  // Role threads leave every list first, so neither "Needs you" nor an initiative can take one.
+  const runs = partitionRunThreads(sections, liveRunGroups, {
+    routeThreadKey: routeRowThreadKey,
+  });
+  const runSections = runs.remaining;
+  const runGroups = runs.groups;
   const decisionKeys = new Set(openDecisionThreadKeys);
   const needsYou = needsYouFirst
-    ? selectNeedsYouThreads(sections, (thread) => isSidebarThreadNeedingYou(thread, decisionKeys))
+    ? selectNeedsYouThreads(runSections, (thread) =>
+        isSidebarThreadNeedingYou(thread, decisionKeys),
+      )
     : NO_NEEDS_YOU;
   const notNeedingYou = (list: readonly EnvironmentThreadShell[]) =>
     needsYou.keys.size === 0
@@ -626,7 +667,7 @@ function useSidebarThreads(input: {
     ? needsYou.threads
     : routeThreadOnly(needsYou.threads, routeAnchorKey);
 
-  const initiatives = partitionInitiativeThreads(sections, liveInitiativeGroups, {
+  const initiatives = partitionInitiativeThreads(runSections, liveInitiativeGroups, {
     routeThreadKey: listRouteAnchorKey,
     collapsedKeys: collapsedInitiatives,
   });
@@ -665,6 +706,43 @@ function useSidebarThreads(input: {
         : null,
     };
   });
+  const holdsListRoute = (thread: EnvironmentThreadShell) =>
+    threadShellKey(thread) === listRouteAnchorKey;
+  // A collapsed shelf still lists the group holding the open thread, and draws it open.
+  const foldedExpanded = (groupKey: string) =>
+    !settledShelfExpanded || expandedFolded[groupKey] === true;
+  const foldedGroups = [
+    ...initiatives.settledGroups.map((entry) => {
+      const expanded = foldedExpanded(entry.group.key);
+      const drawn = expanded
+        ? entry.members
+        : entry.members.filter(({ thread }) => holdsListRoute(thread));
+      return {
+        kind: "initiative" as const,
+        key: entry.group.key,
+        label: entry.group.label,
+        threadCount: entry.members.length,
+        holdsRoute: entry.members.some(({ thread }) => holdsListRoute(thread)),
+        expanded,
+        threads:
+          needsYou.keys.size === 0
+            ? drawn
+            : drawn.filter(({ thread }) => !needsYou.keys.has(threadShellKey(thread))),
+      };
+    }),
+    ...runs.settledGroups.map((entry) => ({
+      kind: "run" as const,
+      key: entry.group.key,
+      label: entry.group.label,
+      threadCount: entry.members.length,
+      holdsRoute: entry.routeRole !== null,
+      expanded: foldedExpanded(entry.group.key),
+      entry,
+    })),
+  ];
+  const listedFoldedGroups = settledShelfExpanded
+    ? foldedGroups
+    : foldedGroups.filter((group) => group.holdsRoute);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
@@ -674,7 +752,9 @@ function useSidebarThreads(input: {
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
   const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+    settledThreads.length +
+    foldedGroups.length +
+    olderSettledShelf.unloadedCount(partition.visibleThreads);
   const visibleSettledThreads = (() => {
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
     if (
@@ -704,12 +784,13 @@ function useSidebarThreads(input: {
           groups: folderGroups,
           threads: placedActiveThreads,
           initiatives: initiativeGroups,
+          runs: runGroups,
           keepEmpty,
         });
   const listInbox =
     folderGroups === null
       ? placeListInitiatives({
-          inboxOrder: sections.active,
+          inboxOrder: runSections.active,
           remaining: placedActiveThreads,
           groups: initiativeGroups,
           hiddenKeys: needsYou.keys,
@@ -717,6 +798,7 @@ function useSidebarThreads(input: {
       : null;
   // An initiative whose project has no folder sits after the pins.
   const flatInitiativeGroups = folderPlacement?.unplacedInitiatives ?? [];
+  const flatRunGroups = folderPlacement?.unplacedRuns ?? runGroups;
   const projectFolders =
     folderPlacement === null
       ? null
@@ -730,6 +812,7 @@ function useSidebarThreads(input: {
               group: folder.group,
               collapsed,
               initiatives: folder.initiatives,
+              runs: folder.runs,
               routeMember: null,
               threads: notNeedingYou(folder.threads),
               status: null,
@@ -752,10 +835,16 @@ function useSidebarThreads(input: {
               }
             }
           }
+          const hiddenRunMembers = folder.runs.flatMap((entry) =>
+            entry.members
+              .map(({ thread }) => thread)
+              .filter((thread) => threadShellKey(thread) !== routeRowThreadKey),
+          );
           // Own threads first: they are ordered by latest activity, so the first is the freshest.
           const hiddenThreads = [
             ...folder.threads.filter((thread) => threadShellKey(thread) !== listRouteAnchorKey),
             ...hiddenMembers,
+            ...hiddenRunMembers,
           ];
           const routeAnchor =
             routeMember?.thread ??
@@ -769,6 +858,7 @@ function useSidebarThreads(input: {
             group: folder.group,
             collapsed,
             initiatives: [],
+            runs: folder.runs.filter((entry) => entry.routeRole !== null),
             routeMember,
             threads: routeThreadOnly(folder.threads, listRouteAnchorKey),
             status: resolveSidebarGroupStatus([...hiddenThreads, ...nestedChildren], decisionKeys),
@@ -814,6 +904,9 @@ function useSidebarThreads(input: {
         ])),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
+    ...listedFoldedGroups.flatMap((group) =>
+      group.kind === "initiative" ? group.threads.map(({ thread }) => thread) : [],
+    ),
     ...renderedSettledThreads,
   ]);
   return {
@@ -836,7 +929,10 @@ function useSidebarThreads(input: {
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
-    hiddenSettledCount: Math.max(0, settledCount - visibleSettledThreads.length),
+    hiddenSettledCount: Math.max(
+      0,
+      settledCount - foldedGroups.length - visibleSettledThreads.length,
+    ),
     showMoreSettled: () =>
       setSettledTail((current) => ({
         scopeKey: current.scopeKey,
@@ -858,6 +954,15 @@ function useSidebarThreads(input: {
     initiativeGroups,
     flatInitiativeGroups,
     initiativeThreadCount: initiativeGroups.reduce((sum, entry) => sum + entry.members.length, 0),
+    runGroupCount: runGroups.length,
+    flatRunGroups,
+    foldedGroups: listedFoldedGroups,
+    toggleFoldedGroup: (groupKey: string) =>
+      setExpandedFolded((current) =>
+        current[groupKey] === true
+          ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== groupKey))
+          : { ...current, [groupKey]: true },
+      ),
     toggleInitiativeGroup: (groupKey: string) =>
       setCollapsedInitiatives((current) =>
         current[groupKey] === true
@@ -1600,6 +1705,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       })();
     },
   );
+  const [dropRequest, setDropRequest] = useState<DropInitiativeRequest | null>(null);
+  const dropReasonText = useInitiativeDropReasonText();
   const handleInitiativeFolderContextMenu = useStableCallback(
     (
       initiative: SidebarInitiativeRef,
@@ -1608,15 +1715,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show([{ id: "open-board", label: gt("Open board") }], position, source),
-        );
-        if (clicked._tag === "Failure" || clicked.value !== "open-board") return;
-        void router.navigate({
-          to: "/board",
-          search: { environmentId: initiative.environmentId, slug: initiative.slug },
+      const { environmentId, slug, label } = initiative;
+      // Read at open time so the menu never offers Drop from a snapshot older than the click.
+      const drop = readInitiativeDropAvailability(environmentId);
+      const items: ContextMenuItem[] = [{ id: "open-board", label: gt("Open board") }];
+      if (drop.kind !== "hidden") {
+        items.push({
+          id: DROP_INITIATIVE_MENU_ID,
+          label: gt("Drop initiative…"),
+          destructive: true,
+          separatorBefore: true,
+          ...(drop.kind === "disabled"
+            ? {
+                disabled: true,
+                detail: dropReasonText(
+                  drop.reason,
+                  environmentLabelById.get(environmentId) ?? environmentId,
+                ),
+              }
+            : {}),
         });
+      }
+      void (async () => {
+        const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
+        if (clicked._tag === "Failure") return;
+        if (clicked.value === DROP_INITIATIVE_MENU_ID) {
+          setDropRequest({ environmentId, slug, title: label });
+          return;
+        }
+        if (clicked.value !== "open-board") return;
+        void router.navigate({ to: "/board", search: { environmentId, slug } });
       })();
     },
   );
@@ -1653,6 +1781,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     initiativeGroups,
     flatInitiativeGroups,
     initiativeThreadCount,
+    runGroupCount,
+    flatRunGroups,
+    foldedGroups,
+    toggleFoldedGroup,
     toggleInitiativeGroup,
     toggleProjectFolder,
     renderedSettledThreads,
@@ -2301,6 +2433,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedThreads.length +
         needsYouCount +
         initiativeThreadCount +
+        runGroupCount +
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
@@ -2342,10 +2475,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     // Before the divider, so a drag's "Active" boundary still sits right above the inbox.
     for (const entry of flatInitiativeGroups) pushInitiative(entry);
+    for (const entry of flatRunGroups) items.push({ kind: "run-group", groupKey: entry.group.key });
     items.push({ kind: "marker", marker: "pinned-divider" });
     items.push({ kind: "marker", marker: "active-placeholder" });
     // Folder-placed groups render inside their folders, which the active placeholder draws.
     for (const folder of projectFolders ?? []) {
+      for (const entry of folder.runs) items.push({ kind: "run-group", groupKey: entry.group.key });
       for (const entry of folder.initiatives) pushInitiative(entry);
       if (folder.routeMember !== null) {
         items.push(
@@ -2379,6 +2514,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
+    for (const folded of foldedGroups) {
+      items.push({ kind: "folded-group", groupKey: folded.key, expanded: folded.expanded });
+      if (folded.kind === "initiative") {
+        items.push(
+          ...withSpawned(
+            folded.threads.map(({ thread }) => ({
+              kind: "initiative-row" as const,
+              key: threadShellKey(thread),
+              section: "settled" as const,
+              groupKey: folded.key,
+            })),
+          ),
+        );
+      } else if (folded.expanded || folded.holdsRoute) {
+        items.push({ kind: "run-group", groupKey: folded.key });
+      }
+    }
     items.push(...withSpawned(settledRows));
     return items;
   })();
@@ -3711,6 +3863,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           pinnedThreads.length +
             needsYouCount +
             initiativeThreadCount +
+            runGroupCount +
             activeThreads.length +
             workingThreads.length +
             snoozedThreads.length ===
@@ -4004,6 +4157,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             status={entry.status}
                             onToggle={toggleInitiativeGroup}
                             onContextMenu={handleInitiativeFolderContextMenu}
+                            onDropInitiative={setDropRequest}
                           />
                         );
                         if (layout === "projects") {
@@ -4044,16 +4198,87 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             ];
                       };
+                      const renderRunGroup = (
+                        entry: (typeof flatRunGroups)[number],
+                        folded: boolean,
+                        parentRow?: string,
+                      ) => (
+                        <SidebarRunGroup
+                          key={runGroupSortableId(entry.group.key)}
+                          group={entry.group}
+                          folded={folded}
+                          routeRole={entry.routeRole}
+                          folderRow={parentRow}
+                          onDropInitiative={setDropRequest}
+                        />
+                      );
                       // Folder-placed groups draw inside their folders, not at their list item.
                       const initiativeAtItemByKey = new Map(
                         (projectFolders === null ? initiativeGroups : flatInitiativeGroups).map(
                           (entry) => [entry.group.key, entry] as const,
                         ),
                       );
+                      const runAtItemByKey = new Map<
+                        string,
+                        { readonly entry: (typeof flatRunGroups)[number]; readonly folded: boolean }
+                      >([
+                        ...flatRunGroups.map(
+                          (entry) => [entry.group.key, { entry, folded: false }] as const,
+                        ),
+                        ...foldedGroups.flatMap((group) =>
+                          group.kind === "run"
+                            ? [[group.key, { entry: group.entry, folded: true }] as const]
+                            : [],
+                        ),
+                      ]);
+                      const foldedByKey = new Map(
+                        foldedGroups.map((group) => [group.key, group] as const),
+                      );
                       for (const item of sidebarListItems) {
                         if (item.kind === "initiative-header") {
                           const entry = initiativeAtItemByKey.get(item.groupKey);
                           if (entry !== undefined) items.push(...renderInitiativeGroup(entry));
+                          continue;
+                        }
+                        if (item.kind === "run-group") {
+                          const placed = runAtItemByKey.get(item.groupKey);
+                          if (placed !== undefined) {
+                            items.push(
+                              renderRunGroup(
+                                placed.entry,
+                                placed.folded,
+                                placed.folded ? foldedGroupRowId(item.groupKey) : undefined,
+                              ),
+                            );
+                          }
+                          continue;
+                        }
+                        if (item.kind === "folded-group") {
+                          const folded = foldedByKey.get(item.groupKey);
+                          if (folded === undefined) continue;
+                          items.push(
+                            <SidebarFoldedGroupRow
+                              key={foldedGroupSortableId(folded.key)}
+                              groupKey={folded.key}
+                              label={folded.label}
+                              threadCount={folded.threadCount}
+                              expanded={folded.expanded}
+                              onToggle={toggleFoldedGroup}
+                            />,
+                          );
+                          if (folded.kind === "initiative") {
+                            items.push(
+                              ...folded.threads.flatMap(({ thread }) =>
+                                renderThreadRowWithChildren(
+                                  thread,
+                                  "settled",
+                                  undefined,
+                                  folded.key,
+                                  foldedGroupRowId(folded.key),
+                                ),
+                              ),
+                            );
+                          }
                           continue;
                         }
                         // Headers draw their whole group, and every row draws its spawned children.
@@ -4110,6 +4335,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onContextMenu={handleProjectFolderContextMenu}
                               />,
                             );
+                            for (const entry of folder.runs) {
+                              items.push(renderRunGroup(entry, false, folderRow));
+                            }
                             for (const entry of folder.initiatives) {
                               items.push(...renderInitiativeGroup(entry, folderRow));
                             }
@@ -4229,7 +4457,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 label="Settled"
                                 showHint={
                                   from !== null &&
-                                  (renderedSettledThreads.length === 0 ||
+                                  (renderedSettledThreads.length + foldedGroups.length === 0 ||
                                     (from === "settled" &&
                                       renderedSettledThreads.length === 1 &&
                                       dragTargetSection !== null &&
@@ -4275,6 +4503,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter />
+      <DropInitiativeDialog request={dropRequest} onClose={() => setDropRequest(null)} />
     </SidebarFolderDrop>
   );
 }
