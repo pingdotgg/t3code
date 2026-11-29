@@ -593,11 +593,18 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
-/** Keeps the first Slack surface with the singleton id and drops an invalid persisted conversation. */
-function withValidSlackSurface(surfaces: ReadonlyArray<RightPanelSurface>): RightPanelSurface[] {
+const isPersistedSurface = (surface: unknown): surface is RightPanelSurface =>
+  typeof surface === "object" &&
+  surface !== null &&
+  typeof (surface as { id?: unknown }).id === "string" &&
+  typeof (surface as { kind?: unknown }).kind === "string";
+
+/** Drops non-surface entries and invalid Slack conversations, and keeps only the first Slack surface with the singleton id. */
+function withValidSlackSurface(surfaces: ReadonlyArray<unknown>): RightPanelSurface[] {
   let kept = false;
   return surfaces.flatMap<RightPanelSurface>((surface) => {
-    if (surface?.kind !== "slack") return [surface];
+    if (!isPersistedSurface(surface)) return [];
+    if (surface.kind !== "slack") return [surface];
     if (surface.id !== "slack" || kept) return [];
     kept = true;
     const conversation = (surface as { conversation?: unknown }).conversation;
@@ -657,6 +664,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 threadState && typeof threadState === "object" ? threadState : null;
               const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
+                    if (!isPersistedSurface(surface)) return [];
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "plan" || kind === "agents") return [];
                     if (

@@ -1382,10 +1382,16 @@ describe("slack surface", () => {
             isOpen: true,
             activeSurfaceId: "slack:other",
             surfaces: [
+              null,
+              "slack",
+              7,
+              { kind: "slack" },
+              { id: 1, kind: "slack" },
               { id: "slack:other", kind: "slack", conversation: thread },
               { id: "slack", kind: "slack", conversation: channel },
               { id: "slack", kind: "slack", conversation: thread },
               { id: "slack", kind: "slack", conversation: { channelId: "not-a-channel" } },
+              { id: "diff", kind: "diff" },
             ],
           },
         },
@@ -1398,6 +1404,7 @@ describe("slack surface", () => {
         await useRightPanelStore.persist.rehydrate();
       }
       expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: channel }]);
+      expect(panel().surfaces.map((surface) => surface.id)).toEqual(["slack", "diff"]);
       expect(panel().activeSurfaceId).toBe("slack");
     },
   );

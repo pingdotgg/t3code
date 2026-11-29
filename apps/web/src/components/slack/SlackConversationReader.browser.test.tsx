@@ -299,13 +299,26 @@ it("hides Mark as unread when Slack has already read the newest message", async 
   expect(screen.container.querySelector("[aria-label='Mark as unread']")).toBeNull();
 });
 
-it("keeps the conversation on screen when marking seen fails", async () => {
+it("keeps the conversation on screen when marking seen fails, and writes it again when the window refocuses", async () => {
   const { registry } = setup();
-  state.markSeen = vi.fn(async () => AsyncResult.failure(Cause.fail(new Error("offline"))));
+  state.markSeen = vi
+    .fn()
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))))
+    .mockResolvedValue(AsyncResult.success(undefined));
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   await using screen = await render(reader(registry));
   await expect.element(screen.getByText("Message 4")).toBeVisible();
   expect(state.markSeen).toHaveBeenCalledTimes(1);
   expect(messageTexts(screen.container)).toHaveLength(4);
+
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(state.markSeen).toHaveBeenCalledTimes(2);
+  expect(state.markSeen).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, ts: ts(4) },
+  });
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(state.markSeen).toHaveBeenCalledTimes(2);
 });
 
 it("calls back on Esc", async () => {
@@ -589,7 +602,40 @@ it("keeps reading newer pages until the cursor ends", async () => {
   });
 });
 
-it("stops after five newer pages when the cursor never ends", async () => {
+it("keeps reading past five newer pages until the cursor ends", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi.fn();
+  for (let page = 5; page <= 10; page += 1) {
+    state.read.mockResolvedValueOnce(
+      AsyncResult.success(
+        conversation({
+          messages: [message(page)],
+          ...(page < 10 ? { nextCursor: `n${page}` } : {}),
+        }),
+      ),
+    );
+  }
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ts: ts(10) })]));
+  await expect.element(screen.getByText("Message 10")).toBeVisible();
+  expect(messageTexts(screen.container).slice(-6)).toEqual([
+    "Message 5",
+    "Message 6",
+    "Message 7",
+    "Message 8",
+    "Message 9",
+    "Message 10",
+  ]);
+  expect(state.read).toHaveBeenCalledTimes(6);
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4), cursor: "n9" },
+  });
+});
+
+it("stops when the server repeats a cursor", async () => {
   const { registry, setActivity } = setup();
   state.read = vi.fn(async () =>
     AsyncResult.success(conversation({ messages: [message(5)], nextCursor: "more" })),
@@ -600,5 +646,33 @@ it("stops after five newer pages when the cursor never ends", async () => {
   await setActivity(activity([row({ ts: ts(9) })]));
   await expect.element(screen.getByText("Message 5")).toBeVisible();
   await act(() => Promise.resolve());
-  expect(state.read).toHaveBeenCalledTimes(5);
+  expect(state.read).toHaveBeenCalledTimes(2);
+});
+
+it("retries a failed Activity read for the same row when the window refocuses", async () => {
+  const { registry, setActivity } = setup(AsyncResult.success(conversation({ ref: threadRef })));
+  const firstRead = Promise.withResolvers<Result<SlackConversation>>();
+  state.read = vi
+    .fn()
+    .mockReturnValueOnce(firstRead.promise)
+    .mockResolvedValue(AsyncResult.success(conversation({ messages: [message(5)] })));
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ref: threadRef, ts: ts(5) })]));
+  await act(() => firstRead.resolve(AsyncResult.failure(Cause.fail(new Error("offline")))));
+  await act(() => Promise.resolve());
+  expect(state.read).toHaveBeenCalledTimes(1);
+
+  await act(() => window.dispatchEvent(new Event("focus")));
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  expect(state.read).toHaveBeenCalledTimes(2);
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { ...threadRef, limit: 50, after: ts(4) },
+  });
+
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(state.read).toHaveBeenCalledTimes(2);
 });

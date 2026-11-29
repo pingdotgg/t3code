@@ -102,8 +102,8 @@ export function useSlackConversation(
   const liveTs = activity.state?.rows.find((row) => slackConversationKey(row.ref) === key)?.ts;
 
   const readingNewer = useRef(false);
-  const fetchedForLiveTs = useRef<SlackTs | null>(null);
-  const queuedLiveTs = useRef<SlackTs | null>(null);
+  const handledLiveTs = useRef<SlackTs | null>(null);
+  const wantedLiveTs = useRef<SlackTs | null>(null);
   const fetchNewer = useStableCallback(async () => {
     if (readingNewer.current || conversation === null) return;
     if (newestTs === undefined) {
@@ -114,8 +114,9 @@ export function useSlackConversation(
     const readLoop = async () => {
       let after = newestTs;
       let known = messages;
+      let target = wantedLiveTs.current;
+      let cursor: string | undefined;
       for (;;) {
-        let cursor: string | undefined;
         let pages = 0;
         do {
           const result = await runRead({
@@ -127,25 +128,25 @@ export function useSlackConversation(
               ...(cursor === undefined ? {} : { cursor }),
             },
           });
-          if (result._tag !== "Success") {
-            cursor = undefined;
-            break;
-          }
+          if (result._tag !== "Success") return;
           const incoming = result.value.messages;
           setLoaded((current) => ({
             ...current,
             messages: mergeSlackMessages(current.messages, incoming),
           }));
           known = mergeSlackMessages(known, incoming);
-          cursor = result.value.nextCursor;
+          // A server that repeats its cursor would otherwise keep this loop running forever.
+          cursor = result.value.nextCursor === cursor ? undefined : result.value.nextCursor;
           pages += 1;
         } while (cursor !== undefined && pages < SLACK_NEWER_MAX_PAGES);
-        if (cursor !== undefined) fetchedForLiveTs.current = null;
+        if (cursor !== undefined) continue;
+        if (target !== null) {
+          handledLiveTs.current = target;
+          if (wantedLiveTs.current === target) wantedLiveTs.current = null;
+        }
+        if (wantedLiveTs.current === null) return;
         after = newestSlackTs(known) ?? after;
-        const queued = queuedLiveTs.current;
-        if (queued === null) break;
-        queuedLiveTs.current = null;
-        fetchedForLiveTs.current = queued;
+        target = wantedLiveTs.current;
       }
     };
     await readLoop().finally(() => {
@@ -168,18 +169,21 @@ export function useSlackConversation(
     }));
   };
 
+  const markingTs = useRef<SlackTs | null>(null);
   const markedTs = useRef<SlackTs | null>(null);
-  const markSeenOnce = useStableCallback((ts: SlackTs) => {
-    if (markedTs.current === ts) return;
-    markedTs.current = ts;
-    void markSeen({ environmentId, input: { ...conversationRef, ts } });
+  const markSeenOnce = useStableCallback(async (ts: SlackTs) => {
+    if (markedTs.current === ts || markingTs.current === ts) return;
+    markingTs.current = ts;
+    const result = await markSeen({ environmentId, input: { ...conversationRef, ts } });
+    if (markingTs.current === ts) markingTs.current = null;
+    if (result._tag === "Success") markedTs.current = ts;
   });
   const seenTs = conversation?.seenTs;
   const shouldMark =
     canMarkSeen && conversation !== null && shouldMarkSlackSeen({ newestTs, seenTs });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server the user saw these messages
   useEffect(() => {
-    if (shouldMark && newestTs !== undefined) markSeenOnce(newestTs);
+    if (shouldMark && newestTs !== undefined) void markSeenOnce(newestTs);
   }, [shouldMark, newestTs, markSeenOnce]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls Slack only while the window is visible and focused
@@ -207,12 +211,8 @@ export function useSlackConversation(
   }, [refreshes, fetchNewer]);
 
   const fetchForLiveRow = useStableCallback((ts: SlackTs) => {
-    if (fetchedForLiveTs.current === ts) return;
-    if (readingNewer.current) {
-      queuedLiveTs.current = ts;
-      return;
-    }
-    fetchedForLiveTs.current = ts;
+    if (handledLiveTs.current === ts) return;
+    wantedLiveTs.current = ts;
     void fetchNewer();
   });
   const liveIsNewer =
@@ -223,6 +223,21 @@ export function useSlackConversation(
   useEffect(() => {
     if (liveIsNewer && liveTs !== undefined) fetchForLiveRow(liveTs);
   }, [liveIsNewer, liveTs, fetchForLiveRow]);
+
+  const retryPending = useStableCallback(() => {
+    if (!windowIsActive()) return;
+    if (wantedLiveTs.current !== null) void fetchNewer();
+    if (shouldMark && newestTs !== undefined) void markSeenOnce(newestTs);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries a failed read or seen write once the window is visible and focused again
+  useEffect(() => {
+    document.addEventListener("visibilitychange", retryPending);
+    window.addEventListener("focus", retryPending);
+    return () => {
+      document.removeEventListener("visibilitychange", retryPending);
+      window.removeEventListener("focus", retryPending);
+    };
+  }, [retryPending]);
 
   return {
     conversation,

@@ -37,10 +37,10 @@ function toBlocks(nodes: ReadonlyArray<SlackMrkdwnNode>): Block[] {
   const blocks: Block[] = [];
   let paragraph: SlackMrkdwnNode[] = [];
   const flush = () => {
-    while (paragraph[0]?.type === "break") paragraph.shift();
-    while (paragraph.at(-1)?.type === "break") paragraph.pop();
-    if (paragraph.length > 0)
-      blocks.push({ kind: "paragraph", id: blocks.length, nodes: paragraph });
+    const start = paragraph.findIndex((node) => node.type !== "break");
+    const end = paragraph.findLastIndex((node) => node.type !== "break");
+    if (start !== -1)
+      blocks.push({ kind: "paragraph", id: blocks.length, nodes: paragraph.slice(start, end + 1) });
     paragraph = [];
   };
   for (const node of nodes) {
