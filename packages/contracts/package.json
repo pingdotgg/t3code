@@ -19,6 +19,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./wsMethods": {
+      "types": "./src/wsMethods.ts",
+      "import": "./src/wsMethods.ts"
     }
   },
   "scripts": {

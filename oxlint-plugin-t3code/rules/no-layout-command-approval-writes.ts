@@ -3,7 +3,7 @@ import { defineRule } from "@oxlint/plugins";
 const WRITES_MODULE = /(?:^|\/)LayoutCommandApprovalWrites(?:\.ts)?$/u;
 
 const message =
-  "Only the client RPC a person's session calls records an approval of a project's worktree layout command (ws.ts). Nothing an agent can reach may import LayoutCommandApprovalWrites: read approvals through LayoutCommandApprovals instead.";
+  "Only the client RPC a person's session calls records an approval of a project's worktree layout command (wsRpcRuntime.ts). Nothing an agent can reach may import LayoutCommandApprovalWrites: read approvals through LayoutCommandApprovals instead.";
 
 const importsWrites = (source: unknown) =>
   typeof source === "object" &&

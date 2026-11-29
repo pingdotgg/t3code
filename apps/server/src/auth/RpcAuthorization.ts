@@ -1,3 +1,4 @@
+import { WS_METHODS } from "@t3tools/contracts/wsMethods";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
@@ -31,8 +32,7 @@ import {
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
   RpcScopeAuthorization,
-  WS_METHODS,
-  WsRpcGroup,
+  type WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

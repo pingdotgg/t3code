@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
 import {
@@ -452,6 +453,11 @@ export class EnvironmentAuthorizationError extends Schema.TaggedError<Environmen
     requiredScope: AuthEnvironmentScope,
     requiredPermission: Schema.optionalKey(Schema.String),
   },
+) {}
+
+export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
+  "t3/contracts/RpcScopeAuthorization",
+  { error: EnvironmentAuthorizationError },
 ) {}
 
 export const AuthAccessStreamClientUpsertedEvent = Schema.Struct({

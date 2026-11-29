@@ -1,8 +1,8 @@
+import { WS_METHODS } from "@t3tools/contracts/wsMethods";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type TerminalAttachStreamEvent,
   type TerminalEvent,
-  WS_METHODS,
 } from "@t3tools/contracts";
 import { SOCKET_BYTE_WINDOWED_STREAMS } from "@t3tools/shared/socketFrameParts";
 import type * as Arr from "effect/Array";
