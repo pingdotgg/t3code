@@ -119,6 +119,9 @@ pub struct Flavor {
     /// `supportsCompaction`: `/compact` goes to the agent as a prompt, and its success (or
     /// the agent's own `compaction_update`) makes the next prompt resend T3's notes.
     pub(crate) supports_compaction: bool,
+    /// `compactViaAdvertisedCommand`: `/compact` goes to the agent only while it advertises a
+    /// `compact` command, and is refused otherwise.
+    pub(crate) compact_via_advertised_command: bool,
     /// Background work: `deferFinalizeForBackgroundWork` and `enablePostSettleContinuation`
     /// with the hooks that find background tasks. `None` for an agent without them.
     pub(crate) background: Option<BackgroundHooks>,
@@ -415,6 +418,7 @@ pub static GROK: Flavor = Flavor {
     },
     capabilities: grok_capabilities,
     supports_compaction: true,
+    compact_via_advertised_command: false,
     background: Some(GROK_BACKGROUND),
     tool_outlives_prompt: None,
     mcp_over_http: false,

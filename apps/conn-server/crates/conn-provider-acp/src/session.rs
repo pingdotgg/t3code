@@ -520,7 +520,7 @@ impl AcpSession {
         inner.check_abandoned(run_id)?;
         // `compactThread`: T3's orchestrator sends `/compact` in any case as exactly
         // `/compact` to a flavor that compacts.
-        let agent_compacts = if flavor.driver == "antigravity"
+        let agent_compacts = if flavor.compact_via_advertised_command
             && attachments.is_empty()
             && input.message.text.trim().eq_ignore_ascii_case("/compact")
         {
@@ -1430,6 +1430,11 @@ impl Inner {
                     .filter_map(|c| c["name"].as_str().map(str::to_owned))
                     .collect()
             });
+            state.mapper.native_goals = self.config.flavor.driver == crate::antigravity::DRIVER
+                && state
+                    .commands
+                    .as_ref()
+                    .is_some_and(|c| c.iter().any(|n| n == "goal"));
             self.command_updates.notify_waiters();
             self.observe(state, HeldUpdate::AvailableCommands(commands.clone()));
         }

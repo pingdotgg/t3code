@@ -1196,8 +1196,9 @@ pub static ANTIGRAVITY: Flavor = Flavor {
     select_model: |_, _, _, _| None,
     normalize_tool: None,
     capabilities,
-    // ACP 1.3.0 treats /compact as ordinary model input.
     supports_compaction: false,
+    // Runtimes that advertise `compact` run it; older ones treat /compact as model input.
+    compact_via_advertised_command: true,
     background: Some(crate::flavor::BackgroundHooks {
         task_id: |_| None,
         is_command: |_| false,

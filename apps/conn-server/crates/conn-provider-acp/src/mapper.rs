@@ -173,6 +173,9 @@ pub(crate) struct Mapper<E: Env> {
     native_metadata: Option<Value>,
     context_usage: Option<Value>,
     pub(crate) model_window: Option<u64>,
+    /// The agent advertises a `goal` command (`supportsNativeGoals`): a `/goal` prompt shows
+    /// its objective on the thread while the prompt runs.
+    pub(crate) native_goals: bool,
     pending: HashMap<String, PendingRequest>,
     logged: HashSet<String>,
     /// `compactionMarkers`: set when the session compacted, so the next prompt resends T3's
@@ -217,6 +220,7 @@ impl<E: Env> Mapper<E> {
             native_metadata: None,
             context_usage: None,
             model_window: None,
+            native_goals: false,
             pending: HashMap::new(),
             logged: HashSet::new(),
             compaction_marker: None,
@@ -489,6 +493,20 @@ impl<E: Env> Mapper<E> {
         set(&mut thread, "status", json!("active"));
         set(&mut thread, "contextUsage", turn.context_usage.clone());
         set(&mut thread, "nativeMetadata", turn.native_metadata.clone());
+        // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
+        let goal = self
+            .native_goals
+            .then(|| conn_provider::goal::parse_command(user_text, !no_attachments))
+            .flatten();
+        if let Some(conn_provider::goal::GoalCommand::Set(objective)) = goal {
+            set(
+                &mut thread,
+                "goal",
+                json!({"objective": objective, "status": "active"}),
+            );
+        } else if !thread["goal"].is_null() {
+            set(&mut thread, "goal", Value::Null);
+        }
         set(&mut thread, "updatedAt", json!(turn.started_at));
         self.provider_thread = Some(thread.clone());
         self.event(
@@ -2043,7 +2061,7 @@ impl<E: Env> Mapper<E> {
         let Some(mut turn) = self.turn.take() else {
             return out;
         };
-        if (self.flavor.supports_compaction || self.driver() == "antigravity")
+        if (self.flavor.supports_compaction || self.flavor.compact_via_advertised_command)
             && settled == "completed"
         {
             if turn.compact_command {
@@ -2078,6 +2096,15 @@ impl<E: Env> Mapper<E> {
         set(&mut thread, "firstRunOrdinal", first);
         set(&mut thread, "contextUsage", turn.context_usage.clone());
         set(&mut thread, "nativeMetadata", turn.native_metadata.clone());
+        // A native /goal ends with the prompt that set it.
+        if !thread["goal"].is_null()
+            || self
+                .provider_thread
+                .as_ref()
+                .is_some_and(|t| !t["goal"].is_null())
+        {
+            set(&mut thread, "goal", Value::Null);
+        }
         set(&mut thread, "updatedAt", json!(now));
         self.provider_thread = Some(thread.clone());
         self.event(

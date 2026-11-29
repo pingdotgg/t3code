@@ -881,6 +881,114 @@ async fn an_antigravity_turn_applies_the_chosen_thinking_level() {
     );
 }
 
+/// One Antigravity turn from the recorded session: `commands` are advertised before the
+/// prompt, `text` is the message, and `updates` (session updates) answer the prompt before it
+/// ends with `end_turn`. With `prompt: false` the script expects no prompt at all.
+fn antigravity_one_turn(text: &str, commands: &[&str], updates: Vec<Value>, prompt: bool) -> Value {
+    let mut fixture = antigravity_turn_with_thinking_level();
+    let recording = read_golden("antigravity", "turns");
+    let entries = recording["entries"].as_array().unwrap();
+    let session = "00000000-0000-4000-8000-00000000a6f1";
+    let mut script: Vec<Value> = entries[..8].to_vec();
+    script[2]["frame"]["params"] = json!("<any>");
+    let update = |update: Value| {
+        json!({"type": "emit_inbound", "frame": {"kind": "notification", "method": "session/update",
+            "params": {"sessionId": session, "update": update}}})
+    };
+    if !commands.is_empty() {
+        let commands: Vec<_> = commands.iter().map(|c| json!({"name": c, "description": c})).collect();
+        script.push(update(json!({"sessionUpdate": "available_commands_update", "availableCommands": commands})));
+    }
+    if prompt {
+        script.push(entries[8].clone());
+        script.push(user_echo(&json!(session), &json!(text)));
+        script.extend(updates.into_iter().map(update));
+        script.push(json!({"type": "emit_inbound", "frame": {"kind": "response", "method": "session/prompt",
+            "result": {"stopReason": "end_turn"}}}));
+    }
+    script.extend_from_slice(&entries[22..]);
+    fixture["transcripts"] = json!([script]);
+    let calls = fixture["calls"].as_array_mut().unwrap();
+    calls[2]["input"]["modelSelection"]
+        .as_object_mut()
+        .unwrap()
+        .remove("options");
+    calls[2]["input"]["message"]["text"] = json!(text);
+    fixture
+}
+
+fn prompt_texts(script: &replay_agent::Script) -> Vec<String> {
+    script
+        .written
+        .iter()
+        .filter(|f| f["method"] == "session/prompt")
+        .flat_map(|f| f["params"]["prompt"].as_array().cloned().unwrap_or_default())
+        .filter_map(|b| b["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `compactViaAdvertisedCommand`: `/compact` reaches an `agy` that advertises `compact` as
+/// exactly `/compact` and completes a compaction; without the command it is refused.
+#[tokio::test(start_paused = true)]
+async fn antigravity_compacts_only_when_the_runtime_advertises_compact() {
+    let run = replay(
+        &crate::antigravity::ANTIGRAVITY,
+        &antigravity_one_turn("/compact", &["compact"], Vec::new(), true),
+    )
+    .await;
+    let script = crate::lock(&run.script);
+    assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+    assert!(run.errors.is_empty(), "{:?}", run.errors);
+    assert_eq!(prompt_texts(&script).last().map(String::as_str), Some("/compact"));
+    assert!(
+        run.events.iter().any(|e| e["type"] == "turn_item.updated"
+            && e["turnItem"]["type"] == "compaction"
+            && e["turnItem"]["status"] == "completed"),
+        "{:?}",
+        run.events
+    );
+    drop(script);
+    let run = replay(
+        &crate::antigravity::ANTIGRAVITY,
+        &antigravity_one_turn("/compact", &["plan"], Vec::new(), false),
+    )
+    .await;
+    let script = crate::lock(&run.script);
+    assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+    assert!(
+        run.errors.iter().any(|e| e.starts_with("startTurn:")),
+        "{:?}",
+        run.errors
+    );
+}
+
+/// An `agy` that advertises `goal` runs `/goal` natively: the thread shows the goal while the
+/// prompt runs and drops it when the prompt ends (`supportsNativeGoals`).
+#[tokio::test(start_paused = true)]
+async fn antigravity_shows_an_active_goal_while_its_prompt_runs() {
+    for (commands, shown) in [(&["goal"][..], true), (&["plan"][..], false)] {
+        let run = replay(
+            &crate::antigravity::ANTIGRAVITY,
+            &antigravity_one_turn("/goal Count to 3", commands, Vec::new(), true),
+        )
+        .await;
+        let script = crate::lock(&run.script);
+        assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+        let goals: Vec<_> = run
+            .events
+            .iter()
+            .filter(|e| e["type"] == "provider_thread.updated")
+            .filter_map(|e| e["providerThread"].get("goal").cloned())
+            .collect();
+        let expected = if shown {
+            vec![json!({"objective": "Count to 3", "status": "active"}), Value::Null]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(goals, expected, "{commands:?}");
+    }
+}
+
 /// The session names itself T3 Code to every `agy` and refuses one below 1.5.1, which serves
 /// only allowlisted editors (`antigravityServesT3Code`).
 #[tokio::test]
