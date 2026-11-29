@@ -58,6 +58,14 @@ it("skips empty plan headings without reading into the next line", () => {
   }
 });
 
+it("keeps plan titles that contain a Unicode line separator", () => {
+  for (const separator of ["\u2028", "\u2029"]) {
+    const markdown = `# Rollout${separator}check\n\n## Deploy\n\nBody`;
+    expect(proposedPlanTitle(markdown)).toBe(`Rollout${separator}check`);
+    expect(stripDisplayedPlanMarkdown(markdown)).toBe("## Deploy\n\nBody");
+  }
+});
+
 it("strips the displayed plan title and summary after leading blank lines", () => {
   const markdown = "\r\n# My Plan\r\n\r\n## Summary\r\n\r\nBody text";
   expect(proposedPlanTitle(markdown)).toBe("My Plan");
