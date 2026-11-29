@@ -1146,7 +1146,10 @@ it.effect("hands a Kin case's files to the turn as Kin and the provider adapters
       /\[Attached image "receipt-taxi\.jpg" is saved at: \/home\/user\/\.t3\/userdata\/attachments\/kin-chat-[\w-]+\.jpg\]/,
     );
     // KinTurnContent reads a text file into the turn; the adapter names every file it passes.
-    assert.include(text, '[Text of "remittance.txt"]\nRemittance advice. Paid against INV-12');
+    assert.include(
+      text,
+      '[Text of "remittance.txt"]\n\u2502 Remittance advice. Paid against INV-12',
+    );
     assert.match(
       text,
       /\[Attached file "remittance\.txt" is saved at: \/home\/user\/[^\]]+\.txt\]/,
