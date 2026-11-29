@@ -6,7 +6,7 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const linkState = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
@@ -81,11 +81,15 @@ const detail: PullRequestDetailView = {
   },
 };
 
-it("mounts only the timeline rows near the viewport of a huge pull request", async () => {
+it.each([false, true])("virtualizes a huge timeline with embedded=%s", async (embedded) => {
+  const scroller = { current: null as HTMLElement | null };
   await using screen = await render(
     <div style={{ height: 600 }}>
       <PullRequestTimelineTab
-        scrollerRef={() => {}}
+        embedded={embedded}
+        scrollerRef={(node) => {
+          scroller.current = node;
+        }}
         detail={detail}
         environmentId={EnvironmentId.make("environment")}
         reference={detail}
@@ -99,6 +103,14 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   const mounted = screen.container.querySelectorAll("button").length;
   expect(mounted).toBeGreaterThan(0);
   expect(mounted).toBeLessThan(COMMITS / 10);
+  expect(scroller.current).not.toBeNull();
+  const viewport = scroller.current!;
+  expect(viewport.clientHeight).toBeGreaterThan(0);
+  expect(viewport.clientHeight).toBeLessThanOrEqual(600);
+  expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+  viewport.scrollTop = viewport.scrollHeight;
+  viewport.dispatchEvent(new Event("scroll"));
+  await expect.element(screen.getByText(`Commit number ${COMMITS - 1}`)).toBeVisible();
 });
 
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
@@ -286,15 +298,16 @@ it("opens activity host links through the link-target setting", async () => {
       />
     </div>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Open activity on host" }));
+  await userEvent.click(screen.getByRole("button", { name: "Comment actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Open on host" }));
   expect(linkState.useOpenLink).toHaveBeenCalledWith(threadRef);
   expect(linkState.openLink).toHaveBeenLastCalledWith(reviewUrl, {
     event: expect.objectContaining({ metaKey: false, ctrlKey: false }),
   });
 
   await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
-  const buttons = screen.getByRole("button", { name: "Open activity on host" }).all();
-  await userEvent.click(buttons[1]!);
+  await userEvent.click(screen.getByRole("button", { name: "Comment actions" }).last());
+  await userEvent.click(page.getByRole("menuitem", { name: "Open on host" }));
   expect(linkState.openLink).toHaveBeenLastCalledWith(commentUrl, {
     event: expect.objectContaining({ metaKey: false, ctrlKey: false }),
   });

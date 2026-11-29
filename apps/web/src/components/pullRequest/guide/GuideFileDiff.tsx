@@ -9,10 +9,11 @@ import { FileDiff } from "@pierre/diffs/react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
-import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { hideWhitespaceChanges, resolveDiffThemeName } from "~/lib/diffRendering";
+import { useClientSettings } from "~/hooks/useSettings";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
-import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
+import { GUIDE_DIFF_UNSAFE_CSS } from "./guideDiffStyles";
 import {
   getReviewPositionAnchor,
   PendingReviewCommentCard,
@@ -43,10 +44,13 @@ export function GuideFileDiff({
   loadDiffFiles: FileDiffContentsLoader;
 }) {
   const resolvedTheme = useRenderedAppearance();
+  const settings = useClientSettings();
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.
-  const expandable = cloneFileDiffMetadata(file);
+  const expandable = cloneFileDiffMetadata(
+    settings.diffIgnoreWhitespace ? hideWhitespaceChanges(file) : file,
+  );
 
   const annotations = (() => {
     const groups = new Map<string, DiffLineAnnotation<FileAnnotation>>();
@@ -85,14 +89,14 @@ export function GuideFileDiff({
   const interactive = commenting !== null && draft === null;
 
   const options = {
-    diffStyle: "unified" as const,
+    diffStyle: settings.diffLayout === "split" ? ("split" as const) : ("unified" as const),
     lineDiffType: "none" as const,
-    overflow: "scroll" as const,
+    overflow: settings.wordWrap ? ("wrap" as const) : ("scroll" as const),
     disableFileHeader: true,
     theme: resolveDiffThemeName(resolvedTheme),
     themeType: resolvedTheme,
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
-    unsafeCSS: DIFF_VIEW_UNSAFE_CSS,
+    unsafeCSS: GUIDE_DIFF_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
     onGutterUtilityClick: beginComment,
@@ -112,7 +116,7 @@ export function GuideFileDiff({
               <PendingReviewCommentCard
                 key={comment.id}
                 comment={comment}
-                onRemove={() => commenting?.onRemove(comment.id)}
+                {...commenting!.pendingCommentTarget}
               />
             ))}
             {annotation.metadata.draft && draft !== null && commenting !== null ? (

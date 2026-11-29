@@ -1,3 +1,9 @@
+import { usePullRequestActivity } from "./usePullRequestDiff";
+import { PullRequestComposerNotice } from "./PullRequestComposerNotice";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { AppBar as AndroidScreenHeader } from "../../components/ui/AppBar";
+import { Menu } from "../../components/ui/Menu";
+import { IconButton } from "../../components/ui/IconButton";
 import {
   isFileDiffCollapsed,
   withFileDiffFold,
@@ -12,13 +18,38 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { pullRequestFileChapters } from "./pullRequestFileChapters";
 import { Chip } from "../../components/ui/Chip";
+import { Toolbar } from "../../components/ui/Toolbar";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import {
+  readPullRequestView,
+  rememberPullRequestView,
+  useEntryPullRequestPath,
+} from "./pullRequestViewMemory";
+import { PullRequestFilesSheet } from "./PullRequestFilesSheet";
+import { ReviewDisplayOptions } from "../review/ReviewDisplayOptions";
+import { useDiffWhitespacePreference } from "../review/useDiffWhitespacePreference";
+import { PullRequestCommentsSheet } from "./PullRequestCommentsSheet";
+import { PullRequestCommitPicker } from "./PullRequestCommitPicker";
+import { ReviewChapterNavigation } from "../review/ReviewChapterNavigation";
+import { reviewFileGroup, type ReviewFileGroup } from "@t3tools/shared/reviewFileClassification";
+import { reviewCommentRange } from "@t3tools/client-runtime/review-selection";
+import {
+  orderReviewFiles,
+  isReviewFileVisible,
+  reviewCommentCounts,
+  latestReviewedCommit,
+  reviewCommitSelection,
+} from "@t3tools/client-runtime/review-workspace";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "./guide/guideDiffFocus";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
-import { filterPullRequestActivity, type ActivityFilter } from "./pullRequestActivityFilter";
+import {
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/review-activity";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -43,13 +74,18 @@ import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { usePullRequestDescription } from "./usePullRequestDescription";
 import { usePullRequestAction } from "./usePullRequestAction";
-import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments";
+import {
+  annotatePullRequestDiff,
+  reviewPosition,
+  reviewPositionLabel,
+} from "./pullRequestDiffComments";
 import { usePullRequestFileFilter } from "./usePullRequestFileFilter";
 import {
   handlePullRequestDiffDebugEvent,
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
+import { usePullRequestViewingPreferences } from "./usePullRequestViewingPreferences";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import {
   useFocusEffect,
@@ -70,9 +106,19 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
+
 import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
-import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -86,10 +132,9 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { Tabs } from "../../components/ui/Tabs";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
-import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RelativeTime } from "../../components/RelativeTime";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
@@ -112,6 +157,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
 import { pullRequestTimelineRows } from "./PullRequestTimeline";
+import { PullRequestHeaderToolbar } from "./PullRequestControls";
 import {
   PullRequestActionToolbar,
   PullRequestCardGroup,
@@ -153,9 +199,7 @@ import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityFilter) {
   const navigation = useNavigation();
   const messages = useMessages();
-  const result = useEnvironmentQuery(composerPullRequests.activity(requestTarget(params)));
-  const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(params)));
-  const permissions = usePullRequestPermissions(params, detail.data);
+  const result = usePullRequestActivity(params);
   const filtered = result.data ? filterPullRequestActivity(result.data, filter) : null;
   const rows = (() => {
     if (!filtered) return [];
@@ -163,7 +207,6 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
       filtered.activity,
       params,
       navigation,
-      { permissions, onChanged: result.refresh },
       filter.newestFirst,
       messages,
     );
@@ -416,7 +459,11 @@ function usePullRequestToolbarHeight(bottomInset: number) {
   return useState(() => (Platform.OS === "android" ? bottomInset + buttonSize + 40 : 0));
 }
 
-export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestParams>) {
+export function PullRequestRouteScreen(props: StaticScreenProps<PullRequestParams>) {
+  return <PullRequestRouteContent key={pullRequestReviewKey(props.route.params)} {...props} />;
+}
+
+function PullRequestRouteContent({ route }: StaticScreenProps<PullRequestParams>) {
   const returnToList = useAndroidWorkspaceBack();
   const { layout } = useAdaptiveWorkspaceLayout();
   const navigation = useNavigation();
@@ -431,22 +478,28 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const params = useMemo(() => pullRequestParams(route.params), [route.params]);
   usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
-  const [chosenSection, setSection] = useState<"overview" | "activity" | "guide">(() => {
+  const guidesEnabled = useReviewGuidesEnabled(params);
+  const viewMemoryKey = pullRequestReviewKey(params);
+  const [chosenSection, setSection] = useState<"overview" | "diff" | "guide" | "activity">(() => {
     const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
-    return kind === "timeline" || kind === "commits" ? "activity" : "overview";
+    return kind === "timeline" || kind === "commits"
+      ? "activity"
+      : (readPullRequestView(viewMemoryKey).section ?? "overview");
   });
+  const shown = (tab: typeof chosenSection) =>
+    !guidesEnabled && tab === "guide" ? "overview" : tab;
+  const section = shown(chosenSection);
+  const [visitedSections, setVisitedSections] = useState<ReadonlySet<string>>(
+    () => new Set([section]),
+  );
+  // Keep each tab's native list and measured rows alive when it is hidden.
   const requestedSection = useRef(chosenSection);
   const [listAnimationsReady, setListAnimationsReady] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const filesContent = usePullRequestFilesSection(params);
-  const guidesEnabled = useReviewGuidesEnabled(params);
-  // The guide tab goes away while guides are off and overview stands in. The pick is kept, so
-  // guides coming back (a settings reload, a reconnect) return to the guide the user chose.
-  const shown = (tab: typeof chosenSection) =>
-    !guidesEnabled && tab === "guide" ? "overview" : tab;
-  const section = shown(chosenSection);
   const activity = usePullRequestActivityFilter(parsePullRequestAnchor(params.navigationUrl)?.kind);
   const activityFilter = activity.filter;
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const activityContent = usePullRequestActivityRows(params, activityFilter);
   const scrollOffsets = useRef<Record<string, number>>({});
   // The offset of the tab last shown, and which tab that was: a tab standing in for a hidden guide
@@ -485,7 +538,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     scrollOffsets.current[next] = offset;
     currentScrollOffset.current = { tab: next, offset };
     scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
+    setVisitedSections((current) => new Set(current).add(next));
     setSection(next);
+    if (next !== "activity") rememberPullRequestView(viewMemoryKey, { section: next });
   };
   const followLink = useEffectEvent(() => {
     const target = parsePullRequestAnchor(params.navigationUrl);
@@ -518,7 +573,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   }, [params.navigationUrl, params.navigationId]);
 
   const activityTargetIndex = activityContent.rows.findIndex(
-    (row) => row.key === activityContent.targetKey,
+    (row) =>
+      row.key === activityContent.targetKey ||
+      (activityContent.targetKey !== null && row.memberKeys?.includes(activityContent.targetKey)),
   );
   const openedDiscussion = useRef<string | null>(null);
   const positionedActivity = useRef<string | null>(null);
@@ -596,7 +653,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       }),
     );
   const stack = usePullRequestStack(params, pr);
-  const refreshActivity = useAtomRefresh(composerPullRequests.activity(requestTarget(params)));
+  const refreshActivity = useAtomRefresh(
+    composerPullRequests.activity({ ...requestTarget(params), viewer: pr?.viewer ?? "" }),
+  );
   const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(requestTarget(params)));
   const registry = use(RegistryContext);
   const refresh = () =>
@@ -624,12 +683,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     pendingFilesJump.current = false;
   };
   const openFiles = () => {
-    if (section === "overview") jumpToFiles();
-    else {
-      pendingFilesJump.current = true;
-      selectSection("overview");
-      if (filesY.current > 0) requestAnimationFrame(jumpToFiles);
-    }
+    selectSection("diff");
   };
   const verticalControls = usePullRequestVerticalControls();
   const pullRequestMenu: AppBarMenu = {
@@ -797,7 +851,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   );
   const guideBody = guidesEnabled ? (
     <View>
-      <PullRequestGuideContent params={params} visible={section === "guide"} />
+      <PullRequestGuideContent params={params} active={section === "guide"} />
     </View>
   ) : null;
   const activityBody = (
@@ -817,6 +871,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
       <View className="flex-1 android:bg-header ios:bg-screen">
+        <PullRequestComposerNotice bottomInset={toolbarHeight + 8} />
         <AppBar
           title={`#${params.number}`}
           subtitle={
@@ -827,9 +882,20 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />
-        <ScreenContent onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}>
-          {(["overview", "guide", "activity"] as const)
-            .filter((tab) => tab !== "guide" || guidesEnabled)
+        <PullRequestCommentsSheet
+          params={params}
+          visible={commentsOpen}
+          onClose={() => setCommentsOpen(false)}
+        />
+        <View
+          className="flex-1"
+          onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+        >
+          {(["overview", "guide", "activity", "diff"] as const)
+            .filter(
+              (tab) =>
+                (visitedSections.has(tab) || section === tab) && (tab !== "guide" || guidesEnabled),
+            )
             .map((tab) => (
               <View
                 key={tab}
@@ -838,165 +904,214 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                 accessibilityElementsHidden={section !== tab}
                 importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
               >
-                <AnimatedLegendList
-                  ref={listRefs[tab]}
-                  // The scroll view owns its resting offset. LegendList keeps the first
-                  // initialScrollOffset it gets, and the first render has the window's top
-                  // inset (0 on the folded iPhone Duo), not the header's.
-                  onScrollBeginDrag={
-                    tab === "activity"
-                      ? () => {
-                          heldActivityRow.current = null;
-                        }
-                      : undefined
-                  }
-                  onScroll={(event) => {
-                    const offset = event.nativeEvent.contentOffset.y;
-                    scrollOffsets.current[tab] = offset;
-                    if (shown(requestedSection.current) === tab)
-                      currentScrollOffset.current = { tab, offset };
-                  }}
-                  className="flex-1"
-                  renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-                  contentInsetAdjustmentBehavior="never"
-                  contentInset={
-                    Platform.OS === "ios"
-                      ? { top: contentTopInset, bottom: contentBottomInset }
-                      : undefined
-                  }
-                  refreshControl={
-                    <RefreshControl
-                      refreshing={section === tab && pullRefresh.refreshing}
-                      onRefresh={refresh}
-                    />
-                  }
-                  alwaysBounceVertical
-                  scrollsToTop={section === tab}
-                  onItemSizeChanged={({ itemKey }) => {
-                    const held = heldActivityRow.current;
-                    if (tab === "activity" && held !== null) {
-                      // A filter or refresh that moved the row ends the hold.
-                      if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
-                      else positionActivityRow(held);
-                      return;
-                    }
-                    if (
-                      tab !== "overview" ||
-                      section !== "overview" ||
-                      itemKey !== "overview:body" ||
-                      !pendingDescriptionJump.current
-                    )
-                      return;
-                    pendingDescriptionJump.current = false;
-                    scrollViews.current.overview?.scrollToIndex({
-                      index: 0,
-                      viewPosition: 0,
-                      viewOffset: -descriptionY.current,
-                      animated: false,
-                    });
-                  }}
-                  contentContainerStyle={{
-                    paddingHorizontal: 16,
-                    paddingTop: 8,
-                    paddingBottom: 24 + (Platform.OS === "android" ? toolbarHeight : 0),
-                    // Short tabs must still be tall enough to preserve the collapsed header.
-                    minHeight: Math.max(
-                      0,
-                      viewportHeight + headerHeight - contentTopInset - contentBottomInset,
-                    ),
-                  }}
-                  data={[
-                    {
-                      key: `${tab}:body`,
-                      content:
-                        tab === "overview"
-                          ? overviewBody
-                          : tab === "guide"
-                            ? guideBody
-                            : activityBody,
-                    },
-                    // Each tab has its own list, so rows keep their own keys and, unchanged,
-                    // their identity: a list re-renders only the rows that changed.
-                    ...(tab === "overview"
-                      ? identity
-                        ? filesContent.rows
-                        : NO_TAB_ROWS
-                      : tab === "activity"
-                        ? tabContent.rows
-                        : NO_TAB_ROWS),
-                  ]}
-                  keyExtractor={(row) => row.key}
-                  getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
-                  // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
-                  itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
-                  onLoad={() => setListAnimationsReady(true)}
-                  renderItem={({ item }) => (
-                    <Animated.View
-                      key={item.key}
-                      entering={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_ENTER : undefined
-                      }
-                      exiting={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_EXIT : undefined
-                      }
+                <PullRequestMediaVisibleContext value={section === tab}>
+                  {tab === "diff" ? (
+                    <View
+                      className="flex-1"
+                      style={{
+                        paddingTop: Platform.OS === "ios" ? insets.top : 0,
+                        paddingBottom: Platform.OS === "ios" ? insets.bottom : 0,
+                      }}
                     >
-                      <PullRequestMediaVisibleContext value={section === tab}>
-                        {item.content}
-                      </PullRequestMediaVisibleContext>
-                    </Animated.View>
-                  )}
-                  recycleItems={false}
-                  estimatedItemSize={tab === "overview" ? 64 : 220}
-                  maintainVisibleContentPosition={false}
-                  ListHeaderComponent={
-                    <>
-                      <PullRequestReadStatus
-                        pending={result.isPending && !identity}
-                        error={result.error}
-                        terminology={terminology}
+                      <View className="px-4 py-3">
+                        {Platform.OS !== "ios" || section === tab ? (
+                          <Tabs
+                            options={[
+                              { value: "overview", label: gt("Overview") },
+                              ...(guidesEnabled
+                                ? [
+                                    {
+                                      value: "guide" as const,
+                                      label: gt("Guide", { $context: "review guide tab" }),
+                                    },
+                                  ]
+                                : []),
+                              { value: "activity", label: gt("Activity") },
+                              { value: "diff", label: gt("Code") },
+                            ]}
+                            selected={section}
+                            onSelect={selectSection}
+                            className="-mx-3.5"
+                          />
+                        ) : (
+                          <View style={{ height: 44 }} />
+                        )}
+                      </View>
+                      <PullRequestDiffContent
+                        params={{ ...params, path: "" }}
+                        embedded
+                        parentToolbarHeight={toolbarHeight}
                       />
-                      {identity ? (
-                        <View
-                          className="gap-5 pb-5"
-                          onLayout={(event) => {
-                            bodyY.current = event.nativeEvent.layout.height;
-                            setHeaderHeight(event.nativeEvent.layout.height);
-                          }}
+                    </View>
+                  ) : (
+                    <AnimatedLegendList
+                      ref={listRefs[tab]}
+                      // The scroll view owns its resting offset. LegendList keeps the first
+                      // initialScrollOffset it gets, and the first render has the window's top
+                      // inset (0 on the folded iPhone Duo), not the header's.
+                      onScrollBeginDrag={
+                        tab === "activity"
+                          ? () => {
+                              heldActivityRow.current = null;
+                            }
+                          : undefined
+                      }
+                      onScroll={(event) => {
+                        const offset = event.nativeEvent.contentOffset.y;
+                        scrollOffsets.current[tab] = offset;
+                        if (shown(requestedSection.current) === tab)
+                          currentScrollOffset.current = { tab, offset };
+                      }}
+                      className="flex-1"
+                      renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+                      contentInsetAdjustmentBehavior="never"
+                      contentInset={
+                        Platform.OS === "ios"
+                          ? { top: contentTopInset, bottom: contentBottomInset }
+                          : undefined
+                      }
+                      scrollToOverflowEnabled
+                      refreshControl={
+                        <RefreshControl
+                          refreshing={section === tab && pullRefresh.refreshing}
+                          onRefresh={refresh}
+                        />
+                      }
+                      alwaysBounceVertical
+                      scrollsToTop={section === tab}
+                      onItemSizeChanged={({ itemKey }) => {
+                        const held = heldActivityRow.current;
+                        if (tab === "activity" && held !== null) {
+                          // A filter or refresh that moved the row ends the hold.
+                          if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
+                          else positionActivityRow(held);
+                          return;
+                        }
+                        if (
+                          tab !== "overview" ||
+                          section !== "overview" ||
+                          itemKey !== "overview:body" ||
+                          !pendingDescriptionJump.current
+                        )
+                          return;
+                        pendingDescriptionJump.current = false;
+                        scrollViews.current.overview?.scrollToIndex({
+                          index: 0,
+                          viewPosition: 0,
+                          viewOffset: -descriptionY.current,
+                          animated: false,
+                        });
+                      }}
+                      contentContainerStyle={{
+                        paddingHorizontal: 16,
+                        paddingTop: 8,
+                        paddingBottom: 24 + (Platform.OS === "android" ? toolbarHeight : 0),
+                        // Short tabs must still be tall enough to preserve the collapsed header.
+                        minHeight: Math.max(
+                          0,
+                          viewportHeight + headerHeight - contentTopInset - contentBottomInset,
+                        ),
+                      }}
+                      data={[
+                        {
+                          key: `${tab}:body`,
+                          content:
+                            tab === "overview"
+                              ? overviewBody
+                              : tab === "guide"
+                                ? guideBody
+                                : activityBody,
+                        },
+                        ...(tab === "overview"
+                          ? identity
+                            ? filesContent.rows
+                            : NO_TAB_ROWS
+                          : tab === "activity"
+                            ? tabContent.rows
+                            : NO_TAB_ROWS
+                        ).map((row) => ({
+                          ...row,
+                          key: `${tab}:${row.key}`,
+                          content: row.content,
+                        })),
+                      ]}
+                      keyExtractor={(row) => row.key}
+                      getItemType={(row) =>
+                        row.key.endsWith(":body") ? row.key : row.key.split(":")[0]
+                      }
+                      // The overview body contains the clipped description and owns collapse scroll
+                      // correction. Animating that cell fights both; file rows still fade individually.
+                      itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
+                      onLoad={() => setListAnimationsReady(true)}
+                      renderItem={({ item }) => (
+                        <Animated.View
+                          key={item.key}
+                          entering={
+                            listAnimationsReady && !item.key.endsWith(":body")
+                              ? PR_ROW_ENTER
+                              : undefined
+                          }
+                          exiting={
+                            listAnimationsReady && !item.key.endsWith(":body")
+                              ? PR_ROW_EXIT
+                              : undefined
+                          }
                         >
-                          <PullRequestIdentity pr={identity} params={params} />
-                          {/* UIKit draws the tapped control's glass lens outside the hidden
-                              tab's opacity, so only the visible tab mounts the control. */}
-                          {Platform.OS !== "ios" || section === tab ? (
-                            <SegmentedControl
-                              options={[
-                                { value: "overview", label: gt("Overview") },
-                                ...(guidesEnabled
-                                  ? [
-                                      {
-                                        value: "guide" as const,
-                                        label: gt("Guide", { $context: "review guide tab" }),
-                                      },
-                                    ]
-                                  : []),
-                                { value: "activity", label: gt("Activity") },
-                              ]}
-                              selected={section}
-                              onSelect={selectSection}
-                              role="tab"
-                              size="compact"
-                            />
-                          ) : (
-                            <View style={{ height: 32 }} />
-                          )}
-                        </View>
-                      ) : null}
-                    </>
-                  }
-                  ListFooterComponent={tab === "overview" ? filesContent.footer : null}
-                />
+                          {item.content}
+                        </Animated.View>
+                      )}
+                      recycleItems={false}
+                      estimatedItemSize={tab === "overview" ? 64 : 220}
+                      maintainVisibleContentPosition={false}
+                      ListHeaderComponent={
+                        <>
+                          <PullRequestReadStatus
+                            pending={result.isPending && !identity}
+                            error={result.error}
+                            terminology={terminology}
+                          />
+                          {identity ? (
+                            <View
+                              className="gap-5 pb-5"
+                              onLayout={(event) => {
+                                bodyY.current = event.nativeEvent.layout.height;
+                                setHeaderHeight(event.nativeEvent.layout.height);
+                              }}
+                            >
+                              <PullRequestIdentity pr={identity} params={params} />
+                              {Platform.OS !== "ios" || section === tab ? (
+                                <Tabs
+                                  options={[
+                                    { value: "overview", label: gt("Overview") },
+                                    ...(guidesEnabled
+                                      ? [
+                                          {
+                                            value: "guide" as const,
+                                            label: gt("Guide", { $context: "review guide tab" }),
+                                          },
+                                        ]
+                                      : []),
+                                    { value: "activity", label: gt("Activity") },
+                                    { value: "diff", label: gt("Code") },
+                                  ]}
+                                  selected={section}
+                                  onSelect={selectSection}
+                                  className="-mx-3.5"
+                                />
+                              ) : (
+                                <View style={{ height: 44 }} />
+                              )}
+                            </View>
+                          ) : null}
+                        </>
+                      }
+                      ListFooterComponent={tab === "overview" ? filesContent.footer : null}
+                    />
+                  )}
+                </PullRequestMediaVisibleContext>
               </View>
             ))}
-        </ScreenContent>
+        </View>
         <PullRequestActionToolbar
           pr={pr}
           params={params}
@@ -1018,11 +1133,12 @@ type PullRequestFileRouteProps = StaticScreenProps<
 >;
 
 export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
+  const gt = useGT();
   const navigation =
     useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList, "PullRequestFile">>();
   const ready = usePullRequestDiffEntry(navigation);
-  const gt = useGT();
-  if (ready) return <PullRequestFileRouteContent {...props} />;
+  if (ready)
+    return <PullRequestFileRouteContent key={props.route.params.commit ?? "all"} {...props} />;
   const title = props.route.params.commit ? gt("Commit changes") : gt("Changes");
   return (
     <View className="flex-1 bg-screen">
@@ -1035,49 +1151,81 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
 }
 
 function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
+  return <PullRequestDiffContent params={route.params} />;
+}
+
+type PullRequestFileParams = PullRequestDiffParams & {
+  readonly path: string;
+  readonly fileSelectionId?: string;
+  readonly replacingDraftId?: string;
+  readonly focus?: GuideDiffFocus;
+};
+
+export function PullRequestDiffContent({
+  params,
+  embedded = false,
+  onlyPaths,
+  parentToolbarHeight = 0,
+}: {
+  params: PullRequestFileParams;
+  embedded?: boolean;
+  onlyPaths?: ReadonlyArray<string>;
+  parentToolbarHeight?: number;
+}) {
+  const { layout } = useAdaptiveWorkspaceLayout();
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const [toolbarHeight, setToolbarHeight] = usePullRequestToolbarHeight(insets.bottom);
-  const commit = route.params.commit;
-  const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(route.params)));
+  const [commit, setCommit] = useState<string | null>(params.commit ?? null);
+  const { commit: _requestedCommit, ...reviewParams } = params;
+  const { ignoreWhitespace, setIgnoreWhitespace } = useDiffWhitespacePreference();
+  const detailTarget = requestTarget(params);
+  const detail = useEnvironmentQuery(
+    composerPullRequests.detail({
+      ...detailTarget,
+      input: { ...detailTarget.input, allowStale: false },
+    }),
+  );
   const terminology = sourceControlClients.get(
-    (detail.data ?? route.params.initialSummary)?.provider,
+    (detail.data ?? params.initialSummary)?.provider,
   ).changeRequest;
-  const result = usePullRequestDiff(route.params, terminology);
+  const result = usePullRequestDiff(
+    { ...reviewParams, ...(commit ? { commit } : {}) },
+    terminology,
+    ignoreWhitespace,
+  );
   // Other screens open files with the link's params spread in; only the link's own entry follows it.
   const linkAnchor =
-    route.params.path === "" &&
-    (route.params.commit ?? null) === pullRequestLinkCommit(route.params.navigationUrl)
-      ? parsePullRequestAnchor(route.params.navigationUrl)
+    params.path === "" && (params.commit ?? null) === pullRequestLinkCommit(params.navigationUrl)
+      ? parsePullRequestAnchor(params.navigationUrl)
       : null;
-  const linkPath =
+  const matchedLinkPath =
     linkAnchor?.kind === "diff" && result.parsed.kind === "files"
       ? result.parsed.files.find((file) => pullRequestDiffPathMatches(linkAnchor.digest, file.path))
           ?.path
       : undefined;
-  const viewed = usePullRequestFilesViewed(route.params, commit ? null : detail.data);
-  const reviewDraft = usePullRequestReviewDraft(route.params);
-  const [pickedPath, setJumpPath] = useState<string | null>(null);
+  // String conversion stops the compiler aliasing this path to mutable parsed data.
+  const linkPath = matchedLinkPath === undefined ? undefined : `${matchedLinkPath}`;
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const viewed = usePullRequestFilesViewed(params, commit ? null : detail.data);
+  const reviewDraft = usePullRequestReviewDraft(params);
   const filter = usePullRequestFileFilter(
     result.parsed,
     viewed,
-    linkPath ?? (route.params.focus ? route.params.path : undefined),
-    [
-      route.params.path,
-      ...reviewDraft.draft.comments.map((comment) => comment.path),
-      ...(pickedPath ? [pickedPath] : []),
-    ],
+    linkPath ?? (params.focus ? params.path : undefined),
+    [params.path, ...reviewDraft.comments.map((comment) => comment.path)],
   );
   const { refresh: refreshDetail } = detail;
   useFocusEffect(refreshDetail);
   const { loadMore } = result;
-  const parsed = filter.parsed;
   const [commitViewedPaths, setCommitViewedPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const permissions = usePullRequestPermissions(route.params, detail.data);
-  const scopeKey = pullRequestReviewKey(route.params);
+  const permissions = usePullRequestPermissions(params, detail.data);
+  const scopeKey = pullRequestReviewKey(params);
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail.data?.headSha ?? null });
   if (diffHead.scopeKey !== scopeKey || (!diffHead.sha && detail.data?.headSha))
     setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
@@ -1092,26 +1240,151 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     !result.isPending &&
     !result.withheldRefetching &&
     !result.error;
-  const activity = useEnvironmentQuery(composerPullRequests.activity(requestTarget(route.params)));
+  const activity = usePullRequestActivity(params);
+  const { preferences: viewingPreferences, update: updateViewingPreferences } =
+    usePullRequestViewingPreferences();
+  const { commentsOnly, hideReviewed, groupByType } = viewingPreferences;
+  const isGuideChapter = onlyPaths !== undefined;
+  const grouped = groupByType && !isGuideChapter;
+  const entryPath = useEntryPullRequestPath(scopeKey);
+  const rememberedPath = params.path || (onlyPaths === undefined ? entryPath : "");
+  const [pickedPath, setJumpPath] = useState<string | null>(null);
+  const [chapterId, setChapterId] = useState<ReviewFileGroup>(() =>
+    reviewFileGroup(linkPath ?? rememberedPath),
+  );
+  const chapterRequest = `${params.navigationUrl ?? ""}:${params.navigationId ?? ""}`;
+  const [chapterTarget, setChapterTarget] = useState({ request: chapterRequest, path: linkPath });
+  const newChapterTarget =
+    chapterTarget.request !== chapterRequest ||
+    (linkPath !== undefined && chapterTarget.path !== linkPath);
+  if (newChapterTarget) {
+    setChapterTarget({ request: chapterRequest, path: linkPath });
+    setChapterId(reviewFileGroup(linkPath ?? rememberedPath));
+    setJumpPath(null);
+  }
+  const { isViewed } = viewed;
+  const visibleParsed = useMemo(() => {
+    const original = isGuideChapter ? result.parsed : filter.parsed;
+    if (original.kind !== "files") return original;
+    const counts = reviewCommentCounts(
+      original.files.map((file) => ({ path: file.path, previousPath: file.previousPath })),
+      activity.data?.reviewThreads ?? [],
+      reviewDraft.comments,
+    );
+    const files = orderReviewFiles(
+      original.files.filter(
+        (file) =>
+          (onlyPaths === undefined || onlyPaths.includes(file.path)) &&
+          (isGuideChapter ||
+            isReviewFileVisible(
+              { commentsOnly, hideReviewed },
+              isViewed(file.path),
+              (counts.get(file.path)?.unresolved ?? 0) > 0,
+            )),
+      ),
+      (file) => file.path,
+      grouped,
+    );
+    return {
+      ...original,
+      files,
+      fileCount: files.length,
+      additions: files.reduce((sum, file) => sum + file.additions, 0),
+      deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+    };
+  }, [
+    filter.parsed,
+    result.parsed,
+    isGuideChapter,
+    activity.data,
+    reviewDraft.comments,
+    commentsOnly,
+    hideReviewed,
+    grouped,
+    isViewed,
+    onlyPaths,
+  ]);
+  const chapterIndex = useMemo(
+    () =>
+      pullRequestFileChapters({
+        completePaths:
+          !detail.data || (viewed.supported && (!viewed.ready || viewed.truncated))
+            ? null
+            : !commit && viewed.filePaths !== null
+              ? viewed.filePaths
+              : !result.isPending &&
+                  !result.error &&
+                  result.nextCursor === null &&
+                  result.parsed.kind === "files"
+                ? result.parsed.files.map((file) => file.path)
+                : null,
+        loadedPaths:
+          filter.parsed.kind === "files" ? filter.parsed.files.map((file) => file.path) : [],
+        visiblePaths:
+          visibleParsed.kind === "files" ? visibleParsed.files.map((file) => file.path) : [],
+        hideTestFiles: filter.hideTestFiles,
+        includePath: linkPath ?? (params.focus ? params.path : undefined),
+      }),
+    [
+      commit,
+      detail.data,
+      viewed.supported,
+      viewed.ready,
+      viewed.truncated,
+      viewed.filePaths,
+      result.isPending,
+      result.error,
+      result.nextCursor,
+      result.parsed,
+      filter.parsed,
+      filter.hideTestFiles,
+      visibleParsed,
+      linkPath,
+      params.focus,
+      params.path,
+    ],
+  );
+  const chapters = grouped ? chapterIndex.chapters : [];
+  const requestedChapterId =
+    linkPath !== undefined && (pickedPath === null || newChapterTarget)
+      ? reviewFileGroup(linkPath)
+      : chapterId;
+  const activeChapter =
+    chapters.find((chapter) => chapter.id === requestedChapterId) ?? chapters[0];
+  const chapterFiles = activeChapter?.files ?? [];
+  const reviewedChapterFiles = chapterFiles.filter(viewed.isViewed).length;
+  const parsed = useMemo(() => {
+    if (!activeChapter || visibleParsed.kind !== "files") return visibleParsed;
+    const files = visibleParsed.files.filter(
+      (file) => reviewFileGroup(file.path) === activeChapter.id,
+    );
+    return {
+      ...visibleParsed,
+      files,
+      fileCount: files.length,
+      additions: files.reduce((sum, file) => sum + file.additions, 0),
+      deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+    };
+  }, [activeChapter, visibleParsed]);
   const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
-  const highlightFiles = usePullRequestDiffHighlightFiles(route.params, parsed, baseData.files);
+  const highlightFiles = usePullRequestDiffHighlightFiles(params, parsed, baseData.files);
   const data = useMemo(
     () =>
       annotatePullRequestDiff(
         { ...baseData, files: highlightFiles },
-        staleDiff || commit ? [] : (activity.data?.reviewThreads ?? []),
-        commit ? [] : reviewDraft.draft.comments,
+        staleDiff || commit ? [] : reviewDraft.threads,
+        commit ? [] : reviewDraft.comments,
         diffHead.sha ?? undefined,
         messages,
       ),
     [
       baseData,
       highlightFiles,
+      reviewDraft.threads,
+      reviewDraft.comments,
+      diffHead.sha,
       staleDiff,
       commit,
-      activity.data?.reviewThreads,
-      reviewDraft.draft.comments,
-      diffHead.sha,
       messages,
     ],
   );
@@ -1119,34 +1392,59 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     .filter((file) => (commit ? commitViewedPaths.has(file.path) : viewed.isViewed(file.path)))
     .map((file) => file.id);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [rangeEndRowId, setRangeEndRowId] = useState<string | null>(null);
+  const startIndex = data.rows.findIndex((row) => row.id === selectedRowId);
+  const endIndex = data.rows.findIndex((row) => row.id === rangeEndRowId);
+  const selectedRows =
+    startIndex < 0
+      ? []
+      : data.rows
+          .slice(
+            Math.min(startIndex, endIndex < 0 ? startIndex : endIndex),
+            Math.max(startIndex, endIndex < 0 ? startIndex : endIndex) + 1,
+          )
+          .filter((row) => row.kind === "line" && row.fileId === data.rows[startIndex]?.fileId);
+  const firstPosition = selectedRows[0] ? reviewPosition(selectedRows[0]) : null;
+  const lastRow = selectedRows.at(-1);
+  const lastPosition = lastRow ? reviewPosition(lastRow) : null;
+  const selectedRange =
+    firstPosition && lastPosition ? reviewCommentRange(firstPosition, lastPosition) : null;
   const selectedRow = data.rows.find((row) => row.id === selectedRowId);
   const selectedFile = data.files.find((file) => file.id === selectedRow?.fileId);
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
     reviewDraft.draft,
     reviewDraft.ready ? diffHead.sha : null,
-    route.params.replacingDraftId,
+    params.replacingDraftId,
   );
   const commentOnLine = (rowId = selectedRowId) => {
     const row = data.rows.find((row) => row.id === rowId);
     const file = data.files.find((file) => file.id === row?.fileId);
     if (!row || !file || !diffHead.sha || !canCommentOnDiff) return;
-    const position = reviewPosition(row);
-    if (!position) return;
+    const rowPosition = reviewPosition(row);
+    const range =
+      rowId === selectedRowId ? selectedRange : rowPosition ? { position: rowPosition } : null;
+    if (!range) return;
     const oldPath =
       parsed.kind === "files"
         ? parsed.files.find((entry) => entry.id === file.id)?.previousPath
         : null;
+    if (replacingDraftId) navigation.setParams({ replacingDraftId: undefined });
     navigation.navigate("PullRequestInlineComment", {
-      ...route.params,
+      ...params,
       ...(replacingDraftId ? { draftId: replacingDraftId } : {}),
       path: file.path,
       ...(oldPath ? { oldPath } : {}),
-      position,
+      position: range.position,
+      ...(range.startPosition ? { startPosition: range.startPosition } : {}),
       headSha: diffHead.sha,
-      code: row.content ?? "",
+      code:
+        rowId === selectedRowId
+          ? selectedRows.map((line) => line.content ?? "").join("\n")
+          : (row.content ?? ""),
     });
   };
-  const jumpPath = pickedPath ?? linkPath ?? route.params.path;
+  const effectivePickedPath = newChapterTarget ? null : pickedPath;
+  const jumpPath = effectivePickedPath ?? linkPath ?? rememberedPath;
   const requestedFile =
     result.parsed.kind === "files"
       ? result.parsed.files.find((file) => file.path === jumpPath)
@@ -1158,7 +1456,8 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : !jumpPath || requestedFile
         ? data.files[0]
         : undefined);
-  const linkRange = pickedPath === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
+  const linkRange =
+    effectivePickedPath === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
   const range =
     linkRange &&
     resolvePullRequestAnchorRange(linkRange, (line) =>
@@ -1168,7 +1467,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       ),
     );
   const focus =
-    route.params.focus ??
+    params.focus ??
     (range
       ? {
           side: range.side === "left" ? ("old" as const) : ("new" as const),
@@ -1218,6 +1517,25 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     jumpedUnder.current !== null &&
     (!hasTestFiles || jumpedUnder.current.hideTestFiles === filter.hideTestFiles) &&
     (!filter.viewedCount || jumpedUnder.current.hideViewedFiles === filter.hideViewedFiles);
+  const activeChapterId = activeChapter?.id;
+  const [lastChapter, setLastChapter] = useState(activeChapterId);
+  if (lastChapter !== activeChapterId) {
+    setLastChapter(activeChapterId);
+    if (activeChapter) {
+      if (
+        !(linkAnchor?.kind === "diff" && !linkPath) &&
+        (!jumpPath || reviewFileGroup(jumpPath) !== activeChapter.id)
+      )
+        setJumpPath(activeChapter.files[0] ?? "");
+      setSelectedRowId(null);
+      setRangeEndRowId(null);
+      setFoldChoices(new Map());
+    }
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-arms native file scrolling when a new chapter is mounted
+  useLayoutEffect(() => {
+    if (activeChapterId !== undefined) jumpedUnder.current = null;
+  }, [activeChapterId]);
   const scrollToFile = (fileId: string) => {
     if (!nativeView.current) return;
     jumpedUnder.current = filterChoice;
@@ -1227,8 +1545,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   };
   const routeKey = useRoute().key;
   const jumpToFile = useEffectEvent((path: string) => {
+    if (params.focus) navigation.setParams({ focus: undefined });
     setJumpPath(path);
+    setChapterId(reviewFileGroup(path));
     setSelectedRowId(null);
+    setRangeEndRowId(null);
     jumpedUnder.current = null;
     const file = data.files.find((entry) => entry.path === path);
     if (!file) return;
@@ -1243,19 +1564,28 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const { themeAppearance, appearance, setCodeWordBreak } = useAppearancePreferences();
   const bridge = useNativeReviewDiffBridge({
     threadKey: null,
-    sectionId: `pull-request:${route.params.repository}:${route.params.number}:${commit ?? "all"}`,
+    sectionId: `pull-request:${params.repository}:${params.number}:${commit ?? "all"}:${activeChapter?.id ?? "all"}`,
     diff: result.patch,
     data,
     collapsedFileIds: collapsedIds,
     viewedFileIds: viewedIds,
-    selectedRowIds: selectedRowId ? [selectedRowId] : focusedRows.map((row) => row.id),
+    selectedRowIds: selectedRows.length
+      ? selectedRows.map((row) => row.id)
+      : focusedRows.map((row) => row.id),
     canHighlight: true,
   });
   const [NativeDiffView] = useState(() => resolveNativeReviewDiffView());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the selected file when asynchronously fetched metadata makes it available.
   useEffect(() => {
-    if (!targetFile) loadMore();
-  }, [targetFile, loadMore]);
+    const parsed = result.parsed;
+    if (
+      !targetFile ||
+      (onlyPaths !== undefined &&
+        parsed.kind === "files" &&
+        onlyPaths.some((path) => !parsed.files.some((file) => file.path === path)))
+    )
+      loadMore();
+  }, [targetFile, loadMore, onlyPaths, result.parsed]);
   const lastFileRowIndex = data.rows.findLastIndex((row) => row.kind === "file");
   const lastFileId = data.rows[lastFileRowIndex]?.fileId;
   const lastShownRowIndex =
@@ -1284,17 +1614,150 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
   const keepVisibleFile = () => {
-    setJumpPath(visibleFile?.path ?? route.params.path);
+    setJumpPath(visibleFile?.path ?? params.path);
     setSelectedRowId(null);
-  };
-  const toggleTestFiles = () => {
-    keepVisibleFile();
-    filter.toggle();
   };
   const toggleViewedFiles = () => {
     keepVisibleFile();
     filter.toggleViewedFiles();
   };
+  const toggleTestFiles = () => {
+    setJumpPath(visibleFile?.path ?? params.path);
+    setSelectedRowId(null);
+    setRangeEndRowId(null);
+    filter.toggle();
+  };
+  const commits =
+    [...(activity.data?.commits ?? [])].sort(
+      (a, b) => Date.parse(a.committedDate) - Date.parse(b.committedDate),
+    ) ?? [];
+  const commitOids = commits.map((entry) => entry.oid);
+  const selectedCommits = reviewCommitSelection(commitOids, commit);
+  const lastReviewed = latestReviewedCommit(activity.data?.comments ?? [], detail.data?.viewer);
+  const [commitPickerOpen, setCommitPickerOpen] = useState(false);
+  const selectCommitScope = (scope: string | null) => {
+    setJumpPath("");
+    setSelectedRowId(null);
+    setRangeEndRowId(null);
+    setCommit(scope);
+  };
+  const viewingActions = !isGuideChapter
+    ? [
+        {
+          id: "comments-only",
+          title: gt("Files with unresolved comments"),
+          state: commentsOnly ? ("on" as const) : ("off" as const),
+        },
+        {
+          id: "hide-reviewed",
+          title: gt("Hide reviewed files"),
+          state: hideReviewed ? ("on" as const) : ("off" as const),
+          attributes: { disabled: !viewed.supported },
+        },
+        {
+          id: "group-files",
+          title: gt("Group by file type"),
+          state: groupByType ? ("on" as const) : ("off" as const),
+        },
+      ]
+    : [];
+  const expandAllFiles = () => {
+    setFoldChoices(new Map(data.files.map((file) => [file.id, false])));
+  };
+  const collapseAllFiles = () => {
+    setFoldChoices(new Map(data.files.map((file) => [file.id, true])));
+  };
+  const changeViewingOption = (id: string) => {
+    setJumpPath("");
+    setSelectedRowId(null);
+    setRangeEndRowId(null);
+    if (id === "comments-only") updateViewingPreferences({ commentsOnly: !commentsOnly });
+    else if (id === "hide-reviewed" && viewed.supported)
+      updateViewingPreferences({ hideReviewed: !hideReviewed });
+    else if (id === "group-files") updateViewingPreferences({ groupByType: !groupByType });
+  };
+  const selectChapter = (position: number) => {
+    const chapter = chapters[position];
+    if (!chapter) return;
+    setChapterId(chapter.id);
+    setJumpPath(chapter.files[0] ?? "");
+    setSelectedRowId(null);
+    setRangeEndRowId(null);
+    jumpedUnder.current = null;
+    setFoldChoices(new Map());
+  };
+  const allCollapsed =
+    data.files.length > 0 && data.files.every((file) => collapsedIds.includes(file.id));
+  const toggleAllFiles = allCollapsed ? expandAllFiles : collapseAllFiles;
+  const fileCommentCounts = reviewCommentCounts(
+    parsed.kind === "files" ? parsed.files : [],
+    commit ? [] : reviewDraft.threads,
+    commit ? [] : reviewDraft.comments,
+  );
+  const treeFiles =
+    parsed.kind === "files"
+      ? parsed.files.map((file) => ({
+          path: file.path,
+          previousPath: file.previousPath,
+          changeType: file.changeType,
+          additions: file.additions,
+          deletions: file.deletions,
+          reviewed: viewed.isViewed(file.path),
+          unresolved: fileCommentCounts.get(file.path)?.unresolved ?? 0,
+        }))
+      : [];
+  const chooseTreeFile = (path: string) => {
+    setJumpPath(path);
+    setSelectedRowId(null);
+    setRangeEndRowId(null);
+    const file = data.files.find((entry) => entry.path === path);
+    if (!file) return;
+    setFoldChoices((current) => withFileDiffFold(current, file.id, false));
+    jumpedUnder.current = null;
+    if (nativeView.current) {
+      jumpedUnder.current = filterChoice;
+      void nativeView.current.scrollToFile(file.id, true).catch(() => {
+        jumpedUnder.current = null;
+      });
+    }
+  };
+  const displayOptions = [
+    {
+      id: "wrap",
+      label: gt("Wrap lines"),
+      checked: appearance.codeWordBreak,
+      onChange: setCodeWordBreak,
+    },
+    {
+      id: "whitespace",
+      label: gt("Hide whitespace changes"),
+      checked: ignoreWhitespace,
+      onChange: setIgnoreWhitespace,
+    },
+    {
+      id: "tests",
+      label: gt("Hide test files"),
+      checked: filter.hideTestFiles,
+      onChange: () => toggleTestFiles(),
+    },
+    ...(filter.canHideViewedFiles
+      ? [
+          {
+            id: "hide-viewed",
+            label: gt("Hide viewed files"),
+            checked: filter.hideViewedFiles,
+            onChange: toggleViewedFiles,
+          },
+        ]
+      : []),
+    ...viewingActions.map((action) => ({
+      id: action.id,
+      label: action.title,
+      checked: action.state === "on",
+      disabled: "attributes" in action && action.attributes?.disabled === true,
+      onChange: () => changeViewingOption(action.id),
+    })),
+  ];
   const title = commit ? gt("Commit changes") : gt("Changes");
   const reportedFileCount =
     filter.hideTestFiles || filter.hiddenViewedCount
@@ -1304,112 +1767,277 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         : detail.data?.changedFiles;
   const seekingFile = !targetFile && result.nextCursor !== null;
   const loadingDiff = (result.isPending && !data.rows.length) || (seekingFile && !result.error);
-  const verticalControls = usePullRequestVerticalControls();
-  const diffMenu: AppBarMenu = {
-    title: gt("Diff options"),
-    icon: "ellipsis",
-    items: [
-      ...(permissions.verdicts.length
-        ? [
-            {
-              id: "submit-review",
-              title: gt("Submit review"),
-              icon: "text.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", {
-                  ...route.params,
-                  mode: "review",
-                  reviewedHeadSha: diffHead.sha ?? undefined,
-                }),
-            },
-          ]
-        : []),
-      ...(permissions.canComment
-        ? [
-            {
-              id: "comment-on-pr",
-              title: gt("Add comment"),
-              icon: "plus.bubble",
-              onPress: () =>
-                navigation.navigate("PullRequestReview", {
-                  ...route.params,
-                  mode: "comment",
-                }),
-            },
-          ]
-        : []),
-      {
-        id: "word-wrap",
-        title: gt("Word wrap"),
-        icon: "text.alignleft",
-        selected: appearance.codeWordBreak,
-        onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
-      },
-      {
-        id: "hide-tests",
-        title: gt("Hide test files"),
-        icon: "line.3.horizontal.decrease",
-        selected: filter.hideTestFiles,
-        onPress: toggleTestFiles,
-      },
-      ...(filter.canHideViewedFiles
-        ? [
-            {
-              id: "hide-viewed",
-              title: gt("Hide viewed files"),
-              icon: "eye.slash",
-              selected: filter.hideViewedFiles,
-              onPress: toggleViewedFiles,
-            },
-          ]
-        : []),
-      ...(selectedRow && selectedFile && canCommentOnDiff
-        ? [
-            {
-              id: "comment",
-              title: replacingDraftId ? gt("Move draft to this line") : gt("Add review comment"),
-              icon: "bubble.left",
-              onPress: () => commentOnLine(),
-            },
-          ]
-        : []),
-      ...(selectedRow && selectedFile
-        ? [
-            {
-              id: "copy",
-              title: gt("Copy line"),
-              icon: "document.on.document",
-              onPress: () => void Clipboard.setStringAsync(selectedRow.content ?? ""),
-            },
-          ]
-        : []),
-    ],
-  };
   return (
-    <View className="flex-1 android:bg-header ios:bg-screen">
-      <AppBar
-        title={title}
-        subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt(
-          "{count, plural, one {{count} file} other {{count} files}}",
-          { count: Math.max(reportedFileCount ?? 0, data.files.length) },
-        )}${
-          filter.hideTestFiles && filter.hiddenCount
-            ? ` · ${gt("{count, plural, one {{count} test hidden} other {{count} tests hidden}}", {
-                count: filter.hiddenCount,
-              })}`
-            : ""
-        }${
-          filter.hiddenViewedCount
-            ? ` · ${gt(
-                "{count, plural, one {{count} viewed hidden} other {{count} viewed hidden}}",
-                { count: filter.hiddenViewedCount },
-              )}`
-            : ""
-        }`}
-        onBack={() => navigation.goBack()}
-        menus={verticalControls ? undefined : [diffMenu]}
+    <View className={Platform.OS === "android" ? "flex-1 bg-header" : "flex-1 bg-screen"}>
+      {!embedded ? <PullRequestComposerNotice bottomInset={toolbarHeight + 8} /> : null}
+      {!embedded ? (
+        <NativeStackScreenOptions
+          options={{
+            title,
+            headerTitle: title,
+            unstable_headerSubtitle: `${commit ? commit.slice(0, 7) : `#${params.number}`} · ${gt(
+              "{count, plural, one {{count} file} other {{count} files}}",
+              { count: reportedFileCount ?? data.files.length },
+            )}${
+              filter.hideTestFiles && filter.hiddenCount
+                ? ` · ${gt("{count, plural, one {{count} test hidden} other {{count} tests hidden}}", { count: filter.hiddenCount })}`
+                : ""
+            }`,
+          }}
+        />
+      ) : null}
+      {!embedded && Platform.OS === "android" ? (
+        <AndroidScreenHeader
+          title={title}
+          onBack={() => navigation.goBack()}
+          trailing={
+            <Menu
+              actions={[
+                { id: "view-files", title: gt("View files"), image: "folder" },
+                { id: "view-options", title: gt("View options"), image: "slider.horizontal.3" },
+                ...(permissions.verdicts.length
+                  ? [{ id: "submit-review", title: gt("Submit review"), image: "text.bubble" }]
+                  : []),
+                ...(permissions.canComment
+                  ? [{ id: "comment-on-pr", title: gt("Add comment"), image: "plus.bubble" }]
+                  : []),
+                ...(selectedRow && selectedFile
+                  ? [
+                      ...(canCommentOnDiff
+                        ? [{ id: "comment", title: gt("Add review comment") }]
+                        : []),
+                      { id: "copy", title: gt("Copy line") },
+                    ]
+                  : []),
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                if (nativeEvent.event === "view-files") setFilesOpen(true);
+                else if (nativeEvent.event === "view-options") setOptionsOpen(true);
+                else if (
+                  nativeEvent.event === "submit-review" ||
+                  nativeEvent.event === "comment-on-pr"
+                )
+                  navigation.navigate("PullRequestReview", {
+                    ...params,
+                    mode: nativeEvent.event === "submit-review" ? "review" : "comment",
+                  });
+                else if (nativeEvent.event === "comment") commentOnLine();
+                else void Clipboard.setStringAsync(selectedRow?.content ?? "");
+              }}
+            >
+              <View pointerEvents="none">
+                <IconButton icon="ellipsis" accessibilityLabel={gt("Diff options")} />
+              </View>
+            </Menu>
+          }
+        />
+      ) : null}
+      {!embedded ? (
+        <>
+          <PullRequestCommentsSheet
+            params={params}
+            visible={commentsOpen}
+            onClose={() => setCommentsOpen(false)}
+          />
+          <PullRequestHeaderToolbar
+            pr={detail.data}
+            params={params}
+            filePath={visibleFile?.path}
+            title={gt("Diff options")}
+            onOpenComments={() => setCommentsOpen(true)}
+            commentsInHorizontalBar={false}
+            controls={[
+              commits.length > 0 ? (
+                <Toolbar.Button
+                  key="commit-range"
+                  label={
+                    commit === null
+                      ? gt("All")
+                      : gt("{count, plural, one {{count} commit} other {{count} commits}}", {
+                          count: selectedCommits.length,
+                        })
+                  }
+                  accessibilityLabel={gt("Commit range")}
+                  icon="arrow.triangle.branch"
+                  onPress={() => setCommitPickerOpen(true)}
+                />
+              ) : null,
+              !isGuideChapter ? (
+                <Toolbar.Custom key="file-expansion">
+                  <PullRequestFileExpansionActions
+                    collapsed={allCollapsed}
+                    onToggle={toggleAllFiles}
+                  />
+                </Toolbar.Custom>
+              ) : null,
+            ]}
+            railMenuItems={
+              <>
+                {commits.length > 0 ? (
+                  <Toolbar.MenuAction
+                    icon="arrow.triangle.branch"
+                    onPress={() => setCommitPickerOpen(true)}
+                  >
+                    <Toolbar.Label>{gt("Commit range")}</Toolbar.Label>
+                  </Toolbar.MenuAction>
+                ) : null}
+                {!isGuideChapter ? (
+                  <Toolbar.MenuAction
+                    icon={
+                      allCollapsed
+                        ? "arrow.up.left.and.arrow.down.right"
+                        : "arrow.down.right.and.arrow.up.left"
+                    }
+                    onPress={toggleAllFiles}
+                  >
+                    <Toolbar.Label>
+                      {allCollapsed ? gt("Expand all files") : gt("Collapse all files")}
+                    </Toolbar.Label>
+                  </Toolbar.MenuAction>
+                ) : null}
+              </>
+            }
+          >
+            <Toolbar.MenuAction icon="folder" onPress={() => setFilesOpen(true)}>
+              <Toolbar.Label>{gt("View files")}</Toolbar.Label>
+            </Toolbar.MenuAction>
+            <Toolbar.MenuAction icon="slider.horizontal.3" onPress={() => setOptionsOpen(true)}>
+              <Toolbar.Label>{gt("View options")}</Toolbar.Label>
+            </Toolbar.MenuAction>
+            {permissions.verdicts.length ? (
+              <Toolbar.MenuAction
+                icon="text.bubble"
+                onPress={() =>
+                  navigation.navigate("PullRequestReview", { ...params, mode: "review" })
+                }
+              >
+                <Toolbar.Label>{gt("Submit review")}</Toolbar.Label>
+              </Toolbar.MenuAction>
+            ) : null}
+            {permissions.canComment ? (
+              <Toolbar.MenuAction
+                icon="plus.bubble"
+                onPress={() =>
+                  navigation.navigate("PullRequestReview", { ...params, mode: "comment" })
+                }
+              >
+                <Toolbar.Label>{gt("Add comment")}</Toolbar.Label>
+              </Toolbar.MenuAction>
+            ) : null}
+            {selectedRow && selectedFile && canCommentOnDiff ? (
+              <Toolbar.MenuAction icon="bubble.left" onPress={() => commentOnLine()}>
+                <Toolbar.Label>
+                  {params.replacingDraftId
+                    ? gt("Move draft to this line")
+                    : gt("Add review comment")}
+                </Toolbar.Label>
+              </Toolbar.MenuAction>
+            ) : null}
+            {selectedRow && selectedFile ? (
+              <Toolbar.MenuAction
+                icon="document.on.document"
+                onPress={() => void Clipboard.setStringAsync(selectedRow.content ?? "")}
+              >
+                <Toolbar.Label>{gt("Copy line")}</Toolbar.Label>
+              </Toolbar.MenuAction>
+            ) : null}
+          </PullRequestHeaderToolbar>
+        </>
+      ) : null}
+      {!embedded && !isGuideChapter && Platform.OS === "android" ? (
+        <View className="flex-row justify-end px-4">
+          <PullRequestFileExpansionActions collapsed={allCollapsed} onToggle={toggleAllFiles} />
+        </View>
+      ) : null}
+      {embedded ? (
+        <View className="flex-row items-center justify-end gap-1 px-4 py-2">
+          <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
+            {gt("{count, plural, one {{count} file} other {{count} files}}", {
+              count: data.files.length,
+            })}
+          </Text>
+          {!isGuideChapter ? (
+            <PullRequestFileExpansionActions collapsed={allCollapsed} onToggle={toggleAllFiles} />
+          ) : null}
+          {!isGuideChapter && commits.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Commit range")}
+              className="min-h-11 max-w-[45%] flex-row items-center gap-1.5 rounded-lg bg-secondary px-2.5"
+              onPress={() => setCommitPickerOpen(true)}
+            >
+              <Text numberOfLines={1} className="min-w-0 shrink text-xs">
+                {commit === null
+                  ? gt("All")
+                  : gt("{count, plural, one {{count} commit} other {{count} commits}}", {
+                      count: selectedCommits.length,
+                    })}
+              </Text>
+              <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ) : null}
+          <Menu
+            title={gt("Code options")}
+            actions={[
+              { id: "view-files", title: gt("View files"), image: "folder" },
+              { id: "view-options", title: gt("View options"), image: "slider.horizontal.3" },
+            ]}
+            onPressAction={({ nativeEvent }) =>
+              nativeEvent.event === "view-files" ? setFilesOpen(true) : setOptionsOpen(true)
+            }
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Code options")}
+              className="min-h-11 min-w-11 items-center justify-center"
+            >
+              <SymbolView name="ellipsis" size={20} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          </Menu>
+        </View>
+      ) : null}
+      <ReviewDisplayOptions
+        open={optionsOpen}
+        onClose={() => setOptionsOpen(false)}
+        options={displayOptions}
       />
-      {replacingDraftId ? (
+      <PullRequestFilesSheet
+        open={filesOpen}
+        onClose={() => setFilesOpen(false)}
+        title={activeChapter || isGuideChapter ? gt("Files in this chapter") : gt("Files")}
+        files={treeFiles}
+        onSelectFile={chooseTreeFile}
+        onSetViewed={viewed.canToggle && !commit && !staleDiff ? viewed.setManyViewed : undefined}
+        onLoadMore={result.canLoadMore ? result.loadMore : undefined}
+      />
+      <PullRequestCommitPicker
+        open={commitPickerOpen}
+        onClose={() => setCommitPickerOpen(false)}
+        commits={commits}
+        scope={commit}
+        lastReviewed={lastReviewed}
+        canSelectRange={detail.data?.provider === "github"}
+        onChange={selectCommitScope}
+      />
+      {activeChapter ? (
+        <View className="border-b border-border-subtle px-4">
+          <ReviewChapterNavigation
+            chapters={chapters}
+            position={chapters.indexOf(activeChapter)}
+            reviewedCount={reviewedChapterFiles}
+            fileCount={chapterIndex.complete ? chapterFiles.length : null}
+            onSelect={selectChapter}
+            reviewedDisabled={!chapterIndex.complete}
+            onToggleReviewed={
+              viewed.canToggle && !commit && !staleDiff
+                ? () =>
+                    viewed.setManyViewed(chapterFiles, reviewedChapterFiles !== chapterFiles.length)
+                : undefined
+            }
+          />
+        </View>
+      ) : null}
+      {params.replacingDraftId ? (
         <Text className="px-4 py-2 text-xs text-foreground-muted">
           <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
         </Text>
@@ -1434,166 +2062,295 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               jumpedUnder.current = null;
               setSelectedRowId(null);
               setFoldChoices(new Map());
+              setRangeEndRowId(null);
             }}
           />
         </View>
       ) : null}
-      <ScreenContent>
-        <View className="flex-1" collapsable={false}>
-          {loadingDiff || result.error ? (
-            <View style={{ paddingTop: staleDiff ? 0 : contentTopInset }}>
-              <PullRequestReadStatus
-                pending={loadingDiff}
-                error={result.error}
-                terminology={terminology}
-              />
-            </View>
-          ) : null}
-          {NativeDiffView && data.rows.length && !seekingFile ? (
-            <View className="flex-1" collapsable={false}>
-              <NativeDiffView
-                {...pullRequestDiffInitialPosition(targetFile?.id, focusIndex)}
-                nativeViewRef={nativeView}
-                refreshing={result.refreshing}
-                onPullToRefresh={result.onPullRefresh}
-                style={StyleSheet.absoluteFill}
-                rowsJson={bridge.rowsJson}
-                themeJson={bridge.themeJson}
-                styleJson={bridge.styleJson}
-                tokensPatchJson={bridge.tokensPatchJson}
-                tokensResetKey={bridge.tokensResetKey}
-                collapsedFileIdsJson={bridge.collapsedFileIdsJson}
-                onDebug={onDebug}
-                viewedFileIdsJson={bridge.viewedFileIdsJson}
-                selectedRowIdsJson={bridge.selectedRowIdsJson}
-                onPressLine={(event) => {
-                  const rowId = event.nativeEvent.rowId ?? null;
-                  setSelectedRowId(rowId);
-                  if (event.nativeEvent.gesture !== "longPress") commentOnLine(rowId);
-                }}
-                onToggleViewedFile={(event) => {
-                  const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
-                  if (!file || (!commit && !viewed.canToggle)) return;
+      <View
+        className={
+          Platform.OS === "android"
+            ? "flex-1 overflow-hidden rounded-t-[28px] bg-sheet-solid"
+            : "flex-1"
+        }
+        collapsable={false}
+        style={{ marginHorizontal: Platform.OS === "android" && layout.usesSplitView ? 4 : 0 }}
+      >
+        {loadingDiff || result.error ? (
+          <View
+            style={{
+              paddingTop: !embedded && Platform.OS === "ios" && !staleDiff ? insets.top : 0,
+            }}
+          >
+            <PullRequestReadStatus
+              pending={loadingDiff}
+              error={result.error}
+              terminology={terminology}
+            />
+          </View>
+        ) : null}
+        {NativeDiffView && data.rows.length && !seekingFile ? (
+          <View className="flex-1" collapsable={false}>
+            <NativeDiffView
+              {...pullRequestDiffInitialPosition(targetFile?.id, focusIndex)}
+              nativeViewRef={nativeView}
+              refreshing={result.refreshing}
+              onPullToRefresh={result.onPullRefresh}
+              style={StyleSheet.absoluteFill}
+              rowsJson={bridge.rowsJson}
+              themeJson={bridge.themeJson}
+              styleJson={bridge.styleJson}
+              tokensPatchJson={bridge.tokensPatchJson}
+              tokensResetKey={bridge.tokensResetKey}
+              collapsedFileIdsJson={bridge.collapsedFileIdsJson}
+              onDebug={onDebug}
+              viewedFileIdsJson={bridge.viewedFileIdsJson}
+              showViewedCheckbox={commit !== null || viewed.supported}
+              viewedCheckboxEnabled={commit !== null || (viewed.canToggle && !staleDiff)}
+              selectedRowIdsJson={bridge.selectedRowIdsJson}
+              enableLineRangeSelection={detail.data?.capabilities.review.rangeComment === true}
+              onPressLine={(event) => {
+                const rowId = event.nativeEvent.rowId ?? null;
+                const row = data.rows.find((row) => row.id === rowId);
+                if (row?.kind !== "line" || !reviewPosition(row)) return;
+                setSelectedRowId(rowId);
+                setRangeEndRowId(null);
+              }}
+              onSelectLineRange={({ nativeEvent }) => {
+                const first = data.rows.find((row) => row.id === nativeEvent.startRowId);
+                const last = data.rows.find((row) => row.id === nativeEvent.endRowId);
+                if (
+                  !first ||
+                  !last ||
+                  first.fileId !== last.fileId ||
+                  !reviewPosition(first) ||
+                  !reviewPosition(last)
+                )
+                  return;
+                setSelectedRowId(first.id);
+                setRangeEndRowId(last.id);
+              }}
+              onToggleViewedFile={(event) => {
+                const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
+                if (!file || (!commit && (!viewed.canToggle || staleDiff))) return;
+                if (commit) {
+                  setCommitViewedPaths((current) => {
+                    const next = new Set(current);
+                    if (next.has(file.path)) next.delete(file.path);
+                    else next.add(file.path);
+                    return next;
+                  });
                   setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
-                  if (commit)
-                    setCommitViewedPaths((current) => {
-                      const next = new Set(current);
-                      if (next.has(file.path)) next.delete(file.path);
-                      else next.add(file.path);
-                      return next;
-                    });
-                  else void viewed.toggle(file.path);
-                }}
-                onPressNotice={(event) => {
-                  const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
-                  if (file) result.loadWithheldFile(file.path);
-                }}
-                onToggleComment={(event) => {
-                  const id = event.nativeEvent.commentId;
-                  if (id?.startsWith("discussion:"))
-                    navigation.navigate("PullRequestDiscussion", {
-                      ...route.params,
-                      discussionId: id.slice("discussion:".length),
-                    });
-                  if (id?.startsWith("draft:")) {
-                    const draft = reviewDraft.draft.comments.find(
-                      (draft) => draft.id === id.slice("draft:".length),
-                    );
-                    if (draft)
-                      navigation.navigate("PullRequestInlineComment", {
-                        ...route.params,
-                        ...draft,
-                        draftId: draft.id,
-                      });
-                  }
-                }}
-                onToggleFile={onToggleFile}
-                onVisibleFileChange={(event) => setVisibleFileId(event.nativeEvent.fileId ?? null)}
-                appearanceScheme={themeAppearance}
-                rowHeight={nativeReviewDiffStyle.rowHeight}
-                contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
-                contentInsetTop={staleDiff ? 0 : contentTopInset}
-                contentInsetBottom={Platform.OS === "android" ? toolbarHeight : insets.bottom}
-                contentResetKey={`pull-request:${route.params.environmentId}:${route.params.repository}:${route.params.number}:${commit ?? "all"}`}
-              />
-            </View>
-          ) : filter.hiddenViewedCount > 0 &&
-            !data.rows.length &&
-            !result.isPending &&
-            !result.error &&
-            !seekingFile ? (
-            <View style={{ paddingTop: contentTopInset }}>
-              <EmptyState
-                title={gt("All files are hidden")}
-                detail={gt("Viewed files are hidden from this review.")}
-                action={
-                  <Button
-                    label={gt("Show viewed files")}
-                    tone="contrast"
-                    onPress={filter.showViewedFiles}
-                  />
+                  return;
                 }
-                variant="plain"
-              />
-            </View>
-          ) : filter.hiddenCount > 0 &&
-            !data.rows.length &&
-            !result.isPending &&
-            !result.error &&
-            !seekingFile ? (
-            <View style={{ paddingTop: contentTopInset }}>
-              <EmptyState
-                title={gt("Only test files changed")}
-                detail={gt("Test files are hidden from this review.")}
-                action={
-                  <Button label={gt("Show test files")} tone="contrast" onPress={filter.showAll} />
+                setFoldChoices((current) =>
+                  withFileDiffFold(current, file.id, !viewed.isViewed(file.path)),
+                );
+                void viewed.toggle(file.path);
+              }}
+              onPressNotice={(event) => {
+                const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
+                if (file) result.loadWithheldFile(file.path);
+              }}
+              onToggleComment={(event) => {
+                const id = event.nativeEvent.commentId;
+                if (id?.startsWith("discussion:"))
+                  navigation.navigate("PullRequestDiscussion", {
+                    ...params,
+                    discussionId: id.slice("discussion:".length),
+                  });
+                if (id?.startsWith("draft:")) {
+                  const draft = reviewDraft.comments.find(
+                    (draft) => draft.id === id.slice("draft:".length),
+                  );
+                  if (draft)
+                    navigation.navigate("PullRequestInlineComment", {
+                      ...params,
+                      ...draft,
+                      draftId: draft.id,
+                    });
                 }
-                variant="plain"
-              />
-            </View>
-          ) : !result.isPending && !result.error && !seekingFile ? (
+              }}
+              onToggleFile={onToggleFile}
+              onVisibleFileChange={(event) => {
+                const fileId = event.nativeEvent.fileId ?? null;
+                setVisibleFileId(fileId);
+                const file = data.files.find((entry) => entry.id === fileId);
+                if (file && !isGuideChapter) rememberPullRequestView(scopeKey, { path: file.path });
+              }}
+              appearanceScheme={themeAppearance}
+              rowHeight={nativeReviewDiffStyle.rowHeight}
+              contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
+              contentInsetTop={
+                Platform.OS === "ios" ? (embedded || staleDiff ? 0 : insets.top) : undefined
+              }
+              contentInsetBottom={Platform.OS === "android" ? toolbarHeight : insets.bottom}
+              contentResetKey={`pull-request:${params.environmentId}:${params.repository}:${params.number}:${commit ?? "all"}`}
+            />
+          </View>
+        ) : !isGuideChapter &&
+          result.parsed.kind === "files" &&
+          result.parsed.files.length > 0 &&
+          !data.rows.length &&
+          !result.isPending &&
+          !result.error &&
+          !seekingFile &&
+          (commentsOnly || hideReviewed) ? (
+          <View style={{ paddingTop: !embedded && Platform.OS === "ios" ? insets.top : 0 }}>
             <EmptyState
-              title={gt("Diff unavailable")}
-              detail={gt(
-                "Open this {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to view the changes.",
-                {
-                  term: changeRequestTermKind(terminology),
-                },
-              )}
+              title={
+                commentsOnly ? gt("No files with unresolved comments") : gt("No unreviewed files")
+              }
+              detail={gt("No files match the current review filters.")}
+              action={
+                <Button
+                  label={gt("Show all files")}
+                  tone="contrast"
+                  onPress={() =>
+                    updateViewingPreferences({ commentsOnly: false, hideReviewed: false })
+                  }
+                />
+              }
               variant="plain"
             />
-          ) : null}
-          {result.nextCursor && result.isPending && data.rows.length && !seekingFile ? (
-            <View className="flex-row items-center justify-center gap-2 py-2">
-              <AppActivityIndicator size="small" />
-              <Text className="text-xs text-foreground-muted">
-                <T>Loading more files…</T>
-              </Text>
-            </View>
-          ) : null}
-          {result.error && result.nextCursor ? (
-            <View className="self-center">
-              <Button
-                label={gt("Retry loading remaining files")}
-                tone="text"
-                onPress={result.retry}
+          </View>
+        ) : !isGuideChapter &&
+          filter.hiddenCount > 0 &&
+          !data.rows.length &&
+          !result.isPending &&
+          !result.error &&
+          !seekingFile ? (
+          <View style={{ paddingTop: !embedded && Platform.OS === "ios" ? insets.top : 0 }}>
+            <EmptyState
+              title={gt("Only test files changed")}
+              detail={gt("Test files are hidden from this review.")}
+              action={
+                <Button label={gt("Show test files")} tone="contrast" onPress={filter.showAll} />
+              }
+              variant="plain"
+            />
+          </View>
+        ) : !result.isPending && !result.error && !seekingFile ? (
+          <EmptyState
+            title={gt("Diff unavailable")}
+            detail={gt(
+              "Open this {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to view the changes.",
+              { term: changeRequestTermKind(terminology) },
+            )}
+            variant="plain"
+          />
+        ) : null}
+        {result.nextCursor && result.isPending && data.rows.length && !seekingFile ? (
+          <View className="flex-row items-center justify-center gap-2 py-2">
+            <AppActivityIndicator size="small" />
+            <Text className="text-xs text-foreground-muted">{gt("Loading more files…")}</Text>
+          </View>
+        ) : null}
+        {result.error && result.nextCursor ? (
+          <View className="self-center">
+            <Button
+              label={gt("Retry loading remaining files")}
+              tone="text"
+              onPress={result.refresh}
+            />
+          </View>
+        ) : null}
+        {parsed.kind === "files" && parsed.notice ? (
+          <Text className="px-4 py-2 text-2xs text-foreground-muted">{parsed.notice}</Text>
+        ) : null}
+      </View>
+      {selectedRange ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute right-4 left-4 flex-row items-center justify-end gap-2"
+          style={{
+            bottom:
+              (Platform.OS === "android"
+                ? embedded
+                  ? parentToolbarHeight
+                  : toolbarHeight
+                : insets.bottom) + 16,
+          }}
+        >
+          {canCommentOnDiff ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Comment on {range}", {
+                range: reviewPositionLabel(
+                  selectedRange.position,
+                  selectedRange.startPosition,
+                  messages,
+                ),
+              })}
+              className="min-h-11 max-w-[85%] flex-row items-center gap-2 rounded-xl bg-primary px-4 py-2"
+              onPress={() => commentOnLine()}
+            >
+              <SymbolView
+                name="bubble.left"
+                size={18}
+                tintColorClassName="accent-primary-foreground"
               />
-            </View>
+              <Text
+                numberOfLines={1}
+                className="shrink text-sm font-t3-medium text-primary-foreground"
+              >
+                {gt("Comment · {range}", {
+                  range: reviewPositionLabel(
+                    selectedRange.position,
+                    selectedRange.startPosition,
+                    messages,
+                  ),
+                })}
+              </Text>
+            </Pressable>
           ) : null}
-          {parsed.kind === "files" && parsed.notice ? (
-            <Text className="px-4 py-2 text-2xs text-foreground-muted">{parsed.notice}</Text>
-          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Clear line selection")}
+            className="min-h-11 min-w-11 items-center justify-center rounded-xl bg-primary"
+            onPress={() => {
+              setSelectedRowId(null);
+              setRangeEndRowId(null);
+            }}
+          >
+            <SymbolView name="xmark" size={16} tintColorClassName="accent-primary-foreground" />
+          </Pressable>
         </View>
-      </ScreenContent>
-      <PullRequestActionToolbar
-        pr={detail.data}
-        params={route.params}
-        reviewedHeadSha={diffHead.sha ?? undefined}
-        filePath={visibleFile?.path}
-        menu={diffMenu}
-        onOpenFiles={() => navigation.navigate("PullRequestFiles", route.params)}
-        onHeightChange={setToolbarHeight}
-      />
+      ) : null}
+      {!embedded ? (
+        <PullRequestActionToolbar
+          pr={detail.data}
+          params={params}
+          reviewedHeadSha={diffHead.sha ?? undefined}
+          filePath={visibleFile?.path}
+          showFiles={false}
+          onHeightChange={setToolbarHeight}
+        />
+      ) : null}
     </View>
+  );
+}
+
+function PullRequestFileExpansionActions(props: {
+  readonly collapsed: boolean;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.collapsed ? gt("Expand all files") : gt("Collapse all files")}
+      className="min-h-11 flex-row items-center gap-1.5 px-2"
+      onPress={props.onToggle}
+    >
+      <SymbolView
+        name={props.collapsed ? "diff.expand" : "diff.collapse"}
+        size={17}
+        tintColorClassName="accent-icon-muted"
+      />
+      <Text className="text-xs text-foreground-muted">
+        {props.collapsed ? gt("Expand all") : gt("Collapse all")}
+      </Text>
+    </Pressable>
   );
 }

@@ -5,6 +5,7 @@ import {
   ProjectId,
   SourceControlProviderKind,
   type PullRequestDetailView,
+  type PullRequestRef,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -48,6 +49,18 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+vi.mock(import("./usePullRequestReviewKey"), async () => {
+  const { pullRequestReviewKey } = await import("./pullRequestReviewStore");
+  const scope = (environmentId: EnvironmentId, reference: PullRequestRef) => ({
+    key: pullRequestReviewKey(reference, { environmentId, viewer: shown.detail?.viewer }),
+    ready: Boolean(shown.detail?.viewer),
+  });
+  return {
+    usePullRequestReviewScope: scope,
+    usePullRequestReviewKey: (environmentId: EnvironmentId, reference: PullRequestRef) =>
+      scope(environmentId, reference).key,
+  };
+});
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
   usePullRequestStack: (() => ({
@@ -151,12 +164,12 @@ const panel = (attach = false, reference = detail, shortcutsEnabled = false) => 
   />
 );
 
-function setup() {
+function setup(nextDetail: PullRequestDetailView = detail) {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
-  shown.detail = detail;
-  command.mockReset();
+  shown.detail = nextDetail;
+  command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
 }
 
@@ -209,7 +222,7 @@ it("keeps a merge and a review on the head the reader was shown until they load 
     );
   const merge = async () => {
     await screen.getByRole("button", { name: "Squash and merge" }).click();
-    await screen.getByRole("button", { name: "Confirm merge?" }).click();
+    await screen.getByRole("button", { name: "Confirm squash and merge" }).click();
   };
   shown.detail = at("shown-head");
   await using screen = await render(panel());
@@ -241,6 +254,30 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   await vi.waitFor(() =>
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
+});
+
+it("binds an admin bypass merge to the displayed head", async () => {
+  setup({
+    ...detail,
+    mergeability: "mergeable",
+    headSha: "displayed-head",
+    autoMergeEnabled: false,
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: { ...detail.capabilities, actions: ["merge"], mergeMethods: ["squash"] },
+    viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"], adminMerge: true },
+  });
+  await using screen = await render(panel());
+  await screen.getByRole("button", { name: "Squash and merge" }).click();
+  await page.getByText("Merge with admin permissions").click();
+  await page.getByRole("button", { name: "Bypass rules and merge" }).click();
+  expect(command).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({
+      action: "merge",
+      adminOverride: true,
+      expectedHeadSha: "displayed-head",
+    }),
+  });
 });
 
 it("reads the first diff page once the pointer rests on the Code tab", async () => {

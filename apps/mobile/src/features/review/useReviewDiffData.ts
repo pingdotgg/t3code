@@ -153,6 +153,7 @@ export function useReviewDiffData(input: {
   readonly draftContext: OrchestrationMessageContext | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
   readonly repositoryFilter: { readonly folder: string; readonly folders: string } | null;
+  readonly workingTreeScope?: "staged" | "unstaged" | undefined;
 }) {
   const { draftMessage, draftContext, selectedSection, threadKey } = input;
   const messages = useMessages();
@@ -184,7 +185,14 @@ export function useReviewDiffData(input: {
   );
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
-  const scope = JSON.stringify([environmentId, cwd, lazySource?.kind, source?.baseRef]);
+  const scope = JSON.stringify([
+    environmentId,
+    cwd,
+    lazySource?.kind,
+    source?.baseRef,
+    source?.diffHash,
+    input.workingTreeScope,
+  ]);
   const hideTestFilesPreference = useHideTestFilesPreference();
   const { hideTestFiles } = hideTestFilesPreference;
   const lazyFiles = lazySource?.files;
@@ -214,6 +222,9 @@ export function useReviewDiffData(input: {
                     preview: { cwd, sourceKind: lazySource.kind },
                     request: {
                       cwd,
+                      ...(input.workingTreeScope
+                        ? { workingTreeScope: input.workingTreeScope }
+                        : {}),
                       ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
                       ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
                       file: {
@@ -227,7 +238,7 @@ export function useReviewDiffData(input: {
                 })
               : null,
           ),
-    [environmentId, cwd, lazySource, indices, scope],
+    [environmentId, cwd, lazySource, indices, scope, input.workingTreeScope],
   );
   const parsedQuery = useMemo(
     () =>
@@ -321,7 +332,12 @@ export function useReviewDiffData(input: {
     });
   }, [parsedDiff, selectedSection?.id]);
 
+  const rawPatches = useMemo(
+    () => patches.flatMap((patch) => (patch?._tag === "Success" ? [patch.value.source.diff] : [])),
+    [patches],
+  );
   return {
+    rawPatches,
     parsedDiff: fileFilter.parsed,
     allFiles: parsedDiff.kind === "files" ? parsedDiff.files : EMPTY_REVIEW_FILES,
     fileFilter,

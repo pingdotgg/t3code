@@ -159,5 +159,7 @@ it("renders the outdated label in the UI language", async () => {
     </GTProvider>,
   );
 
-  await expect.element(screen.getByText("Veraltet", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("article").getByText("Veraltet", { exact: true }))
+    .toBeVisible();
 });
