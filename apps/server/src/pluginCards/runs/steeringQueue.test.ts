@@ -370,6 +370,8 @@ it.layer(services)("steering queue", (it) => {
       expect([slash.reason, slash.detail]).toEqual(["message-refused", "slash-command"]);
       const bang = yield* h.queue.send(sendInput("  !rm -rf .", "req-2")).pipe(Effect.flip);
       expect([bang.reason, bang.detail]).toEqual(["message-refused", "bang-command"]);
+      const hidden = yield* h.queue.send(sendInput("\u0001!echo hi", "req-3")).pipe(Effect.flip);
+      expect([hidden.reason, hidden.detail]).toEqual(["message-refused", "bang-command"]);
       expect(yield* h.queue.messagesFor(SLUG)).toEqual([]);
       expect(yield* h.calls).toEqual([]);
     }),

@@ -908,8 +908,9 @@ export function runMessageRefusal(
 ): PluginRunMessageRefusal | null {
   const trimmed = text.trimStart();
   if (trimmed === "" && attachmentSizes.length === 0) return "empty";
-  if (trimmed.startsWith("/")) return "slash-command";
-  if (trimmed.startsWith("!")) return "bang-command";
+  const typed = flattenRunMessage(trimmed).text;
+  if (typed.startsWith("/")) return "slash-command";
+  if (typed.startsWith("!")) return "bang-command";
   if (text.length > RUN_MESSAGE_MAX_CHARS) return "too-long";
   if (attachmentSizes.length > RUN_MESSAGE_MAX_ATTACHMENTS) return "too-many-attachments";
   if (attachmentSizes.some((size) => size > RUN_MESSAGE_MAX_ATTACHMENT_BYTES)) {
