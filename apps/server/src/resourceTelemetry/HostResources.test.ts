@@ -458,6 +458,12 @@ describe("pressure levels", () => {
   ] as const)("reads $name", ({ previous, sample, expected }) => {
     expect(HostResources.nextPressureLevels(levels(previous), sample)).toEqual(levels(expected));
   });
+
+  it("does not say memory is slowing agents while only a job outside T3 stalls at its own limit", () => {
+    // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
+    const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
+    expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
+  });
 });
 
 describe("HostResources pressure on Linux", () => {
