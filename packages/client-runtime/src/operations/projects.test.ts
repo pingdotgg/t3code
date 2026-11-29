@@ -198,6 +198,10 @@ describe("add project shared logic", () => {
       "git@forge.example:team?ref=us/repo.git",
       "git@forge.example:team.git?ref=us/repo.git",
       "git@forge.example:team?ref=us/repo.git?ref=feature/main",
+      "git@forge.example:group/team?region=us/repo",
+      "git@forge.example:/team?region=us/repo",
+      "git@forge.example:org/team?region=us/repo?ref=feature/main",
+      "git@forge.example:org/team?ref=us/repo?ref=feature/main",
     ]) {
       expect(getCloneDirectoryPath(url, false)).toBe("repo");
       expect(getCloneDirectoryPath(url, true)).toBe("repo");
@@ -208,6 +212,10 @@ describe("add project shared logic", () => {
       ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo?branch=feature/main", "forge.example/team/repo"],
+      ["git@forge.example:repo?ref=feature/main", "forge.example/repo"],
+      ["forge.example:team/repo/?ref=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo/?branch=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo//?custom=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo.git/?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo.GIT?ref=feature/main", "forge.example/team/repo.GIT"],
       ["forge.example:team/repo.GIT/?view=feature/main", "forge.example/team/repo.GIT"],
