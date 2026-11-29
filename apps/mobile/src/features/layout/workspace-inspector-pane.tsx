@@ -6,12 +6,13 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 
 import type { WorkspacePaneLayout } from "../../lib/layout";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
@@ -57,7 +58,7 @@ export function WorkspaceInspectorPane(props: {
     );
     const targetWidth = inspectorVisible ? panes.auxiliaryPaneRevealedWidth : 0;
     renderedInspectorWidth.set(
-      resizing ? targetWidth : withTiming(targetWidth, WORKSPACE_PANE_TIMING),
+      resizing ? targetWidth : withSpring(targetWidth, WORKSPACE_PANE_SPRING),
     );
   }, [
     inspectorProgress,

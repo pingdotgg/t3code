@@ -46,6 +46,7 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { AsyncResult } from "effect/reactivity";
@@ -98,7 +99,7 @@ import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/h
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspacePeekEdge } from "./workspace-peek-edge";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
@@ -829,7 +830,7 @@ function AdaptiveWorkspaceLayoutContent(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated rail and sidebar width shared values toward the layout's targets
   useEffect(() => {
     if (nativeWorkspace) return;
-    renderedRailWidth.set(withTiming(navigationRailWidth, WORKSPACE_PANE_TIMING));
+    renderedRailWidth.set(withSpring(navigationRailWidth, WORKSPACE_PANE_SPRING));
     // A workspace page hides the sidebar through React instead, in the same commit that mounts
     // the page. Animating it here would hide it a few frames before the page appears.
     if (workspacePage) {
@@ -839,17 +840,17 @@ function AdaptiveWorkspaceLayoutContent(
     const snap = leavingWorkspacePage.current;
     leavingWorkspacePage.current = false;
     // The content beside it already took its final width when the page closed.
+    const onSettled = (finished?: boolean) => {
+      "worklet";
+      // Only a hinge resize widens the list's span; a toggle has nothing to settle.
+      if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
+        runOnJS(settleListPane)(listPaneRevision);
+      }
+    };
     renderedSidebarWidth.set(
-      withTiming(
-        panes.primarySidebarRevealedWidth,
-        snap ? { duration: 0 } : WORKSPACE_PANE_TIMING,
-        (finished) => {
-          // Only a hinge resize widens the list's span; a toggle has nothing to settle.
-          if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
-            runOnJS(settleListPane)(listPaneRevision);
-          }
-        },
-      ),
+      snap
+        ? withTiming(panes.primarySidebarRevealedWidth, { duration: 0 }, onSettled)
+        : withSpring(panes.primarySidebarRevealedWidth, WORKSPACE_PANE_SPRING, onSettled),
     );
   }, [
     nativeWorkspace,
@@ -1208,6 +1209,7 @@ function AdaptiveWorkspaceLayoutContent(
       {inspectorSheet}
       {carousel === "inspector" ? (
         <WorkspacePeekEdge
+          key="leading"
           accessibilityLabel={gt("Show chats")}
           edge="leading"
           offset={navigationRailWidth}
@@ -1215,6 +1217,7 @@ function AdaptiveWorkspaceLayoutContent(
         />
       ) : carousel === "sidebar" ? (
         <WorkspacePeekEdge
+          key="trailing"
           accessibilityLabel={gt("Show detail pane")}
           edge="trailing"
           offset={0}

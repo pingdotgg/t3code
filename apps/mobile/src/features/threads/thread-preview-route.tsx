@@ -88,8 +88,12 @@ export function ThreadPreviewRoute(
   const { environmentId, threadId } = props;
   return (
     <NavigationIndependentTree>
-      <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
-        <Preview.Navigator key={`${environmentId}:${threadId}`}>
+      <NavigationContainer
+        key={`${environmentId}:${threadId}`}
+        theme={theme}
+        onUnhandledAction={host.dispatch}
+      >
+        <Preview.Navigator>
           <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
             {(screen) => props.children(screen.route)}
           </Preview.Screen>

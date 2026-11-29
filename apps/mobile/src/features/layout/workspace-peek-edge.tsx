@@ -1,7 +1,7 @@
 import { useEffectEvent, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import type { AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { runOnJS } from "react-native-reanimated";
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
 import { WORKSPACE_PEEK_WIDTH } from "../../lib/layout";
 
@@ -10,7 +10,7 @@ const PEEK_SWIPE_VELOCITY = 240;
 
 /**
  * The tappable and swipeable edge of a pane the workspace carousel tucked aside.
- * Sits above adjacent headers so taps anywhere along the edge slide immediately.
+ * Sits above adjacent headers so taps or inward swipes anywhere along the edge slide immediately.
  */
 export function WorkspacePeekEdge(props: {
   readonly accessibilityLabel: string;
@@ -21,6 +21,7 @@ export function WorkspacePeekEdge(props: {
 }) {
   const leading = props.edge === "leading";
   const triggeredRef = useRef(false);
+  const pressed = useSharedValue(0);
   const trigger = useEffectEvent(() => {
     if (triggeredRef.current) return;
     triggeredRef.current = true;
@@ -30,11 +31,12 @@ export function WorkspacePeekEdge(props: {
     triggeredRef.current = false;
   });
 
-  const [swipeGesture] = useState(() =>
-    Gesture.Pan()
+  const [gesture] = useState(() => {
+    const pan = Gesture.Pan()
       .activeOffsetX(leading ? [6, 999] : [-999, -6])
       .failOffsetY([-28, 28])
       .onBegin(() => {
+        pressed.set(1);
         runOnJS(resetTrigger)();
       })
       .onUpdate((event) => {
@@ -45,29 +47,57 @@ export function WorkspacePeekEdge(props: {
         }
       })
       .onFinalize(() => {
+        pressed.set(0);
         runOnJS(resetTrigger)();
-      }),
-  );
+      });
+
+    const tap = Gesture.Tap()
+      .maxDistance(16)
+      .onBegin(() => {
+        pressed.set(1);
+      })
+      .onEnd((_event, success) => {
+        if (success) runOnJS(trigger)();
+      })
+      .onFinalize(() => {
+        pressed.set(0);
+      });
+
+    return Gesture.Race(pan, tap);
+  });
+
+  const pillAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: pressed.value ? 1 : 0.75,
+    transform: [{ scaleY: pressed.value ? 1.18 : 1 }],
+  }));
+
+  const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
+    if (event.nativeEvent.actionName === "activate") {
+      props.onPress();
+    }
+  };
 
   return (
-    <GestureDetector gesture={swipeGesture}>
-      <Pressable
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        accessible
+        accessibilityActions={[{ name: "activate" }]}
         accessibilityLabel={props.accessibilityLabel}
         accessibilityRole="button"
         className="absolute inset-y-0 items-center justify-center"
-        onPress={props.onPress}
-        style={({ pressed }) => [
+        collapsable={false}
+        onAccessibilityAction={handleAccessibilityAction}
+        style={[
           {
             width: WORKSPACE_PEEK_WIDTH,
-            zIndex: 20,
+            zIndex: 30,
             elevation: 12,
-            opacity: pressed ? 0.65 : 1,
           },
           leading ? { left: props.offset } : { right: props.offset },
         ]}
       >
-        <View className="h-12 w-1 rounded-full bg-border" />
-      </Pressable>
+        <Animated.View className="h-12 w-1 rounded-full bg-border" style={pillAnimatedStyle} />
+      </Animated.View>
     </GestureDetector>
   );
 }
