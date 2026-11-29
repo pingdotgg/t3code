@@ -127,7 +127,20 @@ const oauthCallbackHandler = Effect.gen(function* () {
   return callbackHtml("Signed in", "You can close this tab and return to T3 Code.", 200);
 });
 
+const methodNotAllowed = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (request.headers.origin !== undefined || !loopbackHost(request.headers.host)) {
+    return forbidden;
+  }
+  return HttpServerResponse.empty({
+    status: 405,
+    headers: { allow: "POST", "cache-control": "no-store" },
+  });
+});
+
 export const layer = Layer.mergeAll(
   HttpRouter.add("POST", BOT_MCP_ENDPOINT_PATH, handler),
+  HttpRouter.add("GET", BOT_MCP_ENDPOINT_PATH, methodNotAllowed),
+  HttpRouter.add("DELETE", BOT_MCP_ENDPOINT_PATH, methodNotAllowed),
   HttpRouter.add("GET", BOT_MCP_OAUTH_CALLBACK_PATH, oauthCallbackHandler),
 );
