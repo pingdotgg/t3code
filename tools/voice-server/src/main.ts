@@ -88,6 +88,7 @@ async function serve(): Promise<void> {
       whisper.warm().catch((error: unknown) => log(`warm-up failed: ${String(error)}`));
     },
     live,
+    log,
   });
   server.requestTimeout = 0;
   server.listen(config.port, "127.0.0.1", () => {
