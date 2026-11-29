@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - the Windows launch smoke tests use filesystem notifications to observe real PowerShell launches.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { expect } from "vite-plus/test";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
@@ -115,6 +116,40 @@ const layerTest = (input: {
     ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env ?? {} })),
   );
 };
+
+it.live.each(["mount mapping", "PATH"])(
+  "opens the Windows browser from WSL with a custom Windows drive mount via %s",
+  (lookup, context) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      if (
+        HostProcess.Platform.defaultValue() !== "linux" ||
+        (yield* fs.exists("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"))
+      ) {
+        return context.skip("Requires Linux without a host PowerShell at the default WSL mount.");
+      }
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-browser-" });
+      const powerShell = `${bin}/custom-mount`;
+      yield* fs.makeDirectory(powerShell, { recursive: true });
+      yield* fs.writeFileString(`${powerShell}/powershell.exe`, "#!/bin/sh\nexit 0\n");
+      yield* fs.chmod(`${powerShell}/powershell.exe`, 0o755);
+      yield* fs.writeFileString(
+        `${bin}/wslpath`,
+        `#!/bin/sh\nprintf '%s\\n' '${powerShell}/powershell.exe'\n`,
+      );
+      yield* fs.chmod(`${bin}/wslpath`, 0o755);
+      const env = { WSL_DISTRO_NAME: "Ubuntu", PATH: lookup === "PATH" ? powerShell : bin };
+      const result = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+        launcher.launchBrowser("http://localhost:3773"),
+      ).pipe(
+        Effect.provide(ExternalLauncher.layer),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        Effect.result,
+      );
+      expect(result._tag).toBe("Success");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 // macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.skipIf(windowsHost)("opens home-relative targets using the server home directory", () =>
