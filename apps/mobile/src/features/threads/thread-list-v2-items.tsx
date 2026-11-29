@@ -85,6 +85,7 @@ import {
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
+  threadHasUnseenStop,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderDrivers,
@@ -188,6 +189,13 @@ const DONE_STATUS_LABEL: StatusLabel = {
   icon: "checkmark.circle",
   className: "text-adaptive-emerald-700-300",
   iconTintClassName: "accent-adaptive-emerald-700-300",
+};
+
+const STOPPED_STATUS_LABEL: StatusLabel = {
+  label: msg("Stopped", { $context: "thread status, run was interrupted or cancelled" }),
+  icon: "stop.fill",
+  className: "text-warning-foreground",
+  iconTintClassName: "accent-warning-foreground",
 };
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
@@ -954,6 +962,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? VOICE_STATUS_LABEL[voiceStatus]
       : undefined;
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isStopped = status === "ready" && threadHasUnseenStop(thread);
   const workingLabel = STATUS_LABEL_BY_STATUS[status];
   const showsWoke = status === "ready" && props.wokeAt !== null && voiceLabel === undefined;
   const statusEntry =
@@ -964,7 +973,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           label: msg("Goal", { $context: "thread status, working toward a goal" }),
         }
       : workingLabel) ??
-    (isUnread ? DONE_STATUS_LABEL : undefined);
+    (isUnread ? DONE_STATUS_LABEL : isStopped ? STOPPED_STATUS_LABEL : undefined);
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),

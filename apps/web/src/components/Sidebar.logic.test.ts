@@ -14,6 +14,7 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
+  hasUnseenStop,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
@@ -375,6 +376,8 @@ describe("resolveSidebarRowStatus", () => {
       };
       expect(hasUnseenCompletion(stopped)).toBe(false);
       expect(resolveThreadStatusPill({ thread: stopped })).toBeNull();
+      expect(hasUnseenStop(stopped)).toBe(true);
+      expect(hasUnseenStop({ ...stopped, lastVisitedAt: "2026-03-09T12:00:00.000Z" })).toBe(false);
     }
   });
 });

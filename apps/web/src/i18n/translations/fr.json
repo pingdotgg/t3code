@@ -12202,6 +12202,7 @@
   "37ffec8201f153c1": "Échec",
   "984b361806ce8d25": "Réveillé",
   "c6e8abc00ae470d2": "Terminé",
+  "4819b806943650d4": "Arrêté",
   "08c567d8e77bbe94": "Started by {author}",
   "353b08f4363dbb2c": "En attente",
   "f31a95961de19433": "Ticket {key} : {title}, {state}",

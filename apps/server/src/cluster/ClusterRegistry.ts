@@ -58,10 +58,9 @@ export interface RegistryLeaseGrant {
 }
 
 /**
- * The shared host registry (gils-hosts, gils-studio/home#290): heartbeats, leases that change
- * hands with a rising fence, and small state blobs only the lease holder may write. Configured by
- * `T3CODE_CLUSTER_REGISTRY_URL` and `T3CODE_CLUSTER_REGISTRY_TOKEN`, else `~/.gils-hosts/url` and
- * `~/.gils-hosts/token`. Without both, `client` is none and the server runs alone.
+ * The shared host registry (gils-hosts, gils-studio/home#290): heartbeats, fenced leases and
+ * state blobs. URL and token from `T3CODE_CLUSTER_REGISTRY_URL`/`_TOKEN`, else `~/.gils-hosts/`;
+ * a token alone means the Gils registry. Without a token the server runs alone.
  */
 export class ClusterRegistry extends Context.Service<
   ClusterRegistry,
@@ -95,6 +94,8 @@ export class ClusterRegistry extends Context.Service<
 >()("t3/cluster/ClusterRegistry") {}
 
 const REQUEST_TIMEOUT = Duration.seconds(10);
+// No host had `~/.gils-hosts/url`, so the cluster sat disabled everywhere (gils-studio/home#508).
+const DEFAULT_REGISTRY_URL = "https://gils-hosts.gils.workers.dev";
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -108,7 +109,7 @@ const make = Effect.gen(function* () {
           Effect.map((text) => text.trim()),
           Effect.orElseSucceed(() => ""),
         );
-  const url = (yield* setting(
+  const configuredUrl = (yield* setting(
     Option.getOrUndefined(yield* Config.String("T3CODE_CLUSTER_REGISTRY_URL").pipe(Config.option)),
     "url",
   )).replace(/\/+$/, "");
@@ -118,7 +119,8 @@ const make = Effect.gen(function* () {
     ),
     "token",
   );
-  if (url === "" || token === "") return ClusterRegistry.of({ client: Option.none() });
+  if (token === "") return ClusterRegistry.of({ client: Option.none() });
+  const url = configuredUrl === "" ? DEFAULT_REGISTRY_URL : configuredUrl;
 
   const send = <S extends Schema.Top>(
     operation: string,

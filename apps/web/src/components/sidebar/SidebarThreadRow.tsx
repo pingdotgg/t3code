@@ -47,6 +47,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
+  CircleStopIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -99,6 +100,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   animateSidebarLayoutChanges,
   hasUnseenCompletion,
+  hasUnseenStop,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   resolveSidebarRowStatus,
@@ -599,6 +601,7 @@ const TOP_STATUS_ICONS = {
   approval: ShieldQuestionIcon,
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
+  stopped: CircleStopIcon,
   woke: AlarmClockIcon,
 } as const;
 
@@ -807,6 +810,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const isStopped = hasUnseenStop({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
@@ -881,7 +885,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           icon: "done" as const,
                           className: "text-success-foreground",
                         }
-                      : null;
+                      : isStopped
+                        ? {
+                            label: gt("Stopped", {
+                              $context: "thread status: run was interrupted or cancelled",
+                            }),
+                            icon: "stopped" as const,
+                            className: "text-warning-foreground",
+                          }
+                        : null;
   const isWokeStatus = topStatus?.icon === "woke";
   const turnAuthorBadge =
     (status === "working" || status === "waiting") && thread.turnAuthor !== undefined ? (
