@@ -36,7 +36,7 @@ connected until you quit.
 
 On a server, Home reaches the machines that server is linked to. Turn on
 **Settings → Labs → Linked environments** there and link each machine with full
-access. Home can do everything over a link except approve requests: approve
+access. Over a link Home cannot approve requests or run fork jobs: approve
 those on the machine itself.
 
 ## Instructions and fresh starts

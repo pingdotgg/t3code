@@ -1,6 +1,7 @@
 /**
- * HomeWatcher - wakes Home about watched threads where no desktop renderer does. It polls thread
- * lists with Home's own fleet operations, diffs them against the last pass, and reports the changes.
+ * HomeWatcher - wakes Home about watched threads where no desktop renderer does. It polls with
+ * Home's own fleet operations, diffs what it reads against the last pass, and reports the changes.
+ * A watched thread is read by id; lists only find threads under `watchAll` and never end a watch.
  *
  * @module HomeWatcher
  */
@@ -12,7 +13,7 @@ import {
   type HomeSettings,
   type HomeWatchEvent,
   isHomeThreadId,
-  type OrchestratorMcpThreadListItem,
+  OrchestratorMcpFailure,
   type OrchestratorMcpThreadStatus,
   type RunId,
   type ThreadId,
@@ -32,13 +33,16 @@ import { FleetService } from "./FleetServiceTag.ts";
 import * as HomeService from "./HomeService.ts";
 
 const POLL_INTERVAL = Duration.seconds(15);
+/** One slow or half-open peer must not hold up a pass, so each read has its own limit. */
+const READ_TIMEOUT = Duration.seconds(10);
 const READ_CONCURRENCY = 4;
 const PAGE_LIMIT = 100;
-/** More pages than this is a fleet this poll cannot see whole, so it never ends a thread. */
 const MAX_PAGES = 10;
+/** A `watchAll` thread missing from this many lists in a row is forgotten. */
+const MISSING_LIMIT = 4;
 
-type AttentionKind = "failed" | "question" | "approval";
 type PendingRequestKind = "question" | "approval";
+type WakeKind = Exclude<HomeWatchEvent["kind"], "ended">;
 
 export interface WatchedThreadState {
   readonly environmentId: EnvironmentId;
@@ -50,60 +54,60 @@ export interface WatchedThreadState {
   readonly completedRunId: RunId | null;
   /** Set once a launch watch added after start-up has been compared with an empty state. */
   readonly launchSeen: boolean;
+  /** Consecutive lists that did not show a thread found by `watchAll`. */
+  readonly missing: number;
 }
 
-/** What one environment's thread list showed. An incomplete list cannot prove a thread gone. */
-export interface EnvironmentRead {
-  readonly threads: ReadonlyArray<OrchestratorMcpThreadListItem>;
-  readonly complete: boolean;
+/** What a thread looked like when read. */
+export interface ThreadSighting {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly status: OrchestratorMcpThreadStatus;
+  readonly latestRunId: RunId | null;
+  /** What a waiting thread is waiting for; absent when it has no pending request. */
+  readonly pending: PendingRequestKind | undefined;
 }
+
+/**
+ * What one read of a thread proved. `gone` is the environment saying the thread does not exist,
+ * and `ended` is the thread's own detail saying it is archived or settled. Anything else, such as
+ * a timeout, an offline peer or a missing entry, proves nothing and the thread keeps its state.
+ */
+export type ThreadRead =
+  | { readonly kind: "seen"; readonly sighting: ThreadSighting; readonly ended: boolean }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unread" };
 
 export const watchKey = (environmentId: string, threadId: string) =>
   `${environmentId}\u0000${threadId}`;
 
 /**
- * The statuses that ask for the user, and what each asks. A waiting thread asks only when it has a
- * pending request: waiting on background work is not attention.
+ * What each status tells Home. A waiting thread asks only when it has a pending request: waiting
+ * on background work is not attention.
  */
-const ATTENTION: Partial<
-  Record<
-    OrchestratorMcpThreadStatus,
-    (pending: PendingRequestKind | undefined) => AttentionKind | null
-  >
+const WAKE: Partial<
+  Record<OrchestratorMcpThreadStatus, (pending: PendingRequestKind | undefined) => WakeKind | null>
 > = {
+  completed: () => "completed",
   failed: () => "failed",
   waiting: (pending) => pending ?? null,
 };
 
 const UNSEEN = { attention: null, completedRunId: null } as const;
 
-/** The threads in `reads` that Home is told about. Home's own threads and subagents never are. */
-function watchedThreads(home: HomeSettings, reads: ReadonlyMap<EnvironmentId, EnvironmentRead>) {
-  const watches = new Set(
-    home.watches.map((watch) => watchKey(watch.environmentId, watch.threadId)),
-  );
-  return [...reads].flatMap(([environmentId, read]) =>
-    read.threads.flatMap((item) => {
-      const key = watchKey(environmentId, item.threadId);
-      const skip =
-        isHomeThreadId(item.threadId) ||
-        item.relationshipToParent === "subagent" ||
-        (!home.watchAll && !watches.has(key));
-      return skip ? [] : [{ key, environmentId, item }];
-    }),
-  );
-}
-
 /**
- * Compares the threads Home watches with the last pass and returns what Home should hear about.
- * A first sighting only sets a baseline, except a thread Home launched after start-up. An
- * environment that was not read keeps its last state, and so does one read only in part.
+ * Compares what this pass read with the last pass and returns what Home should hear about. A first
+ * sighting only sets a baseline, except a thread Home launched after start-up. A watched thread
+ * ends only when its own read says so, after any wake-up that same read earned. A thread found by
+ * `watchAll` keeps its state while lists do not show it, and is forgotten after a few lists that miss it.
  */
 export function diffWatchedThreads(input: {
   readonly previous: ReadonlyMap<string, WatchedThreadState>;
-  readonly reads: ReadonlyMap<EnvironmentId, EnvironmentRead>;
-  /** What each waiting thread is waiting for; absent when it has no pending request. */
-  readonly pending: ReadonlyMap<string, PendingRequestKind>;
+  /** One entry per thread read this pass, keyed by `watchKey`. */
+  readonly reads: ReadonlyMap<string, ThreadRead>;
+  /** The environments whose list was read this pass. */
+  readonly listed: ReadonlySet<EnvironmentId>;
   readonly home: HomeSettings;
   /** Watches that existed when the watcher started; only they are silently baselined. */
   readonly knownWatchKeys: ReadonlySet<string>;
@@ -128,54 +132,62 @@ export function diffWatchedThreads(input: {
     };
   };
 
-  for (const { key, environmentId, item } of watchedThreads(input.home, input.reads)) {
+  const observe = (key: string, sighting: ThreadSighting, ended: boolean) => {
     const fresh = watches.get(key)?.reason === "launched" && !input.knownWatchKeys.has(key);
     const seen = input.previous.get(key);
     const prior = fresh && seen?.launchSeen !== true ? UNSEEN : seen;
-    const kind = ATTENTION[item.status]?.(input.pending.get(key)) ?? null;
-    const attention = kind === null ? null : `${item.latestRunId ?? ""}:${kind}`;
+    const kind = WAKE[sighting.status]?.(sighting.pending) ?? null;
+    const run = sighting.latestRunId;
     const completedNow =
-      item.status === "completed" &&
-      item.latestRunId !== null &&
-      item.latestRunId !== (prior?.completedRunId ?? null);
+      kind === "completed" && run !== null && run !== (prior?.completedRunId ?? null);
+    const attention = kind === null || kind === "completed" ? null : `${run ?? ""}:${kind}`;
     const state: WatchedThreadState = {
-      environmentId,
-      threadId: item.threadId,
-      title: item.title,
+      environmentId: sighting.environmentId,
+      threadId: sighting.threadId,
+      title: sighting.title,
       attention,
-      completedRunId: completedNow ? item.latestRunId : (prior?.completedRunId ?? null),
+      completedRunId: completedNow ? run : (prior?.completedRunId ?? null),
       launchSeen: fresh,
+      missing: 0,
     };
     next.set(key, state);
-    if (prior === undefined) continue;
-    if (kind !== null && attention !== prior.attention) events.push(eventFor(kind, state));
-    else if (completedNow) events.push(eventFor("completed", state));
+    const woke =
+      prior !== undefined &&
+      kind !== null &&
+      (kind === "completed" ? completedNow : attention !== prior.attention);
+    if (woke) events.push(eventFor(kind, state));
+    if (ended) events.push(eventFor("ended", state));
+  };
+
+  for (const [key, watch] of watches) {
+    if (isHomeThreadId(watch.threadId)) continue;
+    const read = input.reads.get(key);
+    const seen = input.previous.get(key);
+    if (read?.kind === "seen") observe(key, read.sighting, read.ended);
+    else if (read?.kind === "gone") {
+      // A watch added after start-up may arrive before its thread does.
+      if (seen !== undefined || input.knownWatchKeys.has(key))
+        events.push(
+          eventFor(
+            "ended",
+            seen ?? { environmentId: watch.environmentId, threadId: watch.threadId, title: "" },
+          ),
+        );
+    } else if (seen !== undefined) next.set(key, seen);
   }
 
-  const present = new Set(
-    [...input.reads].flatMap(([environmentId, read]) =>
-      read.threads.map((item) => watchKey(environmentId, item.threadId)),
-    ),
-  );
-  for (const key of new Set([...watches.keys(), ...input.previous.keys()])) {
-    if (present.has(key)) continue;
-    const watch = watches.get(key);
-    // A thread nobody watches any more is forgotten.
-    if (watch === undefined && !input.home.watchAll) continue;
-    const seen = input.previous.get(key);
-    const environmentId = watch?.environmentId ?? seen?.environmentId;
-    if (environmentId === undefined) continue;
-    const read = input.reads.get(environmentId);
-    // An unread or partly read environment proves nothing about this thread.
-    if (read === undefined || !read.complete) {
-      if (seen !== undefined) next.set(key, seen);
-      continue;
-    }
-    // Under watchAll alone, a vanished thread has no watch to end.
-    if (watch === undefined) continue;
-    // A watch added after start-up may arrive before its thread does.
-    if (seen === undefined && !input.knownWatchKeys.has(key)) continue;
-    events.push(eventFor("ended", seen ?? { environmentId, threadId: watch.threadId, title: "" }));
+  if (!input.home.watchAll) return { next, events };
+
+  for (const [key, read] of input.reads) {
+    if (watches.has(key) || read.kind !== "seen") continue;
+    observe(key, read.sighting, false);
+  }
+  for (const [key, seen] of input.previous) {
+    if (next.has(key) || watches.has(key)) continue;
+    if (input.reads.get(key)?.kind === "unread" || !input.listed.has(seen.environmentId))
+      next.set(key, seen);
+    else if (seen.missing + 1 < MISSING_LIMIT)
+      next.set(key, { ...seen, missing: seen.missing + 1 });
   }
   return { next, events };
 }
@@ -189,7 +201,12 @@ interface WatcherState {
 const IDLE: WatcherState = { homeThreadId: null, knownWatchKeys: new Set(), previous: new Map() };
 
 const decodeThreadList = Schema.decodeUnknownEffect(FleetResults["threads.list"]);
+const decodeThreadRead = Schema.decodeUnknownEffect(FleetResults["threads.read"]);
 const decodeRequestList = Schema.decodeUnknownEffect(FleetResults["requests.list"]);
+
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+
+const UNREAD: ThreadRead = { kind: "unread" };
 
 const make = Effect.gen(function* () {
   const home = yield* HomeService.HomeService;
@@ -213,24 +230,6 @@ const make = Effect.gen(function* () {
           { runtimeMode: "full-access", interactionMode: "default" },
         );
 
-  const readEnvironment = Effect.fn("HomeWatcher.readEnvironment")(function* (
-    actor: FleetActor,
-    environmentId: EnvironmentId,
-  ) {
-    const threads: Array<OrchestratorMcpThreadListItem> = [];
-    let cursor: number | undefined;
-    for (let page = 0; page < MAX_PAGES; page += 1) {
-      const result = yield* call(actor, environmentId, {
-        op: "threads.list",
-        input: { settled: false, includeSubagents: false, limit: PAGE_LIMIT, cursor },
-      }).pipe(Effect.flatMap(decodeThreadList));
-      threads.push(...result.threads);
-      if (result.nextCursor === null) return { threads, complete: true };
-      cursor = result.nextCursor;
-    }
-    return { threads, complete: false };
-  });
-
   const pendingRequest = Effect.fn("HomeWatcher.pendingRequest")(function* (
     actor: FleetActor,
     environmentId: EnvironmentId,
@@ -242,6 +241,116 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.flatMap(decodeRequestList));
     if ((result.approvalRequestIds ?? []).length > 0) return "approval" as const;
     return result.requestIds.length > 0 ? ("question" as const) : undefined;
+  });
+
+  /** A read that cannot be trusted this pass is `unread`, whatever went wrong. */
+  const settleRead = <E>(
+    read: Effect.Effect<ThreadRead, E>,
+    context: { readonly environmentId: EnvironmentId; readonly threadId?: ThreadId },
+  ) =>
+    read.pipe(
+      Effect.timeout(READ_TIMEOUT),
+      Effect.catch((cause) =>
+        context.threadId !== undefined && isMcpFailure(cause) && cause.code === "thread_not_found"
+          ? Effect.succeed<ThreadRead>({ kind: "gone" })
+          : Effect.logDebug("Home watcher could not read", { ...context, cause }).pipe(
+              Effect.as(UNREAD),
+            ),
+      ),
+    );
+
+  const readWatched = Effect.fn("HomeWatcher.readWatched")(function* (
+    actor: FleetActor,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) {
+    const { thread } = yield* call(actor, environmentId, {
+      op: "threads.read",
+      input: { threadId, limit: 1, runLimit: 1, maxCharsPerItem: 1 },
+    }).pipe(Effect.flatMap(decodeThreadRead));
+    if (thread.relationshipToParent === "subagent") return UNREAD;
+    const pending =
+      thread.status === "waiting" && thread.pendingRequestCount > 0
+        ? yield* pendingRequest(actor, environmentId, threadId)
+        : undefined;
+    return {
+      kind: "seen",
+      ended: thread.archived || thread.settled,
+      sighting: {
+        environmentId,
+        threadId,
+        title: thread.title,
+        status: thread.status,
+        latestRunId: thread.latestRunId,
+        pending,
+      },
+    } satisfies ThreadRead;
+  });
+
+  /** The unsettled threads one environment lists that no watch names, ready for a diff. */
+  const readListed = Effect.fn("HomeWatcher.readListed")(function* (
+    actor: FleetActor,
+    environmentId: EnvironmentId,
+    watched: ReadonlySet<string>,
+  ) {
+    const found = yield* Effect.gen(function* () {
+      const threads = [];
+      let cursor: number | undefined;
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const result = yield* call(actor, environmentId, {
+          op: "threads.list",
+          input: { settled: false, includeSubagents: false, limit: PAGE_LIMIT, cursor },
+        }).pipe(Effect.flatMap(decodeThreadList));
+        threads.push(...result.threads);
+        if (result.nextCursor === null) break;
+        cursor = result.nextCursor;
+      }
+      return threads;
+    }).pipe(
+      Effect.timeout(READ_TIMEOUT),
+      Effect.map((threads) =>
+        threads.filter(
+          (item) =>
+            !isHomeThreadId(item.threadId) &&
+            item.relationshipToParent !== "subagent" &&
+            !watched.has(watchKey(environmentId, item.threadId)),
+        ),
+      ),
+      Effect.catch((cause) =>
+        Effect.logDebug("Home watcher could not list", { environmentId, cause }).pipe(
+          Effect.as(null),
+        ),
+      ),
+    );
+    if (found === null) return null;
+    // Only a waiting thread's requests say whether it wants the user.
+    const reads = yield* Effect.forEach(
+      found,
+      (item) =>
+        settleRead(
+          Effect.gen(function* () {
+            const pending =
+              item.status === "waiting"
+                ? yield* pendingRequest(actor, environmentId, item.threadId)
+                : undefined;
+            return {
+              kind: "seen",
+              ended: false,
+              sighting: {
+                environmentId,
+                threadId: item.threadId,
+                title: item.title,
+                status: item.status,
+                latestRunId: item.latestRunId,
+                pending,
+              },
+            } satisfies ThreadRead;
+          }),
+          { environmentId },
+        ).pipe(Effect.map((read) => [watchKey(environmentId, item.threadId), read] as const)),
+      { concurrency: READ_CONCURRENCY },
+    );
+    return reads;
   });
 
   const pass = Effect.gen(function* () {
@@ -264,57 +373,45 @@ const make = Effect.gen(function* () {
     );
     labels.set(localEnvironmentId, (yield* environment.getDescriptor).label);
 
-    const environmentIds = new Set([
-      localEnvironmentId,
-      ...homeSettings.watches.map((watch) => watch.environmentId),
-      ...(homeSettings.watchAll
-        ? reach.environments.map((candidate) => candidate.environmentId)
-        : []),
-    ]);
-    const listed = yield* Effect.forEach(
-      environmentIds,
-      (environmentId) =>
-        readEnvironment(actor, environmentId).pipe(
-          Effect.map((read) => [environmentId, read] as const),
-          Effect.catch((cause) =>
-            Effect.logDebug("Home watcher could not read an environment", {
-              environmentId,
-              cause,
-            }).pipe(Effect.as(null)),
-          ),
-        ),
-      { concurrency: READ_CONCURRENCY },
-    );
-    const reads = new Map(listed.filter((entry) => entry !== null));
+    const reads = new Map<string, ThreadRead>();
+    const listed = new Set<EnvironmentId>();
+    const watches = homeSettings.watches.filter((watch) => !isHomeThreadId(watch.threadId));
+    const watched = new Set(watches.map((watch) => watchKey(watch.environmentId, watch.threadId)));
 
-    // Only a waiting thread's requests say whether it wants the user.
-    const waiting = watchedThreads(homeSettings, reads).filter(
-      ({ item }) => item.status === "waiting",
-    );
-    const checked = yield* Effect.forEach(
-      waiting,
-      ({ key, environmentId, item }) =>
-        pendingRequest(actor, environmentId, item.threadId).pipe(
-          Effect.map((kind) => ({ key, environmentId, kind, failed: false })),
-          Effect.catch((cause) =>
-            Effect.logDebug("Home watcher could not read a thread's requests", {
-              environmentId,
-              threadId: item.threadId,
-              cause,
-            }).pipe(Effect.as({ key, environmentId, kind: undefined, failed: true })),
-          ),
+    const watchReads = yield* Effect.forEach(
+      watches,
+      (watch) =>
+        settleRead(readWatched(actor, watch.environmentId, watch.threadId), watch).pipe(
+          Effect.map((read) => [watchKey(watch.environmentId, watch.threadId), read] as const),
         ),
       { concurrency: READ_CONCURRENCY },
     );
-    // A thread whose requests could not be read leaves its whole environment unread this pass.
-    for (const entry of checked) if (entry.failed) reads.delete(entry.environmentId);
-    const pending = new Map<string, PendingRequestKind>();
-    for (const entry of checked) if (entry.kind !== undefined) pending.set(entry.key, entry.kind);
+    for (const [key, read] of watchReads) reads.set(key, read);
+
+    if (homeSettings.watchAll) {
+      const environmentIds = new Set([
+        localEnvironmentId,
+        ...reach.environments.map((candidate) => candidate.environmentId),
+      ]);
+      const lists = yield* Effect.forEach(
+        environmentIds,
+        (environmentId) =>
+          readListed(actor, environmentId, watched).pipe(
+            Effect.map((entries) => [environmentId, entries] as const),
+          ),
+        { concurrency: READ_CONCURRENCY },
+      );
+      for (const [environmentId, entries] of lists) {
+        if (entries === null) continue;
+        listed.add(environmentId);
+        for (const [key, read] of entries) reads.set(key, read);
+      }
+    }
 
     const { next, events } = diffWatchedThreads({
       previous,
       reads,
-      pending,
+      listed,
       home: homeSettings,
       knownWatchKeys,
       labelFor: (environmentId) => labels.get(environmentId),

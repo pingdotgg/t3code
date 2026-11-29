@@ -8,8 +8,11 @@ project and connected environment. User guide:
 
 - Home runs on one server, the hub: the desktop's local server, or a headless
   server started with `T3CODE_HOME_ENABLED=true` (`ServerConfig.homeWorkspaceRoot` is
-  present on either). Clients find it on whichever connected environment
-  advertises that root, so a hosted web app can drive Home on another machine.
+  present on either). Clients drive the first connected environment whose Home
+  is on, falling back to one that offers it, so a hosted web app or another
+  desktop can drive Home on another machine. A desktop advertises the root even
+  with Home off, which is why "on" wins over "offers". Every advertised Home
+  folder is kept out of project pickers: an agent started there acts as Home.
 - Its state lives in `ServerSettings.home` so every client gets it with the
   settings stream. Clients cannot patch it: the WebSocket settings update drops
   `home`, and only the Home RPCs and Home's own tools write it.
@@ -70,18 +73,26 @@ On desktop the renderer evaluates watches, because it already streams thread
 shells from every environment. It uses the same transitions as desktop
 notifications (`components/home/homeWatch.ts`), batches events briefly, and
 reports them with `fleet.reportWatchEvents`. A headless hub has no such stream
-from its peers, so `home/HomeWatcher.ts` reads the unsettled thread lists of
-the environments it watches every 15 seconds and diffs them the same way. A
-list cut short by its page cap proves nothing about a missing thread. `HomeService.report` drops unwatched events, ends
-watches on settle or archive, and sends one message into Home's thread with
+from its peers, so `home/HomeWatcher.ts` polls every 15 seconds instead. It
+reads each watched thread by id and takes status, `archived` and `settled` from
+that one snapshot. A watch ends only when the thread says so (or its
+environment says it does not exist), after any completion or question the same
+snapshot earned. `watchAll` lists unsettled threads only to find ones nobody
+watches, and a list never ends a watch: pages are separate snapshots of a
+newest-first offset cursor, so a thread that moves between them goes missing,
+and the list has no archived flag. A thread missing from a list keeps its state
+until four lists in a row miss it. Every read has its own timeout, and a failed
+or timed-out read keeps that thread's previous state, so one slow peer cannot
+stall local wake-ups. `HomeService.report` drops unwatched events, ends watches
+on settle or archive, and sends one message into Home's thread with
 `mode: "auto"`, which steers an active turn or queues behind it.
 
-Two traps in the watch diff. Archived threads leave the shell list instead of
-showing `archivedAt`, so a watched thread missing from a live environment's
-list counts as ended; a cached or offline list proves nothing. And watching
-everything may already hold a silent baseline for a thread when its launch
-watch arrives, so a launch watch added while the app runs compares the thread
-with an empty state the first time it sees it.
+Two traps in the watch diff. On desktop, archived threads leave the shell list
+instead of showing `archivedAt`, so a watched thread missing from a live
+environment's list counts as ended; a cached or offline list proves nothing.
+And watching everything may already hold a silent baseline for a thread when its
+launch watch arrives, so a launch watch added while the app runs compares the
+thread with an empty state the first time it sees it.
 
 The hub picks the id of every thread Home launches, with the
 `home-launched:` prefix, and saves the launch watch before the launch starts.

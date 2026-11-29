@@ -242,7 +242,7 @@ const make = Effect.gen(function* () {
           return Effect.succeed([
             Option.some(
               unavailable(
-                "No desktop window is relaying Home's calls. Open the T3 Code desktop app.",
+                `No desktop window or peer link reaches environment ${environmentId}. Open the T3 Code desktop app, or link this server to it.`,
               ),
             ),
             current,
