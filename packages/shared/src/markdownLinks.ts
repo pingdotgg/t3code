@@ -93,7 +93,7 @@ const POSIX_FILE_ROOT_PREFIXES = [
   "/workspaces/",
 ] as const;
 
-export const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
+const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
   "Makefile",
   "makefile",
   "GNUmakefile",
@@ -122,6 +122,19 @@ export const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
   "README",
   "CODEOWNERS",
 ]);
+
+const EXTENSIONLESS_FILE_NAME_PATTERN = [...EXTENSIONLESS_FILE_NAMES]
+  .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|");
+
+/**
+ * An inline code span that is a file path, matched whole. Native renderers link such spans;
+ * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
+ */
+export const INLINE_CODE_FILE_LINK_REGEX = new RegExp(
+  String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~[\\/]|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/|[A-Za-z]:[\\/])[^\s\x60]+|(?:[\p{L}\p{M}\p{N}._-]+[\\/])+(?:[\p{L}\p{M}\p{N}._-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))(?::\d+(?::\d+|-\d+)?)?|[\p{L}\p{M}\p{N}._-]+\.[A-Za-z0-9_-]+:\d+(?::\d+|-\d+)?)$`,
+  "u",
+);
 
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 

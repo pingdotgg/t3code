@@ -11,6 +11,10 @@
       "types": "./src/messageTimestamp.ts",
       "import": "./src/messageTimestamp.ts"
     },
+    "./markdownFileIcon": {
+      "types": "./src/markdownFileIcon.ts",
+      "import": "./src/markdownFileIcon.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
