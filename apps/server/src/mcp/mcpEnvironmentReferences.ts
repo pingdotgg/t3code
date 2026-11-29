@@ -3,16 +3,6 @@ import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
-/**
- * Whether a value only names environment variables, so it holds no secret. Any other literal text
- * (a `:-` default, a prefix, JSON) may be one; only an auth scheme such as `Bearer ` is let through.
- */
-export function namesEnvironmentVariables(value: string) {
-  const matches = [...value.matchAll(REFERENCE)];
-  if (matches.length === 0 || matches.some((match) => match[2])) return false;
-  return /^(?:[A-Za-z]+ )?$/.test(value.replace(REFERENCE, ""));
-}
-
 const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
   server.transport.type === "stdio"
     ? [
