@@ -357,9 +357,30 @@ export function useProjectPathSearch(
     resolve,
   );
   const hasTarget = searchTarget !== null;
+  // A new query keeps showing the last entries from the same folder until its answer arrives.
+  const sourceKey =
+    searchTarget === null
+      ? null
+      : JSON.stringify([
+          searchTarget.environmentId,
+          searchTarget.input.cwd,
+          debouncedTarget.kind ?? null,
+          debouncedTarget.imageOnly === true,
+        ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data });
+  }
+  const shownData =
+    result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
+      ? settled.data
+      : result.data;
 
   return {
-    entries: result.data?.entries ?? EMPTY_PROJECT_ENTRIES,
+    entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
     error:
       !hasTarget || fileAccess.isPending
         ? null
@@ -371,7 +392,7 @@ export function useProjectPathSearch(
       (hasTarget && (fileAccess.isPending || result.isPending)),
     searchedTarget: debouncedTarget,
     searchedQuery: debouncedTarget.query ?? "",
-    truncated: result.data?.truncated ?? false,
+    truncated: shownData?.truncated ?? false,
     refresh: result.refresh,
   };
 }
