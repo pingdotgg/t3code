@@ -58,6 +58,14 @@ const probe = WsRpcGroup.omit(
       tag !== WS_METHODS.serverProbe,
   ),
 );
+// Each case is about Kin's own "Kin disabled" line; other services log at startup too.
+const kinDisabled = (logs: ReadonlyArray<unknown>) =>
+  logs.filter(
+    (message) =>
+      Array.isArray(message) &&
+      typeof message[0] === "string" &&
+      message[0].startsWith("Kin disabled"),
+  );
 const group = RpcGroup.make(...KinChatRpcs, ...probe.requests.values()).middleware(
   RpcScopeAuthorization,
 );
@@ -97,10 +105,11 @@ it.effect.each(["identity", "defect", "unconfigured"] as const)(
           ),
         ),
       );
-      assert.strictEqual(logs.length, mode === "unconfigured" ? 0 : 1);
+      assert.strictEqual(kinDisabled(logs).length, mode === "unconfigured" ? 0 : 1);
       if (mode === "identity")
-        assert.include(JSON.stringify(logs), "restore the reserved identity");
-      if (mode === "defect") assert.include(JSON.stringify(logs), "private SQL defect");
+        assert.include(JSON.stringify(kinDisabled(logs)), "restore the reserved identity");
+      if (mode === "defect")
+        assert.include(JSON.stringify(kinDisabled(logs)), "private SQL defect");
       assert.isTrue(Option.isNone(kin.services));
       const handlers = yield* makeKinChatHandlers(session).pipe(
         Effect.provideService(Kin.KinServer, kin),
@@ -225,9 +234,11 @@ it.effect.each(["disabled", "invalid", "failed"] as const)(
         assert.isDefined(management.sendToThread);
       }).pipe(Effect.provide(runtime));
       assert.deepStrictEqual(seen, [input]);
-      assert.strictEqual(logs.length, mode === "disabled" ? 0 : 1);
-      if (mode === "invalid") assert.include(JSON.stringify(logs), "invalid KIN_ENABLED");
-      if (mode === "failed") assert.include(JSON.stringify(logs), "Kin migration defect");
+      assert.strictEqual(kinDisabled(logs).length, mode === "disabled" ? 0 : 1);
+      if (mode === "invalid")
+        assert.include(JSON.stringify(kinDisabled(logs)), "invalid KIN_ENABLED");
+      if (mode === "failed")
+        assert.include(JSON.stringify(kinDisabled(logs)), "Kin migration defect");
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM sqlite_master WHERE name GLOB 'kin_*' ORDER BY name`,
         [],
