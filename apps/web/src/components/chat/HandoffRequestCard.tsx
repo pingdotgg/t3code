@@ -222,7 +222,7 @@ function PendingHandoffRequest(props: {
               { machine: toLink.label },
             )}
           </p>
-          <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} />
+          <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
         </div>
       ) : null}
       {(error ?? targets.error) !== null ? (

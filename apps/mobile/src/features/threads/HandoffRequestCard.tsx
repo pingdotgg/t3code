@@ -248,17 +248,20 @@ function PendingHandoffRequest(props: {
             )}
           </Text>
           <SettingsSection title={gt("What agents here may do there")}>
-            {LINK_ACCESS_CHOICES.map((choice, index) => (
-              <ListChoiceRow
-                key={choice.access}
-                label={m(choice.label)}
-                description={m(choice.description)}
-                selected={choice.access === access}
-                separated={index > 0}
-                disabled={busy !== null}
-                onPress={() => setAccess(choice.access)}
-              />
-            ))}
+            {/* A thread cannot be moved over a read-only link. */}
+            {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
+              (choice, index) => (
+                <ListChoiceRow
+                  key={choice.access}
+                  label={m(choice.label)}
+                  description={m(choice.description)}
+                  selected={choice.access === access}
+                  separated={index > 0}
+                  disabled={busy !== null}
+                  onPress={() => setAccess(choice.access)}
+                />
+              ),
+            )}
           </SettingsSection>
         </>
       ) : null}
