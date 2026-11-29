@@ -189,6 +189,10 @@ describe("add project shared logic", () => {
       "git@forge.example:team?lab/repo.git",
       "forge.example:team?lab/repo.git",
       "DOMAIN\\user@forge.example:team?lab/repo.git",
+      "git@forge.example:team?region=us/repo.git",
+      "forge.example:team?region=us/repo",
+      "git@forge.example:/team?region=us/repo.git/",
+      "git@forge.example:team?region=us/repo.git?ref=feature/main",
     ]) {
       expect(getCloneDirectoryPath(url, false)).toBe("repo");
       expect(getCloneDirectoryPath(url, true)).toBe("repo");
