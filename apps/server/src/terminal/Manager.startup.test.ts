@@ -23,10 +23,10 @@ const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(nod
 
 vi.mock("node:child_process", { spy: true });
 
-function fakePtyProcess(): PtyProcess {
+function fakePtyProcess(pid = 42): PtyProcess {
   const exitListeners = new Set<(event: PtyExitEvent) => void>();
   return {
-    pid: 42,
+    pid,
     write: () => {},
     resize: () => {},
     kill: () => {
@@ -41,6 +41,51 @@ function fakePtyProcess(): PtyProcess {
 }
 
 it.layer(services, { excludeTestServices: true })("terminal startup deadlines", (it) => {
+  it.effect.each(["initial spawn", "restart teardown"] as const)(
+    "keeps a terminal registered under eviction pressure during %s",
+    (phase) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-terminal-starting-" });
+        const pressureCwd = path.join(cwd, "pressure");
+        yield* fs.makeDirectory(pressureCwd);
+        const waiting = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const wait = Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        let pid = 42;
+        const manager = yield* makeWithOptions({
+          logsDir: path.join(cwd, "logs"),
+          maxRetainedInactiveSessions: 1,
+          shellResolver: () => "local-shell",
+          ptyAdapter: {
+            spawn: ({ cwd: spawnCwd }) =>
+              (phase === "initial spawn" && spawnCwd === cwd ? wait : Effect.void).pipe(
+                Effect.andThen(Effect.sync(() => fakePtyProcess(pid++))),
+              ),
+          },
+          unregisterTerminal: ({ threadId }) =>
+            phase === "restart teardown" && threadId === "first" ? wait : Effect.void,
+        }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+        const input = { cwd, threadId: "first", terminalId: DEFAULT_TERMINAL_ID };
+        if (phase === "restart teardown") yield* manager.open(input);
+        const nextInput =
+          phase === "restart teardown" ? { ...input, env: { RESTART: "1" } } : input;
+        const opening = yield* manager
+          .open(nextInput)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(waiting);
+        yield* manager
+          .open({ ...input, cwd: pressureCwd, threadId: "pressure" })
+          .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        const started = yield* Fiber.join(opening);
+        const reopened = yield* manager.open(nextInput);
+        expect(reopened).toMatchObject({ status: "running", pid: started.pid });
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "starts local fallbacks while concurrent shell probes time out",
     () =>
