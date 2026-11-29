@@ -13,6 +13,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
+import { useLayoutEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -24,7 +25,9 @@ import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useQuietThreadShell } from "../../state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { threadOutboxManager } from "../../state/thread-outbox";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { selectedThreadRowColors } from "./thread-list-v2-row-appearance";
 import { isUnusedSideChat } from "./side-chat-deletion";
@@ -40,33 +43,65 @@ export function SideChatListView(props: {
   const m = useMessages();
   const { confirmDeleteThread } = useThreadListActions();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const pendingDeletes = useRef(new Map<ThreadId, symbol>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate pending delete requests when their list unmounts
+  useLayoutEffect(() => {
+    const pending = pendingDeletes.current;
+    return () => pending.clear();
+  }, []);
 
-  const deleteSideChat = async (id: ThreadId) => {
+  const deleteSideChat = (id: ThreadId) => {
     const ref = scopeThreadRef(props.environmentId, id);
     if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
-    // The side-chat index ignores streaming changes. Check the latest shell before deleting.
-    const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-    if (thread === null) return;
-    if (!isUnusedSideChat(ref, thread.latestUserMessageAt)) {
-      confirmDeleteThread(thread);
-      return;
-    }
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.delete,
-      {
-        environmentId: ref.environmentId,
-        input: { threadId: ref.threadId, onlyIfUnused: true },
-      },
-      { label: "side chat delete" },
-    );
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(
-        gt("Could not delete thread"),
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt("The thread could not be deleted."),
+    const pending = pendingDeletes.current;
+    if (pending.has(id)) return;
+    const request = Symbol();
+    pending.set(id, request);
+    const deleteAfterLoad = async () => {
+      const [draftsLoaded, outboxLoaded] = await Promise.all([
+        waitForComposerDraftsLoaded().then(
+          () => true,
+          () => false,
+        ),
+        threadOutboxManager.load(),
+      ]);
+      if (pending.get(id) !== request) return;
+      if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
+      if (!draftsLoaded || !outboxLoaded) {
+        Dialog.alert(gt("Could not delete thread"), gt("The thread could not be deleted."));
+        return;
+      }
+      // The side-chat index ignores streaming changes. Check the latest shell before deleting.
+      const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+      if (thread === null) return;
+      if (!isUnusedSideChat(ref, thread.latestUserMessageAt)) {
+        confirmDeleteThread(thread);
+        return;
+      }
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.delete,
+        {
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, onlyIfUnused: true },
+        },
+        { label: "side chat delete" },
       );
-    }
+      if (
+        pending.get(id) === request &&
+        result._tag === "Failure" &&
+        !isAtomCommandInterrupted(result)
+      ) {
+        Dialog.alert(
+          gt("Could not delete thread"),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+            gt("The thread could not be deleted."),
+        );
+      }
+    };
+    return deleteAfterLoad().finally(() => {
+      if (pending.get(id) === request) pending.delete(id);
+    });
   };
 
   return (

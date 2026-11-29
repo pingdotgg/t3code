@@ -47,6 +47,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       console.warn(message, error);
     });
   let loadPromise: Promise<boolean> | null = null;
+  let loaded = false;
   let mutationQueue: Promise<void> = Promise.resolve();
   const revisions = new Map<MessageId, number>();
   const bumpRevision = (messageId: MessageId): void => {
@@ -85,6 +86,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       if (result.errors.length > 0) {
         throw new AggregateError(result.errors, "Some queued messages could not be read.");
       }
+      loaded = true;
       return true;
     }).catch((cause) => {
       loadPromise = null;
@@ -383,6 +385,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
     queuedMessagesByThreadKeyAtom,
     serialize,
     load,
+    isLoaded: (): boolean => loaded,
     enqueue,
     confirmQueued,
     revisionOf: (messageId: MessageId): number => revisions.get(messageId) ?? 0,

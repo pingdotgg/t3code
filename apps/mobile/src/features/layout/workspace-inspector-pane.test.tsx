@@ -13,9 +13,12 @@ const gesture = vi.hoisted(() => ({
   onUpdate: (_event: { absoluteX: number }) => {},
   onDeactivate: (_event: { canceled: boolean }) => {},
 }));
+const platform = vi.hoisted(() =>
+  process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios",
+);
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "android" },
+  Platform: { OS: platform },
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
   View: TestView,
 }));
@@ -138,7 +141,7 @@ function setup() {
 
 it("translates the divider within both limits and changes the feed width only after release", () => {
   using screen = setup();
-  const offset = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? -2 : 0;
+  const offset = platform === "android" ? -2 : 0;
 
   act(() => gesture.onActivate({ absoluteX: 362 }));
   screen.moveTo(600);

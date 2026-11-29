@@ -16,6 +16,10 @@ const harness = vi.hoisted(() => ({
   sideChats: [] as SideChatFixture[],
   drafts: new Map<string, Draft>(),
   queued: {} as Record<string, readonly unknown[]>,
+  draftsLoaded: true,
+  outboxLoaded: true,
+  loadDrafts: vi.fn<() => Promise<void>>(),
+  loadOutbox: vi.fn<() => Promise<boolean>>(),
   inspectorVisible: true,
   deleteThread: vi.fn(),
   alert: vi.fn(),
@@ -112,14 +116,19 @@ vi.mock("../layout/adaptive-workspace-context", () => ({
   useWorkspacePaneState: () => ({ inspectorVisible: harness.inspectorVisible }),
 }));
 vi.mock("../../state/thread-outbox", () => ({
-  threadOutboxManager: { queuedMessagesByThreadKeyAtom: "outbox" },
+  threadOutboxManager: {
+    queuedMessagesByThreadKeyAtom: "outbox",
+    isLoaded: () => harness.outboxLoaded,
+    load: harness.loadOutbox,
+  },
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: (atom: string) =>
-      atom === "outbox"
-        ? harness.queued
-        : (harness.sideChats.find((thread) => thread.id === atom) ?? null),
+    get: (atom: string) => {
+      if (atom === "outbox") return harness.queued;
+      if (atom === "draftsLoaded") return harness.draftsLoaded;
+      return harness.sideChats.find((thread) => thread.id === atom) ?? null;
+    },
   },
 }));
 vi.mock("../../state/threads", () => ({
@@ -134,8 +143,10 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     harness.deleteThread(request),
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
+  composerDraftsLoadedAtom: "draftsLoaded",
   getComposerDraftSnapshot: (key: string) =>
     harness.drafts.get(key) ?? { text: "", attachments: [] },
+  waitForComposerDraftsLoaded: harness.loadDrafts,
 }));
 vi.mock("../home/useThreadListActions", () => ({
   useThreadListActions: () => ({ confirmDeleteThread: harness.confirmDeleteThread }),
@@ -167,6 +178,10 @@ function setup(sideChats: SideChatFixture[], active: SideChatFixture) {
   harness.sideChats = sideChats;
   harness.drafts.clear();
   harness.queued = {};
+  harness.draftsLoaded = true;
+  harness.outboxLoaded = true;
+  harness.loadDrafts.mockReset().mockResolvedValue(undefined);
+  harness.loadOutbox.mockReset().mockResolvedValue(true);
   harness.inspectorVisible = true;
   harness.deleteThread.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   harness.alert.mockClear();
@@ -305,7 +320,7 @@ it("resets the list for another parent or a preview outside the parent's side ch
   expect(screen.body).toBe("Conversation: First");
 });
 
-it("requests guarded deletion for an empty chat and confirms deletion of a used chat or a draft", () => {
+it("requests guarded deletion for an empty chat and confirms deletion of a used chat or a draft", async () => {
   const empty = sideChat("Empty");
   const used = sideChat("Used", "2026-11-27T12:00:00.000Z");
   const withDraft = sideChat("Draft");
@@ -321,10 +336,10 @@ it("requests guarded deletion for an empty chat and confirms deletion of a used 
   });
 
   screen.press("Show side chats");
-  screen.press("Delete side chat Empty");
-  screen.press("Delete side chat Used");
-  screen.press("Delete side chat Draft");
-  screen.press("Delete side chat Attached");
+  await act(async () => screen.press("Delete side chat Empty"));
+  await act(async () => screen.press("Delete side chat Used"));
+  await act(async () => screen.press("Delete side chat Draft"));
+  await act(async () => screen.press("Delete side chat Attached"));
 
   expect(harness.deleteThread).toHaveBeenCalledExactlyOnceWith({
     environmentId,
@@ -334,7 +349,7 @@ it("requests guarded deletion for an empty chat and confirms deletion of a used 
   expect(screen.button("Switch to side chat Empty")?.getAttribute("aria-pressed")).toBe("true");
 });
 
-it("does not discard a side chat whose first message is still in the local outbox", () => {
+it("does not discard a side chat whose first message is still in the local outbox", async () => {
   const queued = sideChat("Queued");
   const empty = sideChat("Empty");
   using screen = setup([queued, empty], queued);
@@ -344,7 +359,7 @@ it("does not discard a side chat whose first message is still in the local outbo
   expect(harness.deleteThread).not.toHaveBeenCalled();
 
   screen.press("Show side chats");
-  screen.press("Delete side chat Queued");
+  await act(async () => screen.press("Delete side chat Queued"));
   expect(harness.confirmDeleteThread).toHaveBeenCalledWith(queued);
 
   expect(discardUnusedSideChat({ environmentId, threadId: empty.id })).toBe(true);
@@ -353,6 +368,88 @@ it("does not discard a side chat whose first message is still in the local outbo
     input: { threadId: empty.id, onlyIfUnused: true },
   });
 });
+
+it.each(["drafts", "outbox"])("keeps an apparently empty side chat before %s load", (store) => {
+  const empty = sideChat("Empty");
+  using _screen = setup([empty], empty);
+  harness.draftsLoaded = store !== "drafts";
+  harness.outboxLoaded = store !== "outbox";
+
+  expect(discardUnusedSideChat({ environmentId, threadId: empty.id })).toBe(false);
+  expect(harness.deleteThread).not.toHaveBeenCalled();
+});
+
+it("waits for a saved draft before choosing how to delete a side chat", async () => {
+  const thread = sideChat("Saved draft");
+  using screen = setup([thread], thread);
+  const drafts = Promise.withResolvers<void>();
+  harness.loadDrafts.mockReturnValueOnce(drafts.promise);
+
+  screen.press("Show side chats");
+  screen.press("Delete side chat Saved draft");
+  expect(harness.deleteThread).not.toHaveBeenCalled();
+  expect(harness.confirmDeleteThread).not.toHaveBeenCalled();
+
+  harness.drafts.set(scopedThreadKey(environmentId, thread.id), {
+    text: "Recovered draft",
+    attachments: [],
+  });
+  await act(async () => drafts.resolve());
+  expect(harness.deleteThread).not.toHaveBeenCalled();
+  expect(harness.confirmDeleteThread).toHaveBeenCalledExactlyOnceWith(thread);
+});
+
+it("sends a single deletion request when the same side chat is tapped twice during loading", async () => {
+  const thread = sideChat("Empty");
+  using screen = setup([thread], thread);
+  const outbox = Promise.withResolvers<boolean>();
+  harness.loadOutbox.mockReturnValue(outbox.promise);
+
+  screen.press("Show side chats");
+  screen.press("Delete side chat Empty");
+  screen.press("Delete side chat Empty");
+  await act(async () => outbox.resolve(true));
+
+  expect(harness.deleteThread).toHaveBeenCalledTimes(1);
+});
+
+it("drops a pending deletion when the user leaves the side chat list during loading", async () => {
+  const thread = sideChat("Empty");
+  using screen = setup([thread], thread);
+  const outbox = Promise.withResolvers<boolean>();
+  harness.loadOutbox.mockReturnValueOnce(outbox.promise);
+
+  screen.press("Show side chats");
+  screen.press("Delete side chat Empty");
+  screen.press("Show conversation");
+  await act(async () => outbox.resolve(true));
+
+  expect(harness.deleteThread).not.toHaveBeenCalled();
+  expect(harness.confirmDeleteThread).not.toHaveBeenCalled();
+  expect(harness.alert).not.toHaveBeenCalled();
+});
+
+it.each(["drafts", "outbox"])(
+  "keeps the chat when %s cannot be loaded before deletion",
+  async (store) => {
+    const thread = sideChat("Empty");
+    using screen = setup([thread], thread);
+    if (store === "drafts")
+      harness.loadDrafts.mockRejectedValueOnce(new Error("Storage unavailable"));
+    else harness.loadOutbox.mockResolvedValueOnce(false);
+
+    screen.press("Show side chats");
+    await act(async () => screen.press("Delete side chat Empty"));
+
+    expect(harness.deleteThread).not.toHaveBeenCalled();
+    expect(harness.confirmDeleteThread).not.toHaveBeenCalled();
+    expect(harness.alert).toHaveBeenCalledWith(
+      "Could not delete thread",
+      "The thread could not be deleted.",
+    );
+    expect(screen.button("Switch to side chat Empty")).toBeDefined();
+  },
+);
 
 it("shows a deletion error and keeps the side chat available when explicit deletion fails", async () => {
   const empty = sideChat("Empty");

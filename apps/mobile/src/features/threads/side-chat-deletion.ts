@@ -6,7 +6,10 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { threadOutboxManager } from "../../state/thread-outbox";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
-import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import {
+  composerDraftsLoadedAtom,
+  getComposerDraftSnapshot,
+} from "../../state/use-composer-drafts";
 
 export function isUnusedSideChat(
   ref: ScopedThreadRef,
@@ -26,6 +29,9 @@ export function isUnusedSideChat(
 
 /** Closing an unused side chat discards it, as closing its tab does on web. */
 export function discardUnusedSideChat(ref: ScopedThreadRef): boolean {
+  // Closing can proceed immediately. Do not schedule a delete that could run after a reopen.
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom) || !threadOutboxManager.isLoaded())
+    return false;
   const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   if (shell?.lineage.sideChat !== true || !isUnusedSideChat(ref, shell.latestUserMessageAt))
     return false;
