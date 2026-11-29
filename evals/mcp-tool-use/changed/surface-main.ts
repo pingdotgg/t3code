@@ -32,8 +32,8 @@ if (values.run === undefined || values.cases === undefined) {
 const manifest = Schema.decodeSync(Schema.fromJsonString(RunManifest))(
   NodeFS.readFileSync(NodePath.join(values.run, "run.json"), "utf8"),
 );
-if (manifest.kinLayout === "session") {
-  console.error("Changed-case selection supports only the legacy Kin layout.");
+if (manifest.harness === "app-server" || manifest.userInstructions !== "drop") {
+  console.error("Surface capture needs the capture harness with user instructions dropped.");
   process.exit(2);
 }
 const cases = readCases(values.cases).filter((one) => manifest.cases[one.id] !== undefined);
@@ -43,6 +43,9 @@ const surface = await Effect.runPromise(
     model: manifest.model as Parameters<typeof surfaceOf>[0]["model"],
     effort: manifest.effort,
     shellModel: manifest.shellModel,
+    kinPlacement: manifest.kinPlacement,
+    kinLayout: manifest.kinLayout,
+    arm: manifest.arm,
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
 );
 const mismatched = Object.entries(manifest.cases).flatMap(([id, recorded]) => {

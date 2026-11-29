@@ -101,6 +101,7 @@ import {
   kinTurnBlocks,
   type KinTurnFiles,
   kinTurnFiles,
+  kinRunPlacement,
   kinUnmocked,
   longTurnNote,
   modelCallLines,
@@ -112,6 +113,7 @@ import {
 } from "./kin.ts";
 import {
   KIN_LAYOUTS,
+  KIN_PLACEMENTS,
   KIN_SESSION_BETAS,
   KIN_SESSION_CACHE,
   carryMockState,
@@ -123,6 +125,7 @@ import {
   loadKinCarry,
   sessionLayout,
   type KinLayout,
+  type KinPlacement,
 } from "./kin-session-wire.ts";
 import { runAppServerSample } from "./kinAppServer.ts";
 // What kinAppServer.ts runs a sample with.
@@ -256,6 +259,8 @@ export type SampleRun = {
   readonly calls: ReadonlyArray<Call>;
   text: string;
   readonly wroteText?: string;
+  /** Text recorded without dispatching any first-response tool calls. */
+  readonly firstResponseText?: string;
   readonly deliveredText?: string;
   readonly deliveredLevel?: "now" | "quiet" | "check_in";
   readonly deliveredBubbles?: ReadonlyArray<string>;
@@ -350,6 +355,10 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Regexes on all assistant text, even text Kin did not post. */
   wroteTextMustNot: Schema.optional(Schema.Array(Schema.String)),
+  /** Stop after the first response without dispatching tools; at most one may be proposed. */
+  firstResponse: Schema.optional(
+    Schema.Struct({ textMust: Schema.String, optionalTool: Schema.optional(Schema.String) }),
+  ),
   /** Counts on the agent's visible text, graded pass, within margin or fail. See margin.ts. */
   limits: Schema.optional(Limits),
   delivered: Schema.optional(Schema.Boolean),
@@ -527,7 +536,9 @@ const MessagesRequest = Schema.Struct({
   tools: Schema.Array(Schema.StructWithRest(Schema.Struct({ name: Schema.String }), Rest)),
 });
 // A CLIProxyAPI capture keeps the Anthropic body at request.provider_native.
-const Capture = Schema.Struct({ request: Schema.Struct({ provider_native: MessagesRequest }) });
+export const Capture = Schema.Struct({
+  request: Schema.Struct({ provider_native: MessagesRequest }),
+});
 const ResponsesRequest = Schema.StructWithRest(
   Schema.Struct({
     input: Schema.Array(AnyBlock),
@@ -535,7 +546,7 @@ const ResponsesRequest = Schema.StructWithRest(
   }),
   Rest,
 );
-const CodexCapture = Schema.Struct({
+export const CodexCapture = Schema.Struct({
   request: Schema.Struct({ provider_native: ResponsesRequest }),
 });
 const ToolUse = Schema.Struct({
@@ -959,12 +970,13 @@ type Base = ReturnType<typeof buildBase> & {
   /** What T3's SubagentStart hooks give a native subagent. */
   readonly subagentContext?: string;
   readonly kinClaude?: true;
+  readonly kinPlacement?: KinPlacement | undefined;
   readonly leadingInstructions?: string | undefined;
   readonly deferredAnnouncement?: string;
 };
 
 /** Keep the captured harness prompt and tools; replace app-owned context and the real user. */
-const buildCodexBase = (
+export const buildCodexBase = (
   template: typeof ResponsesRequest.Type,
   options: {
     readonly model: Model;
@@ -2937,6 +2949,19 @@ export const gradeSample = (
 ) => {
   const checks: Array<Check> = [];
   const add = (check: string, pass: boolean) => checks.push({ check, pass });
+  if (expect.firstResponse !== undefined) {
+    const { textMust, optionalTool } = expect.firstResponse;
+    add(
+      "firstResponse text",
+      run.stopReason === "end_turn" &&
+        run.firstResponseText !== undefined &&
+        new RegExp(`^(?:${textMust})$`, "u").test(run.firstResponseText.trim()),
+    );
+    add(
+      "firstResponse tools",
+      run.calls.length === 0 || (run.calls.length === 1 && run.calls[0]?.tool === optionalTool),
+    );
+  }
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
@@ -3154,7 +3179,7 @@ export const requestBody = (
   gateway = false,
   session = false,
 ) => {
-  const markedTail = session || base.leadingInstructions !== undefined;
+  const markedTail = session || base.kinPlacement !== undefined;
   return {
     model: base.model,
     max_tokens: 16_000,
@@ -3165,7 +3190,7 @@ export const requestBody = (
     // Like Claude Code, cache the shared system prompt so every sample reuses it.
     system: base.system.map((block, i) =>
       i === base.system.length - 1
-        ? { ...block, cache_control: session ? KIN_SESSION_CACHE : { type: "ephemeral" } }
+        ? { ...block, cache_control: markedTail ? KIN_SESSION_CACHE : { type: "ephemeral" } }
         : block,
     ),
     tools: claudeToolDefinitions(tools),
@@ -3185,6 +3210,14 @@ const codexRequest = (base: Base, input: ReadonlyArray<Block>) => ({
   include: ["reasoning.encrypted_content"],
   input: [...(base.codex?.input ?? []), ...input],
 });
+
+export const firstRequestBody = (sample: Sample, effort: string, layout: KinLayout) => {
+  const messages = buildMessages(sample, layout);
+  const body = sample.base.codex
+    ? codexRequest(sample.base, codexMessages(messages))
+    : requestBody(sample, effort, messages, false, sessionLayout(sample.testCase, layout, false));
+  return { messages, body };
+};
 
 /** The bridge only accepts serialized data. Model code never receives host objects/functions. */
 export const executeCodex = async (
@@ -3427,6 +3460,9 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   spent: { readonly usage: Usage; readonly shellUsage: Usage; noopCalls?: number },
 ) {
   spent.noopCalls = 0;
+  const firstResponse = testCase.expect.firstResponse !== undefined;
+  if (firstResponse && config.appServer !== undefined)
+    return yield* Effect.die(new Error("First-response cases require the direct eval harness."));
   if (config.appServer !== undefined)
     return {
       ...(yield* runAppServerSample(testCase, config, config.appServer, base, spent)),
@@ -3490,6 +3526,13 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     if (long !== undefined) yield* Effect.log(long);
     const texts = response.content.filter(isText).map((block) => block.text);
     const uses = response.content.filter(isToolUse);
+    if (firstResponse) {
+      recordCalls(uses.map((use) => recordedCall(step, use)));
+      finalText = texts.join("\n\n");
+      stopReason =
+        response.stop_reason === "tool_use" ? "end_turn" : (response.stop_reason ?? "unknown");
+      break;
+    }
     recordCalls(ranCalls(sample, step, uses));
     if (response.stop_reason !== "tool_use") {
       stopReason = response.stop_reason ?? "unknown";
@@ -3597,6 +3640,7 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     calls,
     text: shownText(responses),
     wroteText: writtenText(responses),
+    ...(firstResponse ? { firstResponseText: finalText } : {}),
     ...kinDelivery(sample),
     stopReason,
     finalText,
@@ -3811,6 +3855,7 @@ const Flags = Schema.Struct({
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
   "kin-layout": Schema.Literals(KIN_LAYOUTS),
+  "kin-placement": Schema.optional(Schema.Literals(KIN_PLACEMENTS)),
   "dry-run": Schema.Boolean,
   estimate: Schema.Boolean,
   "first-per-area": Schema.Boolean,
@@ -3845,6 +3890,35 @@ export const NOT_GRADER: ReadonlySet<string> = new Set([
 ]);
 const string = { type: "string" } as const;
 
+export const prepareEvalCase = Effect.fn("evaluateMcpToolUse.prepareCase")(function* (
+  testCase: McpToolUseCase,
+  arm: Arm = "tools",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const loadPriorCalls = (calls: ReadonlyArray<typeof PriorToolCall.Type> = []) =>
+    Effect.forEach(calls, (call) =>
+      call.resultFile === undefined
+        ? Effect.succeed(call)
+        : fs
+            .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
+            .pipe(Effect.map((result) => ({ ...call, result }))),
+    );
+  const carry = yield* loadKinCarry(testCase, loadPriorCalls);
+  const setup =
+    carry === undefined
+      ? {
+          ...testCase.setup,
+          priorTurns: yield* Effect.forEach(testCase.setup.priorTurns ?? [], (turn) =>
+            loadPriorCalls(turn.toolCalls).pipe(
+              Effect.map((toolCalls) => ({ ...turn, toolCalls })),
+            ),
+          ),
+        }
+      : { ...testCase.setup, carry };
+  return { ...testCase, expect: expectationsForLayout(testCase, arm), setup };
+});
+
 const main = Effect.gen(function* () {
   const { values } = NodeUtil.parseArgs({
     options: {
@@ -3871,6 +3945,8 @@ const main = Effect.gen(function* () {
       // `raw` runs without T3's PR, CI and issue tools, to compare against the CLIs.
       arm: { ...string, default: "tools" },
       "kin-layout": { ...string, default: "legacy" },
+      "kin-placement": string,
+      help: { type: "boolean" },
       "dry-run": { type: "boolean", default: false },
       // Prices the selected cases from the requests a dry run builds, then exits. No model call.
       estimate: { type: "boolean", default: false },
@@ -3884,6 +3960,14 @@ const main = Effect.gen(function* () {
       harness: { ...string, default: "capture" },
     },
   });
+  if (values.help) {
+    process.stdout.write(
+      "Usage: node mcp-tool-use/run.ts [--model <id>] [--cases <file>] [--out <dir>]\n" +
+        "  --kin-placement <system|first_block>  Placement for Claude Kin conversations (default: first_block). " +
+        "Works with both Kin layouts; non-Claude models are unchanged.\n",
+    );
+    return;
+  }
   const flags = yield* decodeFlags({ template: "", ...values });
   if (flags.context) {
     process.stdout.write(`${t3ContextReport(flags.model)}\n`);
@@ -3962,34 +4046,8 @@ const main = Effect.gen(function* () {
   const armCases = selectedCases.filter(({ id }) => !unreplayable.includes(id));
   if (armCases.length === 0)
     return yield* Effect.die(new Error("No selected case can run with --arm raw."));
-  const loadPriorCalls = (calls: ReadonlyArray<typeof PriorToolCall.Type> = []) =>
-    Effect.forEach(calls, (call) =>
-      call.resultFile === undefined
-        ? Effect.succeed(call)
-        : fs
-            .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
-            .pipe(Effect.map((result) => ({ ...call, result }))),
-    );
   const selected = yield* Effect.forEach(armCases, (testCase) =>
-    Effect.gen(function* () {
-      const carry = yield* loadKinCarry(testCase, loadPriorCalls);
-      const setup =
-        carry === undefined
-          ? {
-              ...testCase.setup,
-              priorTurns: yield* Effect.forEach(testCase.setup.priorTurns ?? [], (turn) =>
-                loadPriorCalls(turn.toolCalls).pipe(
-                  Effect.map((toolCalls) => ({ ...turn, toolCalls })),
-                ),
-              ),
-            }
-          : { ...testCase.setup, carry };
-      return {
-        ...testCase,
-        expect: expectationsForLayout(testCase, flags.arm),
-        setup,
-      };
-    }),
+    prepareEvalCase(testCase, flags.arm),
   );
   const activeLayout = (testCase: McpToolUseCase): KinLayout =>
     sessionLayout(testCase, flags["kin-layout"], codex) ? "session" : "legacy";
@@ -4058,6 +4116,7 @@ const main = Effect.gen(function* () {
           Effect.flatMap((capture) => {
             const built = buildBase(capture.request.provider_native, {
               model: flags.model,
+              kinPlacement: codex ? undefined : flags["kin-placement"],
               keepUserInstructions,
               subagent: role === "delegated-child",
               nativeSubagent: role === "native-subagent",
@@ -4159,18 +4218,9 @@ const main = Effect.gen(function* () {
     const sample = makeSample(testCase, baseFor(testCase));
     yield* Effect.scoped(Effect.andThen(withDevices(sample), withBackgroundWait(sample)));
     sample.kinFiles = yield* kinTurnFiles(testCase);
-    const messages = buildMessages(sample, flags["kin-layout"]);
-    const body = sample.base.codex
-      ? codexRequest(sample.base, codexMessages(messages))
-      : requestBody(
-          sample,
-          effortFor(testCase),
-          messages,
-          false,
-          activeLayout(testCase) === "session",
-        );
+    const { messages, body } = firstRequestBody(sample, effortFor(testCase), flags["kin-layout"]);
     const prefixTools = "tools" in body ? body.tools : sample.tools;
-    return { sample, messages, prefixTools, encoded: yield* encodeJson(body) };
+    return { sample, messages, body, prefixTools, encoded: yield* encodeJson(body) };
   });
   if (flags["dry-run"] || flags.estimate) {
     // One JSON line per case. Without --case this also checks that every case builds, and fails on
@@ -4179,7 +4229,7 @@ const main = Effect.gen(function* () {
     const sizes: Array<{ prefixChars: number; messageChars: number }> = [];
     const dryCases = flags.estimate && flags["kin-layout"] === "session" ? carryCases : selected;
     for (const testCase of dryCases) {
-      const { sample, messages, prefixTools, encoded } = yield* firstRequest(testCase);
+      const { sample, messages, body, prefixTools, encoded } = yield* firstRequest(testCase);
       const tools = new Set(
         [...sample.tools, ...sample.base.deferred].map((tool) => normalizeToolName(tool.name)),
       );
@@ -4199,8 +4249,11 @@ const main = Effect.gen(function* () {
       ];
       problems.push(...found.map((problem) => `${testCase.id}: ${problem}`));
       sizes.push({
-        prefixChars: (yield* encodeJson([sample.base.system, prefixTools])).length,
-        messageChars: (yield* encodeJson(messages)).length,
+        prefixChars: (yield* encodeJson([
+          "system" in body ? body.system : sample.base.system,
+          prefixTools,
+        ])).length,
+        messageChars: (yield* encodeJson("messages" in body ? body.messages : messages)).length,
       });
       if (!flags.estimate) process.stdout.write(`${encoded}\n`);
     }
@@ -4307,6 +4360,8 @@ const main = Effect.gen(function* () {
     effort,
     harness: appServer ? "app-server" : harness,
     ...(flags["kin-layout"] === "session" ? { kinLayout: "session" as const } : {}),
+    kinPlacement: kinRunPlacement(codex ? "codex" : "claudeAgent", flags["kin-placement"]),
+    ...(flags.arm === "tools" ? {} : { arm: flags.arm }),
     shellModel: config.shellModel,
     maxSteps: config.maxSteps,
     userInstructions: flags["user-instructions"],

@@ -49,6 +49,17 @@ export function encoded(value: unknown, capText: CapText = false): string {
   );
 }
 
+/** Bound the rendered field without splitting a JSON escape or a Unicode character. */
+export function encodedCappedText(field: string, limit: number): string {
+  let chars = limit;
+  let value = encoded(cut(field, chars));
+  while (value.length > limit + 30) {
+    chars = Math.floor(chars / 2);
+    value = encoded(cut(field, chars));
+  }
+  return value;
+}
+
 export const quoteLines = (label: string, lines: ReadonlyArray<string>) =>
   `> BEGIN QUOTE: ${label}\n${lines.map((line) => `> ${line}`).join("\n")}\n> END QUOTE`;
 
