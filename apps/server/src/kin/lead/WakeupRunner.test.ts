@@ -3850,7 +3850,8 @@ describe("WakeupRunner", () => {
           yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
-                VALUES ('private-meera', ${orgId}, ${chatId}, 'person', ${personId}, 'member', '2026-11-26')`;
+                VALUES ('private-new-reader', ${orgId}, ${chatId}, 'person', ${personId}, 'member', '2026-11-26')`;
+              yield* recordJoin(sql, { orgId, chatId, memberId: "private-new-reader" });
               yield* onPersonJoined({ orgId, chatId, personId });
             }),
           );

@@ -17,7 +17,7 @@ import {
   type KinExecutionOutcome,
   type KinKeyChange,
 } from "../approvals/ExecutionNotices.ts";
-import { MIXED_WAKE_THREAD_PREFIX, OWNER_CHAT_THREAD_PREFIX } from "../lead/sessionAudience.ts";
+import { isScopedOwnerWakeThread } from "../lead/sessionAudience.ts";
 import { CHIEF_OF_STAFF_DOMAIN } from "../lead/orgLeads.ts";
 import { textLocale, type TextClock } from "../work/companyProfile.ts";
 import { ownerZone } from "../work/recordRows.ts";
@@ -87,8 +87,7 @@ export const layer = Layer.effect(
      */
     const post = Effect.fnUntraced(function* (action: KinPendingAction, body: string) {
       const source = action.requestedBy.threadId;
-      const ownerSource =
-        source.startsWith(OWNER_CHAT_THREAD_PREFIX) || source.startsWith(MIXED_WAKE_THREAD_PREFIX);
+      const ownerSource = isScopedOwnerWakeThread(source);
       const [lead] = yield* sql<{
         readonly chatId: string;
         readonly askedIn: string | null;

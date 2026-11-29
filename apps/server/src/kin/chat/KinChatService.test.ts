@@ -108,6 +108,7 @@ const decodeKinMemberId = Schema.decodeSync(KinMemberId);
 const decodeThreadId = Schema.decodeSync(ThreadId);
 const decodeTask = Schema.decodeUnknownEffect(KinTaskCardState);
 const decodeSend = Schema.decodeUnknownEffect(KinMessagesSendInput);
+const decodePendingAction = Schema.decodeSync(KinPendingAction);
 const database = authorityLayer;
 const repositories = Layer.provideMerge(Repository.layer, database);
 const dependencies = Layer.provideMerge(Layer.merge(Hub.layer, RefreshHub.layer), repositories);
@@ -368,7 +369,7 @@ it.effect(
       ] as const) {
         if (to !== undefined)
           yield* identity.registerAgentThread({ orgId, agentId, threadId: source, chatId: to });
-        const action = Schema.decodeSync(KinPendingAction)({
+        const action = decodePendingAction({
           id: `delete-${name}`,
           orgId,
           idempotencyKey: "a".repeat(64),
