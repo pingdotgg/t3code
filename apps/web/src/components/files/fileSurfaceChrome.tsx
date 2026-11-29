@@ -163,7 +163,9 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
   if (
     !selectAll ||
     !(event.target instanceof Node) ||
-    !event.currentTarget.contains(event.target)
+    !event.currentTarget.contains(event.target) ||
+    event.target instanceof HTMLInputElement ||
+    event.target instanceof HTMLTextAreaElement
   ) {
     return;
   }

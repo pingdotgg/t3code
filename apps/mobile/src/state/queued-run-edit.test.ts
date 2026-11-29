@@ -212,6 +212,31 @@ describe("beginQueuedRunEdit", () => {
     );
   });
 
+  it("recovers an edit without chips for the started message's own attachments", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-recover-chips";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    const withChip = context(["kept"]);
+    const chip = formatComposerContextReference(withChip.records[0]!);
+    beginQueuedRunEdit(
+      threadKey,
+      { ...edit([image("kept")]), originalText: `look ${chip}`, context: withChip },
+      runs,
+    );
+    setComposerDraftText(queuedEditDraftKey(threadKey, runId), `look closer ${chip}`);
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    const recovered = getComposerDraftSnapshot(threadKey);
+    expect(recovered.text).toContain("look closer");
+    expect(recovered.text).not.toContain(chip);
+    expect(recovered.context).toBeUndefined();
+  });
+
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
     const threadKey = "env-exit:thread-exit";
     const runId = RunId.make("run-1");
