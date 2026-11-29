@@ -3,7 +3,10 @@ import { View } from "react-native";
 
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
-import { WorkspaceSlotOptionsContext } from "../../native/v5-workspace-context";
+import {
+  WorkspaceSlotOptionsContext,
+  WorkspaceSlotOptionsWriterContext,
+} from "../../native/v5-workspace-context";
 import { InspectorCloseContext, useInspectorBarSlot } from "./inspector-bar-store";
 import {
   useMountedInspectorPanes,
@@ -19,16 +22,18 @@ function PaneContent(props: {
   const gt = useGT();
   const { slot } = useInspectorBarSlot();
   return (
-    <WorkspaceSlotOptionsContext value={slot}>
-      <RenderErrorBoundary
-        resetKeys={props.resetKeys}
-        renderFallback={(fallback) => (
-          <RenderFailureView {...fallback} title={gt("The inspector couldn't be displayed")} />
-        )}
-      >
-        {props.pane.render()}
-      </RenderErrorBoundary>
-    </WorkspaceSlotOptionsContext>
+    <WorkspaceSlotOptionsWriterContext value={slot.set}>
+      <WorkspaceSlotOptionsContext value={slot}>
+        <RenderErrorBoundary
+          resetKeys={props.resetKeys}
+          renderFallback={(fallback) => (
+            <RenderFailureView {...fallback} title={gt("The inspector couldn't be displayed")} />
+          )}
+        >
+          {props.pane.render()}
+        </RenderErrorBoundary>
+      </WorkspaceSlotOptionsContext>
+    </WorkspaceSlotOptionsWriterContext>
   );
 }
 

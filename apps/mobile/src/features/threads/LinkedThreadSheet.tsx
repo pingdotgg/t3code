@@ -148,6 +148,14 @@ function ActivityRow(props: {
   );
 }
 
+function isRenderableLinkedThreadEntry(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" ||
+    entry.type === "sent-message" ||
+    (entry.type === "message" && entry.message.text.trim() !== "")
+  );
+}
+
 /**
  * One entry of the thread's feed, as the thread screen's own feed model has it. Only reading
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
@@ -319,7 +327,10 @@ export function LinkedThreadView(props: {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
     }
   };
-  const listData = view === null || projection === null ? [] : feed;
+  const listData = useMemo(
+    () => (view === null || projection === null ? [] : feed.filter(isRenderableLinkedThreadEntry)),
+    [feed, projection, view],
+  );
   const listKey = `${target.viaEnvironmentId}:${target.environmentId}:${target.threadId}`;
   const renderEntry = useCallback(
     ({ item }: { readonly item: ThreadFeedEntry }) => (
