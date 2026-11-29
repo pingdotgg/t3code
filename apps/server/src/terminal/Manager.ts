@@ -615,9 +615,10 @@ const POWERSHELL_UTF8_SETUP =
 // The user's prompt runs first so it still sees `$?` from the user's command.
 const POWERSHELL_DIRECTORY_REPORT =
   "$global:__t3codePrompt = $function:prompt; function global:prompt { $prompt = & $global:__t3codePrompt; $location = $executionContext.SessionState.Path.CurrentLocation; if ($location.Provider.Name -eq 'FileSystem') { [Console]::Write(\"$([char]27)]1337;CurrentDir=$($location.ProviderPath)$([char]7)\") }; $prompt }";
-// MSYS bash reports the Windows path the server can open; `pwd -W` is its builtin.
+// MSYS bash reports the Windows path the server can open; `pwd -W` is its builtin. The report
+// returns the status it found, so a later prompt hook still sees the user's command's.
 const bashDirectoryReport = (platform: NodeJS.Platform) =>
-  `printf '\\033]1337;CurrentDir=%s\\a' "${platform === "win32" ? "$(pwd -W 2>/dev/null)" : "$PWD"}"`;
+  `__t3code_status=$?; __t3code_report() { printf '\\033]1337;CurrentDir=%s\\a' "${platform === "win32" ? "$(pwd -W 2>/dev/null)" : "$PWD"}"; return "$__t3code_status"; }; __t3code_report`;
 const CMD_DIRECTORY_REPORT = "$E]1337;CurrentDir=$P$E\\";
 // zsh has no environment hook: this stands in for the user's .zshenv, then hands startup back.
 const ZSH_DIRECTORY_REPORT = `if [[ -n $T3CODE_USER_ZDOTDIR ]]; then ZDOTDIR=$T3CODE_USER_ZDOTDIR; else unset ZDOTDIR; fi

@@ -2891,8 +2891,10 @@ it.layer(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const integration = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-shell-" });
-      const posix = `printf '\\033]1337;CurrentDir=%s\\a' "$PWD"`;
-      const msys = `printf '\\033]1337;CurrentDir=%s\\a' "$(pwd -W 2>/dev/null)"`;
+      const report = (directory: string) =>
+        `__t3code_status=$?; __t3code_report() { printf '\\033]1337;CurrentDir=%s\\a' "${directory}"; return "$__t3code_status"; }; __t3code_report`;
+      const posix = report("$PWD");
+      const msys = report("$(pwd -W 2>/dev/null)");
       const cmd = "$E]1337;CurrentDir=$P$E\\";
       for (const [platform, shell, env, expected] of [
         ["linux", "/bin/bash", {}, { PROMPT_COMMAND: posix }],
@@ -2949,6 +2951,31 @@ it.layer(
         "--on-event fish_prompt",
       );
     }),
+  );
+
+  // regression: #37145 the directory report ran first and reset `$?` for the user's prompt hook
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "leaves the command's exit status for an existing bash prompt hook",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
+          env: { PROMPT_COMMAND: `printf 'USER_STATUS=%s\\n' "$?"` },
+          shellResolver: () => "/bin/bash",
+        });
+        yield* manager.open(openInput());
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({
+          command: "bash",
+          args: ["--noprofile", "--norc", "-i"],
+          cwd: baseDir,
+          env: { ...process.env, PROMPT_COMMAND: ptyAdapter.spawnInputs[0]!.env.PROMPT_COMMAND },
+          stdin: "false\n(exit 130)\n",
+        });
+        expect(result.stdout.match(/CurrentDir=[^\u0007]*\u0007USER_STATUS=\d+/g)).toHaveLength(3);
+        expect(result.stdout.match(/USER_STATUS=\d+/g)).toEqual(
+          [0, 1, 130].map((status) => `USER_STATUS=${status}`),
+        );
+      }),
   );
 
   it.effect("turns off fish terminal queries unless the user chose query-term", () =>
