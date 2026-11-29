@@ -504,6 +504,9 @@ export const serveTailscaleInForeground = Effect.fn("tailscale.serveTailscaleInF
     const occupied = configurations.some(
       (config) =>
         config?.TCP?.[String(input.servePort)]?.TCPForward !== undefined ||
+        Object.entries(config?.AllowFunnel ?? {}).some(
+          ([host, enabled]) => host.toLowerCase() === hostPort && enabled,
+        ) ||
         Object.entries(config?.Web ?? {}).some(
           ([host, site]) => host.toLowerCase() === hostPort && site.Handlers?.["/"] !== undefined,
         ),
@@ -574,6 +577,7 @@ export const disableTailscaleServeTcp = (servePort: number) =>
   runTailscaleCommand(tailscaleServeOffArgs({ servePort })!, TAILSCALE_SERVE_TIMEOUT);
 
 const TailscaleServeConfigJson = Schema.Struct({
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   TCP: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
   ),
@@ -722,27 +726,6 @@ export const readTailscaleServeRoutesTo = (target: {
         ? Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }))
         : Effect.succeed(routes);
     }),
-  );
-
-/**
- * Whether the root of `servePort` under the current MagicDNS name still forwards to `target`. A
- * root under a former name does not count, since `off` acts on the current one.
- */
-export const ownsTailscaleServeRoot = (
-  servePort: number,
-  target: { readonly host: string; readonly port: number },
-) =>
-  Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], { concurrency: 2 }).pipe(
-    Effect.map(([routes, { magicDnsName }]) =>
-      routes.some(
-        (route) =>
-          route.servePort === servePort &&
-          route.mount === "/" &&
-          route.owner === undefined &&
-          route.ambiguous === undefined &&
-          route.host?.toLowerCase() === magicDnsName?.toLowerCase(),
-      ),
-    ),
   );
 
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */

@@ -119,6 +119,10 @@ describe("tailscale", () => {
       status: { TCP: { "8443": { TCPForward: "127.0.0.1:9229" } } },
     },
     {
+      scenario: "an existing Funnel on the current name",
+      status: { AllowFunnel: { "desktop.tail.ts.net:8443": true } },
+    },
+    {
       scenario: "a root held by another foreground session",
       status: {
         Foreground: {
