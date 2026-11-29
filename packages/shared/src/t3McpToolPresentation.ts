@@ -75,6 +75,8 @@ export type T3McpToolSummaryAction =
   | "link-issue"
   | "unlink-issue"
   | "list-thread-issues"
+  | "slack-read"
+  | "slack-search"
   | "browser"
   | "device"
   | "html-preview"
@@ -163,6 +165,8 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
   unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),
   list_thread_issues: tool(["Check", "Checking", "Checked", "linked issues"], "list-thread-issues"),
+  t3_slack_read: tool(["Read", "Reading", "Read", "a Slack conversation"], "slack-read"),
+  t3_slack_search: tool(["Search", "Searching", "Searched", "Slack"], "slack-search"),
   orchestrator_capabilities: tool(
     ["Get", "Getting", "Got", "orchestration capabilities"],
     "capabilities",
