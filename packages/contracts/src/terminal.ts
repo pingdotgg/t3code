@@ -325,6 +325,15 @@ export type TerminalResizeInput = Schema.Codec.Encoded<typeof TerminalResizeInpu
 export const TerminalClearInput = TerminalSessionInput;
 export type TerminalClearInput = Schema.Codec.Encoded<typeof TerminalClearInput>;
 
+export const TerminalCurrentCwdInput = TerminalSessionInput;
+export type TerminalCurrentCwdInput = Schema.Codec.Encoded<typeof TerminalCurrentCwdInput>;
+
+export const TerminalCurrentCwdResult = Schema.Struct({
+  // Null when the host cannot tell; callers fall back to the launch cwd.
+  cwd: Schema.NullOr(Schema.String.check(Schema.isNonEmpty())),
+});
+export type TerminalCurrentCwdResult = typeof TerminalCurrentCwdResult.Type;
+
 export const TerminalCloseInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: Schema.optional(TerminalIdSchema),

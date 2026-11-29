@@ -30,6 +30,8 @@ import {
   type TerminalAttachStreamEvent,
   type TerminalClearInput,
   type TerminalCloseInput,
+  type TerminalCurrentCwdInput,
+  type TerminalCurrentCwdResult,
   type TerminalEvent,
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
@@ -244,6 +246,11 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<void, TerminalError>;
 
     readonly clear: (input: TerminalClearInput) => Effect.Effect<void, TerminalError>;
+
+    /** Where relative paths in the foreground process's output point; null where unknown. */
+    readonly currentCwd: (
+      input: TerminalCurrentCwdInput,
+    ) => Effect.Effect<TerminalCurrentCwdResult>;
 
     /** Omit terminalId to close all sessions for the thread. */
     readonly close: (input: TerminalCloseInput) => Effect.Effect<void, TerminalError>;
@@ -4281,6 +4288,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
+  const currentCwd: TerminalManager["Service"]["currentCwd"] = Effect.fn("terminal.currentCwd")(
+    function* (input) {
+      const session = yield* getSession(input.threadId, input.terminalId);
+      if (platform !== "linux" || Option.isNone(session)) return { cwd: null };
+      const live = session.value;
+      const { pid, process } = live;
+      if (pid === null || live.status !== "running") return { cwd: null };
+      const readCwd = (target: number) =>
+        fileSystem.readLink(`/proc/${target}/cwd`).pipe(Effect.option);
+      // A foreground job (a nested shell, a REPL) prints relative to its own directory.
+      const group = yield* foregroundProcessGroup(pid);
+      let cwd =
+        group !== null && group > 0 && group !== pid ? yield* readCwd(group) : Option.none();
+      if (Option.isNone(cwd)) cwd = yield* readCwd(pid);
+      // The shell may have exited during the reads and its PID been reused.
+      if (live.pid !== pid || live.process !== process || live.status !== "running") {
+        return { cwd: null };
+      }
+      return { cwd: Option.getOrNull(cwd) };
+    },
+  );
+
   return TerminalManager.of({
     open,
     getShell,
@@ -4291,6 +4320,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     write,
     resize,
     clear,
+    currentCwd,
     close,
     closeIdle,
     closeOnSettle,

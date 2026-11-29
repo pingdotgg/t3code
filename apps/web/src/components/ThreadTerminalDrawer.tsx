@@ -546,17 +546,46 @@ function TerminalSessionViewport({
   );
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
+  const [hoveredLink, setHoveredLink] = useState<{
+    text: string;
+    fallback?: string;
+    cwd: string;
+  } | null>(null);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
+  const runTerminalCurrentCwd = useAtomCommand(terminalEnvironment.currentCwd, {
+    reportFailure: false,
+  });
+  // Relative paths point into the shell's live directory, not the launch cwd. One lookup per
+  // hovered or pressed link keeps its existence check and its activation on the same file.
+  const linkCwdRef = useRef<Promise<string> | null>(null);
+  const lookUpLinkCwd = useEffectEvent(() => {
+    if (linkCwdRef.current) return linkCwdRef.current;
+    const lookup = runTerminalCurrentCwd({
+      environmentId,
+      input: { threadId, terminalId },
+    }).then((result) => (result._tag === "Success" ? result.value.cwd : null) ?? cwd);
+    linkCwdRef.current = lookup;
+    return lookup;
+  });
+  const handleLinkHover = useEffectEvent((text: string | null, fallback?: string) => {
+    linkCwdRef.current = null;
+    setHoveredLink(null);
+    if (text === null || isTerminalUrl(text)) return;
+    const lookup = lookUpLinkCwd();
+    void lookup.then((linkCwd) => {
+      if (linkCwdRef.current !== lookup) return;
+      setHoveredLink({ text, ...(fallback === undefined ? {} : { fallback }), cwd: linkCwd });
+    });
+  });
   const hoveredMetadataQuery = (text: string | undefined) =>
-    text !== undefined && canOpenHostEditor && canReadFilesystem
+    text !== undefined && hoveredLink && canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
-          resolveTerminalLinkTarget(text, cwd, hostname),
-          cwd,
+          resolveTerminalLinkTarget(text, hoveredLink.cwd, hostname),
+          hoveredLink.cwd,
           metadataThreadRef,
         )
       : null;
@@ -585,10 +614,11 @@ function TerminalSessionViewport({
       !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
     )
       return false;
+    const linkCwd = await lookUpLinkCwd();
     const query = getFileMetadataQueryAtom(
       environmentId,
-      resolveTerminalLinkTarget(text, cwd, hostname),
-      cwd,
+      resolveTerminalLinkTarget(text, linkCwd, readHostname()),
+      linkCwd,
       metadataThreadRef,
     );
     if (!query) return false;
@@ -767,12 +797,7 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        onLinkHover: (text, fallback) =>
-          setHoveredLink(
-            text !== null && !isTerminalUrl(text)
-              ? { text, ...(fallback === undefined ? {} : { fallback }) }
-              : null,
-          ),
+        onLinkHover: (text, fallback) => handleLinkHover(text, fallback),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
         onContextMenu: (event) => {
           if (terminalRef.current) void showTerminalContextMenu(event);
@@ -1187,8 +1212,11 @@ function TerminalSessionViewport({
           );
           return;
         }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname());
         void (async () => {
+          const lookup = lookUpLinkCwd();
+          const target = resolveTerminalLinkTarget(text, await lookup, readHostname());
+          // The next press looks again: the shell may have changed directory since.
+          if (linkCwdRef.current === lookup) linkCwdRef.current = null;
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
             return;
@@ -1267,7 +1295,7 @@ function TerminalSessionViewport({
         mount.focus({ preventScroll: true });
       }
     };
-  }, [cwd, environmentId, terminalId, terminalSessionAtom, threadId]);
+  }, [environmentId, terminalId, terminalSessionAtom, threadId]);
 
   const attachContainer = (mount: HTMLDivElement) => {
     containerRef.current = mount;

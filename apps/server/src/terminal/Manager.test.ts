@@ -2731,6 +2731,64 @@ it.layer(
       }),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "reports the live directory of the shell and of its foreground job",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-terminal-cwd-" }),
+        );
+        yield* fs.makeDirectory(path.join(baseDir, "sub"));
+        yield* fs.makeDirectory(path.join(baseDir, "job"));
+        const ptyAdapter = yield* PtyAdapter.PtyAdapter.pipe(Effect.provide(NodePtyAdapter.layer));
+        const manager = yield* TerminalManager.makeWithOptions({
+          logsDir: path.join(baseDir, "logs"),
+          ptyAdapter,
+          shellResolver: () => "/bin/sh",
+          env: { ...process.env, PS1: "$ " },
+        });
+        const output = yield* Ref.make("");
+        const printed = (marker: string) =>
+          Effect.gen(function* () {
+            const seen = yield* Deferred.make<void>();
+            const stop = yield* manager.subscribe((event) =>
+              event.type === "output"
+                ? Ref.updateAndGet(output, (text) => text + event.data).pipe(
+                    Effect.flatMap((text) =>
+                      text.includes(marker) ? Deferred.succeed(seen, undefined) : Effect.void,
+                    ),
+                  )
+                : Effect.void,
+            );
+            return { await: Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop))) };
+          });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput({ cwd: baseDir }));
+        expect(yield* manager.currentCwd(target)).toEqual({ cwd: baseDir });
+
+        const inSub = yield* printed("IN-SUB");
+        yield* manager.write({
+          ...target,
+          data: "cd sub && echo IN-$(basename $PWD | tr a-z A-Z)\n",
+        });
+        yield* inSub.await;
+        expect(yield* manager.currentCwd(target)).toEqual({ cwd: path.join(baseDir, "sub") });
+
+        const inJob = yield* printed("IN-JOB");
+        yield* manager.write({
+          ...target,
+          data: "(cd ../job && echo IN-$(basename $PWD | tr a-z A-Z) && exec sleep 30)\n",
+        });
+        yield* inJob.await;
+        expect(yield* manager.currentCwd(target)).toEqual({ cwd: path.join(baseDir, "job") });
+
+        yield* manager.close({ threadId: "thread-1" });
+        expect(yield* manager.currentCwd(target)).toEqual({ cwd: null });
+      }),
+  );
+
   it.effect("preserves Windows Path casing when appending managed ACP binaries", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

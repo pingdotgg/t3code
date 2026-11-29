@@ -51,6 +51,9 @@ const fixture = vi.hoisted(() => ({
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
+  currentCwdCommand: {},
+  liveCwd: null as string | null,
+  openedPaths: [] as string[],
   runWrite: (): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
     Promise.resolve({ _tag: "Success" }),
   runResize: (_input: unknown): Promise<AsyncResult.AsyncResult<unknown, unknown>> =>
@@ -190,6 +193,9 @@ vi.mock("../state/use-atom-command", () => ({
     (command: object) =>
     async (args: { input: { threadId: string; data?: string; expectedPid?: number } }) => {
       if (command === fixture.resizeCommand) return fixture.runResize(args);
+      if (command === fixture.currentCwdCommand) {
+        return { _tag: "Success", value: { cwd: fixture.liveCwd } };
+      }
       if (args.input.data !== undefined) {
         const { threadId, data, expectedPid } = args.input;
         fixture.writes.push({
@@ -212,6 +218,7 @@ vi.mock("../state/terminal", () => ({
   terminalEnvironment: {
     write: {},
     resize: fixture.resizeCommand,
+    currentCwd: fixture.currentCwdCommand,
     metadata: ({ environmentId }: { environmentId: EnvironmentId }) =>
       fixture.terminalMetadata(environmentId),
   },
@@ -241,7 +248,12 @@ vi.mock("../state/projects", async () => {
     },
   };
 });
-vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
+vi.mock("../editorPreferences", () => ({
+  useOpenInPreferredEditor: () => async (target: string) => {
+    fixture.openedPaths.push(target);
+    return { _tag: "Success" };
+  },
+}));
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
 vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
 vi.mock("../hooks/useSettings", async () => {
@@ -306,6 +318,8 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
   fixture.supportsConditionalWrites = true;
+  fixture.liveCwd = null;
+  fixture.openedPaths = [];
   fixture.metadata.clear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
@@ -422,7 +436,7 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
   const hover = (text: string | null, fallback?: string) =>
-    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
+    act(async () => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
 
   expect(canActivate("https://example.com")).toBe(true);
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {
@@ -495,6 +509,37 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   expect(await validate("~/notes.ts:5:2")).toBe(true);
   await hover("~/notes.ts:5:2");
   expect(canActivate("~/notes.ts:5:2")).toBe(true);
+});
+
+it("resolves relative terminal paths in the shell's current directory", async () => {
+  const { other: threadRef } = setup();
+  fixture.liveCwd = "/repo/sub";
+  // The launch directory (/repo) has no such file; only the shell's current one does.
+  fixture.metadata.set(
+    JSON.stringify([threadRef.environmentId, "/repo/sub/package.json"]),
+    Atom.make<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>(
+      AsyncResult.success<FilesystemEntryMetadata | null>({ kind: "file" }),
+    ),
+  );
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Drawer threadRef={threadRef} onCloseTerminal={() => {}} />
+    </AppAtomRegistryProvider>,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const options = fixture.surfaceOptions.at(-1)!;
+
+  expect(await options.validateLink!("./package.json:2")).toBe(true);
+  await act(async () => options.onLinkHover!("./package.json:2"));
+  expect(options.canActivateLink!("./package.json:2")).toBe(true);
+  await act(async () => options.onLinkActivate("./package.json:2", new MouseEvent("click")));
+  expect(fixture.openedPaths).toEqual(["/repo/sub/package.json:2"]);
+
+  fixture.liveCwd = "/repo/other";
+  await act(async () => options.onLinkActivate("./package.json:2", new MouseEvent("click")));
+  expect(fixture.openedPaths.at(-1)).toBe("/repo/other/package.json:2");
 });
 
 it("drops the rest of a split paste when the shell restarts mid-paste", async () => {

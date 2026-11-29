@@ -136,6 +136,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
     }),
+    currentCwd: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:terminal:current-cwd",
+      tag: WS_METHODS.terminalCurrentCwd,
+    }),
     close: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:close",
       tag: WS_METHODS.terminalClose,
