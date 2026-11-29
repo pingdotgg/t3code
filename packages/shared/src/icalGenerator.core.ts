@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
+import { utf8ByteLength } from "./String.ts";
 import { formatAgentSummaryTitle, getAgentShortCode } from "./worklogLayout.core.ts";
 import type {
   WorklogCoreEntryStatus,
@@ -7,6 +8,8 @@ import type {
   WorklogCoreStats,
   WorklogCoreThreadRole,
 } from "./worklogGrouping.core.ts";
+
+export { utf8ByteLength };
 
 export const ICAL_MAX_LINE_OCTETS = 75;
 const ICAL_CRLF = "\r\n";
@@ -39,24 +42,6 @@ export interface IcalFeedGenerationOptions {
   readonly includeThreadUrl?: boolean | undefined;
 }
 
-function utf8ByteLengthOfCodePoint(codePoint: number): number {
-  if (codePoint <= 0x7f) return 1;
-  if (codePoint <= 0x7ff) return 2;
-  if (codePoint <= 0xffff) return 3;
-  return 4;
-}
-
-export function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (const char of text) {
-    const codePoint = char.codePointAt(0);
-    if (codePoint !== undefined) {
-      bytes += utf8ByteLengthOfCodePoint(codePoint);
-    }
-  }
-  return bytes;
-}
-
 export function escapeIcalText(value: string): string {
   return value
     .replace(/\\/g, "\\\\")
@@ -76,8 +61,7 @@ export function foldIcalLine(line: string, maxOctets: number = ICAL_MAX_LINE_OCT
   let currentOctets = 0;
 
   for (const char of line) {
-    const codePoint = char.codePointAt(0) ?? 0;
-    const charOctets = utf8ByteLengthOfCodePoint(codePoint);
+    const charOctets = utf8ByteLength(char);
 
     if (currentLine.length > 0 && currentOctets + charOctets > effectiveMax) {
       physicalLines.push(currentLine);

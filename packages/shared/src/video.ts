@@ -1,4 +1,4 @@
-import { GENERIC_MIME_TYPES } from "./image.ts";
+import { GENERIC_MIME_TYPES } from "./mimeType.ts";
 
 const VIDEO_MIME_TYPE_BY_EXTENSION = new Map([
   ["avi", "video/x-msvideo"],
