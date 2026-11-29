@@ -56,6 +56,19 @@ const upstreamHistory = [
     "TaskFolders",
     "WorktreePathKeyIndex",
     "DeferredSlashCommandIndex",
+    "AgentFeedback",
+    "IssueTrackerAccounts",
+    "Workflows",
+    "SupersededRunAttemptIndex",
+    "LayoutCommandApprovals",
+    "WorkflowSkippedRuns",
+    "WorkflowRunIndexes",
+    "WorkflowRunTags",
+    "ForkHistoryMembership",
+    "WorkflowMailSender",
+    "WorkflowPools",
+    "WorkflowRunSubject",
+    "PeerLinkReachabilityErrors",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -171,6 +184,7 @@ describe("V2 preview upgrade", () => {
         [140, "WorkflowMailSender"],
         [141, "WorkflowPools"],
         [142, "WorkflowRunSubject"],
+        [143, "PeerLinkReachabilityErrors"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -336,6 +350,7 @@ describe("V2 preview upgrade", () => {
         [140, "WorkflowMailSender"],
         [141, "WorkflowPools"],
         [142, "WorkflowRunSubject"],
+        [143, "PeerLinkReachabilityErrors"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -345,7 +360,7 @@ describe("V2 preview upgrade", () => {
     (historyKind) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        for (const through of [102, 103, 104, 105, 106, 107]) {
+        for (const through of [102, 103, 104, 105, 106, 107, 119, 120]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
             .map((row) =>
