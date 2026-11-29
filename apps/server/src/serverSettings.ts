@@ -1656,7 +1656,7 @@ const make = Effect.gen(function* () {
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
-        const resolved = yield* Effect.uninterruptibleMask(() =>
+        return yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
             const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
@@ -1676,10 +1676,8 @@ const make = Effect.gen(function* () {
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
-          }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
+          }).pipe(Effect.ensuring(bumpSecretWriteGeneration), Effect.tap(emitChange)),
         );
-        yield* emitChange(resolved);
-        return resolved;
       }),
     );
 
