@@ -116,6 +116,52 @@ const layerTest = (input: {
   );
 };
 
+it.effect.each([
+  { lookup: "SYSTEMROOT", env: { SYSTEMROOT: "D:\\Windows", windir: "E:\\Windows" }, drive: "D" },
+  { lookup: "PATH", env: {}, drive: "C" },
+])("opens the WSL browser via $lookup with the requested URL", ({ lookup, env, drive }) =>
+  Effect.gen(function* () {
+    const defaultPowerShell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+    const mountedPowerShell =
+      "/custom-mount/d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+    const executable = lookup === "PATH" ? "powershell.exe" : mountedPowerShell;
+    const missing = PlatformError.systemError({
+      _tag: "NotFound",
+      module: "ChildProcess",
+      method: "spawn",
+    });
+    const target = "http://localhost:3773";
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* ExternalLauncher.ExternalLauncher.use((launcher) => launcher.launchBrowser(target)).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { ...env, WSL_DISTRO_NAME: "Ubuntu" },
+          onSpawn: (command) => spawned.push(command),
+          spawnResult: (command) => {
+            if (command.command === defaultPowerShell) return { spawnError: missing };
+            if (command.command !== "wslpath") return undefined;
+            return lookup === "PATH"
+              ? { spawnError: missing }
+              : { stdout: `${mountedPowerShell}\n` };
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.deepEqual(
+      spawned.map((command) => command.command),
+      [defaultPowerShell, "wslpath", executable],
+    );
+    assert.deepEqual(spawned[1]?.args, [
+      "-u",
+      `${drive}:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    ]);
+    const encoded = String(spawned[2]?.args.at(-1));
+    assert.include(Buffer.from(encoded, "base64").toString("utf16le"), `Start '${target}'`);
+  }),
+);
+
 // macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.skipIf(windowsHost)("opens home-relative targets using the server home directory", () =>
   Effect.gen(function* () {

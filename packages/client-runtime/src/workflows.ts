@@ -16,7 +16,8 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -944,46 +945,117 @@ export function workflowStepReferences(
 }
 
 /** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
-export function workflowStepTime(ms: number): string {
-  if (ms < 9_950 && ms % 1000 !== 0) return `${(Math.max(ms, 100) / 1000).toFixed(1)}s`;
+export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback): string {
+  if (ms < 9_950 && ms % 1000 !== 0) {
+    return resolve(msg("{seconds}s", { seconds: (Math.max(ms, 100) / 1000).toFixed(1) }));
+  }
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  return formatDuration(ms);
+  if (seconds < 60) return resolve(msg("{seconds}s", { seconds }));
+  return formatDuration(ms, resolve);
+}
+
+function stripMarkdownLinks(text: string): string {
+  const scan = markdownLinkDestinationScanner(text);
+  const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
+  const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
+  const matchedOpeners = new Set<number>();
+  const destinationEnds = new Map<number, number>();
+  let linkGeneration = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
+      const image = match[0] === "![";
+      openers.push({ index: match.index, image, linkGeneration });
+      continue;
+    }
+    if (match[0] !== "]") continue;
+    const opener = openers.pop();
+    if (opener === undefined) continue;
+    if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
+    const dest = scan(match.index + 1);
+    if (dest === null) continue;
+    // A link deactivates all earlier link openers, even across image boundaries.
+    if (!opener.image) linkGeneration += 1;
+    matchedOpeners.add(opener.index);
+    destinationEnds.set(match.index, dest.end);
+    brackets.lastIndex = dest.end;
+  }
+  if (matchedOpeners.size === 0) return text;
+
+  let out = "";
+  let cursor = 0;
+  let labelDepth = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    const index = match.index;
+    const end = destinationEnds.get(index);
+    if (matchedOpeners.has(index)) {
+      out += text.slice(cursor, index);
+      cursor = brackets.lastIndex;
+      labelDepth += 1;
+    } else if (end !== undefined) {
+      out += text.slice(cursor, index);
+      cursor = end;
+      brackets.lastIndex = end;
+      labelDepth -= 1;
+    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
+      out += text.slice(cursor, index) + match[0][1];
+      cursor = brackets.lastIndex;
+    }
+  }
+  return out + text.slice(cursor);
 }
 
 /**
  * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
- * code blocks are skipped, and list marks, inline code, emphasis, or links read as their words.
+ * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
  * Code keeps its text, and an underscore inside a word, as in snake_case, is not emphasis.
  */
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
+  let fenceQuoteDepth = 0;
+  let indented: string | undefined;
   const line =
     text
-      .split("\n")
-      .map((candidate) => candidate.trim())
+      .split(/\r\n?|\n/)
       .find((candidate) => {
-        const marker = /^(`{3,}|~{3,})/.exec(candidate)?.[1];
+        const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
+        const quoteDepth = quote.replace(/[^>]/g, "").length;
+        const content = candidate.slice(quote.length);
+        const [, marker, rest] = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(content) ?? [];
+        if (quoteDepth < fenceQuoteDepth) fence = null;
         if (fence !== null) {
-          if (candidate === marker && marker.startsWith(fence)) {
+          if (
+            quoteDepth === fenceQuoteDepth &&
+            marker?.startsWith(fence) &&
+            /^[ \t]*$/.test(rest ?? "")
+          ) {
             fence = null;
           }
           return false;
         }
-        if (
-          marker !== undefined &&
-          !(marker[0] === "`" && candidate.slice(marker.length).includes("`"))
-        ) {
+        if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
+          fenceQuoteDepth = quoteDepth;
           return false;
         }
-        return candidate !== "" && !/^(#|\|)/.test(candidate);
+        if (
+          /^\s*$/.test(content) ||
+          /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
+          /^[ \t]*\|/.test(candidate)
+        )
+          return false;
+        if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
+        indented ??= candidate;
+        return false;
       })
-      ?.replace(/^([-*>]|\d+\.)\s+/, "") ?? "";
+      ?.trim() ??
+    indented?.trim() ??
+    "";
   const code: string[] = [];
-  const plain = line
-    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`)
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+  const stripped = line
+    .replace(/^(?:>\s*)+/, "")
+    .replace(/^([-*]|\d+\.)\s+/, "")
+    .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
+  const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
     .replace(/(\*\*|\*)(\S(?:.*?\S)?)\1/g, "$2")
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
