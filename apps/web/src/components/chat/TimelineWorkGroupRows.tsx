@@ -78,8 +78,11 @@ import {
   RefreshCwIcon,
   ShieldQuestionMarkIcon,
   ArrowDownIcon,
+  CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -866,11 +869,23 @@ export function BackgroundActivityTimelineRow({
           other: part`${{ count: row.updateCount }} wake-ups`,
         },
       )}`;
-  const summary = row.updates.map((update) => update.summary).join(", ");
+  const tasksQuery = useEnvironmentQuery(
+    row.automations.length > 0
+      ? serverEnvironment.scheduledTasksLive({
+          environmentId: ctx.activeThreadEnvironmentId,
+          input: {},
+        })
+      : null,
+  );
+  const taskTitles = [...new Set(row.automations)].map(
+    (taskId) => tasksQuery.data?.tasks.find((task) => task.id === taskId)?.title ?? gt`Automation`,
+  );
+  const summary = [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
   }
+  if (row.automations.length > 0) sources.set("automation", row.automations.length);
   return (
     <WorkLogButton
       aria-label={gt`${{ label }}: ${{ summary }}`}
@@ -897,20 +912,32 @@ export function BackgroundActivityTimelineRow({
                     ? TerminalIcon
                     : kind === "subagent" || kind === "delegated_task"
                       ? UsersIcon
-                      : BellIcon;
+                      : kind === "automation"
+                        ? CalendarClockIcon
+                        : BellIcon;
               return (
                 <span
                   key={kind}
-                  aria-label={gt`${select(
-                    { kind },
-                    {
-                      monitor: part`${{ count }} monitor`,
-                      command: part`${{ count }} command`,
-                      subagent: part`${{ count }} subagent`,
-                      delegated_task: part`${{ count }} delegated task`,
-                      other: part`${{ count }} ${{ kind }}`,
-                    },
-                  )}`}
+                  aria-label={
+                    kind === "automation"
+                      ? gt`${plural(
+                          { count },
+                          {
+                            one: part`${{ count }} automation run`,
+                            other: part`${{ count }} automation runs`,
+                          },
+                        )}`
+                      : gt`${select(
+                          { kind },
+                          {
+                            monitor: part`${{ count }} monitor`,
+                            command: part`${{ count }} command`,
+                            subagent: part`${{ count }} subagent`,
+                            delegated_task: part`${{ count }} delegated task`,
+                            other: part`${{ count }} ${{ kind }}`,
+                          },
+                        )}`
+                  }
                   className="inline-flex shrink-0 items-center gap-1 text-dim-foreground"
                 >
                   <Icon aria-hidden className="size-3" />

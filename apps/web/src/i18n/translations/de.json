@@ -11446,6 +11446,16 @@
     ]
   ],
   "38b9653646d9f760": [["label"], ": ", ["summary"]],
+  "0ef775a17bd39cbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Automatisierungslauf"],
+        "other": [["count"], " Automatisierungsläufe"]
+      }
+    ]
+  ],
   "759f5c1faab3ee07": [
     [
       "kind",
@@ -13212,6 +13222,7 @@
   "c721b2d1d3a71b6e": "Datenbankvorschauen sind auf 100 Tabellen begrenzt.",
   "1dee3d6aebe912dd": "Textvorschauen unterstützen Dateien bis 256 MB.",
   "b32ba29fde7513d2": "Diese Datei enthält Binärdaten.",
+  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt anzuzeigen.",
   "6899ece6b5c96d88": "Eine Zeile oder ein Datensatz überschreitet das Vorschaulimit von 1 MB.",
   "01747e7d54d77bcd": "Textvorschauen unterstützen bis zu 5 Millionen Zeilen.",
   "ff20cd8ef9ef937b": "Der Dateidownload war unvollständig. Schließe die Datei und versuche es erneut.",
@@ -16370,6 +16381,16 @@
   "739c6af9b23c2762": "Auto-Merge konnte nicht deaktiviert werden",
   "4567f447ab644255": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast und der Basis-Branch nicht so abgewichen ist, dass der Host nicht mergen kann.",
   "5aeab156de5a401f": "Der Host hat es abgelehnt. Prüfe, ob Auto-Merge für dieses Repository aktiviert ist und du Schreibzugriff hast.",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " von ", ["total"], " Pull Request geschlossen"],
+        "other": [["closed"], " von ", ["total"], " Pull Requests geschlossen"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -23658,16 +23679,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt anzuzeigen.",
-  "7d63b633f9abbc41": [
-    [
-      "total",
-      "plural",
-      {
-        "one": [["closed"], " von ", ["total"], " Pull Request geschlossen"],
-        "other": [["closed"], " von ", ["total"], " Pull Requests geschlossen"]
-      }
-    ]
-  ]
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

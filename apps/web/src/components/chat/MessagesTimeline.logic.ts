@@ -60,6 +60,7 @@ import {
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  type ScheduledTaskId,
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -597,6 +598,8 @@ type MessagesTimelineRowContent =
       runIds: readonly RunId[];
       updateCount: number;
       updates: readonly OrchestrationV2Notification[];
+      /** The task of each folded scheduled run, in order. */
+      automations: readonly ScheduledTaskId[];
       active: boolean;
       expanded: boolean;
       /** The rows this fold shows only while open, in order. Empty while it is closed. */
@@ -3863,7 +3866,10 @@ function entryRunId(entry: TimelineEntry, item: ReturnType<typeof entryTurnItem>
     : (item?.runId ?? timelineEntryRunId(entry));
 }
 
-/** Fold persisted notification deliveries; ordinary prompts and actionable runs stay visible. */
+/**
+ * Fold persisted notification deliveries and settled scheduled runs; typed prompts and
+ * actionable runs stay visible.
+ */
 export function applyBackgroundActivityGroups(
   rows: MessagesTimelineRow[],
   input: Pick<
@@ -3875,14 +3881,26 @@ export function applyBackgroundActivityGroups(
   },
   previousRows: ReadonlyArray<MessagesTimelineRow> = [],
 ): MessagesTimelineRow[] {
-  const notifications = new Map<RunId, Map<string, OrchestrationV2Notification>>();
+  const notifications = new Map<
+    RunId,
+    Map<string, OrchestrationV2Notification | ScheduledTaskId>
+  >();
+  const scheduledRunIds = new Set<RunId>();
   for (const entry of input.timelineEntries) {
     const item = entryTurnItem(entry);
-    if (item?.type !== "notification") continue;
+    const scheduledTaskId =
+      entry.kind === "message" && entry.message.role === "user"
+        ? entry.message.scheduledTaskId
+        : undefined;
+    if (item?.type !== "notification" && scheduledTaskId === undefined) continue;
     const runId = entryRunId(entry, item);
     if (runId == null) continue;
-    const ids = notifications.get(runId) ?? new Map<string, OrchestrationV2Notification>();
-    ids.set(item.id, item);
+    const ids =
+      notifications.get(runId) ?? new Map<string, OrchestrationV2Notification | ScheduledTaskId>();
+    if (scheduledTaskId !== undefined) {
+      ids.set(entry.id, scheduledTaskId);
+      scheduledRunIds.add(runId);
+    } else if (item?.type === "notification") ids.set(item.id, item);
     notifications.set(runId, ids);
   }
   // Most threads have no deliveries to fold; only they need the per-entry runs and exclusions.
@@ -3898,7 +3916,9 @@ export function applyBackgroundActivityGroups(
     entryRuns.set(entry.id, runId);
     if (runId === activeRunId) activeRunHasEntries = true;
     if (
-      (entry.kind === "message" && entry.message.role === "user") ||
+      (entry.kind === "message" &&
+        entry.message.role === "user" &&
+        entry.message.scheduledTaskId === undefined) ||
       entry.kind === "proposed-plan" ||
       item?.type === "error" ||
       item?.type === "system_notice" ||
@@ -3909,6 +3929,13 @@ export function applyBackgroundActivityGroups(
         (item.status === "pending" || item.status === "running" || item.status === "waiting")) ||
       (entry.kind === "work" &&
         (entry.entry.tone === "error" || workEntryDisplayIndicatesToolFailure(entry.entry)))
+    ) {
+      excluded.add(runId);
+    }
+    // A scheduled run folds once it settles; a stopped one stays in view.
+    if (
+      scheduledRunIds.has(runId) &&
+      (runId === activeRunId || item?.type === "run_interrupt_result")
     ) {
       excluded.add(runId);
     }
@@ -3968,6 +3995,7 @@ export function applyBackgroundActivityGroups(
     const runIds = new Set<RunId>();
     const updateIds = new Set<string>();
     const updates: OrchestrationV2Notification[] = [];
+    const automations: ScheduledTaskId[] = [];
     while (index < rows.length) {
       const nextRow = rows[index]!;
       const nextRunId = rowRunId(nextRow);
@@ -3978,7 +4006,8 @@ export function applyBackgroundActivityGroups(
       const update = notifications.get(nextRunId)?.get(nextRow.id);
       if (update) {
         updateIds.add(nextRow.id);
-        updates.push(update);
+        if (typeof update === "string") automations.push(update);
+        else updates.push(update);
       }
       index += 1;
     }
@@ -4014,6 +4043,7 @@ export function applyBackgroundActivityGroups(
       runIds: [...runIds],
       updateCount: updateIds.size,
       updates,
+      automations,
       active: activeRunId !== null && runIds.has(activeRunId),
       expanded,
       revealedRowIds: expanded
@@ -4382,6 +4412,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bg.createdAt &&
         a.updateCount === bg.updateCount &&
         shallow(a.updates, bg.updates) &&
+        shallow(a.automations, bg.automations) &&
         a.active === bg.active &&
         a.expanded === bg.expanded &&
         shallow(a.runIds, bg.runIds) &&

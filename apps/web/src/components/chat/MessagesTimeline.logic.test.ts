@@ -4340,6 +4340,7 @@ it("hands the list rows whose spacing, wake-up span or setup placement changed",
     runIds: [],
     updateCount: 1,
     updates: [],
+    automations: [],
     active: false,
     expanded: true,
     revealedRowIds: ["first"],
@@ -6356,6 +6357,7 @@ describe("turn fold endings", () => {
       runIds,
       updateCount: 1,
       updates: [],
+      automations: [],
       active: false,
       expanded,
       revealedRowIds: [],
@@ -6678,6 +6680,143 @@ it.each([
       }),
     );
   }
+});
+
+describe("scheduled runs in the wake-ups fold", () => {
+  const taskId = ScheduledTaskId.make("monitor-task");
+  const build = (
+    history: "scheduled" | "typed" | "notification",
+    live: "settled" | "running" | "stopped" | "failed" = "settled",
+  ) => {
+    const fixture = makeStreamingTimelineFixture("no change");
+    const visibleTurnItems = fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem => {
+        const item = row.item;
+        if (item.type === "user_message") {
+          if (item.runId === fixture.historyRunId && history === "notification") {
+            return {
+              ...row,
+              item: {
+                ...item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "completed",
+                summary: "Background task finished",
+              },
+            };
+          }
+          if (item.runId === fixture.historyRunId && history === "typed") return row;
+          return { ...row, item: { ...item, scheduledTaskId: taskId, freshContext: true } };
+        }
+        if (item.type === "command_execution") {
+          return { ...row, item: { ...item, status: "completed", exitCode: 0, output: "Passed" } };
+        }
+        if (item.type === "assistant_message" && item.runId === fixture.runId) {
+          const running = live === "running";
+          return {
+            ...row,
+            item: { ...item, streaming: running, status: running ? "running" : "completed" },
+          };
+        }
+        return row;
+      },
+    );
+    if (live === "stopped") {
+      visibleTurnItems.push({
+        ...visibleTurnItems.at(-1)!,
+        position: visibleTurnItems.length,
+        item: {
+          ...fixture.base("live-interrupt", fixture.runId, 8),
+          type: "run_interrupt_result",
+          message: "Stopped",
+        },
+      });
+    }
+    const input = {
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId: fixture.runId,
+        status:
+          live === "running"
+            ? ("running" as const)
+            : live === "stopped"
+              ? ("interrupted" as const)
+              : live === "failed"
+                ? ("failed" as const)
+                : ("completed" as const),
+        startedAt: fixture.time(5),
+        completedAt: live === "running" ? null : fixture.time(8),
+      },
+      isWorking: live === "running",
+      activeTurnStartedAt: fixture.time(5),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      hasPendingRequest: false,
+      hasThreadError: false,
+    };
+    const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+    const runRows = (runId: RunId) =>
+      original.filter((row) => row.kind === "message" && row.message.runId === runId);
+    return { fixture, input, original, runRows };
+  };
+
+  it("folds settled scheduled runs with wake-ups and keeps the latest answer", () => {
+    const { fixture, input, original } = build("scheduled");
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    expect(collapsed[0]).toMatchObject({
+      kind: "background-activity",
+      updateCount: 2,
+      updates: [],
+      automations: [taskId, taskId],
+      runIds: [fixture.historyRunId, fixture.runId],
+      active: false,
+    });
+    // The prompts, and the "New session" dividers they draw, fold away; the latest answer stays.
+    expect(collapsed.slice(1)).toEqual(
+      original.filter(
+        (row) =>
+          (row.kind === "message" || row.kind === "assistant-meta") &&
+          row.message.role === "assistant" &&
+          row.message.runId === fixture.runId,
+      ),
+    );
+    const expanded = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+    });
+    expect(expanded.slice(1).every((row, index) => row === original[index])).toBe(true);
+
+    const mixed = build("notification");
+    expect(applyBackgroundActivityGroups(mixed.original, mixed.input)[0]).toMatchObject({
+      updateCount: 2,
+      updates: [{ summary: "Background task finished" }],
+      automations: [taskId],
+    });
+  });
+
+  it("keeps a typed prompt's run out of the fold", () => {
+    const { fixture, input, original, runRows } = build("typed");
+    const grouped = applyBackgroundActivityGroups(original, input);
+    expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.historyRunId)));
+    expect(grouped.find((row) => row.kind === "background-activity")).toMatchObject({
+      runIds: [fixture.runId],
+      automations: [taskId],
+    });
+  });
+
+  it.each(["running", "stopped", "failed"] as const)("keeps a %s scheduled run in view", (live) => {
+    const { fixture, input, original, runRows } = build("scheduled", live);
+    const grouped = applyBackgroundActivityGroups(original, input);
+    expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.runId)));
+    expect(grouped[0]).toMatchObject({
+      kind: "background-activity",
+      runIds: [fixture.historyRunId],
+      automations: [taskId],
+    });
+  });
 });
 
 describe("live subagents after their parent turn settles", () => {
