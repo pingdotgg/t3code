@@ -761,6 +761,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     windowlessCitation,
     activeFindEntryId,
     turnWorkFold,
+    following: liveFollowEnabled,
   });
   const revealFoldRows = (opening: boolean) =>
     setFoldRevealBaseIds(

@@ -604,6 +604,8 @@ type MessagesTimelineRowContent =
       expanded: boolean;
       /** The rows this fold shows only while open, in order. Empty while it is closed. */
       revealedRowIds: readonly string[];
+      /** The first line of the answer the closed fold hides once something follows it. */
+      foldedAnswer?: string;
     }
   | {
       kind: "worktree-setup";
@@ -3866,6 +3868,17 @@ function entryRunId(entry: TimelineEntry, item: ReturnType<typeof entryTurnItem>
     : (item?.runId ?? timelineEntryRunId(entry));
 }
 
+function firstTextLine(text: string) {
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf("\n", start);
+    const line = text.slice(start, end === -1 ? undefined : end).trim();
+    if (line.length > 0) return line;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return "";
+}
+
 /**
  * Fold persisted notification deliveries and settled scheduled runs; typed prompts and
  * actionable runs stay visible.
@@ -3878,6 +3891,8 @@ export function applyBackgroundActivityGroups(
   > & {
     hasPendingRequest: boolean;
     hasThreadError: boolean;
+    /** Scrolled away from the end: answers on screen stay until she follows again. */
+    holdAnswers?: boolean;
   },
   previousRows: ReadonlyArray<MessagesTimelineRow> = [],
 ): MessagesTimelineRow[] {
@@ -3951,9 +3966,18 @@ export function applyBackgroundActivityGroups(
   if (notifications.size === 0) return rows;
   const pendingRunId = activeRunId !== null && !activeRunHasEntries ? activeRunId : null;
   const previousGroupIds = new Map<RunId, string>();
+  const previousGroups = new Map<string, MessagesTimelineRow>();
   for (const row of previousRows) {
     if (row.kind !== "background-activity") continue;
+    previousGroups.set(row.id, row);
     for (const runId of row.runIds) previousGroupIds.set(runId, row.id);
+  }
+  // Only a group with nothing settled after it keeps its answer under the closed fold.
+  let settledEnd = rows.length;
+  while (settledEnd > 0) {
+    const kind = rows[settledEnd - 1]!.kind;
+    if (kind !== "working" && kind !== "thinking" && kind !== "work-live") break;
+    settledEnd -= 1;
   }
 
   const rowRunId = (row: MessagesTimelineRow): RunId | null => {
@@ -4027,9 +4051,16 @@ export function applyBackgroundActivityGroups(
         row.message.role === "assistant" &&
         (row.message.runId === activeRunId || !row.message.streaming),
     );
-    // The answer and its meta stay when the fold closes.
+    // An answer on screen when the next turn arrived stays while she reads away from the end.
+    const previous = previousGroups.get(id);
+    const keepsAnswer =
+      index >= settledEnd ||
+      (input.holdAnswers === true &&
+        previous?.kind === "background-activity" &&
+        !previous.expanded &&
+        previous.foldedAnswer === undefined);
     const keptRows =
-      finalAnswer?.kind === "message"
+      finalAnswer?.kind === "message" && keepsAnswer
         ? groupRows.filter(
             (row) =>
               row === finalAnswer ||
@@ -4049,6 +4080,9 @@ export function applyBackgroundActivityGroups(
       revealedRowIds: expanded
         ? groupRows.filter((row) => !keptRows.includes(row)).map((row) => row.id)
         : [],
+      ...(finalAnswer?.kind === "message" && !keepsAnswer && !expanded
+        ? { foldedAnswer: firstTextLine(finalAnswer.message.text) }
+        : {}),
     });
     // Expansion returns the original virtual rows, identities, disclosures and actions.
     result.push(...(expanded ? groupRows : keptRows));
@@ -4416,7 +4450,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.active === bg.active &&
         a.expanded === bg.expanded &&
         shallow(a.runIds, bg.runIds) &&
-        shallow(a.revealedRowIds, bg.revealedRowIds)
+        shallow(a.revealedRowIds, bg.revealedRowIds) &&
+        a.foldedAnswer === bg.foldedAnswer
       );
     }
     case "working":

@@ -99,6 +99,7 @@ import { RunningFor } from "./RunningFor";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   SkillChipPopover,
@@ -880,7 +881,10 @@ export function BackgroundActivityTimelineRow({
   const taskTitles = [...new Set(row.automations)].map(
     (taskId) => tasksQuery.data?.tasks.find((task) => task.id === taskId)?.title ?? gt`Automation`,
   );
-  const summary = [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
+  // Once something follows the fold, its first answer line says what the wake-ups came to.
+  const answer = row.foldedAnswer ? markdownPlainText(row.foldedAnswer) : "";
+  const summary =
+    answer || [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
@@ -896,7 +900,16 @@ export function BackgroundActivityTimelineRow({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 text-label">{label}</span>
           {/* Open, the rows below say it; the bare count is what reads as unfolded. */}
-          {row.expanded ? null : (
+          {row.expanded ? null : answer ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="min-w-0 flex-1 truncate text-body text-dim-foreground" />}
+              >
+                {answer}
+              </TooltipTrigger>
+              <TooltipPopup>{answer}</TooltipPopup>
+            </Tooltip>
+          ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>
           )}
         </span>

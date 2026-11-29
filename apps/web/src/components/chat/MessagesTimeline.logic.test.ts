@@ -6888,6 +6888,94 @@ it.each(["tool-failure", "retried-error", "info-notice", "mcp-sign-in"] as const
   },
 );
 
+it("hides an older wake's answer under its closed fold once a turn follows it", () => {
+  const fixture = makeStreamingTimelineFixture("Next answer");
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: fixture.visibleTurnItems.map((row) => ({
+      ...row,
+      item:
+        row.item.type === "user_message" && row.item.runId === fixture.historyRunId
+          ? {
+              ...row.item,
+              type: "notification",
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "vp test finished",
+            }
+          : row.item.type === "assistant_message"
+            ? {
+                ...row.item,
+                ...(row.item.runId === fixture.historyRunId
+                  ? { text: "\n**Tests** pass now.\nSecond line" }
+                  : {}),
+                streaming: false,
+                status: "completed",
+              }
+            : row.item,
+    })),
+    optimisticMessages: [],
+  });
+  const input = {
+    timelineEntries: entries,
+    latestRun: {
+      runId: fixture.runId,
+      status: "completed" as const,
+      startedAt: fixture.time(5),
+      completedAt: fixture.time(8),
+    },
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    hasPendingRequest: false,
+    hasThreadError: false,
+  };
+  const original = deriveMessagesTimelineRows(input);
+  const nextTurn = original.findIndex(
+    (row) => row.kind === "message" && row.message.role === "user",
+  );
+  const wakeRows = original.slice(0, nextTurn);
+  const answer = wakeRows.filter((row) => row.kind === "message" || row.kind === "assistant-meta");
+  expect(answer[0]).toMatchObject({ kind: "message", message: { role: "assistant" } });
+
+  const collapsed = applyBackgroundActivityGroups(original, input);
+  expect(collapsed[0]).toMatchObject({
+    kind: "background-activity",
+    expanded: false,
+    foldedAnswer: "**Tests** pass now.",
+  });
+  expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
+
+  // Opened, the answer sits in place on the rail with the rest of the wake.
+  const opened = applyBackgroundActivityGroups(original, {
+    ...input,
+    expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+  });
+  expect(opened[0]).toMatchObject({ expanded: true, revealedRowIds: wakeRows.map((r) => r.id) });
+  expect(opened[0]).not.toHaveProperty("foldedAnswer");
+  expect(wakeUpsRailRows(wakeUpsRailKey(opened)).get(wakeRows.at(-1)!.id)?.position).toBe("end");
+
+  // Ending the thread, the group keeps its answer under the closed fold.
+  const wakeInput = {
+    ...input,
+    timelineEntries: entries.slice(
+      0,
+      entries.findIndex((entry) => entry.kind === "message" && entry.message.role === "user"),
+    ),
+  };
+  const atEnd = applyBackgroundActivityGroups(wakeRows, wakeInput);
+  expect(atEnd.slice(1)).toEqual(answer);
+  expect(atEnd[0]).not.toHaveProperty("foldedAnswer");
+
+  // Scrolled away when the turn arrived, the answer on screen stays; the fold keeps its id.
+  const held = applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, atEnd);
+  expect(held[0]?.id).toBe(atEnd[0]!.id);
+  expect(held.slice(1)).toEqual([...answer, ...original.slice(nextTurn)]);
+  expect(applyBackgroundActivityGroups(original, input, atEnd)).toEqual(collapsed);
+  expect(
+    applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, collapsed),
+  ).toEqual(collapsed);
+});
+
 describe("live subagents after their parent turn settles", () => {
   const runId = RunId.make("parent-run");
   const threadId = ThreadId.make("parent-thread");
