@@ -392,6 +392,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "conn-browser-panel-spike"
+version = "0.1.0"
+dependencies = [
+ "conn-panel-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "conn-cache"
 version = "0.1.0"
 dependencies = [
@@ -510,6 +518,14 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
+]
+
+[[package]]
+name = "conn-panel-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
