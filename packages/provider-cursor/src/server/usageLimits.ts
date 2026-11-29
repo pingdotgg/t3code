@@ -4,6 +4,7 @@ import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -101,6 +102,9 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const completedUsage = yield* Ref.make<
+    ReturnType<typeof cursorUsageResponseToLimits> | undefined
+  >(undefined);
   return yield* Effect.gen(function* () {
     const endpoint = (
       settings.apiEndpoint?.trim() ||
@@ -123,12 +127,13 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     const client = yield* HttpClient.HttpClient;
     const [body, plan] = yield* Effect.all(
       [
-        client
-          .execute(dashboardRequest(endpoint, token, "GetCurrentPeriodUsage"))
-          .pipe(
-            Effect.flatMap(HttpClientResponse.filterStatusOk),
-            Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorUsageResponse)),
+        client.execute(dashboardRequest(endpoint, token, "GetCurrentPeriodUsage")).pipe(
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorUsageResponse)),
+          Effect.tap((body) =>
+            Ref.set(completedUsage, cursorUsageResponseToLimits(body, checkedAt)),
           ),
+        ),
         readCursorPlanName(client, endpoint, token),
       ],
       { concurrency: "unbounded" },
@@ -136,12 +141,18 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     return cursorUsageResponseToLimits(body, checkedAt, plan);
   }).pipe(
     Effect.timeout("10 seconds"),
-    Effect.orElseSucceed(() =>
-      makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Cursor could not read usage limits.",
-      }),
+    Effect.catch(() =>
+      Ref.get(completedUsage).pipe(
+        Effect.map(
+          (usage) =>
+            usage ??
+            makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              message: "Cursor could not read usage limits.",
+            }),
+        ),
+      ),
     ),
   );
 });

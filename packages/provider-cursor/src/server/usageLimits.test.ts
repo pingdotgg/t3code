@@ -269,4 +269,40 @@ describe("Cursor usage limits", () => {
       expect(degraded.plan).toBeUndefined();
     }),
   );
+  it.effect("keeps usage after a slow API-key exchange and a stalled optional plan lookup", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const read = readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: "api-key" }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const method = request.url.split("/").at(-1) ?? "";
+            requests.push(method);
+            if (method === "exchange_user_api_key") {
+              return Effect.sleep("6 seconds").pipe(
+                Effect.as(
+                  HttpClientResponse.fromWeb(request, Response.json({ accessToken: "token" })),
+                ),
+              );
+            }
+            if (method === "GetPlanInfo") return Effect.never;
+            expect(method).toBe("GetCurrentPeriodUsage");
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ planUsage: { totalPercentUsed: 37 } }),
+              ),
+            );
+          }),
+        ),
+      );
+      const fiber = yield* Effect.forkChild(read);
+      yield* TestClock.adjust("10 seconds");
+      const limits = yield* Fiber.join(fiber);
+      expect(requests).toEqual(["exchange_user_api_key", "GetCurrentPeriodUsage", "GetPlanInfo"]);
+      expect(limits.windows[0]?.usedPercent).toBe(37);
+      expect(limits.plan).toBeUndefined();
+      expect(limits.unavailable).toBeUndefined();
+    }),
+  );
 });
