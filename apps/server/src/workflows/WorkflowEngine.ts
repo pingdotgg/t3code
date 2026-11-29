@@ -910,7 +910,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     const days = trigger.schedule.weekdays;
     return `daily at ${trigger.schedule.timeOfDay}${
-      days === undefined ? "" : ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+      days?.length ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}` : ""
     }`;
   };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
