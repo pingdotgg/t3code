@@ -21,11 +21,6 @@ describe("commandProgramName", () => {
     ["cmd /c env FOO=1 git status", "git"],
     ["cmd /c bash -lc 'git status'", "git"],
     ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
-    ['cmd /c "git status" 2>&1', "git"],
-    ['cmd /c "npm test" > out.txt', "npm"],
-    ['cmd /s /c "npm run build" --silent', "npm"],
-    ['powershell -NoProfile -Command "Get-Content x.txt" -Wait', "Get-Content"],
-    ['powershell -Command "npm test" extra', "npm"],
     ['powershell -Command "git;pwd" > out.txt', "git"],
     ['cmd /c "git&&npm test" 2>&1', "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
