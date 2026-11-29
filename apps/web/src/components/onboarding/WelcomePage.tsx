@@ -103,7 +103,6 @@ import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
-import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -1279,22 +1278,13 @@ function OnboardingCodexSetup({
       }
     });
   };
-  return mode === "cli" ? (
-    <ProviderAuthenticationSection
-      environmentId={environmentId}
-      environmentLabel={gt("this environment")}
-      instanceId={instanceId}
-      provider={provider}
-      readOnly={!canManageProviders}
-      autoOpenBrowser
-    />
-  ) : (
+  return (
     <CodexSetupSection
       presentation="onboarding"
       environmentId={environmentId}
       instanceId={instanceId}
       provider={provider}
-      mode={mode === "managed" ? "managed" : "existing"}
+      mode={mode}
       enabled={provider.enabled}
       readOnly={!canManageProviders}
       existingCliDisabled={!canOperateTerminal}

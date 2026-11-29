@@ -3,9 +3,10 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon, HardDriveIcon, MessageCircleIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
+
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
@@ -33,6 +34,7 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
+import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -73,6 +75,7 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 );
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
+const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
 
 function ProviderOptionGrid({
   options,
@@ -126,33 +129,7 @@ function ProviderOptionGrid({
     </RadioGroup>
   );
 }
-type ConnectionChoice = "existing" | "managed";
-const CODEX_CONNECTION_OPTIONS = [
-  {
-    value: "existing",
-    label: msg("Use existing Codex CLI"),
-    description: msg("Use the CLI account and settings on this environment."),
-    icon: HardDriveIcon,
-  },
-  {
-    value: "managed",
-    label: msg("Use ChatGPT sharing"),
-    description: msg("Use your ChatGPT plan. Some Codex features are unavailable."),
-    icon: MessageCircleIcon,
-  },
-] as const;
-const CONNECTION_OPTIONS = {
-  codex: CODEX_CONNECTION_OPTIONS,
-  claudeAgent: [
-    {
-      value: "existing",
-      label: msg("Use existing Claude Code"),
-      description: msg("Use the CLI account and settings on this environment."),
-      icon: HardDriveIcon,
-    },
-  ],
-} as const;
-const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+
 interface AddProviderInstanceDialogProps {
   readonly open: boolean;
   readonly environmentId: EnvironmentId;
@@ -179,6 +156,8 @@ export function AddProviderInstanceDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   const [wizardStep, setWizardStep] = useState(0);
+  const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
+  // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
     isManagedDriverAllowed(managedPolicy, option.driverKind),
@@ -187,16 +166,11 @@ export function AddProviderInstanceDialog({
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const [providerView, setProviderView] = useState<"catalog" | "connection" | "managed">("catalog");
-  const [connectionChoices, setConnectionChoices] = useState<
-    Partial<Record<string, ConnectionChoice>>
-  >({});
   const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
       (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
       (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
   );
-  const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -205,6 +179,7 @@ export function AddProviderInstanceDialog({
     ReadonlyArray<ProviderInstanceEnvironmentVariable>
   >([]);
   const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
+  const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -220,16 +195,12 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
-  const hasConnectionChoice = driver === "codex" || driver === "claudeAgent";
-  const connectionChoice = connectionChoices[driver] ?? "existing";
-  const connectionOptions =
-    driver === "claudeAgent" ? CONNECTION_OPTIONS.claudeAgent : CONNECTION_OPTIONS.codex;
   const showRegistrySearch =
     !createdInstanceId &&
-    providerView === "catalog" &&
+    !addingChatGptAccount &&
     wizardStep === 0 &&
-    showMoreProviders &&
     !(isAcpRegistry && isManualAcpConfiguration);
+  // Searches while Show more is closed, so the fold opens on results.
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
@@ -286,16 +257,16 @@ export function AddProviderInstanceDialog({
       return next;
     });
   };
+  const selectDriver = (value: string) => {
+    setDriver(ProviderDriverKind.make(value));
+    setIsManualAcpConfiguration(false);
+    setHasAttemptedSubmit(false);
+  };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
       ...existing,
       [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
     }));
-  };
-  const selectDriver = (value: string) => {
-    setDriver(ProviderDriverKind.make(value));
-    setIsManualAcpConfiguration(false);
-    setHasAttemptedSubmit(false);
   };
 
   const applyWizardNavigation = (navigation: WizardNavigation) => {
@@ -403,9 +374,9 @@ export function AddProviderInstanceDialog({
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
     const config =
-      driver === "codex" || driver === "claudeAgent"
-        ? { ...configDraft, setupMode: "existing" }
-        : configDraft;
+      driver === "codex"
+        ? { ...configByDriver[driver], setupMode: "existing" }
+        : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -455,7 +426,7 @@ export function AddProviderInstanceDialog({
     onOpenChange(false);
   };
 
-  if (providerView === "managed") {
+  if (addingChatGptAccount) {
     return (
       <AddManagedCodexAccountDialog
         environmentId={environmentId}
@@ -467,24 +438,13 @@ export function AddProviderInstanceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <WizardPopup size={providerView === "connection" ? "default" : "wide"}>
+      <WizardPopup size="wide">
         <WizardHeader
-          title={
-            providerView === "connection"
-              ? gt("Connect {provider}", { provider: driverOption.label })
-              : gt("Add provider")
-          }
+          title={gt("Add provider")}
           description={
-            providerView === "connection" ? (
-              <T>
-                Choose how <Var>{driverOption.label}</Var> connects to <Var>{environmentLabel}</Var>
-                .
-              </T>
-            ) : (
-              <T>
-                Add an account or configure a provider on <Var>{environmentLabel}</Var>.
-              </T>
-            )
+            <T>
+              Add an account or configure a provider on <Var>{environmentLabel}</Var>.
+            </T>
           }
         >
           {isAcpRegistry ? (
@@ -498,18 +458,12 @@ export function AddProviderInstanceDialog({
               prerequisite={{ step: 0, error: acpSelectionError }}
               onNavigation={applyWizardNavigation}
             />
-          ) : providerView === "connection" ? null : (
+          ) : (
             <AddProviderInstanceWizardSteps
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              disabled={
-                isSaving ||
-                isPreparingRegistryAgent ||
-                createdInstanceId !== null ||
-                (hasConnectionChoice && wizardStep === 0)
-              }
-              steps={ADD_PROVIDER_WIZARD_STEPS}
+              disabled={isSaving || isPreparingRegistryAgent}
               onNavigation={applyWizardNavigation}
             />
           )}
@@ -525,76 +479,21 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
-              <div
-                className={cn(
-                  "grid gap-2",
-                  (wizardStep !== 0 || providerView !== "catalog") && "hidden",
-                )}
-              >
+              <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
                 <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
                   {gt("Provider", { $context: "wizard step" })}
                 </div>
                 <ProviderOptionGrid
                   options={featuredDriverOptions}
-                  disabled={isPreparingRegistryAgent}
                   value={driver}
+                  disabled={isPreparingRegistryAgent}
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
               </div>
 
-              {wizardStep === 0 && providerView === "connection" ? (
-                <div className="grid gap-2">
-                  <div
-                    id="add-provider-connection-label"
-                    className="text-sm font-medium text-foreground"
-                  >
-                    <T>Connection method</T>
-                  </div>
-                  <RadioGroup
-                    aria-labelledby="add-provider-connection-label"
-                    value={connectionChoice}
-                    onValueChange={(value) => {
-                      if (value === "existing" || value === "managed") {
-                        setConnectionChoices((current) => ({ ...current, [driver]: value }));
-                      }
-                    }}
-                  >
-                    {connectionOptions.map((option) => {
-                      const Icon = option.icon;
-                      return (
-                        <RadioPrimitive.Root
-                          key={option.value}
-                          value={option.value}
-                          aria-label={`${m(option.label)}. ${m(option.description)}`}
-                          className="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-2.5 text-left outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary"
-                        >
-                          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-foreground">
-                              {m(option.label)}
-                            </span>
-                            <span className="block text-xs text-muted-foreground">
-                              {m(option.description)}
-                            </span>
-                          </span>
-                          <span aria-hidden className="size-4.5 shrink-0">
-                            <RadioPrimitive.Indicator className="grid size-4.5 place-items-center rounded-full border border-input bg-background data-checked:border-primary data-checked:bg-primary">
-                              {connectionChoice === option.value ? (
-                                <span className="size-1.5 rounded-full bg-primary-foreground" />
-                              ) : null}
-                            </RadioPrimitive.Indicator>
-                          </span>
-                        </RadioPrimitive.Root>
-                      );
-                    })}
-                  </RadioGroup>
-                </div>
-              ) : null}
-              {wizardStep === 0 &&
-              providerView === "catalog" &&
-              (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
+              {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -844,42 +743,31 @@ export function AddProviderInstanceDialog({
 
             <WizardFooter>
               <Button
-                variant={wizardStep === 0 && providerView === "catalog" ? "ghost-muted" : "outline"}
+                variant={wizardStep === 0 ? "ghost-muted" : "outline"}
                 size="sm"
                 disabled={isSaving || isPreparingRegistryAgent}
                 onClick={() => {
                   if (wizardStep === 0) {
-                    if (providerView === "connection") {
-                      setProviderView("catalog");
-                      return;
-                    }
                     onOpenChange(false);
                     return;
                   }
                   setWizardStep((step) => Math.max(0, step - 1));
                 }}
               >
-                {wizardStep === 0 && providerView === "catalog" ? gt("Cancel") : gt("Back")}
+                {wizardStep === 0 ? gt("Cancel") : gt("Back")}
               </Button>
-              {wizardStep === 0 ? (
-                <Button
-                  size="sm"
-                  disabled={isPreparingRegistryAgent}
-                  onClick={() => {
-                    if (providerView === "connection") {
-                      if (connectionChoice === "managed") setProviderView("managed");
-                      else setWizardStep(1);
-                      return;
-                    }
-                    if (hasConnectionChoice) {
-                      setProviderView("connection");
-                      return;
-                    }
-                    navigateToStep(wizardStep + 1);
-                  }}
-                >
-                  {providerView === "connection" ? gt("Continue") : gt("Next")}
-                </Button>
+              {wizardStep === 0 && driver === "codex" ? (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                    <T>Configure manually</T>
+                  </Button>
+                  {driverLocks?.configKeys.has("setupMode") ? null : (
+                    <ChatGptConnectionButton
+                      size="sm"
+                      onClick={() => setAddingChatGptAccount(true)}
+                    />
+                  )}
+                </>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"

@@ -52,14 +52,6 @@ describe("ProviderSettingsForm helpers", () => {
     expect(next).toEqual({ forkOwned: 1 });
   });
 
-  it("only offers a Codex shadow home when the instance already uses one", () => {
-    const codex = providerClients.get(ProviderDriverKind.make("codex"))!;
-    const fields = (config: unknown) =>
-      deriveProviderSettingsFields(codex, config).map((field) => field.key);
-    expect(fields({})).not.toContain("shadowHomePath");
-    expect(fields({ shadowHomePath: "/saved/profile" })).toContain("shadowHomePath");
-  });
-
   it("shows Antigravity credential fields only for the sign-in methods that read them, or while set", () => {
     const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
     expect(antigravity).toBeDefined();
@@ -113,18 +105,20 @@ describe("ProviderSettingsForm helpers", () => {
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
   });
 
-  it("shows the profile switch only to signed-in Claude accounts and stores it off", () => {
-    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"))!;
-    const cliFields = deriveProviderSettingsFields(claude, { setupMode: "cli" });
-    const shareProfile = cliFields.find((field) => field.key === "shareProfile")!;
-    expect(shareProfile.defaultBooleanValue).toBe(true);
-    expect(cliFields.some((field) => field.key === "homePath")).toBe(false);
-    const existingFields = deriveProviderSettingsFields(claude);
-    expect(existingFields.some((field) => field.key === "shareProfile")).toBe(false);
-    expect(existingFields.some((field) => field.key === "homePath")).toBe(true);
-    expect(nextProviderConfigWithFieldValue(undefined, shareProfile, false)).toEqual({
-      shareProfile: false,
-    });
+  it("stores false boolean fields when true is the default", () => {
+    const next = nextProviderConfigWithFieldValue(
+      undefined,
+      {
+        key: "experimental",
+        control: "switch",
+        label: "Experimental",
+        clearWhenEmpty: "omit",
+        defaultBooleanValue: true,
+      },
+      false,
+    );
+
+    expect(next).toEqual({ experimental: false });
   });
 });
 

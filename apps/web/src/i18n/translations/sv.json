@@ -8197,11 +8197,6 @@
   "3420908229acba15": "Instans-ID får vara högst 64 tecken.",
   "ff486e0f7aa61bc5": "Instans-ID måste börja med en bokstav och bara innehålla bokstäver, siffror, '-' eller '_'.",
   "c3cf8ee8fcb7d8a1": "En instans med namnet ''{id}'' finns redan.",
-  "918c5e8f603ae596": "Använd befintlig Codex CLI",
-  "34cbecac1e423727": "Använd CLI-kontot och CLI-inställningarna i den här miljön.",
-  "28a6c7da5d3ed8e7": "Använd ChatGPT-delning",
-  "8eb0593a44042116": "Använd ditt ChatGPT-abonnemang. Vissa Codex-funktioner är inte tillgängliga.",
-  "466e4a379db94815": "Använd befintlig Claude Code",
   "9f2a9c1ecf2b3f8e": "{provider}-arbetsyta",
   "cd26865546ebd847": "Körbar fil krävs.",
   "910aa6598e17c4d7": "Välj en ACP eller konfigurera en manuellt.",
@@ -8211,7 +8206,6 @@
   "c63e407a9c88752b": "Uppdateringen av inställningarna misslyckades.",
   "51b46e7723ed52d4": "Leverantörsinstansen lades till",
   "aa8f5750220309d2": "{provider}-instansen ''{instanceId}'' lades till.",
-  "e76f6e3eece6c512": "Anslut {provider}",
   "6f7bec643199dcf9": "Lägg till leverantör",
   "fab845f54ae10809": "Visa mer",
   "2d01359dca42e2ef": "Fler leverantörer",
@@ -8225,25 +8219,9 @@
   "b6e84e80afae2a88": "t.ex. Jobb",
   "2c7040dd87f80764": "Accentfärg",
   "e23251f693e5f48e": "Valfri markering som visas i väljaren.",
-  "7f8cb8174c6d288f": "Nästa",
   "96b7f4f09517ff8c": "Lägger till...",
   "8379f1ca72bf8859": "Fortsätt till inloggning",
   "3cfe596e1f02e49f": "Lägg till instans",
-  "c88222ab0e991241": [
-    "Välj hur ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ansluter till ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "."
-  ],
   "764aae21fbbf37aa": [
     "Lägg till ett konto eller konfigurera en leverantör på ",
     {
@@ -8253,7 +8231,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Anslutningsmetod",
   "87885e38700e366f": "Eller välj från ACP Registry",
   "2b69552f9e747c4e": "Sök i registret",
   "9588289bb956e0d6": "Dokumentation",
@@ -8261,6 +8238,7 @@
   "e628a0c1626b11b1": "Instans-ID",
   "dc87902396b8ade4": "Bokstäver, siffror, '-' eller '_'.",
   "251dfec07b7c3612": "Den här drivrutinen har ingen obligatorisk konfiguration. Du kan lägga till instansen nu.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Bearer-token (valfritt)",
   "84eb2878dc17d3eb": "Hanteringsnyckel",
   "7ac196c1e8175928": "Standard är hubbens värdnamn",
@@ -8786,7 +8764,6 @@
   "43408fca62ee5d64": "Version {version} är tillgänglig.",
   "3bbc7a9e90591aeb": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
   "aafd7696040124b4": "Sökväg till binärfil",
-  "b1d47ef9c16d39e6": "Vald av den här leverantörsinstansen.",
   "f2313e33cf0bfd4e": "Vald av T3 Code.",
   "29684e6bf1c6fde6": "Sökväg till Codex-binärfilen",
   "1b74ad96abe073dd": "Kunde inte läsa sökvägen till körmiljön",
@@ -10091,7 +10068,6 @@
   "10b231df80936899": "Kunde inte öppna leverantörslänken.",
   "e1fc1080e7443320": "Kunde inte läsa in inloggningsterminalen. Avbryt och försök logga in igen.",
   "a67036b21929fcd5": "Leverantörens inloggningsterminal",
-  "a1dc34b489a5ad95": "Det gick inte att öppna inloggningssidan. Välj Öppna webbläsaren eller kopiera länken.",
   "63c6168de0f91708": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningslänken för leverantören.",
   "9fa1629bdda6155a": "Kunde inte kopiera inloggningslänken för leverantören till urklipp.",
   "ef3ca166a4943626": "Startar inloggning…",
@@ -10167,7 +10143,6 @@
     "i din webbläsare."
   ],
   "a11d2816a2b3106c": "Läser in inloggningsterminalen…",
-  "d9e70c05019fc009": "Klistra in koden från Claude",
   "b2f7638eb3def111": "Om den sista localhost-sidan inte laddas klistrar du in dess fullständiga URL här.",
   "6be86a17d8d0a4d7": "Uppdaterar",
   "a9e6030663c96f18": "Installera {version}",

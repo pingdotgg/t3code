@@ -8198,11 +8198,6 @@
   "3420908229acba15": "Identyfikator instancji musi mieć nie więcej niż 64 znaki.",
   "ff486e0f7aa61bc5": "Identyfikator instancji musi zaczynać się od litery i używać tylko liter, cyfr, \\\"-\\\" lub \\\"_\\\".",
   "c3cf8ee8fcb7d8a1": "Instancja o nazwie ''{id}'' już istnieje.",
-  "918c5e8f603ae596": "Use existing Codex CLI",
-  "34cbecac1e423727": "Use the CLI account and settings on this environment.",
-  "28a6c7da5d3ed8e7": "Use ChatGPT sharing",
-  "8eb0593a44042116": "Use your ChatGPT plan. Some Codex features are unavailable.",
-  "466e4a379db94815": "Use existing Claude Code",
   "9f2a9c1ecf2b3f8e": "Obszar roboczy {provider}",
   "cd26865546ebd847": "Plik wykonywalny jest wymagany.",
   "910aa6598e17c4d7": "Wybierz ACP albo skonfiguruj go ręcznie.",
@@ -8212,7 +8207,6 @@
   "c63e407a9c88752b": "Aktualizacja ustawień nie powiodła się.",
   "51b46e7723ed52d4": "Dodano instancję dostawcy",
   "aa8f5750220309d2": "Dodano instancję {provider} ''{instanceId}''.",
-  "e76f6e3eece6c512": "Connect {provider}",
   "6f7bec643199dcf9": "Dodaj dostawcę",
   "fab845f54ae10809": "Pokaż więcej",
   "2d01359dca42e2ef": "Więcej dostawców",
@@ -8226,25 +8220,9 @@
   "b6e84e80afae2a88": "np. Praca",
   "2c7040dd87f80764": "Kolor akcentu",
   "e23251f693e5f48e": "Opcjonalny znacznik wyświetlany w selektorze.",
-  "7f8cb8174c6d288f": "Next",
   "96b7f4f09517ff8c": "Dodawanie...",
   "8379f1ca72bf8859": "Przejdź do logowania",
   "3cfe596e1f02e49f": "Dodaj instancję",
-  "c88222ab0e991241": [
-    "Choose how ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " connects to ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "."
-  ],
   "764aae21fbbf37aa": [
     "Dodaj konto albo skonfiguruj dostawcę na ",
     {
@@ -8254,7 +8232,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Connection method",
   "87885e38700e366f": "Albo wybierz z rejestru ACP",
   "2b69552f9e747c4e": "Szukaj w rejestrze",
   "9588289bb956e0d6": "Dokumentacja",
@@ -8262,6 +8239,7 @@
   "e628a0c1626b11b1": "Identyfikator instancji",
   "dc87902396b8ade4": "Litery, cyfry, \\\"-\\\" lub \\\"_\\\".",
   "251dfec07b7c3612": "Ten sterownik nie ma wymaganej konfiguracji. Możesz teraz dodać instancję.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Token Bearer (opcjonalnie)",
   "84eb2878dc17d3eb": "Klucz zarządzania",
   "7ac196c1e8175928": "Domyślnie nazwa hosta huba",
@@ -8787,7 +8765,6 @@
   "43408fca62ee5d64": "Version {version} is available.",
   "3bbc7a9e90591aeb": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "aafd7696040124b4": "Ścieżka pliku binarnego",
-  "b1d47ef9c16d39e6": "Selected by this provider instance.",
   "f2313e33cf0bfd4e": "Wybrany przez T3 Code.",
   "29684e6bf1c6fde6": "Ścieżka pliku binarnego Codex",
   "1b74ad96abe073dd": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
@@ -10092,7 +10069,6 @@
   "10b231df80936899": "Nie udało się otworzyć linku dostawcy.",
   "e1fc1080e7443320": "Nie udało się załadować terminala logowania. Anuluj i spróbuj zalogować się ponownie.",
   "a67036b21929fcd5": "Terminal logowania dostawcy",
-  "a1dc34b489a5ad95": "Could not open the sign-in page. Use Open browser or copy the link.",
   "63c6168de0f91708": "Schowek jest niedostępny podczas kopiowania linku logowania dostawcy.",
   "9fa1629bdda6155a": "Nie udało się skopiować linku logowania dostawcy do schowka.",
   "ef3ca166a4943626": "Rozpoczynanie logowania…",
@@ -10168,7 +10144,6 @@
     "w przeglądarce."
   ],
   "a11d2816a2b3106c": "Ładowanie terminala logowania…",
-  "d9e70c05019fc009": "Paste the code from Claude",
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",
   "6be86a17d8d0a4d7": "Aktualizowanie",
   "a9e6030663c96f18": "Zainstaluj {version}",

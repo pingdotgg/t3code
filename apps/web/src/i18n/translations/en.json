@@ -8198,11 +8198,6 @@
   "3420908229acba15": "Instance ID must be 64 characters or fewer.",
   "ff486e0f7aa61bc5": "Instance ID must start with a letter and use only letters, digits, '-', or '_'.",
   "c3cf8ee8fcb7d8a1": "An instance named ''{id}'' already exists.",
-  "918c5e8f603ae596": "Use existing Codex CLI",
-  "34cbecac1e423727": "Use the CLI account and settings on this environment.",
-  "28a6c7da5d3ed8e7": "Use ChatGPT sharing",
-  "8eb0593a44042116": "Use your ChatGPT plan. Some Codex features are unavailable.",
-  "466e4a379db94815": "Use existing Claude Code",
   "9f2a9c1ecf2b3f8e": "{provider} Workspace",
   "cd26865546ebd847": "Executable is required.",
   "910aa6598e17c4d7": "Select an ACP or configure one manually.",
@@ -8212,7 +8207,6 @@
   "c63e407a9c88752b": "The settings update failed.",
   "51b46e7723ed52d4": "Provider instance added",
   "aa8f5750220309d2": "{provider} instance ''{instanceId}'' was added.",
-  "e76f6e3eece6c512": "Connect {provider}",
   "6f7bec643199dcf9": "Add provider",
   "fab845f54ae10809": "Show more",
   "2d01359dca42e2ef": "More providers",
@@ -8226,25 +8220,9 @@
   "b6e84e80afae2a88": "e.g. Work",
   "2c7040dd87f80764": "Accent color",
   "e23251f693e5f48e": "Optional marker shown in the picker.",
-  "7f8cb8174c6d288f": "Next",
   "96b7f4f09517ff8c": "Adding...",
   "8379f1ca72bf8859": "Continue to sign-in",
   "3cfe596e1f02e49f": "Add instance",
-  "c88222ab0e991241": [
-    "Choose how ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " connects to ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "."
-  ],
   "764aae21fbbf37aa": [
     "Add an account or configure a provider on ",
     {
@@ -8254,7 +8232,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Connection method",
   "87885e38700e366f": "Or choose from ACP Registry",
   "2b69552f9e747c4e": "Search registry",
   "9588289bb956e0d6": "Docs",
@@ -8262,6 +8239,7 @@
   "e628a0c1626b11b1": "Instance ID",
   "dc87902396b8ade4": "Letters, digits, '-', or '_'.",
   "251dfec07b7c3612": "This driver has no required configuration. You can add the instance now.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Bearer token (optional)",
   "84eb2878dc17d3eb": "Management key",
   "7ac196c1e8175928": "Defaults to the hub's host name",
@@ -8787,7 +8765,6 @@
   "43408fca62ee5d64": "Version {version} is available.",
   "3bbc7a9e90591aeb": "Could not read Codex setup status. Reconnect and try again.",
   "aafd7696040124b4": "Binary path",
-  "b1d47ef9c16d39e6": "Selected by this provider instance.",
   "f2313e33cf0bfd4e": "Selected by T3 Code.",
   "29684e6bf1c6fde6": "Codex binary path",
   "1b74ad96abe073dd": "Could not read runtime path",
@@ -10092,7 +10069,6 @@
   "10b231df80936899": "Could not open the provider link.",
   "e1fc1080e7443320": "Could not load the sign-in terminal. Cancel and retry sign-in.",
   "a67036b21929fcd5": "Provider sign-in terminal",
-  "a1dc34b489a5ad95": "Could not open the sign-in page. Use Open browser or copy the link.",
   "63c6168de0f91708": "Clipboard API is unavailable while copying Provider sign-in link.",
   "9fa1629bdda6155a": "Failed to copy Provider sign-in link to the clipboard.",
   "ef3ca166a4943626": "Starting sign-in…",
@@ -10168,7 +10144,6 @@
     "in your browser."
   ],
   "a11d2816a2b3106c": "Loading sign-in terminal…",
-  "d9e70c05019fc009": "Paste the code from Claude",
   "b2f7638eb3def111": "If the final localhost page does not load, paste its full URL here.",
   "6be86a17d8d0a4d7": "Updating",
   "a9e6030663c96f18": "Install {version}",

@@ -8191,11 +8191,6 @@
   "3420908229acba15": "O ID da instância precisa ter até 64 caracteres.",
   "ff486e0f7aa61bc5": "O ID da instância precisa começar com uma letra e usar só letras, dígitos, '-' ou '_'.",
   "c3cf8ee8fcb7d8a1": "Já existe uma instância chamada ''{id}''.",
-  "918c5e8f603ae596": "Usar o Codex CLI já instalado",
-  "34cbecac1e423727": "Use a conta e as configurações da CLI deste ambiente.",
-  "28a6c7da5d3ed8e7": "Usar o compartilhamento do ChatGPT",
-  "8eb0593a44042116": "Use seu plano do ChatGPT. Alguns recursos do Codex não estão disponíveis.",
-  "466e4a379db94815": "Usar o Claude Code já instalado",
   "9f2a9c1ecf2b3f8e": "Workspace do {provider}",
   "cd26865546ebd847": "O executável é obrigatório.",
   "910aa6598e17c4d7": "Selecione um ACP ou configure um manualmente.",
@@ -8205,7 +8200,6 @@
   "c63e407a9c88752b": "Falha ao atualizar as configurações.",
   "51b46e7723ed52d4": "Instância do provedor adicionada",
   "aa8f5750220309d2": "A instância ''{instanceId}'' do {provider} foi adicionada.",
-  "e76f6e3eece6c512": "Conectar {provider}",
   "6f7bec643199dcf9": "Adicionar provedor",
   "fab845f54ae10809": "Mostrar mais",
   "2d01359dca42e2ef": "Mais provedores",
@@ -8219,25 +8213,9 @@
   "b6e84e80afae2a88": "ex.: Trabalho",
   "2c7040dd87f80764": "Cor de destaque",
   "e23251f693e5f48e": "Marcador opcional exibido no seletor.",
-  "7f8cb8174c6d288f": "Próximo",
   "96b7f4f09517ff8c": "Adicionando...",
   "8379f1ca72bf8859": "Continuar para o login",
   "3cfe596e1f02e49f": "Adicionar instância",
-  "c88222ab0e991241": [
-    "Escolha como ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " se conecta a ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "."
-  ],
   "764aae21fbbf37aa": [
     "Adicione uma conta ou configure um provedor em ",
     {
@@ -8247,7 +8225,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Método de conexão",
   "87885e38700e366f": "Ou escolha no ACP Registry",
   "2b69552f9e747c4e": "Pesquisar no registro",
   "9588289bb956e0d6": "Documentação",
@@ -8255,6 +8232,7 @@
   "e628a0c1626b11b1": "ID da instância",
   "dc87902396b8ade4": "Letras, dígitos, '-' ou '_'.",
   "251dfec07b7c3612": "Este driver não exige configuração. Você pode adicionar a instância agora.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Token Bearer (opcional)",
   "84eb2878dc17d3eb": "Chave de gerenciamento",
   "7ac196c1e8175928": "Usa o nome do host do hub por padrão",
@@ -8780,7 +8758,6 @@
   "43408fca62ee5d64": "A versão {version} está disponível.",
   "3bbc7a9e90591aeb": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "aafd7696040124b4": "Caminho do binário",
-  "b1d47ef9c16d39e6": "Selecionado por esta instância do provedor.",
   "f2313e33cf0bfd4e": "Selecionado pelo T3 Code.",
   "29684e6bf1c6fde6": "Caminho do binário do Codex",
   "1b74ad96abe073dd": "Não foi possível ler o caminho do runtime",
@@ -10085,7 +10062,6 @@
   "10b231df80936899": "Não foi possível abrir o link do provedor.",
   "e1fc1080e7443320": "Não foi possível carregar o terminal de login. Cancele e tente entrar novamente.",
   "a67036b21929fcd5": "Terminal de login do provedor",
-  "a1dc34b489a5ad95": "Não foi possível abrir a página de login. Selecione “Abrir navegador” ou copie o link.",
   "63c6168de0f91708": "A API da área de transferência não está disponível ao copiar o link de login do provedor.",
   "9fa1629bdda6155a": "Falha ao copiar o link de login do provedor para a área de transferência.",
   "ef3ca166a4943626": "Iniciando login…",
@@ -10161,7 +10137,6 @@
     "no seu navegador."
   ],
   "a11d2816a2b3106c": "Carregando terminal de login…",
-  "d9e70c05019fc009": "Cole o código do Claude",
   "b2f7638eb3def111": "Se a página final em localhost não carregar, cole a URL completa dela aqui.",
   "6be86a17d8d0a4d7": "Atualizando",
   "a9e6030663c96f18": "Instalar {version}",

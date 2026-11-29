@@ -15,13 +15,11 @@ export function ProviderWizardAuthenticationStep({
   environmentLabel,
   instanceId,
   onFinish,
-  autoOpenBrowser = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly onFinish: () => void;
-  readonly autoOpenBrowser?: boolean;
 }) {
   const gt = useGT();
   const providers =
@@ -55,11 +53,10 @@ export function ProviderWizardAuthenticationStep({
                 setup: {
                   ...provider.setup,
                   canInstall: provider.setup?.canInstall ?? false,
-                  canAuthenticate: provider.setup?.canAuthenticate ?? canAuthenticate,
+                  canAuthenticate,
                 },
               }}
               readOnly={false}
-              autoOpenBrowser={autoOpenBrowser}
             />
           ) : (
             <SettingsRow
