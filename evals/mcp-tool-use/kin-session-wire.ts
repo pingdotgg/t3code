@@ -218,7 +218,8 @@ export const kinSessionReplay = (
   const turns = [
     ...earlier,
     { prompt: testCase.prompt, changes: carry?.changes, reply: undefined },
-  ].map(({ prompt, changes, reply }) => {
+  ].map(({ prompt, changes: authored, reply }) => {
+    const changes = authored && fillKinRules(authored, world);
     const full = fillKinRules(prompt, world);
     const split = kinSessionSplit(full);
     const prior = previous;
