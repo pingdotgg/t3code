@@ -519,7 +519,7 @@ export const make = Effect.gen(function* () {
       hub,
       ...(Option.isSome(stop) ? { stop: stop.value } : {}),
       ...(Option.isSome(presence) ? { presence: presence.value } : {}),
-    }).pipe(provideSql);
+    }).pipe(provideSql, Effect.mapError(sqlError("KinPeople.gainedChatNotice")));
   });
   /**
    * The same person let back in: the level, places, leads and chats their access was removed

@@ -1134,7 +1134,7 @@ const make = Effect.gen(function* () {
             orgId: wake.orgId,
             chatId: wake.lane.chatId,
             audience: "chat",
-            body: stoppedByJoinNotice(wake.lane.leadName, partway),
+            body: stoppedByJoinNotice(partway),
           });
         }),
       );
