@@ -31,14 +31,14 @@ For large upstream windows, use `apps/conn-server/tools/upkeep/followed-files.tx
 
 Read `apps/conn-server/docs/scope.md`, `apps/conn-server/AGENTS.md`, and the relevant crate README. Follow the scenario through the actual Conn implementation:
 
-| Boundary                                                                       | Starting point under `apps/conn-server/`                                                                  |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Codex app-server requests, acknowledgements, and compaction                    | `crates/conn-provider-codex`                                                                              |
-| Claude SDK callbacks, policy decisions, and background work                    | `helpers/sdk-host` and `crates/conn-provider-claude`                                                      |
-| Grok and Antigravity requests, approvals, and native sessions                  | `crates/conn-provider-acp`, including each provider’s overrides                                           |
-| Shared provider host files, child processes, attachments, and MCP elicitations | `crates/conn-provider-support` (`host_files.rs`, `process.rs`, `attachments.rs`, `elicitation.rs`)        |
-| Bundled model catalog, capabilities, and effort/fast-mode metadata             | `crates/conn-server/src/model_manifest/bundled.json`                                                      |
-| Persisted turn state, handoffs, client events, and tool exposure               | `crates/conn-engine`, `crates/conn-contract`, and `crates/conn-mcp`                                       |
+| Boundary                                                                       | Starting point under `apps/conn-server/`                                                           |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Codex app-server requests, acknowledgements, and compaction                    | `crates/conn-provider-codex`                                                                       |
+| Claude SDK callbacks, policy decisions, and background work                    | `helpers/sdk-host` and `crates/conn-provider-claude`                                               |
+| Grok and Antigravity requests, approvals, and native sessions                  | `crates/conn-provider-acp`, including each provider’s overrides                                    |
+| Shared provider host files, child processes, attachments, and MCP elicitations | `crates/conn-provider-support` (`host_files.rs`, `process.rs`, `attachments.rs`, `elicitation.rs`) |
+| Bundled model catalog, capabilities, and effort/fast-mode metadata             | `crates/conn-server/src/model_manifest/bundled.json`                                               |
+| Persisted turn state, handoffs, client events, and tool exposure               | `crates/conn-engine`, `crates/conn-contract`, and `crates/conn-mcp`                                |
 
 **Adjacent-area scope boundaries:** Treat **document extractors**, **skill discovery**, **text generation**, and **model catalog refreshes (`bundled.json`)** as explicit adjacent areas next to core provider protocol/engine behavior. Inspect them when upstream touches them and the request allows, or explicitly record any skipped adjacent area in **Unexamined areas** (using consistent names: `document extractors`, `skill discovery`, `text generation`, `bundled.json`) so follow-up audits know exactly what was deferred.
 

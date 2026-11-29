@@ -169,6 +169,7 @@ export function ApiResponseView({
           <div className="flex flex-col pb-2">
             {response.headers.map((header, index) => (
               <div
+                // oxlint-disable-next-line react/no-array-index-key -- repeated header names such as Set-Cookie need the index
                 key={`${header.name}-${index}`}
                 className="flex gap-3 border-b border-shell-divider px-3 py-2 font-mono text-xs"
               >

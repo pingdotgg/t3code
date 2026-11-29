@@ -35,10 +35,7 @@ export function MenuPopup({
   );
 }
 
-export function MenuItem({
-  className,
-  ...props
-}: React.ComponentProps<typeof BaseMenu.Item>) {
+export function MenuItem({ className, ...props }: React.ComponentProps<typeof BaseMenu.Item>) {
   return (
     <BaseMenu.Item
       className={cn(

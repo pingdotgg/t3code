@@ -67,11 +67,7 @@ interface ApiPanelState {
   readonly duplicateTab: (ownerKey: string, tabId: string) => void;
   readonly selectTab: (ownerKey: string, tabId: string) => void;
   readonly closeTab: (ownerKey: string, tabId: string) => void;
-  readonly updateTab: (
-    ownerKey: string,
-    tabId: string,
-    patch: Partial<ApiRequestDraft>,
-  ) => void;
+  readonly updateTab: (ownerKey: string, tabId: string, patch: Partial<ApiRequestDraft>) => void;
   readonly updateUrl: (ownerKey: string, tabId: string, url: string) => void;
   readonly updateParams: (ownerKey: string, tabId: string, params: readonly KeyValueRow[]) => void;
   readonly setResult: (tabId: string, result: ApiResult) => void;
@@ -119,9 +115,7 @@ export const useApiPanelStore = create<ApiPanelState>()((set) => ({
       return {
         activeOwnerKey: ownerKey,
         context: { ...context, ownerKey },
-        byOwner: existing
-          ? state.byOwner
-          : { ...state.byOwner, [ownerKey]: createInitialBucket() },
+        byOwner: existing ? state.byOwner : { ...state.byOwner, [ownerKey]: createInitialBucket() },
       };
     }),
 
