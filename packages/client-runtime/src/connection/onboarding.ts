@@ -44,7 +44,7 @@ import {
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
-import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { connectionRouteAddress, connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
@@ -375,7 +375,6 @@ const registerSshConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const gateway = yield* ClientCapabilities.SshEnvironmentGateway;
   const { target } = registration.profile;
-  const { environmentId } = registration.target;
   yield* registry
     .register(registration, { knownAddressOnly: input.expectedEnvironmentId === undefined })
     .pipe(
@@ -383,28 +382,21 @@ const registerSshConnection = Effect.fn(
         Effect.fnUntraced(function* (error) {
           if (error._tag !== "ConnectionPersistenceError") return;
           const entries = yield* SubscriptionRef.get(registry.entries);
-          if (entries.has(environmentId)) return;
+          if (entries.has(registration.target.environmentId)) return;
           // A saved alias can reuse the tunnel even when the server now reports a different ID.
-          for (const entry of entries.values()) {
-            for (const route of connectionRoutes(entry)) {
-              const profile = Option.getOrNull(route.profile);
-              if (
-                profile?._tag === "SshConnectionProfile" &&
-                profile.target.alias === target.alias
-              ) {
-                return;
-              }
-            }
-          }
-          yield* gateway.disconnect(target).pipe(
-            Effect.ignore({
-              log: "Warn",
-            }),
+          const aliasSaved = [...entries.values()].some((entry) =>
+            connectionRoutes(entry).some(
+              (route) =>
+                route.target._tag === "SshConnectionTarget" &&
+                connectionRouteAddress(route) === target.alias,
+            ),
           );
+          if (aliasSaved) return;
+          yield* gateway.disconnect(target).pipe(Effect.ignore({ log: "Warn" }));
         }),
       ),
     );
-  return environmentId;
+  return registration.target.environmentId;
 });
 
 /** @public */
