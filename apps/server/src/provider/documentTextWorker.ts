@@ -1850,9 +1850,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const target = workbookRelations.find((rel) => rel.Type?.endsWith(`/${part}`))?.Target;
         return resolveWorkbookPart(target || `${part}.xml`);
       };
-      const dateSystem = /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(
-        all(workbook, "workbookPr").next().value?.attrs.date1904 ?? "",
-      )
+      const isTrue = (value = "") => /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(value);
+      const dateSystem = isTrue(all(workbook, "workbookPr").next().value?.attrs.date1904)
         ? "1904"
         : "1900";
       const stylesPath = workbookPartPath("styles");
@@ -1905,9 +1904,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         };
         let rowCount = 0;
         for (const row of all(worksheet, "row")) {
-          const rowStyle = /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(row.attrs.customFormat ?? "")
-            ? (row.attrs.s ?? 0)
-            : undefined;
+          const rowStyle = isTrue(row.attrs.customFormat) ? (row.attrs.s ?? 0) : undefined;
           const cells: Array<XmlNode | undefined> = [];
           let nextColumn = 0;
           let columnsTruncated = false;
