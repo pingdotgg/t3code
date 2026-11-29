@@ -16,7 +16,7 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failing: "failing",
 };
 
-const QUERY_TOKEN = /(?:[^\s"]|"[^"]*")+/g;
+const QUERY_TOKEN = /(?:[^\s"]|"(?:[^"\\]|\\"(?![\s,]|$)|\\)*")+/g;
 const MAX_QUALIFIER_VALUES = 10;
 const MAX_QUALIFIER_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
@@ -26,11 +26,15 @@ function boundedText(value: string, limit: number): string {
 }
 
 function qualifierValue(raw: string): string {
-  return raw.replaceAll('"', "").trim();
+  return raw
+    .replace(/"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"|"/g, (_, quoted?: string) =>
+      (quoted ?? "").replaceAll('\\"', '"'),
+    )
+    .trim();
 }
 
 function splitQualifierList(raw: string): string[] {
-  return (raw.match(/(?:[^,"]|"[^"]*")+/g) ?? [])
+  return (raw.match(/(?:[^,"]|"(?:[^"\\]|\\"(?![\s,]|$)|\\)*")+/g) ?? [])
     .map((part) => qualifierValue(part))
     .filter((part) => part.length > 0);
 }
