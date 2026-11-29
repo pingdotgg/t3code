@@ -296,6 +296,53 @@ it("cuts whole sections when squeezed and shows them again from the reveal row",
   await expect.element(more).toHaveFocus();
 });
 
+it("measures a squeezed card as tall as the full one when each cut card leaves a stack gap", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const measureDetailsCard = vi.fn<(measurement: { fullContentHeight: number }) => void>();
+  await using _screen = await render(
+    <StrictMode>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          measureDetailsCard,
+          detailsCardTopInset: 0,
+          preferredDetailsCard: placement,
+          detailsCardPlacement: placement,
+        }}
+      >
+        <ThreadDetailsCard threadRef={threadB} anchor={fixture.anchor} handle={fixture.handle}>
+          {({ cut, reveal }) => (
+            <div style={{ display: "flex", flexDirection: "column", rowGap: 20 }}>
+              <section>
+                <p style={{ height: 200 }}>Details for thread-b</p>
+                {reveal}
+              </section>
+              {["Automations", "Lineage", "Side chats"].map((name) => (
+                <div key={name} data-thread-details-unit="cards" hidden={cut.has("cards")}>
+                  <p style={{ height: 50 }}>{name}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </StrictMode>,
+  );
+  // 200px plus three 50px cards, each after a 20px gap, is 410px in 400px.
+  await expect.element(page.getByRole("button", { name: "Show all details" })).toBeVisible();
+  await expect.element(page.getByText("Lineage")).not.toBeVisible();
+  // Once measured short, the card must report the same height it did in full,
+  // or the cut undoes itself and the card flips every frame.
+  await vi.waitFor(() => expect(measureDetailsCard.mock.calls.length).toBeGreaterThan(1));
+  expect(new Set(measureDetailsCard.mock.calls.map(([call]) => call.fullContentHeight))).toEqual(
+    new Set([410]),
+  );
+});
+
 it("focuses the requested branch row when opening the details popover", async () => {
   using fixture = setup();
   const branch = createRef<HTMLButtonElement>();

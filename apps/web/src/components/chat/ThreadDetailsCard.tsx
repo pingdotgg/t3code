@@ -39,10 +39,13 @@ type Slots = Partial<Record<ThreadDetailsCutUnit, number>>;
 const isCutUnit = (value: string | undefined): value is ThreadDetailsCutUnit =>
   THREAD_DETAILS_CUT_ORDER.some((unit) => unit === value);
 
-// A `contents` wrapper has no box, so its slot is its cards plus the stack gap before each.
+// A cut section takes its stack gap with it, so its slot is its boxes plus the gap before each.
 const unitHeight = (unit: HTMLElement) => {
-  if (getComputedStyle(unit).display !== "contents") return unit.offsetHeight;
-  const gap = unit.parentElement ? parseFloat(getComputedStyle(unit.parentElement).rowGap) || 0 : 0;
+  let stack = unit.parentElement;
+  while (stack && getComputedStyle(stack).display === "contents") stack = stack.parentElement;
+  const gap = stack ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0;
+  if (getComputedStyle(unit).display !== "contents")
+    return unit.offsetHeight > 0 ? unit.offsetHeight + gap : 0;
   let height = 0;
   for (const child of unit.children) {
     if (child instanceof HTMLElement && child.offsetHeight > 0) height += child.offsetHeight + gap;
