@@ -2977,6 +2977,7 @@ describe("EnvironmentSupervisor routes", () => {
           expect(yield* Ref.get(learned)).toContain(
             `learned:${TARGET.environmentId}:https://fixture.tail1234.ts.net`,
           );
+          return;
         }
         if (discovery === "withdrawn-upgrade") {
           yield* Deferred.await(discoveryProcessed);
