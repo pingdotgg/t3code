@@ -57,7 +57,11 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
-import { cancelProvisionRequest, forgetProvisionRequest } from "./cloud/provisionRequests";
+import {
+  cancelProvisionRequest,
+  forgetProvisionRequest,
+  isProvisionRequestActive,
+} from "./cloud/provisionRequests";
 import {
   PendingCloudEnvironmentSend,
   parsePendingEnvironmentSend,
@@ -3269,8 +3273,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!existing?.promotedTo) {
               return state;
             }
-            // The thread now owns the machine; a request left behind is never read again.
-            forgetProvisionRequest(threadKey);
+            // The thread now owns the machine. A cancelled request stays until its disposal drains.
+            if (isProvisionRequestActive(threadKey)) forgetProvisionRequest(threadKey);
             return {
               ...removeDraftThreadReferences(state, threadKey, existing.promotedTo),
               promotedDraftRedirects: {
