@@ -358,6 +358,101 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  // regression: #14609 on Windows, where the service sees a custom bin dir only through the record
+  it.effect("moves the install, PATH and recorded t3.cmd shims on Windows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const baseDir = path.join(root, ".t3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
+      const shim = (executable: string) => `@echo off\r\n"${executable}" %*`;
+      const installed = path.join(root, ".local/bin/t3.cmd");
+      const onPath = path.join(root, "bin/t3.cmd");
+      const recorded = path.join(root, "custom bin/t3.cmd");
+      for (const [launcher, version] of [
+        [installed, "1.5.0"],
+        [onPath, "1.5.0"],
+        [recorded, "1.0.0"],
+      ] as const) {
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, shim(exe(version)));
+      }
+      yield* fs.makeDirectory(path.join(baseDir, "runtime"), { recursive: true });
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${recorded}\r\n`);
+
+      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+        Effect.provideService(HostProcess.Environment, { Path: path.dirname(onPath) }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
+      );
+
+      for (const launcher of [installed, onPath, recorded]) {
+        assert.equal(yield* fs.readFileString(launcher), shim(exe("2.0.0")));
+      }
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect("leaves a wrapper, another home's shim and a failed write alone on Windows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const baseDir = path.join(root, ".t3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
+      const shim = (executable: string) => `@echo off\r\n"${executable}" %*`;
+      const wrapper = path.join(root, ".local/bin/t3.cmd");
+      const foreign = path.join(root, "foreign/t3.cmd");
+      const locked = path.join(root, "locked/t3.cmd");
+      const moved = path.join(root, "bin/t3.cmd");
+      const contents = {
+        [wrapper]: `@echo off\r\nset T3CODE_PORT=4000\r\n"${exe("1.0.0")}" %*`,
+        [foreign]: shim(path.join(root, "other-home/runtime/versions/1.0.0/t3.exe")),
+        [locked]: shim(exe("1.0.0")),
+        [moved]: shim(exe("1.0.0")),
+      };
+      for (const [launcher, text] of Object.entries(contents)) {
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, text);
+      }
+      const warnings: unknown[] = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      });
+      const failingFs = FileSystem.FileSystem.of({
+        ...fs,
+        writeFileString: (file, data, options) =>
+          file === locked
+            ? Effect.fail(
+                new PlatformError.PlatformError(
+                  new PlatformError.SystemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "writeFileString",
+                    pathOrDescriptor: file,
+                  }),
+                ),
+              )
+            : fs.writeFileString(file, data, options),
+      });
+
+      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: [foreign, locked, moved].map((launcher) => path.dirname(launcher)).join(";"),
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
+        Effect.provideService(FileSystem.FileSystem, failingFs),
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+
+      for (const launcher of [wrapper, foreign, locked]) {
+        assert.equal(yield* fs.readFileString(launcher), contents[launcher]);
+      }
+      assert.lengthOf(warnings, 1);
+      assert.include(JSON.stringify(warnings), JSON.stringify(locked).slice(1, -1));
+      assert.equal(yield* fs.readFileString(moved), shim(exe("2.0.0")));
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
   it.effect.each([
     // The working-directory t3 is checked by its execute bits, which Windows hosts do not set.
     ...(HostProcess.Platform.defaultValue() === "win32"

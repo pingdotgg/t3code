@@ -13,6 +13,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
+  generatedWindowsShimTarget,
+  isVersionExecutable,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
@@ -154,12 +156,58 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+/**
+ * This runtime is the update's target, while each `t3.cmd` still names an older one, so a shim
+ * is matched by pointing into this home's versions, not by running this executable.
+ */
+const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
+  function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const environment = yield* HostProcess.Environment;
+    const home = yield* HostProcess.HomeDirectory;
+    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
+    // A service sees neither the installer's bin dir nor the interactive PATH; the record has both.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const shims = new Set([
+      ...[
+        environment["T3CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
+        ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
+      ].map((directory) => path.join(directory, "t3.cmd")),
+      ...recorded
+        .split(/\r?\n/)
+        .filter((launcher) => path.basename(launcher).toLowerCase() === "t3.cmd"),
+    ]);
+    for (const shim of shims) {
+      if (!path.isAbsolute(shim)) continue;
+      const contents = yield* fs.readFileString(shim).pipe(Effect.option);
+      // Only a shim exactly as the installer writes it; never a user's wrapper or another install.
+      const current = Option.isSome(contents)
+        ? generatedWindowsShimTarget(contents.value)
+        : undefined;
+      if (current === undefined || !isVersionExecutable(path, versionsDir, current)) continue;
+      yield* fs.writeFileString(shim, `@echo off\r\n"${target.entryPath}" %*`).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not move the t3 command to the updated version", {
+            launchedAs: shim,
+            cause,
+          }),
+        ),
+      );
+    }
+  },
+);
+
 export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint_launchers")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
+    if (platform === "win32") return yield* repointWindowsShims(input);
     if (platform !== "linux" && platform !== "darwin") return;
     const installBinDir =
       environment["T3CODE_INSTALL_BIN_DIR"] ||
