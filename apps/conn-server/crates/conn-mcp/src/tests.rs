@@ -6063,6 +6063,83 @@ async fn delegate_task_converts_the_old_ultracode_effort() {
     );
 }
 
+/// T3 5ee1c2f652: Antigravity 1.3 model ids that end in a thinking level delegate as the
+/// model family with that `thought_level`; explicit options win and `{}` clears.
+#[tokio::test(flavor = "current_thread")]
+async fn delegate_task_accepts_antigravity_ids_with_a_thinking_level() {
+    let descriptors = json!([{"id": "thought_level", "role": "reasoning", "label": "Thinking",
+        "type": "select", "options": [{"id": "medium", "label": "Medium"}, {"id": "high", "label": "High"}]}]);
+    let listed = vec![
+        listing(
+            "claudeAgent",
+            "claudeAgent",
+            "authenticated",
+            json!([{"slug": "claude-haiku-5-5", "name": "Haiku"}]),
+        ),
+        listing(
+            "antigravity",
+            "antigravity",
+            "authenticated",
+            json!([{"slug": "gemini-4-neon", "name": "Gemini 4 Neon",
+                    "capabilities": {"optionDescriptors": descriptors}}]),
+        ),
+    ];
+    let f = fixture_with_providers(
+        "delegate-antigravity-suffix",
+        None,
+        vec![
+            Arc::new(FakeProvider::new("claudeAgent")),
+            Arc::new(FakeProvider::new("antigravity")),
+        ],
+        listed,
+        None,
+    );
+    let mut operator = Client::open(&f.service, client(true)).await;
+    let parent = launch_as_swamp(&mut operator, "Parent", "hang", "auto", "default").await;
+    until_provider_turn(&f, &parent).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let cases = [
+        (
+            "suffix",
+            json!({"providerInstanceId": "antigravity", "model": "gemini-4-neon-high"}),
+            json!([{"id": "thought_level", "value": "high"}]),
+        ),
+        (
+            "explicit thinking overrides the suffix",
+            json!({"providerInstanceId": "antigravity", "model": "gemini-4-neon-high",
+                   "options": {"thought_level": "medium"}}),
+            json!([{"id": "thought_level", "value": "medium"}]),
+        ),
+        (
+            "clear",
+            json!({"providerInstanceId": "antigravity", "model": "gemini-4-neon-high", "options": {}}),
+            json!([]),
+        ),
+    ];
+    for (case, target, options) in cases {
+        let task = agent
+            .ok(
+                "delegate_task",
+                json!({"task": case, "target": target, "mode": "async"}),
+            )
+            .await;
+        let child = projection_of(&f, task["childThreadId"].as_str().unwrap()).await;
+        assert_eq!(
+            child["thread"]["modelSelection"],
+            json!({"instanceId": "antigravity", "model": "gemini-4-neon", "options": options}),
+            "{case}"
+        );
+    }
+    // An unknown level is still an unadvertised model.
+    let (code, message) = agent
+        .failure(
+            "delegate_task",
+            json!({"task": "unknown", "target": {"providerInstanceId": "antigravity", "model": "gemini-4-neon-max"}}),
+        )
+        .await;
+    assert_eq!(code, "model_unavailable", "{message}");
+}
+
 /// T3 `resolveRuntimeMode` (`OrchestratorMcpService.test.ts:4554`): a child inherits the
 /// broadest mode its provider offers, and an explicit mode the provider lacks is refused.
 #[tokio::test(flavor = "current_thread")]

@@ -531,6 +531,50 @@ mod tests {
         }
     }
 
+    /// Upstream 999b9ad3ac: Cursor's CallDynamicTool strips or corrupts a nested
+    /// array-or-object union, so model options advertise only the object map. Both forms still
+    /// pass the argument check.
+    #[test]
+    fn model_options_advertise_an_object_map() {
+        let at = |tool: &str, path: &[&str]| {
+            let (definition, _) = super::tool(tool).unwrap();
+            path.iter()
+                .fold(definition["inputSchema"].clone(), |node, key| {
+                    node["properties"][key].clone()
+                })
+        };
+        let map = json!({"anyOf": [{"type": "string"}, {"type": "boolean"}]});
+        let (delegate, order) = tool("delegate_task").unwrap();
+        let options = at("delegate_task", &["target", "options"]);
+        assert_eq!(options["type"], "object");
+        assert_eq!(options["additionalProperties"], map);
+        assert!(options.get("anyOf").is_none());
+        let (create, _) = tool("create_threads").unwrap();
+        let options = &create["inputSchema"]["properties"]["threads"]["items"]["properties"]["target"]
+            ["properties"]["options"];
+        assert_eq!(options["additionalProperties"], map);
+        assert!(options.get("anyOf").is_none());
+        for (tool, key) in [
+            ("conn_thread_launch", "modelSelection"),
+            ("conn_thread_configure", "modelSelection"),
+            ("conn_project_create", "defaultModelSelection"),
+            ("conn_project_update", "defaultModelSelection"),
+        ] {
+            let options = at(tool, &[key, "options"]);
+            assert_eq!(options, json!({"type": "object"}), "{tool}");
+        }
+        for options in [
+            json!([{"id": "effort", "value": "max"}]),
+            json!({"effort": "max"}),
+        ] {
+            let mut args = json!({"task": "t", "target": {"options": options}})
+                .as_object()
+                .unwrap()
+                .clone();
+            check_arguments("delegate_task", &delegate["inputSchema"], &order, &mut args).unwrap();
+        }
+    }
+
     #[test]
     fn checks_arguments_like_the_typescript_decoder() {
         let (list, order) = tool("conn_thread_list").unwrap();

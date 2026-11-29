@@ -3597,7 +3597,9 @@
                 "provider": {},
                 "instanceId": {},
                 "model": {},
-                "options": {}
+                "options": {
+                  "type": "object"
+                }
               },
               "required": [
                 "model"
@@ -4099,7 +4101,9 @@
                 "provider": {},
                 "instanceId": {},
                 "model": {},
-                "options": {}
+                "options": {
+                  "type": "object"
+                }
               },
               "required": [
                 "model"
@@ -5375,7 +5379,9 @@
                 "provider": {},
                 "instanceId": {},
                 "model": {},
-                "options": {}
+                "options": {
+                  "type": "object"
+                }
               },
               "required": [
                 "model"
@@ -5946,7 +5952,9 @@
                 "provider": {},
                 "instanceId": {},
                 "model": {},
-                "options": {}
+                "options": {
+                  "type": "object"
+                }
               },
               "required": [
                 "model"
