@@ -10,6 +10,7 @@ workspace README describes the trait's first methods and the wire.
 | --------------------------------------------- | ------------------------------------------------------------------- |
 | `Engine::methods`, `call`, `open_stream`      | Other unary and stream methods, by RPC tag, with contract JSON      |
 | `EngineConfig::home`                          | `scratch/` and `projects/` folders; defaults to the database folder |
+| `EngineConfig::scratch`                       | The No project's folder (`--scratch-dir`); at open the No project moves there, its existing threads keep their folder, and a folder another project has is refused |
 | `EngineConfig::idle_session`                  | Closes a provider session after 10 idle minutes (its process too)   |
 | `TitleGenerator`, `TitleRequest`, `TitleKind`, `TitleMessage` | `generateTitle` and `regenerateTitle`; the server wires `text_generation::title::Titles` |
 | `TurnObserver`, `TurnPoint`                   | Turn start and end (`/mcp` touch, VCS refresh)                      |

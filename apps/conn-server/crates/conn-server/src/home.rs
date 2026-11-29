@@ -50,6 +50,26 @@ fn resolve_state_dir_with(
     Ok(home.join(".t3").join("userdata"))
 }
 
+/// A folder from the command line as an absolute path: `~` from `HOME`, a relative one from
+/// `cwd`, `.` and `..` resolved by name. The folder need not exist.
+pub fn absolute_dir(raw: &str, cwd: &Path) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let path = cwd.join(expand_tilde(PathBuf::from(raw), home));
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn expand_tilde(path: PathBuf, home: Option<PathBuf>) -> PathBuf {
     match (path.strip_prefix("~"), home) {
         (Ok(rest), Some(home)) => home.join(rest),

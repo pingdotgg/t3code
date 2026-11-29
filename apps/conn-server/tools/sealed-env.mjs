@@ -219,6 +219,8 @@ export const RUN_DROPPED = [
   "T3CODE_PORT_DISCOVERY",
   // A rehearsal copy's switch (`serve.rs`): a test server must run its providers.
   "CONN_SERVER_INERT",
+  // The No project folder (`--scratch-dir`): a real folder of this machine.
+  "CONN_SCRATCH_DIR",
   // preview_run's TypeSafe Jev API (conn-mcp): a real credential and endpoint of this machine.
   "TYPESAFE_API_KEY", "TYPESAFE_API_URL", "TYPESAFE_MODEL",
 ];

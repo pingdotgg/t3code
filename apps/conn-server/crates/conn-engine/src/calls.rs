@@ -202,7 +202,7 @@ pub(crate) async fn call(inner: Arc<Inner>, method: String, input: Value) -> Cal
         // project's before deleting it (`ManagedProjectFolders.isScratchProject`).
         "projects.isScratchRoot" => {
             let root = input["workspaceRoot"].as_str().unwrap_or_default();
-            let scratch = inner.home.join("scratch");
+            let scratch = &inner.scratch;
             // `path.resolve` on both: compared by components, without reading the disk.
             let normalize = crate::projects::normalize_workspace_root;
             Ok(json!(

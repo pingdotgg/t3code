@@ -137,6 +137,29 @@ impl Tx<'_> {
         Ok(seq)
     }
 
+    /// The id recorded as the No project's, if any.
+    pub(crate) fn scratch_project_id(&self) -> StoreResult<Option<String>> {
+        self.tx
+            .query_row(
+                "SELECT project_id FROM scratch_project WHERE only = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)
+    }
+
+    pub(crate) fn set_scratch_project_id(&mut self, project_id: &str) -> StoreResult<()> {
+        self.tx
+            .execute(
+                "INSERT INTO scratch_project (only, project_id) VALUES (1, ?1)
+                 ON CONFLICT(only) DO UPDATE SET project_id = ?1",
+                [project_id],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
     /// Thread ids of one project, archived included, newest first.
     pub(crate) fn project_thread_ids(&self, project_id: &str) -> StoreResult<Vec<String>> {
         let mut stmt = self
@@ -164,8 +187,25 @@ impl Tx<'_> {
         if let Some(existing) = self.project_by_root(workspace_root)? {
             return Ok(existing["id"].as_str().unwrap_or(id).to_owned());
         }
-        let project = new_project(id, title, workspace_root, &self.now);
+        let id = self.free_project_id(id, workspace_root)?;
+        let project = new_project(&id, title, workspace_root, &self.now);
         self.put_project(&project)?;
-        Ok(id.to_owned())
+        Ok(id)
+    }
+
+    /// `id` for a new project on `workspace_root`, or a fresh one when a row on another folder
+    /// has it: ids come from a folder, and a moved project (the No project) keeps the id of its
+    /// first folder.
+    pub(crate) fn free_project_id(&self, id: &str, workspace_root: &str) -> StoreResult<String> {
+        let taken = self.project_any(id)?.is_some_and(|p| {
+            crate::projects::normalize_workspace_root(
+                p["workspaceRoot"].as_str().unwrap_or_default(),
+            ) != crate::projects::normalize_workspace_root(workspace_root)
+        });
+        Ok(if taken {
+            conn_support::uuid_v4()
+        } else {
+            id.to_owned()
+        })
     }
 }

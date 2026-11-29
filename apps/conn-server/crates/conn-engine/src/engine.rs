@@ -59,6 +59,10 @@ pub struct EngineConfig {
     /// Where managed folders live: `scratch/` (No project) and `projects/` (`projects.createNew`).
     /// Defaults to the database's folder.
     pub home: Option<PathBuf>,
+    /// The No project's folder. Default `<home>/scratch`. At open the No project moves here,
+    /// unless another project has this folder: then open fails. Its existing threads keep the
+    /// folder they ran in (`place_scratch`).
+    pub scratch: Option<PathBuf>,
     pub projects: Vec<ProjectConfig>,
     pub providers: Vec<Arc<dyn Provider>>,
     /// The server's shared, changing list of instances. When set, it replaces `providers`.
@@ -170,6 +174,7 @@ impl EngineConfig {
         Self {
             database: database.into(),
             home: None,
+            scratch: None,
             projects: vec![],
             providers: vec![],
             provider_set: None,
@@ -328,6 +333,8 @@ pub(crate) struct Inner {
     /// [`crate::runner::MAX_KEPT_TOOLS`].
     pub(crate) kept_tools: Mutex<HashMap<String, crate::runner::KeptTools>>,
     pub(crate) home: PathBuf,
+    /// [`EngineConfig::scratch`], resolved.
+    pub(crate) scratch: PathBuf,
     pub(crate) titles: Option<Arc<dyn crate::TitleGenerator>>,
     pub(crate) observer: Option<Arc<dyn crate::TurnObserver>>,
     pub(crate) host: Option<Arc<dyn crate::EngineHost>>,
@@ -483,14 +490,39 @@ impl SqliteEngine {
         } else {
             Default::default()
         };
+        let scratch = config
+            .scratch
+            .clone()
+            .unwrap_or_else(|| home.join("scratch"));
+        let scratch_root = scratch.to_string_lossy().into_owned();
         let mut tx = store.tx()?;
         for project in &config.projects {
+            // A configured folder that is the scratch folder: a row there (deleted, or the No
+            // project) settles it, and `place_scratch` refuses another live one. Without a row
+            // it would become a second project on the No project's folder.
+            if crate::projects::normalize_workspace_root(&project.workspace_root)
+                == crate::projects::normalize_workspace_root(&scratch_root)
+            {
+                if tx.project_by_root(&project.workspace_root)?.is_none() {
+                    return Err(format!(
+                        "{} is both a project and the No project folder; choose another scratch folder",
+                        project.workspace_root
+                    ));
+                }
+                continue;
+            }
             tx.ensure_project(
                 &project_id(&project.workspace_root),
                 &project.title,
                 &project.workspace_root,
             )?;
         }
+        crate::projects::place_scratch(
+            &mut tx,
+            &scratch_root,
+            &crate::projects::default_scratch_root(&home),
+        )
+        .map_err(|f| f.message)?;
         // A rollback a previous process left unsettled keeps its row, ahead of what the
         // restart writes below, so it still runs before the thread's next turn.
         for pending in &pending_rollbacks {
@@ -568,6 +600,7 @@ impl SqliteEngine {
                 command_output: crate::output::CommandOutputHub::default(),
                 shutting_down: std::sync::atomic::AtomicBool::new(false),
                 home,
+                scratch,
                 titles: config.title_generator.clone(),
                 observer: config.turn_observer.clone(),
                 host: config.host.clone(),

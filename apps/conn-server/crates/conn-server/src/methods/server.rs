@@ -283,8 +283,7 @@ pub fn server_config(environment: &Environment, providers: Vec<Value>) -> Result
     .map_err(|e| Failure::die(format!("ServerConfig does not decode: {e}")))?;
     // The engine's managed folders (`EngineConfig::home` is the state folder).
     config.new_projects_root = Some(environment.state_dir.join("projects").display().to_string());
-    config.scratch_workspace_root =
-        Some(environment.state_dir.join("scratch").display().to_string());
+    config.scratch_workspace_root = Some(environment.scratch_dir.display().to_string());
     crate::environment::config_flags(&mut config);
     // The host's clock when the config is built, so clients count live times against it
     // (T3 `ws.ts`, 2d80cb6bc7). Only a subscription's first snapshot is fresh, as in T3.

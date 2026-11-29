@@ -109,6 +109,11 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value INTEGER NOT NULL
 );
+-- The No project's id, so it keeps its id and threads when its folder moves.
+CREATE TABLE IF NOT EXISTS scratch_project (
+  only       INTEGER PRIMARY KEY CHECK (only = 1),
+  project_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS receipts (
   command_id   TEXT PRIMARY KEY,
   command_type TEXT NOT NULL,

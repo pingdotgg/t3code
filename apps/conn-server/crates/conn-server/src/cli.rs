@@ -32,7 +32,7 @@ usage:
               [--base-dir <dir>] [--state-dir <dir>] [--project <dir>]... [--label <name>]
               [--mode web|desktop] [--bootstrap-fd <fd>] [--no-browser]
               [--session-idle-timeout <minutes>] [--sdk-host <path>]
-              [--managed-provision <file>] [<cwd>]
+              [--scratch-dir <dir>] [--managed-provision <file>] [<cwd>]
   conn-server pair [--scopes <list>] [--ttl <ttl>] [--label <label>]
   conn-server auth pairing create [--scopes <list>] [--ttl <ttl>] [--label <label>] [--base-url <url>] [--json]
   conn-server auth pairing list [--json]
@@ -57,6 +57,10 @@ session and its process close; 0 keeps them open. Default 2 for native-resumable
 an .mjs script run with node. Default: conn-sdk-host beside this binary, else
 sdk-host/index.mjs beside it (the release tarball), else the checkout's
 helpers/sdk-host/index.mjs.
+--scratch-dir (or $CONN_SCRATCH_DIR): the folder of threads without a project (No project).
+Default <state-dir>/scratch. The No project moves there at start; its existing threads keep
+the folder they ran in, and only new threads use the new one. The server refuses to start
+when another project already uses that folder.
 CONN_SERVER_INERT=1 serves a rehearsal copy of a state folder: it imports and answers, but runs
 no agent (no providers, no run recovery, no scheduled tasks, no task followers or PR sweeps).
 Environment: T3CODE_HOME, T3CODE_PORT, T3CODE_HOST, T3CODE_MODE, T3CODE_BOOTSTRAP_FD, CONN_SERVER_BROWSER_PATH,
@@ -81,6 +85,8 @@ pub struct ServeArgs {
     pub sdk_host: Option<PathBuf>,
     /// `--managed-provision`: the protected input of a managed target (`managed/provision.rs`).
     pub managed_provision: Option<PathBuf>,
+    /// `--scratch-dir`: an absolute folder for No project threads. `None`: `<state-dir>/scratch`.
+    pub scratch_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -470,6 +476,7 @@ fn serve_args(args: &Args, state_dir: PathBuf) -> Result<Command, String> {
         "--log-ws-events",
         "--session-idle-timeout",
         "--sdk-host",
+        "--scratch-dir",
         "--managed-provision",
     ])?;
     let subcommand = args.positionals.first().map(String::as_str);
@@ -537,6 +544,10 @@ fn serve_args(args: &Args, state_dir: PathBuf) -> Result<Command, String> {
             Err(_) => return Err(format!("invalid --session-idle-timeout `{minutes}`")),
         },
     };
+    let scratch_dir = args
+        .value("--scratch-dir")
+        .or_else(|| env("CONN_SCRATCH_DIR"))
+        .map(|dir| home::absolute_dir(&dir, &cwd));
     Ok(Command::Serve(ServeArgs {
         listen,
         state_dir,
@@ -548,6 +559,7 @@ fn serve_args(args: &Args, state_dir: PathBuf) -> Result<Command, String> {
         session_idle,
         sdk_host: args.value("--sdk-host").map(PathBuf::from),
         managed_provision: args.value("--managed-provision").map(PathBuf::from),
+        scratch_dir,
     }))
 }
 
@@ -1246,6 +1258,14 @@ mod tests {
         // `serve` offers no project of its own; `project add` names them.
         assert!(serve.projects.is_empty());
         assert!(!serve.desktop);
+        assert_eq!(serve.scratch_dir, None);
+        let Command::Serve(serve) = parse(args(
+            "serve --state-dir /tmp/x --scratch-dir /home/orbit/./work/..",
+        ))
+        .unwrap() else {
+            panic!("not serve")
+        };
+        assert_eq!(serve.scratch_dir, Some(PathBuf::from("/home/orbit")));
     }
 
     #[test]

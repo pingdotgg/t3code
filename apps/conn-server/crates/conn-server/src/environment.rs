@@ -53,6 +53,8 @@ pub struct Environment {
     descriptor: watch::Sender<Value>,
     pub cwd: PathBuf,
     pub state_dir: PathBuf,
+    /// The No project's folder (`--scratch-dir`, default `<state_dir>/scratch`).
+    pub scratch_dir: PathBuf,
     pub settings: SettingsStore,
     pub keybindings: KeybindingsStore,
     /// Sessions and pairing links (`auth.json`).
@@ -100,6 +102,7 @@ impl Environment {
             restart: Arc::new(restart),
             cwd,
             state_dir: state_dir.to_owned(),
+            scratch_dir: state_dir.join("scratch"),
             settings: SettingsStore::open(state_dir.join("settings.json")),
             keybindings: KeybindingsStore::open(state_dir.join("keybindings.json")),
             auth: AuthStore::open(state_dir.join("auth.json"))?,

@@ -52,6 +52,8 @@ pub struct ServeOptions {
     /// `--managed-provision`: serve managed callers on a second ingress
     /// (`crate::managed`).
     pub managed_provision: Option<PathBuf>,
+    /// `--scratch-dir`: the No project's folder. `None`: `<state-dir>/scratch`.
+    pub scratch_dir: Option<PathBuf>,
     /// The bundled model manifest (`crate::model_manifest`); `main` gives it to the providers.
     pub model_manifest: conn_provider::LiveManifest,
     /// Providers report entry changes here; the config streams listen.
@@ -114,6 +116,7 @@ impl ServeOptions {
             session_idle: args.session_idle,
             sdk_host: args.sdk_host,
             managed_provision: args.managed_provision,
+            scratch_dir: args.scratch_dir,
             model_manifest: crate::model_manifest::live(),
             status_notifier: conn_provider::StatusNotifier::default(),
         }
@@ -162,6 +165,7 @@ pub async fn serve_with_instances(
         session_idle,
         sdk_host: _,
         managed_provision,
+        scratch_dir,
         model_manifest: _,
         status_notifier,
     } = options;
@@ -238,6 +242,10 @@ pub async fn serve_with_instances(
         ),
         "cannot load the state directory",
     );
+    let mut environment = environment;
+    if let Some(dir) = &scratch_dir {
+        environment.scratch_dir.clone_from(dir);
+    }
     let environment = Arc::new(environment);
     // The label and Orbit Instance facts follow the file, the hostname and SIGHUP.
     crate::reload::start(environment.clone(), hangup);
@@ -343,6 +351,7 @@ pub async fn serve_with_instances(
     let addr = or_exit(listener.local_addr(), "cannot read the listening address");
     let mut config = EngineConfig::new(state_dir.join("engine.sqlite"));
     config.projects = projects;
+    config.scratch = scratch_dir;
     config.provider_set = Some(providers.clone());
     config.idle_session = session_idle;
     config.host = Some(host.clone());
