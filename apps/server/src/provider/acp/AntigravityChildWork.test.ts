@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -605,6 +606,153 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(
           yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT }),
         ).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "counts a detached child the runtime reported errored without sourceMetadata as no longer at work",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-errored-" });
+        const aliveChild = "33333333-3333-4000-8000-333333333333";
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+
+        const launchChild = (conversationId: string, role: string, callId: string) =>
+          Effect.all([
+            writeJson([ROOT, ".system_generated", "subagents", `${conversationId}.json`], {
+              conversationId,
+              subagentDescriptor: { typeName: "research", role },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            writeJson([conversationId, ".system_generated", "messages", "launch.json"], {
+              sender: ROOT,
+              content: LAUNCH.prompt,
+              sourceMetadata: {
+                tool: { conversationId: ROOT, toolCall: { id: callId, name: "invoke_subagent" } },
+              },
+            }),
+          ]);
+
+        // Shapes as agy 1.5.18 writes them when a detached child stops due to an execution/API
+        // error: its record stays ALIVE and the parent's inbox gets a `system` notice with no
+        // `sourceMetadata`, naming the child only inside `content`.
+        yield* launchChild(CHILD, "Read-Only Code Reviewer", "call_errored");
+        yield* launchChild(aliveChild, "Still Working Reviewer", "call_alive");
+        yield* writeJson([ROOT, ".system_generated", "messages", "errored.json"], {
+          id: "errored",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          renderDetails: { messageTitle: "Error from Read-Only Code Reviewer (research)" },
+          content: `The subagent Read-Only Code Reviewer (research) with id "${CHILD}" encountered an error and has either stopped or failed to start execution: agent executor error: streamGenerateContent: EOF`,
+        });
+        // An unrelated `system` message that quotes the same phrasing mid-body must not clear a
+        // still-running sibling.
+        yield* writeJson([ROOT, ".system_generated", "messages", "unrelated-system.json"], {
+          id: "unrelated",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_LOW",
+          content: `[Notice] Diagnostic quote: The subagent Still Working Reviewer (research) with id "${aliveChild}" encountered an error and has either stopped or failed to start execution: example`,
+        });
+
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_errored", "call_alive"],
+          }),
+        ).toEqual(["call_alive"]);
+      }),
+  );
+
+  it.effect(
+    "counts an errored child the parent instructed after its undated notice as at work again",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-errored-retry-" });
+        const guided = "33333333-3333-4000-8000-333333333333";
+        const brain = (...segments: ReadonlyArray<string>) =>
+          path.join(profile, "antigravity-acp", "brain", ...segments);
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) =>
+          fs
+            .makeDirectory(path.dirname(brain(...segments)), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(brain(...segments), JSON.stringify(value))));
+        const fromParent = (child: string, name: string, toolName: string, timestamp: string) =>
+          writeJson([child, ".system_generated", "messages", `${name}.json`], {
+            sender: ROOT,
+            timestamp,
+            content: LAUNCH.prompt,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: {
+                  id: `call_${name}_${child.slice(0, 4)}`,
+                  name: toolName,
+                  argumentsJson: JSON.stringify({
+                    TypeName: "self",
+                    Role: LAUNCH.role,
+                    Prompt: LAUNCH.prompt,
+                  }),
+                },
+              },
+            },
+          });
+        // agy 1.5.18 writes the error notice without a timestamp, so only its file's write time
+        // says whether a parent message came before or after it.
+        const errorNotice = (child: string) => {
+          const segments = [ROOT, ".system_generated", "messages", `errored-${child}.json`];
+          const noticeAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-12-04T16:20:00Z"));
+          return writeJson(segments, {
+            id: `errored-${child}`,
+            recipient: ROOT,
+            sender: "system",
+            content: `The subagent Reader (research) with id "${child}" encountered an error and has either stopped or failed to start execution: agent executor error: streamGenerateContent: EOF`,
+          }).pipe(Effect.andThen(fs.utimes(brain(...segments), noticeAt, noticeAt)));
+        };
+
+        for (const child of [CHILD, guided]) {
+          yield* writeJson([ROOT, ".system_generated", "subagents", `${child}.json`], {
+            conversationId: child,
+            subagentDescriptor: { typeName: "self", role: LAUNCH.role },
+            state: "SUBAGENT_STATE_ALIVE",
+          });
+          yield* fromParent(child, "launch", "invoke_subagent", "2026-12-04T16:00:00Z");
+          yield* errorNotice(child);
+        }
+        yield* fromParent(guided, "guide", "send_message", "2026-12-04T16:10:00Z");
+        yield* fromParent(CHILD, "retry", "send_message", "2026-12-04T16:30:00Z");
+
+        const launchId = (child: string) => `call_launch_${child.slice(0, 4)}`;
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: [launchId(CHILD), launchId(guided)],
+          }),
+        ).toEqual([launchId(CHILD)]);
+        expect(
+          yield* readAntigravityDetachedChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+          }),
+        ).toEqual([
+          {
+            nativeTaskId: launchId(CHILD),
+            childSessionId: CHILD,
+            title: LAUNCH.role,
+            prompt: LAUNCH.prompt,
+          },
+        ]);
       }),
   );
 
