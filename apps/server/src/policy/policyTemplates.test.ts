@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import {
   MACOS_MANAGED_PREFERENCES_PATH,
   WINDOWS_POLICY_GROUPS,
@@ -24,6 +25,7 @@ it("targets the preference domain the macOS reader loads", () => {
 
 it("gives every registry value the Windows reader accepts a Group Policy control", () => {
   const admx = windowsAdmx();
+  assert.include(admx, `<target prefix="${PRODUCT_SLUG}" namespace="${PRODUCT_NAME}.Policies" />`);
   for (const name of Object.keys(WINDOWS_POLICY_VALUES)) {
     assert.include(admx, `valueName="${name}"`);
   }

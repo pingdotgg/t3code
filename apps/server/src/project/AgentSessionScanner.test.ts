@@ -1026,19 +1026,21 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const fileSystem = yield* FileSystem.FileSystem;
 
-        const worktreeCwd = path.join(
-          claudeHomePath,
-          DEFAULT_HOME_DIRECTORY,
-          "worktrees",
-          "t3code",
-          "wt-1",
-        );
-        yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(worktreeCwd),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
+        for (const homeDirectory of [".t3", DEFAULT_HOME_DIRECTORY]) {
+          const worktreeCwd = path.join(
+            claudeHomePath,
+            homeDirectory,
+            "worktrees",
+            "t3code",
+            "wt-1",
+          );
+          yield* fileSystem.makeDirectory(worktreeCwd, { recursive: true });
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", homeDirectory, "a.jsonl"),
+            contents: claudeSessionLine(worktreeCwd),
+            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+          });
+        }
 
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 

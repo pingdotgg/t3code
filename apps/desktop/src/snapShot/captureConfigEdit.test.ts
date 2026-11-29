@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
 import {
   captureConfigBinding,
   editCaptureConfig,
@@ -15,6 +16,9 @@ describe("Niri capture config edits", () => {
     const before =
       '// My desktop\ninput { keyboard { xkb { layout "us"; }; }; }\nbinds {\n    Mod+Q { spawn "kitty"; } // keep me\n}\n';
     const result = editCaptureConfig(before, "niri", app, "install");
+    expect(result.after).toContain(
+      `"--object-path" "/${DESKTOP_APP_ID.replaceAll(".", "/")}/SnapShot" "--method" "${DESKTOP_APP_ID}.SnapShot.Capture"`,
+    );
     expect(result.after).toBe(before.replace("\n}\n", `\n    ${binding}\n}\n`));
     expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
   });

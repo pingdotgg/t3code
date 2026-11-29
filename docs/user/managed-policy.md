@@ -55,6 +55,14 @@ Use one of these per machine:
 T3 Code does not merge sources. If a machine has both a native policy and a policy file, T3 Code
 refuses to start until you remove one.
 
+**Migrating from upstream.** Before using T3CodeJP, redeploy macOS profiles from
+`com.t3tools.t3code` to `io.github.ymsaki.t3codejp`. On Windows, regenerate and deploy the
+Group Policy templates, then reapply the settings under `HKLM\SOFTWARE\Policies\T3CodeJP`
+instead of `HKLM\SOFTWARE\Policies\T3Tools\T3Code` (or copy the `Policy` JSON value to the new
+key). Restart T3CodeJP and run `t3 policy show` to confirm enforcement; it does not read the
+old native policy locations. The policy file paths above and the Group Policy category
+**T3 Code** remain unchanged.
+
 **Policy file.** Copy the JSON to the path for the OS. Make it and its folder writable only by
 administrators.
 
