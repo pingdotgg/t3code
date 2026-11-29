@@ -966,7 +966,10 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect("reconnects a saved alias as the user its ssh config names now", () =>
+  it.effect.each([
+    { name: "follows the alias's current User", username: null, expected: ["developer", "deploy"] },
+    { name: "keeps a typed username", username: "ops", expected: ["ops", "ops"] },
+  ])("a saved alias reconnecting after its ssh config User changes $name", (testCase) =>
     Effect.gen(function* () {
       let configUser = "developer";
       const tunnelHosts: Array<string | undefined> = [];
@@ -997,56 +1000,16 @@ describe("ssh tunnel scripts", () => {
         const added = yield* manager.ensureEnvironment({
           alias: "devbox",
           hostname: "devbox",
-          username: null,
-          port: null,
-        });
-        // The alias's User line changes; the client reconnects with the target it saved.
-        yield* manager.disconnectEnvironment(added.target);
-        configUser = "deploy";
-        yield* manager.ensureEnvironment(added.target);
-        assert.deepStrictEqual(tunnelHosts, ["developer@devbox", "deploy@devbox"]);
-      }).pipe(Effect.provide(layer), Effect.scoped);
-    }),
-  );
-
-  it.effect("keeps a username typed for a saved alias after its ssh config changes", () =>
-    Effect.gen(function* () {
-      let configUser = "developer";
-      const tunnelHosts: Array<string | undefined> = [];
-      const spawner = ChildProcessSpawner.make((command) => {
-        const args = commandArgs(command);
-        if (args.includes("-G")) {
-          return Effect.succeed(
-            makeSuccessfulProcess(`hostname 127.0.0.1\nuser ${configUser}\nport 22\n`),
-          );
-        }
-        if (args.includes("-N")) {
-          tunnelHosts.push(args[args.indexOf("--") + 1]);
-          return Effect.succeed(makeRunningProcess(() => undefined));
-        }
-        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
-      });
-      const layer = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Layer.succeed(HttpClient.HttpClient, testHttpClient),
-        Layer.succeed(NetService.NetService, testNetService),
-        SshAuth.SshPasswordPrompt.disabledLayer,
-        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
-      );
-      yield* Effect.gen(function* () {
-        const manager = yield* SshTunnel.SshEnvironmentManager;
-        const added = yield* manager.ensureEnvironment({
-          alias: "devbox",
-          hostname: "devbox",
-          username: "ops",
+          username: testCase.username,
           port: null,
         });
         yield* manager.disconnectEnvironment(added.target);
         configUser = "deploy";
         yield* manager.ensureEnvironment(added.target);
-        assert.deepStrictEqual(tunnelHosts, ["ops@devbox", "ops@devbox"]);
+        assert.deepStrictEqual(
+          tunnelHosts,
+          testCase.expected.map((user) => `${user}@devbox`),
+        );
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
