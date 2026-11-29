@@ -36,7 +36,7 @@ it("drags against the scroll once past the slop, and lifts when scrolling goes q
   ]);
 });
 
-it("never taps for a nudge, re-presses before an edge, and releases on cancel", () => {
+it("never taps for a nudge, lifts and re-presses at an edge, and releases on cancel", () => {
   const touch = vi.fn();
   const drag = createWheelDrag(touch);
   drag.scroll({ dx: 0, dy: 0.01, x: 0.5, y: 0.5 });
@@ -46,16 +46,36 @@ it("never taps for a nudge, re-presses before an edge, and releases on cancel", 
   for (let i = 0; i < 4; i++) drag.scroll({ dx: 0, dy: 0.3, x: 0.5, y: 0.95 });
   drag.cancel();
   vi.runAllTimers();
-  expect(touch.mock.calls.map(([phase]) => phase)).toEqual([
-    "down",
-    "move",
-    "move",
-    "up",
-    "down",
-    "move",
-    "up",
+  expect(touch.mock.calls.map(([phase, { y }]) => [phase, +y.toFixed(2)])).toEqual([
+    ["down", 0.8],
+    ["move", 0.5],
+    ["move", 0.2],
+    ["move", 0.05],
+    ["up", 0.05],
+    ["down", 0.8],
+    ["move", 0.65],
+    ["move", 0.35],
+    ["up", 0.35],
   ]);
-  expect(touch.mock.calls.every(([, { y }]) => y >= 0.05 && y <= 0.95)).toBe(true);
+});
+
+it("plays a scroll larger than the room before an edge as several drags", () => {
+  const touch = vi.fn();
+  const drag = createWheelDrag(touch);
+  drag.scroll({ dx: 0, dy: 1, x: 0.5, y: 0.5 });
+  vi.runAllTimers();
+  const calls = touch.mock.calls.map(([phase, { y }]) => [phase, +y.toFixed(2)]);
+  expect(calls).toEqual([
+    ["down", 0.5],
+    ["move", 0.05],
+    ["up", 0.05],
+    ["down", 0.5],
+    ["move", 0.05],
+    ["up", 0.05],
+    ["down", 0.5],
+    ["move", 0.4],
+    ["up", 0.4],
+  ]);
 });
 
 it("starts a native scroll only past the touch slop, so a nudge never lands as a tap", () => {
