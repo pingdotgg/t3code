@@ -2850,6 +2850,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    const selfSignedIdentity = Option.getOrUndefined(
+      yield* Config.String("T3CODE_MACOS_SIGNING_IDENTITY").pipe(Config.option),
+    )?.trim();
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -2893,7 +2896,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           role: "Viewer",
         },
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : { identity: "-" }),
+      ...(signed
+        ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+        : selfSignedIdentity
+          ? // electron-builder's own lookup rejects untrusted certificates; "-" skips it and still calls the hook.
+            { identity: "-", sign: path.join(repoRoot, "scripts/sign-macos-self-signed.ts") }
+          : { identity: "-" }),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,

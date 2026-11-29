@@ -701,6 +701,52 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
+  it.effect(
+    "signs an unsigned macOS build with the self-signed release certificate when named",
+    () =>
+      Effect.gen(function* () {
+        const unsigned = yield* createBuildConfig(
+          "mac",
+          "zip",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const developerId = yield* createBuildConfig(
+          "mac",
+          "zip",
+          "1.2.3",
+          true,
+          false,
+          undefined,
+          undefined,
+        );
+
+        assert.nestedPropertyVal(unsigned, "mac.identity", "-");
+        assert.nestedPropertyVal(
+          unsigned,
+          "mac.sign",
+          NodePath.join(import.meta.dirname, "sign-macos-self-signed.ts"),
+        );
+        assert.notProperty(developerId.mac, "identity");
+        assert.nestedPropertyVal(
+          developerId,
+          "mac.sign",
+          NodePath.join(import.meta.dirname, "sign-macos.ts"),
+        );
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: { T3CODE_MACOS_SIGNING_IDENTITY: "228EC1B5D4D502686A4590AC247F6FF8CFC9977C" },
+            }),
+          ),
+        ),
+      ),
+  );
+
   it.effect.each([
     { name: "without passkey signing options", passkeys: undefined },
     {
@@ -2073,6 +2119,7 @@ const WorkflowStep = Schema.Struct({
   name: Schema.optional(Schema.String),
   run: Schema.optional(Schema.String),
   "working-directory": Schema.optional(Schema.String),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 const WorkflowJob = Schema.Struct({
   needs: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
@@ -2128,10 +2175,13 @@ const sha256Hex = (content: string) =>
   NodeCrypto.createHash("sha256").update(content).digest("hex");
 
 it.layer(NodeServices.layer)("fork release workflow", (it) => {
-  it.effect("triggers only on v*.*.* tag pushes, with no schedule or manual publish path", () =>
+  it.effect("releases on every push to main and on a manual run, never on a schedule", () =>
     Effect.gen(function* () {
       const workflow = yield* loadWorkflow("rucode-release.yml");
-      assert.deepStrictEqual(workflow.on, { push: { tags: ["v*.*.*"] } });
+      assert.deepStrictEqual(workflow.on, {
+        push: { branches: ["main"] },
+        workflow_dispatch: null,
+      });
     }),
   );
 
@@ -2145,7 +2195,7 @@ it.layer(NodeServices.layer)("fork release workflow", (it) => {
     }),
   );
 
-  it.effect("creates the release as a draft on the tag that was pushed", () =>
+  it.effect("publishes the release as latest, tagged on the commit that was built", () =>
     Effect.gen(function* () {
       const workflow = yield* loadWorkflow("rucode-release.yml");
       const step = workflowStep(
@@ -2153,8 +2203,9 @@ it.layer(NodeServices.layer)("fork release workflow", (it) => {
         "release",
         (s) => s.run?.includes("gh release create") ?? false,
       );
-      assert.include(step.run, "--draft");
-      assert.include(step.run, "--verify-tag");
+      assert.include(step.run, '--target "$GITHUB_SHA"');
+      assert.include(step.run, "--latest");
+      assert.notInclude(step.run, "--draft");
     }),
   );
 
@@ -2170,7 +2221,7 @@ it.layer(NodeServices.layer)("fork release workflow", (it) => {
       }),
   );
 
-  it.effect("packages the macOS app unsigned and without GITHUB_REPOSITORY", () =>
+  it.effect("packages the macOS app with its update feed and the pinned certificate", () =>
     Effect.gen(function* () {
       const workflow = yield* loadWorkflow("rucode-release.yml");
       const step = workflowStep(
@@ -2178,86 +2229,104 @@ it.layer(NodeServices.layer)("fork release workflow", (it) => {
         "desktop-macos-arm64",
         (s) => s.run?.includes("dist:desktop:artifact") ?? false,
       );
-      assert.match(step.run!.trim(), /^env -u GITHUB_REPOSITORY vp run dist:desktop:artifact /);
+      assert.match(step.run!.trim(), /^vp run dist:desktop:artifact /);
       assert.notInclude(step.run, "--signed");
+      assert.strictEqual(
+        step.env?.T3CODE_MACOS_SIGNING_IDENTITY,
+        "${{ env.MACOS_SIGNING_IDENTITY }}",
+      );
     }),
   );
 
-  it.effect("writes SHA256SUMS that name both assets, and refuses a release missing either", () =>
+  it.effect(
+    "writes SHA256SUMS that name both assets, and refuses a release missing any asset",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workflow = yield* loadWorkflow("rucode-release.yml");
+        const step = workflowStep(workflow, "release", (s) => s.name === "Write checksums");
+        const archiveName = cliArchiveFileName("1.2.3", "linux-x64");
+        const appName = desktopAppArchiveFileName("1.2.3", DESKTOP_APP_ARCHIVE_ARCH);
+        const archiveBytes = "server archive bytes";
+        const appBytes = "mac app bytes";
+        const manifest = { "latest-mac.yml": "version: 1.2.3\n" };
+
+        const runIn = Effect.fn("runChecksumStep")(function* (files: Record<string, string>) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checksums-" });
+          const cwd = path.join(root, step["working-directory"] ?? ".");
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          for (const [name, content] of Object.entries(files)) {
+            yield* fs.writeFileString(path.join(cwd, name), content);
+          }
+          const exitCode = yield* runWorkflowScript(step.run!, { cwd, env: {} });
+          return { exitCode, sums: path.join(cwd, "SHA256SUMS") };
+        });
+
+        const both = yield* runIn({
+          [archiveName]: archiveBytes,
+          [appName]: appBytes,
+          ...manifest,
+        });
+        assert.strictEqual(both.exitCode, 0);
+        const checksums = parseChecksums(yield* fs.readFileString(both.sums));
+        assert.strictEqual(checksums.size, 2);
+        assert.strictEqual(checksums.get(archiveName), sha256Hex(archiveBytes));
+        assert.strictEqual(checksums.get(appName), sha256Hex(appBytes));
+
+        const noApp = yield* runIn({ [archiveName]: archiveBytes, ...manifest });
+        assert.notStrictEqual(noApp.exitCode, 0);
+        assert.isFalse(yield* fs.exists(noApp.sums));
+
+        const noArchive = yield* runIn({ [appName]: appBytes, ...manifest });
+        assert.notStrictEqual(noArchive.exitCode, 0);
+
+        const noManifest = yield* runIn({ [archiveName]: archiveBytes, [appName]: appBytes });
+        assert.notStrictEqual(noManifest.exitCode, 0);
+        assert.isFalse(yield* fs.exists(noManifest.sums));
+
+        const neither = yield* runIn({});
+        assert.notStrictEqual(neither.exitCode, 0);
+      }),
+  );
+
+  it.effect("numbers a release one patch after the newest exact SemVer tag", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workflow = yield* loadWorkflow("rucode-release.yml");
-      const step = workflowStep(workflow, "release", (s) => s.name === "Write checksums");
-      const archiveName = cliArchiveFileName("1.2.3", "linux-x64");
-      const appName = desktopAppArchiveFileName("1.2.3", DESKTOP_APP_ARCHIVE_ARCH);
-      const archiveBytes = "server archive bytes";
-      const appBytes = "mac app bytes";
-
-      const runIn = Effect.fn("runChecksumStep")(function* (files: Record<string, string>) {
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checksums-" });
-        const cwd = path.join(root, step["working-directory"] ?? ".");
-        yield* fs.makeDirectory(cwd, { recursive: true });
-        for (const [name, content] of Object.entries(files)) {
-          yield* fs.writeFileString(path.join(cwd, name), content);
-        }
-        const exitCode = yield* runWorkflowScript(step.run!, { cwd, env: {} });
-        return { exitCode, sums: path.join(cwd, "SHA256SUMS") };
-      });
-
-      const both = yield* runIn({ [archiveName]: archiveBytes, [appName]: appBytes });
-      assert.strictEqual(both.exitCode, 0);
-      const checksums = parseChecksums(yield* fs.readFileString(both.sums));
-      assert.strictEqual(checksums.size, 2);
-      assert.strictEqual(checksums.get(archiveName), sha256Hex(archiveBytes));
-      assert.strictEqual(checksums.get(appName), sha256Hex(appBytes));
-
-      const noApp = yield* runIn({ [archiveName]: archiveBytes });
-      assert.notStrictEqual(noApp.exitCode, 0);
-      assert.isFalse(yield* fs.exists(noApp.sums));
-
-      const noArchive = yield* runIn({ [appName]: appBytes });
-      assert.notStrictEqual(noArchive.exitCode, 0);
-
-      const neither = yield* runIn({});
-      assert.notStrictEqual(neither.exitCode, 0);
-    }),
-  );
-
-  it.effect("derives the version from an exact SemVer tag and rejects anything else", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* loadWorkflow("rucode-release.yml");
-      const step = workflowStep(workflow, "version", (s) => s.id === "derive");
+      const step = workflowStep(workflow, "version", (s) => s.id === "next");
       const devTag = releaseTag(
         devBuildVersion("1.2.3", "0123456789abcdef0123456789abcdef01234567"),
       );
 
-      const deriveFrom = Effect.fn("deriveVersion")(function* (tag: string) {
+      const nextAfter = Effect.fn("nextVersion")(function* (tags: ReadonlyArray<string>) {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-version-" });
+        const bin = path.join(root, "bin");
         const output = path.join(root, "output");
+        yield* fs.makeDirectory(bin);
+        yield* fs.writeFileString(path.join(root, "tags"), tags.map((tag) => `${tag}\n`).join(""));
+        yield* fs.writeFileString(path.join(bin, "gh"), `#!/bin/sh\ncat "${root}/tags"\n`);
+        yield* fs.chmod(path.join(bin, "gh"), 0o755);
         yield* fs.writeFileString(output, "");
         const exitCode = yield* runWorkflowScript(step.run!, {
           cwd: root,
-          env: { TAG: tag, GITHUB_OUTPUT: output },
+          env: {
+            PATH: `${bin}:/usr/bin:/bin`,
+            GH_REPO: "acme/app",
+            GITHUB_OUTPUT: output,
+          },
         });
-        return { exitCode, output: yield* fs.readFileString(output) };
+        assert.strictEqual(exitCode, 0);
+        return yield* fs.readFileString(output);
       });
 
-      const accepted = yield* deriveFrom("v1.2.3");
-      assert.strictEqual(accepted.exitCode, 0);
-      assert.strictEqual(accepted.output, "version=1.2.3\n");
-
-      const prerelease = yield* deriveFrom("v1.2.3-rc.1");
-      assert.strictEqual(prerelease.exitCode, 0);
-      assert.strictEqual(prerelease.output, "version=1.2.3-rc.1\n");
-
-      for (const tag of [devTag, "v1.2", "1.2.3", "v01.2.3", "v1.2.3+build.5", "v1.2.3-"]) {
-        const rejected = yield* deriveFrom(tag);
-        assert.notStrictEqual(rejected.exitCode, 0, tag);
-        assert.strictEqual(rejected.output, "", tag);
-      }
+      assert.strictEqual(yield* nextAfter(["v0.1.9", "v0.1.13", "v0.1.12"]), "version=0.1.14\n");
+      assert.strictEqual(
+        yield* nextAfter(["v1.2.9", "v1.2.10", "v1.3.0-rc.1", devTag, "v2.0", "release-9"]),
+        "version=1.2.11\n",
+      );
+      assert.strictEqual(yield* nextAfter([]), "version=0.0.1\n");
     }),
   );
 

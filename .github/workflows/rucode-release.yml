@@ -1,51 +1,50 @@
 name: RuCode release
 
-# Unsigned macOS arm64 app plus the Linux x64 server archive, published as a
-# draft release that a maintainer reviews and publishes by hand.
+# Every push to main publishes the next patch release: the macOS arm64 app with
+# its update manifest, and the Linux x64 server archive.
 
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One release at a time, so each run numbers itself after the last published tag.
 concurrency:
-  group: rucode-release-${{ github.ref }}
+  group: rucode-release
   cancel-in-progress: false
 
 env:
   # Forks have no upstream telemetry channel; release.yml stamps forks the same way.
   T3CODE_TELEMETRY_CHANNEL: dev
+  # Installed apps accept an update only when this certificate signed it. Changing it
+  # strands every install on its current version until it is reinstalled by hand.
+  MACOS_SIGNING_IDENTITY: B7534F60A0C2898DE473B7465D4415BCE9913B21
 
 jobs:
   version:
-    name: Derive version
+    name: Next version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.derive.outputs.version }}
+      version: ${{ steps.next.outputs.version }}
     steps:
-      # A `-dev.` tag would match v*.*.* but names a Dev build, which is built
-      # from source on the machine that uses it and never released.
-      - name: Derive version from tag
-        id: derive
+      - name: Bump the patch of the newest release tag
+        id: next
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
-          if [[ ! "$TAG" =~ $semver ]]; then
-            echo "::error::Tag '$TAG' is not v followed by an exact SemVer version."
-            exit 1
-          fi
-          if [[ "$TAG" == *-dev.* ]]; then
-            echo "::error::Tag '$TAG' names a Dev build, which is never released."
-            exit 1
-          fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          latest=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[].name' \
+            | { grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || true; } \
+            | sort -V | tail -n 1)
+          IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
+          echo "version=${major#v}.${minor}.$((patch + 1))" >> "$GITHUB_OUTPUT"
 
   server-linux-x64:
     name: Build Linux x64 server archive
@@ -177,24 +176,75 @@ jobs:
       - name: Build resource monitor
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-apple-darwin
 
-      # Unsigned builds are ad-hoc signed by the build script. GITHUB_REPOSITORY
-      # is unset so electron-builder writes no publish feed: upstream's
-      # electron-updater cannot install an unsigned build.
+      # codesign finds an identity only in a keychain on the user search list.
+      - name: Import the release signing certificate
+        shell: bash
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$P12_BASE64" || -z "$P12_PASSWORD" ]]; then
+            echo "::error::MACOS_SIGNING_P12_BASE64 and MACOS_SIGNING_P12_PASSWORD must be set: installed apps reject an update without this signature."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/rucode-signing.keychain-db"
+          certificate="$RUNNER_TEMP/rucode-signing.p12"
+          keychain_password=$(openssl rand -hex 16)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$certificate"
+          security import "$certificate" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$certificate"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          read -r -a existing <<< "$(security list-keychains -d user | tr -d '"' | xargs)"
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          security find-identity -p codesigning "$keychain" | grep -F "$MACOS_SIGNING_IDENTITY"
+
+      # GITHUB_REPOSITORY gives the app its update feed and makes electron-builder write latest-mac.yml.
       - name: Package macOS app
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
-        run: env -u GITHUB_REPOSITORY vp run dist:desktop:artifact --platform mac --target zip --arch arm64 --build-version "$VERSION" --skip-build --verbose
+          T3CODE_MACOS_SIGNING_IDENTITY: ${{ env.MACOS_SIGNING_IDENTITY }}
+        run: vp run dist:desktop:artifact --platform mac --target zip --arch arm64 --build-version "$VERSION" --skip-build --verbose
+
+      - name: Check the app can update installed copies
+        shell: bash
+        run: |
+          set -euo pipefail
+          zips=(release/*.zip)
+          [[ ${#zips[@]} -eq 1 && -f release/latest-mac.yml ]]
+          unpacked="$RUNNER_TEMP/unpacked-app"
+          mkdir -p "$unpacked"
+          ditto -x -k "${zips[0]}" "$unpacked"
+          apps=("$unpacked"/*.app)
+          codesign --verify --deep --strict "${apps[0]}"
+          requirement=$(codesign -d -r- "${apps[0]}" 2>&1 | sed -n 's/^#* *designated => //p')
+          expected="identifier \"io.github.mayberuk.rucode\" and certificate leaf = H\"$(tr 'A-F' 'a-f' <<< "$MACOS_SIGNING_IDENTITY")\""
+          if [[ "$requirement" != "$expected" ]]; then
+            echo "::error::Designated requirement is '$requirement', expected '$expected'."
+            exit 1
+          fi
+          feed="${apps[0]}/Contents/Resources/app-update.yml"
+          grep -qx "provider: github" "$feed"
+          grep -qx "owner: ${GITHUB_REPOSITORY%/*}" "$feed"
+          grep -qx "repo: ${GITHUB_REPOSITORY#*/}" "$feed"
+          grep -qx "version: $VERSION" release/latest-mac.yml
 
       - name: Upload macOS app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-mac-arm64
-          path: release/*.zip
+          path: |
+            release/*.zip
+            release/*.zip.blockmap
+            release/latest-mac.yml
           if-no-files-found: error
           compression-level: 0
 
   release:
-    name: Create draft release
+    name: Publish release
     needs: [version, server-linux-x64, desktop-macos-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -203,7 +253,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      TAG: v${{ needs.version.outputs.version }}
     steps:
       - name: Download server archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -225,12 +275,12 @@ jobs:
           shopt -s nullglob
           archives=(t3-*.tar.gz)
           apps=(T3-Code-*.zip)
-          if [[ ${#archives[@]} -eq 0 || ${#apps[@]} -eq 0 ]]; then
-            echo "::error::Release needs both the server archive and the macOS zip."
+          if [[ ${#archives[@]} -eq 0 || ${#apps[@]} -eq 0 || ! -f latest-mac.yml ]]; then
+            echo "::error::Release needs the server archive, the macOS zip and latest-mac.yml."
             exit 1
           fi
           sha256sum "${archives[@]}" "${apps[@]}" > SHA256SUMS
 
-      # --verify-tag stops gh from creating a tag the push did not make.
-      - name: Create draft release
-        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes release-assets/*
+      # The app's updater reads latest-mac.yml from the newest published, non-prerelease release.
+      - name: Publish release
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest release-assets/*
