@@ -813,7 +813,7 @@ export const layer = Layer.effect(
           if (rows.length === 0) {
             return yield* taskError("Schedule task not found.", { taskId: task.id });
           }
-          if (!requireExisting && !liveTaskGenerations.has(task.id)) {
+          if (!requireExisting) {
             liveTaskGenerations.set(task.id, ++nextTaskGeneration);
           }
         }),
@@ -985,14 +985,25 @@ export const layer = Layer.effect(
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
       if (run.status === "completed") {
-        const removed = yield* sql`
-          DELETE FROM scheduled_tasks
-          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
-            AND last_run_status = 'succeeded' AND next_run_at IS NULL
-            AND json_extract(schedule_json, '$.type') = 'once'
-            AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
-          RETURNING task_id
-        `;
+        const removed = yield* withTaskLifecycleLock(
+          taskId,
+          sql`
+            DELETE FROM scheduled_tasks
+            WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+              AND last_run_status = 'succeeded' AND next_run_at IS NULL
+              AND json_extract(schedule_json, '$.type') = 'once'
+              AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
+            RETURNING task_id
+          `.pipe(
+            Effect.tap((rows) =>
+              rows.length > 0
+                ? Effect.sync(() => {
+                    liveTaskGenerations.delete(taskId);
+                  })
+                : Effect.void,
+            ),
+          ),
+        );
         if (removed.length > 0) yield* notifyChanged;
         return;
       }
@@ -1886,38 +1897,53 @@ export const layer = Layer.effect(
     const deleteForThread = Effect.fn("ScheduledTaskService.deleteForThread")(function* (
       threadId: ThreadId,
     ) {
-      // Check the current binding in the transaction: an automation may have
-      // been unbound or moved since thread deletion queued this cleanup.
-      const removed = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            yield* sql`
-            DELETE FROM scheduled_task_webhook_deliveries
-            WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
-          `;
-            return yield* sql<{ task_id: ScheduledTaskId }>`
-            DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING task_id
-          `;
-          }),
-        )
-        .pipe(
-          Effect.mapError((cause) =>
-            taskError("Could not delete thread's schedule tasks.", { cause }),
-          ),
-        );
-      yield* Effect.forEach(
-        removed,
-        ({ task_id }) =>
-          withTaskLifecycleLock(
-            task_id,
-            Effect.sync(() => {
-              liveTaskGenerations.delete(task_id);
-            }),
-          ).pipe(Effect.andThen(forgetWebhookTask(task_id))),
-        {
-          discard: true,
-        },
+      // Check the current binding under each task's lifecycle lock so deletion and
+      // generation invalidation stay atomic against concurrent saves and dispatches.
+      const candidates = yield* sql<{ readonly task_id: ScheduledTaskId }>`
+        SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId}
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not delete thread's schedule tasks.", { cause }),
+        ),
       );
+      const removed: Array<ScheduledTaskId> = [];
+      for (const { task_id } of candidates) {
+        const deleted = yield* withTaskLifecycleLock(
+          task_id,
+          sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const deletedRows = yield* sql<{ readonly task_id: ScheduledTaskId }>`
+                  DELETE FROM scheduled_tasks
+                  WHERE task_id = ${task_id} AND thread_id = ${threadId}
+                  RETURNING task_id
+                `;
+                if (deletedRows.length > 0) {
+                  yield* sql`
+                    DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${task_id}
+                  `;
+                }
+                return deletedRows.length > 0;
+              }),
+            )
+            .pipe(
+              Effect.tap((wasDeleted) =>
+                wasDeleted
+                  ? Effect.sync(() => {
+                      liveTaskGenerations.delete(task_id);
+                    })
+                  : Effect.void,
+              ),
+              Effect.mapError((cause) =>
+                taskError("Could not delete thread's schedule tasks.", { taskId: task_id, cause }),
+              ),
+            ),
+        );
+        if (deleted) {
+          removed.push(task_id);
+          yield* forgetWebhookTask(task_id);
+        }
+      }
       if (removed.length > 0) yield* notifyChanged;
     });
 
