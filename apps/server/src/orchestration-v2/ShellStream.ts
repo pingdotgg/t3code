@@ -533,8 +533,21 @@ export type ShellApplicationEvent =
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
-const ACKNOWLEDGED_THREAD_EVENT =
-  /^thread\.((un)?(settled|snoozed|pinned)|auto-settle-set|(pin|active)-reordered|model-selection-updated|provider-switched)$/;
+const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
+  OrchestrationV2StoredEvent["event"]["type"]
+>([
+  "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.auto-settle-set",
+  "thread.pinned",
+  "thread.unpinned",
+  "thread.pin-reordered",
+  "thread.active-reordered",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+]);
 
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
@@ -577,7 +590,7 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
     : {
         sequence: stored.sequence,
         event: { threadId: stored.event.threadId },
-        ...(ACKNOWLEDGED_THREAD_EVENT.test(stored.event.type) && { acknowledgesCommand: true }),
+        ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
       };
 }
 
