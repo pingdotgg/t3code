@@ -714,7 +714,11 @@ export const make = Effect.gen(function* () {
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      return Result.succeed(authorized(issued.token, opened.success, yield* Fiber.join(reading)));
+      return yield* Fiber.join(reading).pipe(
+        Effect.mapError((error): RemoteEnvironmentAuthError | ConnectionAttemptError => error),
+        Effect.map((descriptor) => authorized(issued.token, opened.success, descriptor)),
+        Effect.result,
+      );
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {

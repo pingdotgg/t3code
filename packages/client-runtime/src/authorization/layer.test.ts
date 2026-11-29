@@ -58,13 +58,20 @@ const BOOTSTRAP: RelayEnvironmentConnectResponse = {
 
 type RecordedResponse = Response | ((init: RequestInit) => Response | Promise<Response>);
 
-function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: object) {
+type RecordedDescriptor = object | ((url: string) => Response);
+
+function recordedFetch(
+  responses: ReadonlyArray<RecordedResponse>,
+  descriptor?: RecordedDescriptor,
+) {
   const calls: Array<readonly [RequestInfo | URL, RequestInit]> = [];
   let responseIndex = 0;
   const fetchFn = ((input, init) => {
     calls.push([input, init ?? {}]);
     if (descriptor !== undefined && String(input).endsWith("/.well-known/t3/environment")) {
-      return Promise.resolve(Response.json(descriptor));
+      return Promise.resolve(
+        typeof descriptor === "function" ? descriptor(String(input)) : Response.json(descriptor),
+      );
     }
     const response = responses[responseIndex++];
     return response === undefined
@@ -122,7 +129,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly initialToken?: TokenStore.RemoteDpopAccessToken;
   readonly responses: ReadonlyArray<RecordedResponse>;
   /** Answers every descriptor read, so one that runs beside a ticket does not shift `responses`. */
-  readonly descriptor?: object;
+  readonly descriptor?: RecordedDescriptor;
   readonly bootstrap?: RelayEnvironmentConnectResponse;
   readonly beforeBootstrap?: Effect.Effect<void, ManagedRelay.ManagedRelayClientError>;
   readonly beforePut?: Effect.Effect<void>;
@@ -1005,6 +1012,43 @@ describe("RemoteEnvironmentAuthorization", () => {
       );
       expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(2);
       expect(requestsTo(harness, "/oauth/token")).toBe(1);
+    }),
+  );
+
+  it.effect("refreshes a cached endpoint when its descriptor read fails", () =>
+    Effect.gen(function* () {
+      const freshEndpoint = {
+        ...ENDPOINT,
+        httpBaseUrl: "https://fresh-environment.example.test",
+        wsBaseUrl: "wss://fresh-environment.example.test",
+      };
+      const harness = yield* makeHarness({
+        initialToken: persistedToken(),
+        bootstrap: { ...BOOTSTRAP, endpoint: freshEndpoint },
+        descriptor: (url) =>
+          url.startsWith(ENDPOINT.httpBaseUrl)
+            ? new Response("bad gateway", { status: 502 })
+            : Response.json(DESCRIPTOR),
+        responses: [
+          websocketTicket("old-ticket"),
+          accessToken("replacement-access-token"),
+          websocketTicket("replacement-ticket"),
+        ],
+      });
+
+      const authorized = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote.authorizeDpop({
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        });
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(authorized.socketUrl).toContain("wsTicket=replacement-ticket");
+      expect(authorized.socketUrl).toContain(freshEndpoint.wsBaseUrl);
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
+      expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.accessToken).toBe(
+        "replacement-access-token",
+      );
     }),
   );
 
