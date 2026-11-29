@@ -27,7 +27,8 @@ import {
   pullRequestActionLabel,
   resolveMergeMethod,
 } from "./pullRequestActions";
-import { pullRequestStackMerge, singlePullRequestMergeAllowed } from "./pullRequestStack";
+import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
+import { pullRequestStackMerge } from "./pullRequestStack";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";

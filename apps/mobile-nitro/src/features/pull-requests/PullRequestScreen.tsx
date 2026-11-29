@@ -19,6 +19,7 @@ import type {
   PullRequestActivity,
   PullRequestDetail,
   PullRequestReviewGuideStop,
+  PullRequestStack,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -70,9 +71,11 @@ import {
   PullRequestHeader,
   PullRequestLabels,
   PullRequestOverviewLoading,
+  PullRequestStackCard,
   PullRequestStatusCard,
   type Section,
 } from "./PullRequestOverview.tsx";
+import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
 import { pullRequestActivityEvents, type ActivityEvent } from "./pullRequestTimeline.ts";
@@ -104,6 +107,13 @@ type Rows = {
   };
   labels: { readonly pr: PullRequestDetail };
   agent: { readonly pr: PullRequestDetail };
+  /** The stack and whether it is open, so the row re-lays out when either changes. */
+  stack: {
+    readonly pr: PullRequestDetail;
+    readonly stack: PullRequestStack;
+    readonly open: boolean;
+    readonly fresh: boolean;
+  };
   description: { readonly pr: PullRequestDetail; readonly expanded: boolean };
   filesHeading: { readonly summary: string };
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
@@ -290,6 +300,7 @@ const renderers: ListRenderers<Rows> = {
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
   agent: ({ item }) => <AgentRow pr={item.data.pr} />,
+  stack: ({ item }) => <PullRequestStackCard pr={item.data.pr} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
   filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
   file: ({ item }) => <FileRow {...item.data} />,
@@ -439,6 +450,7 @@ export function PullRequestScreen() {
   const guidesEnabled = useReviewGuidesEnabled(params);
   const section = chosenSection === "guide" && !guidesEnabled ? "overview" : chosenSection;
   const guide = useReviewGuide(params, section === "guide");
+  const stackState = usePullRequestStack(params, pr);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const visibility = useAtomValue(activityVisibility);
   const [view, setView] = useState({
@@ -508,6 +520,17 @@ export function PullRequestScreen() {
       { type: "header", key: "header", data: { pr, section, nowMs } },
     ];
     if (section === "overview") {
+      if (stackState.stack !== null)
+        items.push({
+          type: "stack",
+          key: "stack",
+          data: {
+            pr,
+            stack: stackState.stack,
+            open: expanded.has("stack"),
+            fresh: stackState.isFresh,
+          },
+        });
       items.push(
         { type: "status", key: "status", data: { pr, activity, expanded } },
         { type: "labels", key: "labels", data: { pr } },
@@ -599,6 +622,8 @@ export function PullRequestScreen() {
     guideRows,
     pr,
     rows,
+    stackState.stack,
+    stackState.isFresh,
     section,
     term,
     viewed,
@@ -748,6 +773,7 @@ export function PullRequestScreen() {
     section,
     selectSection: setSection,
     guidesEnabled,
+    stack: stackState,
     expanded,
     toggleExpanded: (key) =>
       setExpanded((current) => {

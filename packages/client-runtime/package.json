@@ -643,6 +643,10 @@
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"
     },
+    "./pull-request-stack": {
+      "types": "./src/pullRequestStack.ts",
+      "default": "./src/pullRequestStack.ts"
+    },
     "./pull-request-agent-tasks": {
       "types": "./src/pullRequestAgentTasks.ts",
       "default": "./src/pullRequestAgentTasks.ts"

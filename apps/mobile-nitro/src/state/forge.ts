@@ -4,7 +4,10 @@ import {
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
 } from "@t3tools/client-runtime/state/issues";
-import { createPullRequestEnvironmentAtoms } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  createPullRequestEnvironmentAtoms,
+  createPullRequestStackAtomFamily,
+} from "@t3tools/client-runtime/state/pull-requests";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -20,6 +23,11 @@ import { environmentPresentations } from "./environments.ts";
 
 /** Pull request reads and commands. The trial keeps no pages past each listing's head. */
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime);
+/** A pull request's stack as its host reports it; `answered` says this session has that answer. */
+export const pullRequestStackAtom = createPullRequestStackAtomFamily(
+  connectionAtomRuntime,
+  pullRequests.refreshes,
+);
 
 export const issues = createIssueEnvironmentAtoms(connectionAtomRuntime);
 

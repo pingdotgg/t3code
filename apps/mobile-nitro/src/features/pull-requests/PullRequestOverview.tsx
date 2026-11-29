@@ -20,7 +20,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
-import { labelColor } from "../forge/ForgeUI.tsx";
+import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
+import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import {
@@ -46,6 +47,7 @@ import {
   resolveMergeMethod,
   toneColor,
 } from "./pullRequestPresentation.ts";
+import { pullRequestStackMerge, type PullRequestStackState } from "./pullRequestStack.ts";
 import { PullRequestReactionPills } from "./PullRequestTimeline.tsx";
 import {
   Avatar,
@@ -69,6 +71,7 @@ export type OverviewContextValue = {
   readonly selectSection: (section: Section) => void;
   /** The server writes review guides, so the Guide tab shows. */
   readonly guidesEnabled: boolean;
+  readonly stack: PullRequestStackState;
   readonly expanded: ReadonlySet<string>;
   readonly toggleExpanded: (key: string) => void;
 };
@@ -455,7 +458,7 @@ let lastMergeMethod: PullRequestMergeMethod | undefined;
 
 function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
-  const { params, permissions, action: stateAction } = useOverview();
+  const { params, permissions, action: stateAction, stack } = useOverview();
   const { pr } = props;
   const term = stateAction.term;
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
@@ -463,11 +466,36 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const pending = useRef(false);
   const methods = allowedMergeMethods(pr);
   const method = resolveMergeMethod(pr, selectedMethod ?? lastMergeMethod ?? null);
-  const reason = !permissions.connected
-    ? "Reconnect to merge."
-    : mergeUnavailableReason(pr, permissions.canWrite);
+  // A merge through a stacked layer lands every open layer below it, as in apps/mobile.
+  const scope = stack.stack ? pullRequestStackMerge(stack.stack, pr.number, pr.provider) : null;
+  const canMergeSingle = singlePullRequestMergeAllowed({
+    supportsStackActions: stack.supportsStackActions,
+    hasStack: stack.stack !== null,
+    isFresh: stack.isFresh,
+  });
+  const checkingStack =
+    permissions.connected && stack.supportsStackActions && !stack.isFresh && stack.error === null;
+  const reason =
+    (!permissions.connected
+      ? "Reconnect to merge."
+      : mergeUnavailableReason(pr, permissions.canWrite)) ??
+    (stack.stack
+      ? !stack.supportsStackActions
+        ? "This environment can display stacks but cannot merge them."
+        : !stack.isFresh
+          ? "Refresh the stack before merging."
+          : (scope?.reason ?? null)
+      : !canMergeSingle
+        ? stack.error
+          ? "Couldn't check stack membership. Refresh before merging."
+          : "Checking stack membership…"
+        : null);
   const canMerge = !busy && method !== undefined && reason === null;
-  const label = method ? MERGE_METHOD_LABELS[method] : "Merge unavailable";
+  const label = method
+    ? scope && scope.layers.length > 1
+      ? `${MERGE_METHOD_LABELS[method]} stack (${scope.layers.length})`
+      : MERGE_METHOD_LABELS[method]
+    : "Merge unavailable";
   const nextAction =
     pr.state === "closed" ? "reopen" : pr.state === "open" && pr.isDraft ? "ready" : null;
   // States the button names itself, instead of a reason line under it.
@@ -499,9 +527,22 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                       : "Auto-merge pending",
                     icon: "clock",
                   }
-                : null;
+                : checkingStack && !busy
+                  ? { label: "Checking stack…", icon: "arrow.triangle.merge" }
+                  : null;
   const autoAction = pr.autoMergeEnabled ? "disable-auto-merge" : "enable-auto-merge";
-  const canAutoMerge = !busy && permissions.canWrite && canPerformPullRequestAction(pr, autoAction);
+  // A stack auto-merge request on this layer also covers the open layers below it.
+  const stackAutoMerge =
+    stack.stack !== null &&
+    stack.supportsStackActions &&
+    stack.isFresh &&
+    pr.capabilities.stackAutoMerge === true;
+  const canAutoMerge =
+    !busy &&
+    (autoAction === "disable-auto-merge" ||
+      (stack.stack ? stackAutoMerge && scope !== null && scope.reason === null : canMergeSingle)) &&
+    permissions.canWrite &&
+    canPerformPullRequestAction(pr, autoAction);
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -528,21 +569,37 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           ...(action !== "disable-auto-merge" && shownHeadSha
             ? { expectedHeadSha: shownHeadSha }
             : {}),
-          ...(action === "merge" && method
-            ? {
-                // The host is re-read right before merging; a method it no longer allows refuses.
-                resolveMergeMethod: (fresh: PullRequestDetail) => {
-                  if (
-                    !canPerformPullRequestAction(fresh, "merge") ||
-                    !allowedMergeMethods(fresh).includes(method)
-                  )
-                    throw new Error(`The ${term} changed. Refresh before merging.`);
-                  return method;
-                },
-              }
-            : action === "enable-auto-merge" && method
-              ? { mergeMethod: method }
-              : {}),
+          // A cancel needs no pinned heads, so it keeps the stack scope while the stack refreshes.
+          ...(stack.stack &&
+          ((action === "enable-auto-merge" && stackAutoMerge) ||
+            (action === "disable-auto-merge" &&
+              stack.supportsStackActions &&
+              pr.capabilities.stackAutoMerge === true))
+            ? { stackNumber: stack.stack.number }
+            : {}),
+          ...(action === "enable-auto-merge" && method && stackAutoMerge && scope
+            ? { expectedStackHeads: scope.heads, mergeMethod: method }
+            : action === "merge" && method && stack.stack && scope
+              ? {
+                  stackNumber: stack.stack.number,
+                  expectedStackHeads: scope.heads,
+                  mergeMethod: method,
+                }
+              : action === "merge" && method
+                ? {
+                    // The host is re-read right before merging; a method it no longer allows refuses.
+                    resolveMergeMethod: (fresh: PullRequestDetail) => {
+                      if (
+                        !canPerformPullRequestAction(fresh, "merge") ||
+                        !allowedMergeMethods(fresh).includes(method)
+                      )
+                        throw new Error(`The ${term} changed. Refresh before merging.`);
+                      return method;
+                    },
+                  }
+                : action === "enable-auto-merge" && method
+                  ? { mergeMethod: method }
+                  : {}),
         },
       },
       { reportFailure: false },
@@ -550,24 +607,33 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     pending.current = false;
     setBusy(false);
     refreshPullRequest(params);
+    // A stack can partly merge before the provider reports a failure.
+    stack.refresh();
     const failure = commandError(result);
     if (failure !== null) showAlert("Couldn't complete the merge action", failure);
   };
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     // The alert merges the head it was opened on.
     const shownHeadSha = pr.headSha;
+    const layers = scope?.layers.map((layer) => `#${layer.number}`).join(" → ") ?? "";
     const title =
       action === "merge"
-        ? `Merge ${term}?`
+        ? scope && scope.layers.length > 1
+          ? `Merge ${scope.layers.length} stack layers?`
+          : `Merge ${term}?`
         : action === "enable-auto-merge"
           ? "Enable auto-merge?"
           : "Disable auto-merge?";
     const message =
-      action === "enable-auto-merge"
-        ? `Merge #${pr.number} using ${method ?? ""} when its requirements are met. This may happen immediately.`
-        : action === "disable-auto-merge"
-          ? `Stop the provider from automatically merging this ${term}.`
-          : `Merge #${pr.number} into ${pr.baseBranch} using ${method ?? ""}.`;
+      action === "merge" && scope
+        ? `Merge ${layers} into ${stack.stack?.base ?? ""} using ${method ?? ""}. Layers above #${pr.number} stay open.`
+        : action === "enable-auto-merge" && stackAutoMerge && scope
+          ? `Merge ${layers} into ${stack.stack?.base ?? ""} using ${method ?? ""} once their requirements are met. This may happen immediately.`
+          : action === "enable-auto-merge"
+            ? `Merge #${pr.number} using ${method ?? ""} when its requirements are met. This may happen immediately.`
+            : action === "disable-auto-merge"
+              ? `Stop the provider from automatically merging this ${term}.`
+              : `Merge #${pr.number} into ${pr.baseBranch} using ${method ?? ""}.`;
     void confirmAction({
       title,
       message,
@@ -661,6 +727,74 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           {reason}
         </Text>
       ) : null}
+      {stack.error !== null && stack.supportsStackActions ? (
+        <TextButton label="Retry stack lookup" onPress={stack.refresh} />
+      ) : null}
+    </View>
+  );
+}
+
+/** apps/mobile's PullRequestStackCard: this layer's place in its stack, opening into the layers. */
+export function PullRequestStackCard(props: { readonly pr: PullRequestDetail }) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { params, stack: state, expanded, toggleExpanded } = useOverview();
+  const stack = state.stack;
+  if (stack === null) return null;
+  const open = expanded.has("stack");
+  const position = stack.layers.findIndex((layer) => layer.number === props.pr.number) + 1;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
+      <CardGroup>
+        <CardRow
+          key="stack"
+          title="Stack"
+          icon="square.stack.3d.up"
+          value={`${position} of ${stack.layers.length}${state.isFresh ? "" : " · saved"}`}
+          expanded={open}
+          onPress={() => toggleExpanded("stack")}
+        />
+        {open
+          ? stack.layers.map((layer, index) => {
+              const selected = layer.number === props.pr.number;
+              const status = pullRequestStatus({
+                state: layer.state,
+                isDraft: layer.isDraft === true,
+              });
+              return (
+                <CardRow
+                  key={`layer:${layer.number}`}
+                  title={layer.title ?? layer.headBranch}
+                  icon={status.icon}
+                  tint={toneColor(theme, status.tone)}
+                  value={selected ? "Current" : status.label}
+                  detail={`#${layer.number} · ${index + 1} of ${stack.layers.length}`}
+                  {...(selected
+                    ? {}
+                    : {
+                        onPress: () =>
+                          navigation.push("PullRequest", {
+                            ...params,
+                            number: layer.number,
+                            title: layer.title ?? `#${layer.number}`,
+                          }),
+                      })}
+                />
+              );
+            })
+          : null}
+        {open ? (
+          <Text
+            key="base"
+            fontSize={12}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
+          >
+            {`Base: ${stack.base}. Open a layer to review it or merge the stack through that layer.`}
+          </Text>
+        ) : null}
+      </CardGroup>
     </View>
   );
 }
