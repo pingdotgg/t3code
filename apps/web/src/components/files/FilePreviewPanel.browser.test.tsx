@@ -553,6 +553,106 @@ describe("source file scroll", () => {
     await vi.waitFor(lineIsCentered);
   });
 
+  it("defers large-file line reveals past the preview without blocking in-preview reveals or scroll persistence", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+    const lines = (prefix: string, count: number) =>
+      `${Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`).join("\n")}\n`;
+    const downloads = new Map<string, PromiseWithResolvers<Response>>();
+    const requested = new Map<string, PromiseWithResolvers<void>>();
+    const prepareLarge = (
+      relativePath: string,
+      prefix: string,
+      previewLines: number,
+      trailingNewline = true,
+    ) => {
+      const path = `/assets/${relativePath}`;
+      const download = Promise.withResolvers<Response>();
+      const req = Promise.withResolvers<void>();
+      downloads.set(path, download);
+      requested.set(path, req);
+      const preview = lines(prefix, previewLines);
+      state.file = {
+        relativePath,
+        contents: trailingNewline ? preview : preview.trimEnd(),
+        byteLength: 2_000_000,
+        truncated: true,
+      };
+      state.assetUrl = {
+        _tag: "Success",
+        url: path,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+      return { download, requested: req };
+    };
+    const realFetch = globalThis.fetch;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const path = new URL(String(input), location.href).pathname;
+      const pending = downloads.get(path);
+      if (pending) {
+        requested.get(path)?.resolve();
+        return pending.promise;
+      }
+      return realFetch(input, init);
+    });
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+    const row = (line: number) =>
+      document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+    const expectRevealed = (line: number) => {
+      const target = row(line);
+      const box = target?.getBoundingClientRect();
+      const viewport = scroller()!.getBoundingClientRect();
+      expect(target?.hasAttribute("data-file-link-reveal")).toBe(true);
+      expect(box).toBeDefined();
+      expect(box!.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(box!.bottom).toBeLessThanOrEqual(viewport.bottom);
+    };
+
+    const previewOnly = prepareLarge("preview-scroll.log", "preview", 100);
+    await using screen = await render(sized(filePreview("preview-scroll.log", null, null)));
+    await previewOnly.requested.promise;
+    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(1500));
+    scroller()!.scrollTop = 500;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(500));
+
+    state.file = {
+      relativePath: "/outside/other.txt",
+      contents: "other\n",
+      byteLength: 6,
+      truncated: false,
+    };
+    await screen.rerender(sized(filePreview("/outside/other.txt", null, null)));
+    await vi.waitFor(() => expect(row(1)?.textContent).toContain("other"));
+
+    state.file = {
+      relativePath: "preview-scroll.log",
+      contents: lines("preview", 100),
+      byteLength: 2_000_000,
+      truncated: true,
+    };
+    await screen.rerender(sized(filePreview("preview-scroll.log", null, null)));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(500));
+
+    const deferred = prepareLarge("large.log", "large", 100, false);
+    await screen.rerender(sized(filePreview("large.log", null, { line: 100, requestId: 1 })));
+    await deferred.requested.promise;
+    await vi.waitFor(() => expectRevealed(100));
+
+    await screen.rerender(sized(filePreview("large.log", null, { line: 90, requestId: 2 })));
+    await screen.rerender(sized(filePreview("large.log", null, { line: 450, requestId: 3 })));
+    await vi.waitFor(() =>
+      expect(
+        document
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector("[data-file-link-reveal]"),
+      ).toBeNull(),
+    );
+
+    deferred.download.resolve(new Response(lines("large", 500)));
+    await vi.waitFor(() => expectRevealed(450));
+  });
+
   it.each([
     {
       label: "keeps a downward drag whose anchor stays mounted across a window shift",
