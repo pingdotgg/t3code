@@ -38,7 +38,7 @@ import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { SHARED_REFUSAL, aborted } from "../lead/Audience.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import { onPersonJoined, tellStopped } from "../lead/ChatSharing.ts";
+import { finishPersonJoin, onPersonJoined } from "../lead/ChatSharing.ts";
 import { KinStop } from "../lead/KinStop.ts";
 import { outsideStamp, stampEvent } from "../lead/OutsideContent.ts";
 import { teamAgent } from "../lead/LeadAccess.ts";
@@ -323,23 +323,12 @@ const make = Effect.gen(function* () {
           TEAM_ROOM_MUTED,
         );
         const joined = yield* onPersonJoined({ orgId, chatId: room.chatId, personId }).pipe(access);
-        yield* sql.afterCommit(
-          Effect.gen(function* () {
-            for (const threadId of joined.threads)
-              yield* identity.endAgentThread({ orgId, threadId }).pipe(Effect.ignore);
-            if (Option.isSome(stop) && joined.turns.length > 0)
-              yield* stop.value.abortTurns(
-                orgId,
-                joined.turns.map((turn) => KinWakeupId.make(turn.wakeupId)),
-              );
-            if (joined.stopped.length > 0)
-              yield* tellStopped({ orgId, chatId: room.chatId, lines: joined.stopped }).pipe(
-                Effect.provideService(KinChatRepository, repo),
-                Effect.provideService(KinChatHub, hub),
-                Effect.ignore({ log: "Warn", message: "KinTeam.tellStopped" }),
-              );
-          }),
-        );
+        yield* finishPersonJoin(room, joined, {
+          identity,
+          repo,
+          hub,
+          ...(Option.isSome(stop) ? { stop: stop.value } : {}),
+        }).pipe(access);
       }
     for (const agent of all)
       if (

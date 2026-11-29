@@ -85,6 +85,7 @@ import { SESSION_REFUSAL, SHARED_THREAD_PREFIX, abortChatTurns } from "./Audienc
 import { fullSessionRefusal } from "./AgentSession.ts";
 import { inheritOutside, markOutside, outsideRead, outsideStamp } from "./OutsideContent.ts";
 import { onPersonJoined } from "./ChatSharing.ts";
+import { recordJoin } from "../chat/sharing.ts";
 import { socialSeatThread } from "../social/seat.ts";
 import * as TaskWake from "./TaskWake.ts";
 import { sensitiveShown, turnSensitive } from "../work/sensitiveReads.ts";
@@ -119,6 +120,7 @@ import {
 import * as HostBackup from "../hostBackup.ts";
 import * as PlatformError from "effect/PlatformError";
 import {
+  CARRIED_TURN_NOTE,
   KinLeadPrompt,
   KinLeadPromptError,
   SESSION_CHANGES_CAP,
@@ -2577,9 +2579,15 @@ describe("WakeupRunner", () => {
       "",
       "No standing rule applies now, including those you read earlier in this session.",
     ],
+    [
+      "Use the ISO currency code.",
+      "Write currency codes first.",
+      'They are now, in full: "Write currency codes first." This replaces every standing rule you read earlier in this session.',
+      "private",
+    ],
   ] as const)(
     "a standing change carries the whole new document, with no old wording or actor",
-    ([before, after, note]) => {
+    ([before, after, note, chat]) => {
       let rules: string = before;
       const reads: string[] = [];
       const beforeTurn = ({ threadId, runOrdinal }: ProviderAdapterV2TurnInput) =>
@@ -2587,10 +2595,13 @@ describe("WakeupRunner", () => {
           ? readCarryHook(threadId).pipe(Effect.tap((text) => Effect.sync(() => reads.push(text))))
           : Effect.void;
       return Effect.gen(function* () {
-        yield* seedCarry;
-        yield* wake("tidewater-first");
+        const sql = yield* seedCarry;
+        if (chat !== undefined)
+          yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+            VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+        yield* wake("tidewater-first", chat);
         rules = after;
-        yield* wake("tidewater-second");
+        yield* wake("tidewater-second", chat);
         assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
         assert.deepStrictEqual(yield* sessions(), [1, 1]);
         // The stamp's name is a git author string the pusher chose, so the line names no one.
@@ -3397,6 +3408,7 @@ describe("WakeupRunner", () => {
   it.effect.each([
     "worked",
     "owner group",
+    "owner group digest changed",
     "other chat",
     "failed",
     "chat only",
@@ -3416,7 +3428,7 @@ describe("WakeupRunner", () => {
     let standingPart = "Owner permission is active.";
     return Effect.gen(function* () {
       const room = scenario === "confined room";
-      const group = scenario === "owner group";
+      const group = scenario === "owner group" || scenario === "owner group digest changed";
       const sql = room ? yield* seedCarryRoom : yield* seedCarry;
       if (group)
         yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
@@ -3469,11 +3481,21 @@ describe("WakeupRunner", () => {
           };
         }),
       });
+      if (scenario === "owner group digest changed") {
+        // Adding an agent changes the digest without widening the human audience or ending the thread.
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, agent_id, role, joined_at)
+          VALUES ('room-lead', ${orgId}, 'room', 'agent', ${agentId}, 'member', '2026-11-26')`;
+      }
       yield* runCompaction;
       yield* runCompaction;
       const ledger = yield* sql`SELECT kind, thread_id, run_id, event_ids FROM kin_wakeups
         WHERE json_extract(carry_json, '$.action') = 'compaction'`;
-      if (scenario !== "worked" && scenario !== "other chat" && scenario !== "failed" && !group) {
+      if (
+        scenario !== "worked" &&
+        scenario !== "other chat" &&
+        scenario !== "failed" &&
+        scenario !== "owner group"
+      ) {
         assert.strictEqual(requests, 0);
         assert.deepStrictEqual(ledger, []);
         return;
@@ -3707,6 +3729,7 @@ describe("WakeupRunner", () => {
   it.effect.each([
     "interleave",
     "join",
+    "member join",
     "outside",
     "mixed",
     "steer",
@@ -3747,6 +3770,8 @@ describe("WakeupRunner", () => {
         const direct = yield* latest;
         yield* wake("dispatch-2", "private");
         const group = yield* latest;
+        const groupRequest =
+          scenario === "member join" ? carriedSend(yield* carryProjection) : undefined;
         if (scenario === "legacy") {
           assert.notEqual(direct.threadId, "kin:legacy");
           assert.notEqual(group.threadId, "kin:legacy");
@@ -3819,9 +3844,9 @@ describe("WakeupRunner", () => {
           assert.include(yield* latest, { reason: "other_chat", sent: "fresh" });
         }
         if (scenario === "restart") yield* wake("dispatch-team-before-restart", "team");
-        if (scenario === "join") {
+        if (scenario === "join" || scenario === "member join") {
           const chatId = KinChatId.make("private");
-          const personId = KinPersonId.make("meera");
+          const personId = KinPersonId.make(scenario === "join" ? "meera" : "zoya");
           yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
@@ -3842,10 +3867,25 @@ describe("WakeupRunner", () => {
           }
           yield* wake("dispatch-4", "private");
           const next = yield* latest;
-          if (scenario === "join") {
+          if (scenario === "join" || scenario === "member join") {
             assert.include(next, { sent: "fresh", reason: "members" });
             assert.notEqual(next.threadId, group.threadId);
-            yield* sql`UPDATE kin_chat_members SET left_at = '2026-11-29' WHERE member_id = 'private-meera'`;
+            if (scenario === "member join") {
+              const [audience] =
+                yield* sql`SELECT audience FROM kin_wakeups WHERE wakeup_id = ${next.wakeupId}`;
+              assert.deepStrictEqual(audience, { audience: "shared" });
+              const [old] = yield* sql<{
+                ended_at: string | null;
+              }>`SELECT ended_at FROM kin_agent_threads WHERE thread_id = ${group.threadId}`;
+              assert.isString(old?.ended_at);
+              const request = carriedSend(yield* carryProjection);
+              assert.include(groupRequest!.text, "Invented owner-only dispatch rule.");
+              assert.notInclude(request.text, "Invented owner-only dispatch rule.");
+              assert.notInclude(request.text, CARRIED_TURN_NOTE);
+              assert.notEqual(request.run.providerThreadId, groupRequest!.run.providerThreadId);
+              return;
+            }
+            yield* sql`UPDATE kin_chat_members SET left_at = '2026-11-29' WHERE member_id = 'private-new-reader'`;
             yield* wake("dispatch-after-leave", "private");
             assert.notEqual((yield* latest).threadId, group.threadId);
             return;
@@ -3891,6 +3931,9 @@ describe("WakeupRunner", () => {
       }).pipe(
         Effect.provide(
           carryHarness({
+            ...(scenario === "member join"
+              ? { includeRulebook: true, standingRules: () => "Invented owner-only dispatch rule." }
+              : {}),
             beforeTurn: ({ threadId }) => readCarryHook(threadId, current).pipe(Effect.asVoid),
             providerSteers: steers,
             holdRunning: () => (block ? hold : undefined),
@@ -3899,6 +3942,103 @@ describe("WakeupRunner", () => {
       );
     }).pipe(provideDeterministicTestRuntime),
   );
+
+  it.effect("a task from an ended owner group reports direct without adopting the old run", () =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        yield* wake("dispatch-direct");
+        const direct = (yield* carryRows).at(-1)!;
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+          VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+        yield* wake("dispatch-group", "private");
+        const asked = yield* carryProjection;
+        const task = yield* taskNotice(asked.thread.id, asked.runs[0]!, "dispatch");
+        yield* sql`UPDATE kin_agent_threads SET ended_at = '2026-11-29' WHERE thread_id = ${asked.thread.id}`;
+        const lane = yield* TaskWake.taskChat(asked.thread.id);
+        assert.strictEqual(lane?.chatId, "direct");
+        const { run: notice, message } = yield* task.dispatch;
+        yield* (yield* TaskWake.make).enqueue(message);
+        yield* Fiber.join(yield* run());
+        yield* Deferred.succeed(held, undefined);
+        const last = (yield* carryRows).at(-1)!;
+        assert.include(last, { sent: "fresh", reason: "other_chat" });
+        assert.notEqual(last.threadId, asked.thread.id);
+        assert.notEqual(last.threadId, direct.threadId);
+        const [answer] = yield* sql`SELECT w.run_id, json_extract(e.json, '$.chatId') AS chat
+          FROM kin_wakeups w JOIN kin_events e USING (org_id, wakeup_id)
+          WHERE w.wakeup_id = ${last.wakeupId}`;
+        assert.strictEqual(answer?.["chat"], "direct");
+        assert.isString(answer?.["run_id"]);
+        assert.notEqual(answer?.["run_id"], notice.id);
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            holdRunning: (ordinal) => (ordinal === 2 ? held : undefined),
+          }),
+        ),
+      );
+    }).pipe(provideDeterministicTestRuntime),
+  );
+
+  it.effect("an outside GitHub wake defaults to direct and marks only that session", () => {
+    let database: SqlClient.SqlClient | undefined;
+    const prepare: Memory.Memory["Service"]["prepareWakeup"] = (org, wakeupId) =>
+      Effect.gen(function* () {
+        if (database !== undefined && wakeupId !== undefined) {
+          const [github] = yield* database`SELECT 1 FROM kin_events
+            WHERE org_id = ${org} AND wakeup_id = ${wakeupId} AND tag = 'github'`;
+          // The real prompt marks a GitHub wake without a trusted trigger.
+          if (github !== undefined)
+            yield* inheritOutside({
+              orgId: org,
+              wakeupId,
+              eventIds: [],
+              shows: "github",
+            }).pipe(Effect.provideService(SqlClient.SqlClient, database));
+        }
+        return { head: "abc", indexAsOf: DateTime.makeUnsafe(0), read: "/private/tmp" };
+      }).pipe(Effect.orDie);
+    return Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      database = sql;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+        VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+      yield* wake("dispatch-direct");
+      yield* wake("dispatch-group", "private");
+      const [direct, group] = yield* carryRows;
+      yield* (yield* KinEventQueue.KinEventQueue).enqueue({
+        ...event("dispatch-github"),
+        _tag: "github",
+        deliveryId: "dispatch-delivery",
+        dedupeKey: "dispatch-delivery",
+        eventName: "push",
+        repo: "invented/dispatch",
+        summary: "Invented external change",
+      });
+      yield* Fiber.join(yield* run());
+      const github = (yield* carryRows).at(-1)!;
+      assert.include(github, { sent: "carried", threadId: direct!.threadId });
+      assert.isTrue(yield* outsideRead({ orgId, wakeupId: github.wakeupId }));
+      yield* wake("dispatch-group-next", "private");
+      assert.include((yield* carryRows).at(-1), { sent: "carried", threadId: group!.threadId });
+      yield* wake("dispatch-direct-next");
+      assert.include((yield* carryRows).at(-1), {
+        sent: "fresh",
+        reason: "marked",
+        threadId: direct!.threadId,
+      });
+    }).pipe(
+      Effect.provide(
+        carryHarness({
+          prepare,
+          beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+        }),
+      ),
+      provideDeterministicTestRuntime,
+    );
+  });
 
   it.effect("a task an owner's mixed wake delegated is answered in the run T3 started", () =>
     Effect.gen(function* () {

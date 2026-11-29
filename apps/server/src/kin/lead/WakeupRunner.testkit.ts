@@ -913,9 +913,14 @@ function parts(options: HarnessOptions) {
             );
             const sections = { header: "Tidewater Freight" };
             return {
-              full: options.includeRulebook
-                ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
-                : full,
+              full:
+                options.includeRulebook &&
+                (yield* turnAudience(input).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                  Effect.orDie,
+                )) === "owner_only"
+                  ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
+                  : full,
               message: "Tidewater message",
               confinedDelta: () => sections.header,
               standing: "Tidewater standing",

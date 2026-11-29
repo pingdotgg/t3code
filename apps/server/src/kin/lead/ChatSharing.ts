@@ -16,6 +16,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import type { KinIdentity } from "../chat/KinIdentity.ts";
+import type { KinStop } from "./KinStop.ts";
+import { KinPresence, syncQueued } from "../reply/KinPresence.ts";
 import { KinChatHub } from "../chat/KinChatHub.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { historyFloor } from "../chat/sharing.ts";
@@ -100,6 +103,45 @@ export const onPersonJoined = Effect.fn("KinChatSharing.onPersonJoined")(functio
     WHERE ${asked} AND (e.state = 'queued' OR (${heldByAborted}))
     RETURNING agent_id AS "agentId", event_id AS "eventId"`;
   return { turns, threads, expired, moved, stopped: yield* stoppedLines(sql, input, expired) };
+});
+
+/** Commit the live effects only after the reader and the transcript fence have committed. */
+export const finishPersonJoin = Effect.fn("KinChatSharing.finishPersonJoin")(function* (
+  chat: { readonly orgId: KinOrgId; readonly chatId: string },
+  join: Effect.Success<ReturnType<typeof onPersonJoined>>,
+  services: {
+    readonly identity?: KinIdentity["Service"];
+    readonly stop?: KinStop["Service"];
+    readonly presence?: KinPresence["Service"];
+    readonly repo: KinChatRepository["Service"];
+    readonly hub: KinChatHub["Service"];
+  },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const { identity, stop, presence, repo, hub } = services;
+  yield* sql.afterCommit(
+    Effect.gen(function* () {
+      if (identity !== undefined)
+        for (const threadId of join.threads)
+          yield* identity.endAgentThread({ orgId: chat.orgId, threadId }).pipe(Effect.ignore);
+      if (stop !== undefined && join.turns.length > 0)
+        yield* stop.abortTurns(
+          chat.orgId,
+          join.turns.map((turn) => KinWakeupId.make(turn.wakeupId)),
+        );
+      if (presence !== undefined)
+        for (const agentId of new Set(join.expired.map((row) => row.agentId)))
+          yield* syncQueued(presence, chat.orgId, agentId).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+      if (join.stopped.length > 0)
+        yield* tellStopped({ ...chat, lines: join.stopped }).pipe(
+          Effect.provideService(KinChatRepository, repo),
+          Effect.provideService(KinChatHub, hub),
+          Effect.ignore({ log: "Warn", message: "KinChatSharing.tellStopped" }),
+        );
+    }),
+  );
 });
 
 /**

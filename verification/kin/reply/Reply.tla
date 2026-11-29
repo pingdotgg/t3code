@@ -636,7 +636,7 @@ NoTranscript == [status |-> "none", scope |-> NoScope, tools |-> "none",
                  heat |-> "warm", summarized |-> FALSE]
 
 SessionInit == [checking |-> TRUE, slots |-> [chat \in Chats |-> NoTranscript],
-                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, widened |-> FALSE, sends |-> 0]
+                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, widened |-> FALSE, disclosedPrivate |-> FALSE, sends |-> 0]
 
 Scope(chat) ==
   [chat |-> chat,
@@ -785,7 +785,10 @@ Close(request, status) ==
 CompleteSession ==
   /\ SessionStep
   /\ session.active # NoTurn
-  /\ session' = Close(session.active, "completed")
+  /\ LET request == session.active
+         retained == IF request.carried THEN Previous(request.scope.chat).privateText ELSE {}
+     IN session' = [Close(request, "completed") EXCEPT !.disclosedPrivate =
+          session.disclosedPrivate \/ (retained # {} /\ ~(Scope(request.scope.chat).readers \subseteq {"Rhea"}))]
 
 AbortSession ==
   /\ SessionStep
@@ -801,6 +804,15 @@ JoinSessionChat ==
   /\ \E chat \in {"owner chat", "room A", "private group", "team room"} :
        /\ (Previous(chat) # NoTranscript \/ session.active.scope.chat = chat)
        /\ session' = [InterruptIn(chat) EXCEPT !.joinedChat = chat]
+
+(* This private group has a former co-owner. Returning their membership grants a view
+   immediately; the join side effects must happen even without a new invitation to this chat. *)
+ReturnSessionReader ==
+  /\ SessionStep
+  /\ session.joinedChat = "none"
+  /\ session.active.scope.chat = "private group" /\ session.active.carried
+  /\ LET onReturn == IF Broken = "return-without-abort" THEN session ELSE InterruptIn("private group")
+     IN session' = [onReturn EXCEPT !.joinedChat = "private group"]
 
 DemoteSessionReader ==
   /\ SessionStep
@@ -820,7 +832,8 @@ SessionOnlyToEntitled ==
   IF ~session.checking THEN TRUE
   ELSE LET request == session.active
            prior == Previous(request.scope.chat)
-       IN /\ \A chat \in Chats : Previous(chat).summarized => ~Previous(chat).outsideMarked
+       IN /\ ~session.disclosedPrivate
+          /\ \A chat \in Chats : Previous(chat).summarized => ~Previous(chat).outsideMarked
           /\ request.summaryChat # "none" =>
                /\ request.summaryChat = request.scope.chat
                /\ request.scope = prior.scope
@@ -850,7 +863,7 @@ Next ==
   \/ Skip \/ RunEnds \/ Flush \/ ReplyHeldBack
   \/ Nudge \/ RunCompletes \/ RunFails \/ RunStopped \/ Restart
   \/ ClaimSession \/ ReadOutside \/ CompleteSession \/ AbortSession
-  \/ JoinSessionChat \/ DemoteSessionReader \/ WidenSessionVisibility \/ AgeOwnerSession \/ CompactOwnerSession
+  \/ JoinSessionChat \/ ReturnSessionReader \/ DemoteSessionReader \/ WidenSessionVisibility \/ AgeOwnerSession \/ CompactOwnerSession
 
 Fair == WF_replyVars(Claim) /\ WF_replyVars(RunEnds) /\ WF_replyVars(Flush) /\ WF_replyVars(ReplyHeldBack)
         /\ WF_replyVars(Nudge)

@@ -106,7 +106,13 @@ describe("kinCacheDayLine", () => {
       name: "the last two of those, and a confined chat's turn that held another chat's text",
       day: "today" as const,
       figure: figure({ fresh: 4, freshByReason: { rules_overflow: 2, no_file: 1, other_chat: 1 } }),
-      text: "Kin today: 94% of input read from cache · about $0.089 a turn · 41 turns · 4 fresh starts (2 too many rule changes to add, 1 another chat's text, 1 saved conversation missing) · keeping the cache warm about $0.12",
+      text: "Kin today: 94% of input read from cache · about $0.089 a turn · 41 turns · 4 fresh starts (2 too many rule changes to add, 1 cross-chat or unverified context, 1 saved conversation missing) · keeping the cache warm about $0.12",
+    },
+    {
+      name: "the first turn and owner room access changes have accurate reasons",
+      day: "today" as const,
+      figure: figure({ fresh: 6, freshByReason: { ended: 3, members: 2, thread: 1 } }),
+      text: "Kin today: 94% of input read from cache · about $0.089 a turn · 41 turns · 6 fresh starts (3 no session to continue, 2 chat access changed, 1 chat not eligible to continue) · keeping the cache warm about $0.12",
     },
     {
       name: "upkeep with a null cost",
