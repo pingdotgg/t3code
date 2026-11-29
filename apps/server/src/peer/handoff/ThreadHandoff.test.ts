@@ -689,6 +689,34 @@ it.live(
         yield* idle(a.orchestrator, threadId);
         expect(yield* handoffState).toBe(null);
 
+        // A message queued behind the turn calls the move off too, and then gets its turn.
+        yield* runTurn("turn-queued", "Ask once more.");
+        yield* askToMove;
+        expect((yield* accept).state).toBe("pending");
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:queued"),
+          threadId,
+          messageId: MessageId.make("message:queued"),
+          text: "Do this here instead.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* releaseTurn;
+        yield* until(
+          a.orchestrator,
+          threadId,
+          (projection) =>
+            projection.thread.handoff === undefined &&
+            projection.runs.some(
+              (run) => run.userMessageId === "message:queued" && run.status === "running",
+            ),
+        );
+        yield* releaseTurn;
+        yield* idle(a.orchestrator, threadId);
+
         // Declined, the thread stays and the card cannot be answered again. A newer ask
         // replaces one still open.
         yield* runTurn("turn-2", "Ask again.");
@@ -701,6 +729,7 @@ it.live(
         yield* askToMove;
         yield* askToMove;
         expect((yield* cards).map((card) => card.status)).toEqual([
+          "accepted",
           "accepted",
           "declined",
           "cancelled",

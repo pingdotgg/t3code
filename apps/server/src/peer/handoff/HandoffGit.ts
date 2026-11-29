@@ -126,7 +126,11 @@ export class HandoffGit extends Context.Service<
       readonly branch: string | null;
       readonly tip: string;
       readonly snapshot: string;
-    }) => Effect.Effect<{ readonly branch: string | null }, HandoffGitError>;
+    }) => Effect.Effect<
+      /** `undo` takes the checkout and the branch change back out, for a caller that fails later. */
+      { readonly branch: string | null; readonly undo: Effect.Effect<void> },
+      HandoffGitError
+    >;
   }
 >()("t3/peer/handoff/HandoffGit") {}
 
@@ -215,10 +219,15 @@ const make = Effect.gen(function* () {
     const snapshotRef = handoffRef(input.handoffId, "snapshot");
     yield* git(input.cwd, ["update-ref", snapshotRef, snapshot]);
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
-    // Only what no remote has: the peer fetches the rest from the remote.
-    yield* git(input.cwd, ["bundle", "create", bundlePath, snapshotRef, "--not", "--remotes"]).pipe(
-      Effect.ensuring(git(input.cwd, ["update-ref", "-d", snapshotRef]).pipe(Effect.ignore)),
-    );
+    // Only what `origin` lacks: that is the one remote the peer fetches the rest from.
+    yield* git(input.cwd, [
+      "bundle",
+      "create",
+      bundlePath,
+      snapshotRef,
+      "--not",
+      "--remotes=origin",
+    ]).pipe(Effect.ensuring(git(input.cwd, ["update-ref", "-d", snapshotRef]).pipe(Effect.ignore)));
     const bundleBytes = Number(
       (yield* fileSystem.stat(bundlePath).pipe(
         Effect.mapError(
@@ -310,23 +319,24 @@ const make = Effect.gen(function* () {
           undo.push(git(input.repoRoot, ["update-ref", "-d", ref, input.tip]).pipe(Effect.ignore));
         }
       }
+      // Registered first: a failing post-checkout hook leaves the worktree behind.
+      undo.push(
+        git(input.repoRoot, ["worktree", "remove", "--force", input.worktreePath]).pipe(
+          Effect.ignore,
+        ),
+      );
       yield* git(
         input.repoRoot,
         branch === null
           ? ["worktree", "add", "--detach", input.worktreePath, input.tip]
           : ["worktree", "add", input.worktreePath, branch],
       );
-      undo.push(
-        git(input.repoRoot, ["worktree", "remove", "--force", input.worktreePath]).pipe(
-          Effect.ignore,
-        ),
-      );
       // The working tree as it was, untracked files included, then the
       // index back on the tip so the changes show as uncommitted.
       yield* git(input.worktreePath, ["checkout", "--no-overlay", input.snapshot, "--", "."]);
       yield* git(input.worktreePath, ["reset", "--quiet", input.tip]);
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
-      return { branch };
+      return { branch, undo: rollback };
     }).pipe(Effect.tapError(() => rollback));
   });
 

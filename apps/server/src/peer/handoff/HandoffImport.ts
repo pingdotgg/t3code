@@ -14,7 +14,6 @@ import {
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
@@ -44,7 +43,6 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
-  const processes = yield* VcsProcess.VcsProcess;
   const git = yield* HandoffGit.HandoffGit;
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
@@ -115,14 +113,7 @@ const make = Effect.gen(function* () {
     return {
       worktreePath,
       branch: applied.branch,
-      undo: processes
-        .run({
-          operation: "HandoffImport.undo",
-          command: "git",
-          cwd: input.repoRoot,
-          args: ["worktree", "remove", "--force", worktreePath],
-        })
-        .pipe(Effect.ignore),
+      undo: applied.undo,
     } satisfies ThreadImportService.ImportedWorkspace;
   });
 

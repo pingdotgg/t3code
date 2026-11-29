@@ -322,6 +322,42 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("carries commits only another remote has, and takes the whole apply back", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* workOnLaptop(laptop);
+        // Pushed to a fork the box has never heard of.
+        const fork = path.join(root, "fork.git");
+        yield* sh(root, ["init", "--quiet", "--bare", fork]);
+        yield* sh(laptop, ["remote", "add", "fork", fork]);
+        yield* sh(laptop, ["push", "--quiet", "fork", "fix/login"]);
+        yield* sh(laptop, ["fetch", "--quiet", "fork"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h6", outDir });
+        const worktree = path.join(root, "box-worktree");
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h6",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+
+        // A caller whose own next step fails leaves neither the checkout nor the branch.
+        yield* applied.undo;
+        assert.isFalse(yield* fileSystem.exists(worktree));
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/heads/fix/login"]), "");
+      }),
+    ),
+  );
+
   it.effect("fetches the base a bundle builds on, and refuses work over the size limit", () =>
     Effect.scoped(
       Effect.gen(function* () {
