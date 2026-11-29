@@ -1,9 +1,5 @@
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composerModelMentions";
-import {
-  providerLimitedUntilMs,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { type ProviderInstanceId } from "@t3tools/contracts";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
@@ -21,7 +17,7 @@ type ComposerModelMentionProvider = Pick<
   | "enabled"
   | "isAvailable"
   | "status"
-> & { readonly snapshot: Pick<ServerProvider, "limitedUntil"> };
+>;
 
 export function matchComposerModelItems(input: {
   readonly instanceEntries: ReadonlyArray<ComposerModelMentionProvider>;
@@ -36,8 +32,7 @@ export function matchComposerModelItems(input: {
       !entry.enabled ||
       !entry.isAvailable ||
       entry.status === "error" ||
-      entry.status === "disabled" ||
-      providerLimitedUntilMs(entry.snapshot, Date.now()) !== null
+      entry.status === "disabled"
     ) {
       continue;
     }

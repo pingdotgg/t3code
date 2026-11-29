@@ -1,16 +1,6 @@
-import { Link } from "@tanstack/react-router";
 import { SettingsGroup } from "./SettingsGroup";
-import { InferenceProviderAccounts } from "./InferenceProviderAccounts";
-import { inferenceAccountHostId } from "./AddProviderInstanceDialog.logic";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  INFERENCE_DRIVERS,
-  INFERENCE_HARNESSES,
-  inferenceHarness,
-  isInferenceAccountReplaced,
-  isInferenceProviderConfig,
-  isCustomInferenceBackend,
-  isManagedSettingPath,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
@@ -23,7 +13,6 @@ import {
   safeErrorLogAttributes,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import type { InferenceRoutingOptions } from "@t3tools/client-runtime/state/inference-proxy";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -32,7 +21,6 @@ import {
 import {
   defaultInstanceIdForDriver,
   type EnvironmentId,
-  type InferenceDriver,
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
@@ -54,7 +42,7 @@ import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -96,7 +84,6 @@ import {
 } from "../ProviderUpdateLaunchNotification.logic";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
 import {
   Empty,
   EmptyContent,
@@ -113,7 +100,6 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
-import { SyncProviderAccountsAction } from "./SyncProviderAccountsDialog";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
@@ -121,7 +107,6 @@ import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetup
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { readProviderConfigString } from "./ProviderSettingsForm";
-import { useEnableInferenceRouting } from "./useEnableInferenceRouting";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
@@ -612,10 +597,6 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
-  const supportsInference = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.inferenceProxy === true,
-  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -769,19 +750,8 @@ export function EnvironmentProviderSettings({
     ProviderDriverKind,
     Array<[ProviderInstanceId, ProviderInstanceConfig]>
   >();
-  const proxyHiddenNamesByDriver = new Map<ProviderDriverKind, Array<string>>();
   for (const [rawId, instance] of Object.entries(settings.providerInstances ?? {})) {
     const driver = instance.driver;
-    if (
-      rawId !== targetInstanceId &&
-      isInferenceAccountReplaced(ProviderInstanceId.make(rawId), settings.providerInstances)
-    ) {
-      proxyHiddenNamesByDriver.set(driver, [
-        ...(proxyHiddenNamesByDriver.get(driver) ?? []),
-        providerInstanceName(instance),
-      ]);
-      continue;
-    }
     const list = instancesByDriver.get(driver) ?? [];
     list.push([rawId as ProviderInstanceId, instance]);
     instancesByDriver.set(driver, list);
@@ -1027,15 +997,11 @@ export function EnvironmentProviderSettings({
         driver={row.driver}
         explicitInstance={row.explicitInstance}
         isDefault={row.isDefault}
-        proxyHiddenNames={
-          (row.isDefault ? proxyHiddenNamesByDriver.get(row.driver) : undefined) ?? NO_MODELS
-        }
         isDirty={row.isDirty === true}
         mode={mode}
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
-        supportsInference={supportsInference}
         liveProvider={liveProvider}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={showProjectOverride}
@@ -1091,7 +1057,6 @@ export function EnvironmentProviderSettings({
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.
           <div className="-me-2 flex min-w-0 items-center gap-2">
-            <SyncProviderAccountsAction sourceEnvironmentId={environmentId} readOnly={readOnly} />
             <ProviderUpdatesAction />
             <SharedTooltipTrigger
               render={
@@ -1206,23 +1171,6 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       <SettingsSection title={gt("Advanced")}>
-        {supportsInference && (
-          <SettingsRow
-            title={gt("Inference accounts")}
-            description={gt(
-              "Host Codex and Claude accounts here, or use accounts from a paired environment over LAN or Tailscale.",
-            )}
-            control={
-              <Button
-                size="sm"
-                variant="outline"
-                render={<Link to="/settings/inference" search={{ machine: environmentId }} />}
-              >
-                <T>Manage accounts</T>
-              </Button>
-            }
-          />
-        )}
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={
@@ -1352,13 +1300,11 @@ function ProviderInstanceRow({
   driver,
   explicitInstance,
   isDefault,
-  proxyHiddenNames,
   isDirty,
   mode,
   selected,
   readOnly,
   canWriteSettings,
-  supportsInference,
   liveProvider,
   isUpdateDispatching,
   showProjectOverride,
@@ -1374,13 +1320,11 @@ function ProviderInstanceRow({
   readonly driver: ProviderDriverKind;
   readonly explicitInstance: ProviderInstanceConfig | undefined;
   readonly isDefault: boolean;
-  readonly proxyHiddenNames: ReadonlyArray<string>;
   readonly isDirty: boolean;
   readonly mode: "list" | "editor";
   readonly selected: boolean;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
-  readonly supportsInference: boolean;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
@@ -1424,15 +1368,6 @@ function ProviderInstanceRow({
       }
     : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
-  const accountHostId = isDefault
-    ? inferenceAccountHostId({ [instanceId]: instance }, driver, environmentId)
-    : null;
-  const inferenceDriver = INFERENCE_DRIVERS.find((candidate) => candidate === driver);
-  const canUseProxy =
-    supportsInference &&
-    isDefault &&
-    inferenceDriver !== undefined &&
-    !isCustomInferenceBackend(instance);
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
     !readOnly &&
@@ -1441,9 +1376,7 @@ function ProviderInstanceRow({
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;
 
-  const proxyReplacesAccounts =
-    accountHostId !== null && inferenceHarness(driver)?.replacesAccounts === true;
-  const nativeSetup =
+  const setup =
     mode === "editor" && driver === "antigravity" ? (
       <ProviderSetupSection
         environmentId={environmentId}
@@ -1507,21 +1440,6 @@ function ProviderInstanceRow({
         )}
       />
     ) : null;
-  const setup =
-    mode === "editor" && accountHostId && inferenceDriver ? (
-      <>
-        <InferenceProviderAccounts
-          key={`${accountHostId}:${inferenceDriver}`}
-          environmentId={accountHostId}
-          driver={inferenceDriver}
-          readOnly={readOnly}
-          hostLabel={providerConfigString(instance.config, "inferenceHostLabel") ?? undefined}
-        />
-        {!proxyReplacesAccounts && nativeSetup}
-      </>
-    ) : (
-      nativeSetup
-    );
   return (
     <ProviderInstanceCard
       environmentId={environmentId}
@@ -1550,40 +1468,13 @@ function ProviderInstanceRow({
         ) : undefined
       }
       canWriteSettings={canWriteSettings}
-      setup={
-        mode === "editor" && canUseProxy ? (
-          <>
-            <InferenceProxySetting
-              environmentId={environmentId}
-              environmentLabel={environmentLabel}
-              instanceId={instanceId}
-              driver={inferenceDriver}
-              accountHostId={accountHostId}
-              config={instance.config}
-              hiddenNames={proxyHiddenNames}
-              disabled={readOnly}
-            />
-            {setup}
-          </>
-        ) : (
-          setup
-        )
-      }
+      setup={setup}
 
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
         mode === "editor" && !isDefault
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
-      }
-      syncAction={
-        mode === "editor" && !proxyReplacesAccounts ? (
-          <SyncProviderAccountsAction
-            sourceEnvironmentId={environmentId}
-            readOnly={readOnly}
-            instanceIds={[instanceId]}
-          />
-        ) : undefined
       }
       headerAction={
         mode === "editor" && isDefault && isDirty ? (
@@ -1641,158 +1532,5 @@ function ProviderInstanceRow({
       }
       isUpdating={isInstanceUpdateRunning}
     />
-  );
-}
-
-function InferenceProxySetting({
-  environmentId,
-  environmentLabel,
-  instanceId,
-  driver,
-  accountHostId,
-  config,
-  hiddenNames,
-  disabled,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: InferenceDriver;
-  readonly accountHostId: EnvironmentId | null;
-  readonly config: ProviderInstanceConfig["config"];
-  readonly hiddenNames: ReadonlyArray<string>;
-  readonly disabled: boolean;
-}) {
-  const gt = useGT();
-  const locale = useLocale();
-  const route = isInferenceProviderConfig(config) ? config : null;
-  const managedPolicy = useManagedPolicy(environmentId);
-  const locked = isManagedSettingPath(
-    managedPolicy,
-    `providerInstances.${instanceId}.config.inferenceEnabled`,
-  );
-  const [disabling, setDisabling] = useState(false);
-  const [disableError, setDisableError] = useState<string | null>(null);
-  const [localSetup, setLocalSetup] = useState(false);
-  const manage = useAtomCommand(serverEnvironment.inferenceProxy.manageInference, {
-    reportFailure: false,
-  });
-  const canManage = useAtomValue(
-    serverEnvironment.inferenceProxy.manageInference.permissionAtom(environmentId),
-  );
-  const { canConnect, pending, error, run } = useEnableInferenceRouting(
-    environmentId,
-    environmentLabel,
-  );
-  const usingProxy = accountHostId !== null;
-  async function enable(options?: InferenceRoutingOptions) {
-    if (await run(driver, options)) setLocalSetup(false);
-  }
-  const host = accountHostId === environmentId ? environmentLabel : route?.inferenceHostLabel;
-  const accountBehavior = !INFERENCE_HARNESSES[driver].replacesAccounts
-    ? gt("Its own logins keep working.")
-    : hiddenNames.length > 0
-      ? gt(
-          "{count, plural, one {{names} is hidden while the proxy is on and returns when you turn it off.} other {{names} are hidden while the proxy is on and return when you turn it off.}}",
-          {
-            count: hiddenNames.length,
-            names: new Intl.ListFormat(locale, { type: "conjunction" }).format(hiddenNames),
-          },
-        )
-      : gt("Your standalone CLI keeps its own settings.");
-
-  return (
-    <>
-      <SettingsRow
-        title={gt("Inference routing")}
-        description={
-          usingProxy && !route
-            ? gt("This inference route is incomplete. Turn it off to use the native provider.")
-            : `${
-                usingProxy
-                  ? host
-                    ? gt("Using {host} for inference via the CLI proxy.", { host })
-                    : gt("Using the inference host for inference via the CLI proxy.")
-                  : gt("Use the CLI proxy on this environment or a paired host.")
-              } ${accountBehavior}`
-        }
-        status={
-          pending ? (
-            <span role="status">
-              <T>Connecting to an inference host…</T>
-            </span>
-          ) : !usingProxy && error ? (
-            <>
-              <span role="status">{error}</span>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                {!localSetup && (
-                  <Button size="sm" variant="outline" onClick={() => setLocalSetup(true)}>
-                    <T>Set up accounts here</T>
-                  </Button>
-                )}
-                <Link
-                  className="underline"
-                  to="/settings/inference"
-                  search={{ machine: environmentId }}
-                >
-                  <T>Choose another host</T>
-                </Link>
-              </div>
-            </>
-          ) : usingProxy && disableError ? (
-            <span role="status">{disableError}</span>
-          ) : undefined
-        }
-        control={
-          <Switch
-            aria-label={gt("Inference routing")}
-            checked={usingProxy}
-            disabled={
-              disabled || locked || (usingProxy ? !canManage : !canConnect) || pending || disabling
-            }
-            onCheckedChange={async (enabled) => {
-              if (enabled) {
-                await enable(
-                  route
-                    ? {
-                        preferredHostId: route.inferenceHostId,
-                        preserveProviderEnabled: true,
-                      }
-                    : undefined,
-                );
-                return;
-              }
-              setDisabling(true);
-              setDisableError(null);
-              const result = await manage({
-                environmentId,
-                input: { operation: "removeRoute", instanceId },
-              });
-              setDisabling(false);
-              if (result._tag === "Failure") {
-                const failure = squashAtomCommandFailure(result);
-                setDisableError(failure instanceof Error ? failure.message : String(failure));
-              } else {
-                setLocalSetup(false);
-              }
-            }}
-          />
-        }
-      />
-      {!usingProxy && localSetup && (
-        <InferenceProviderAccounts
-          environmentId={environmentId}
-          driver={driver}
-          hostLabel={environmentLabel}
-          enableLocalHosting
-          onAccountsChanged={() =>
-            void enable({
-              onlyHostId: environmentId,
-              ...(route ? { preserveProviderEnabled: true } : {}),
-            })
-          }
-        />
-      )}
-    </>
   );
 }

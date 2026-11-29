@@ -3,15 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  HardDriveIcon,
-  MessageCircleIcon,
-  NetworkIcon,
-} from "lucide-react";
-import { Link } from "@tanstack/react-router";
-import { useServerConfigs } from "../../state/entities";
+import { CheckIcon, ChevronDownIcon, HardDriveIcon, MessageCircleIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -19,22 +11,16 @@ import {
   deriveInstanceId,
 } from "@t3tools/client-runtime/provider-instance-ids";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { InferenceRoutingOptions } from "@t3tools/client-runtime/state/inference-proxy";
+import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
   ProviderInstanceId,
   ProviderDriverKind,
   type EnvironmentId,
-  type InferenceConsumer,
-  type InferenceDriver,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  TRAEX_BRIDGE_CODEX_LAUNCH_ARGS,
-  isCustomInferenceBackend,
-  isInferenceProviderConfig,
   isManagedDriverAllowed,
-  inferenceHarness,
 } from "@t3tools/contracts";
 
 import {
@@ -61,7 +47,6 @@ import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSe
 import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
 import {
   ADD_PROVIDER_WIZARD_STEPS,
-  inferenceAccountHostId,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
   validateInstanceId,
@@ -76,24 +61,18 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
+import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { InferenceProviderAccounts } from "./InferenceProviderAccounts";
-import { useEnableInferenceRouting } from "./useEnableInferenceRouting";
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-const TRAEX_BRIDGE_PRESET = "traexBridge";
-const TRAEX_LABEL = "Traex";
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
-const PROVIDER_OPTIONS = [
-  ...providerClients.definitions
-    .filter((option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND)
-    .map((option) => ({ ...option, value: option.driverKind })),
-  { ...DEFAULT_DRIVER_OPTION, value: TRAEX_BRIDGE_PRESET, label: TRAEX_LABEL },
-];
-const FEATURED_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((option) => option.featured !== false);
-const MORE_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((option) => option.featured === false);
+const DRIVER_OPTIONS = providerClients.definitions.filter(
+  (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
+);
+const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
+const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 
 function ProviderOptionGrid({
   options,
@@ -102,8 +81,8 @@ function ProviderOptionGrid({
   onValueChange,
   ...labelProps
 }: {
-  readonly options: ReadonlyArray<(typeof PROVIDER_OPTIONS)[number]>;
-  readonly value: string;
+  readonly options: ReadonlyArray<ProviderClientDefinition>;
+  readonly value: ProviderDriverKind;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
@@ -119,8 +98,8 @@ function ProviderOptionGrid({
     >
       {options.map((option) => (
         <RadioPrimitive.Root
-          key={option.value}
-          value={option.value}
+          key={option.driverKind}
+          value={option.driverKind}
           className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
@@ -147,15 +126,8 @@ function ProviderOptionGrid({
     </RadioGroup>
   );
 }
-type ConnectionChoice = "inference" | "existing" | "managed";
-const inferenceConnection = {
-  value: "inference",
-  label: msg("Use inference accounts"),
-  description: msg("Use accounts hosted on this environment or a paired machine."),
-  icon: NetworkIcon,
-} as const;
+type ConnectionChoice = "existing" | "managed";
 const CODEX_CONNECTION_OPTIONS = [
-  inferenceConnection,
   {
     value: "existing",
     label: msg("Use existing Codex CLI"),
@@ -172,7 +144,6 @@ const CODEX_CONNECTION_OPTIONS = [
 const CONNECTION_OPTIONS = {
   codex: CODEX_CONNECTION_OPTIONS,
   claudeAgent: [
-    inferenceConnection,
     {
       value: "existing",
       label: msg("Use existing Claude Code"),
@@ -206,33 +177,26 @@ export function AddProviderInstanceDialog({
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const inference = useEnableInferenceRouting(environmentId, environmentLabel);
-  const [routedHost, setRoutedHost] = useState<InferenceConsumer | null>(null);
-  const [localSetup, setLocalSetup] = useState(false);
 
   const [wizardStep, setWizardStep] = useState(0);
   const managedPolicy = useManagedPolicy(environmentId);
-  const featuredProviderOptions = FEATURED_PROVIDER_OPTIONS.filter((option) =>
+  const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
-  const moreProviderOptions = MORE_PROVIDER_OPTIONS.filter((option) =>
+  const moreDriverOptions = MORE_DRIVER_OPTIONS.filter((option) =>
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const [providerView, setProviderView] = useState<
-    "catalog" | "connection" | "managed" | "accounts"
-  >("catalog");
+  const [providerView, setProviderView] = useState<"catalog" | "connection" | "managed">("catalog");
   const [connectionChoices, setConnectionChoices] = useState<
     Partial<Record<string, ConnectionChoice>>
   >({});
-  const [selection, setSelection] = useState<string>(
+  const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
-      (featuredProviderOptions[0] ?? moreProviderOptions[0])?.value ??
+      (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
       (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
   );
   const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
-  const driver =
-    selection === TRAEX_BRIDGE_PRESET ? DEFAULT_DRIVER_KIND : ProviderDriverKind.make(selection);
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -256,29 +220,10 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
-  const inferenceDriver = selection === "codex" || selection === "claudeAgent" ? selection : null;
-  const hasConnectionChoice = inferenceDriver !== null;
-  const supportsInference =
-    useServerConfigs().get(environmentId)?.environment.capabilities.inferenceProxy === true;
-  const defaultRoutingProvider = inferenceDriver
-    ? settings.providerInstances[ProviderInstanceId.make(inferenceDriver)]
-    : undefined;
-  const canUseInference =
-    supportsInference &&
-    (!defaultRoutingProvider || !isCustomInferenceBackend(defaultRoutingProvider));
-  const savedRoute = isInferenceProviderConfig(defaultRoutingProvider?.config)
-    ? defaultRoutingProvider.config
-    : null;
-  const accountHostId = inferenceHarness(selection)?.replacesAccounts
-    ? inferenceAccountHostId(settings.providerInstances, selection, environmentId)
-    : null;
-  const storedConnectionChoice = connectionChoices[selection];
-  const connectionChoice =
-    storedConnectionChoice === "inference" && !canUseInference
-      ? "existing"
-      : (storedConnectionChoice ?? "existing");
+  const hasConnectionChoice = driver === "codex" || driver === "claudeAgent";
+  const connectionChoice = connectionChoices[driver] ?? "existing";
   const connectionOptions =
-    selection === "claudeAgent" ? CONNECTION_OPTIONS.claudeAgent : CONNECTION_OPTIONS.codex;
+    driver === "claudeAgent" ? CONNECTION_OPTIONS.claudeAgent : CONNECTION_OPTIONS.codex;
   const showRegistrySearch =
     !createdInstanceId &&
     providerView === "catalog" &&
@@ -288,11 +233,11 @@ export function AddProviderInstanceDialog({
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
-    label: selection === TRAEX_BRIDGE_PRESET ? TRAEX_LABEL : driverOption.label,
+    label: driverOption.label,
     accentColor: "",
     instanceIdOverride: null,
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[selection] ?? defaultIdentity;
+  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
@@ -311,16 +256,7 @@ export function AddProviderInstanceDialog({
   const identityStep = 1;
   const previewLabel = label.trim() || gt("{provider} Workspace", { provider: driverOption.label });
 
-  const storedConfigDraft = configByDriver[selection] ?? EMPTY_CONFIG_DRAFT;
-  const defaultTraexHomePath = `~/.codex-t3/traex/${instanceId}`;
-  const configDraft =
-    selection === TRAEX_BRIDGE_PRESET
-      ? {
-          homePath: defaultTraexHomePath,
-          launchArgs: TRAEX_BRIDGE_CODEX_LAUNCH_ARGS,
-          ...storedConfigDraft,
-        }
-      : storedConfigDraft;
+  const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -338,22 +274,14 @@ export function AddProviderInstanceDialog({
         previewLabel,
         null,
       ] as const)
-    : ([
-        selection === TRAEX_BRIDGE_PRESET ? "Traex" : driverOption.label,
-        previewLabel,
-        null,
-      ] as const);
+    : ([driverOption.label, previewLabel, null] as const);
   const setConfigDraft = (config: Record<string, unknown> | undefined) => {
-    const overrides = { ...config };
-    if (selection === TRAEX_BRIDGE_PRESET && overrides.homePath === defaultTraexHomePath) {
-      delete overrides.homePath;
-    }
     setConfigByDriver((existing) => {
       const next = { ...existing };
-      if (Object.keys(overrides).length === 0) {
-        delete next[selection];
+      if (config === undefined || Object.keys(config).length === 0) {
+        delete next[driver];
       } else {
-        next[selection] = overrides;
+        next[driver] = config;
       }
       return next;
     });
@@ -361,13 +289,11 @@ export function AddProviderInstanceDialog({
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
       ...existing,
-      [selection]: { ...(existing[selection] ?? defaultIdentity), ...update },
+      [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
     }));
   };
-  const selectProvider = (value: string) => {
-    setLocalSetup(false);
-    inference.clearError();
-    setSelection(value);
+  const selectDriver = (value: string) => {
+    setDriver(ProviderDriverKind.make(value));
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
   };
@@ -385,10 +311,6 @@ export function AddProviderInstanceDialog({
   };
 
   const navigateToStep = (requestedStep: number) => {
-    if (accountHostId) {
-      setProviderView("accounts");
-      return;
-    }
     applyWizardNavigation(
       isAcpRegistry
         ? isLocalAcp
@@ -407,7 +329,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
-    setSelection(ACP_REGISTRY_DRIVER_KIND);
+    setDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
@@ -436,7 +358,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleManualAcpConfiguration = () => {
-    setSelection(ACP_REGISTRY_DRIVER_KIND);
+    setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => {
@@ -454,7 +376,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleLocalAcpConfiguration = () => {
-    setSelection(ACP_REGISTRY_DRIVER_KIND);
+    setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => ({
@@ -477,10 +399,6 @@ export function AddProviderInstanceDialog({
   const handleSave = async () => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
-    if (accountHostId) {
-      setProviderView("accounts");
-      return;
-    }
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
@@ -537,58 +455,7 @@ export function AddProviderInstanceDialog({
     onOpenChange(false);
   };
 
-  async function routeProvider(driver: InferenceDriver, options?: InferenceRoutingOptions) {
-    const host = await inference.run(driver, {
-      ...(savedRoute ? { preserveProviderEnabled: true } : {}),
-      ...options,
-    });
-    if (!host) return;
-    setLocalSetup(false);
-    setRoutedHost(host);
-    setProviderView("accounts");
-  }
-
-  const managedAccountHostId = routedHost?.environmentId ?? accountHostId;
-  if (providerView === "accounts" && managedAccountHostId && inferenceDriver) {
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <WizardPopup>
-          <WizardHeader
-            title={gt("Add {provider} account", { provider: driverOption.label })}
-            description={
-              routedHost
-                ? gt("Using {host} for inference.", { host: routedHost.label })
-                : gt("CLIProxyAPI manages accounts on the inference host.")
-            }
-          />
-          <WizardPanel>
-            <InferenceProviderAccounts
-              environmentId={managedAccountHostId}
-              driver={inferenceDriver}
-              hostLabel={routedHost?.label}
-            />
-          </WizardPanel>
-          <WizardFooter>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setRoutedHost(null);
-                setProviderView("catalog");
-              }}
-            >
-              <T>Back</T>
-            </Button>
-            <Button size="sm" onClick={() => onOpenChange(false)}>
-              <T>Done</T>
-            </Button>
-          </WizardFooter>
-        </WizardPopup>
-      </Dialog>
-    );
-  }
-
-  if (providerView === "managed" && !accountHostId) {
+  if (providerView === "managed") {
     return (
       <AddManagedCodexAccountDialog
         environmentId={environmentId}
@@ -668,12 +535,13 @@ export function AddProviderInstanceDialog({
                   {gt("Provider", { $context: "wizard step" })}
                 </div>
                 <ProviderOptionGrid
-                  options={featuredProviderOptions}
+                  options={featuredDriverOptions}
                   disabled={isPreparingRegistryAgent}
-                  value={selection}
-                  onValueChange={selectProvider}
+                  value={driver}
+                  onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
+                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
               </div>
 
               {wizardStep === 0 && providerView === "connection" ? (
@@ -685,91 +553,48 @@ export function AddProviderInstanceDialog({
                     <T>Connection method</T>
                   </div>
                   <RadioGroup
-                    disabled={inference.pending}
                     aria-labelledby="add-provider-connection-label"
                     value={connectionChoice}
                     onValueChange={(value) => {
-                      if (value === "inference" || value === "existing" || value === "managed") {
-                        setConnectionChoices((current) => ({ ...current, [selection]: value }));
+                      if (value === "existing" || value === "managed") {
+                        setConnectionChoices((current) => ({ ...current, [driver]: value }));
                       }
                     }}
                   >
-                    {connectionOptions
-                      .filter((option) => canUseInference || option.value !== "inference")
-                      .map((option) => {
-                        const Icon = option.icon;
-                        return (
-                          <RadioPrimitive.Root
-                            key={option.value}
-                            value={option.value}
-                            aria-label={`${m(option.label)}. ${m(option.description)}`}
-                            className="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-2.5 text-left outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary"
-                          >
-                            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium text-foreground">
-                                {m(option.label)}
-                              </span>
-                              <span className="block text-xs text-muted-foreground">
-                                {m(option.description)}
-                              </span>
+                    {connectionOptions.map((option) => {
+                      const Icon = option.icon;
+                      return (
+                        <RadioPrimitive.Root
+                          key={option.value}
+                          value={option.value}
+                          aria-label={`${m(option.label)}. ${m(option.description)}`}
+                          className="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-2.5 text-left outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary"
+                        >
+                          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-foreground">
+                              {m(option.label)}
                             </span>
-                            <span aria-hidden className="size-4.5 shrink-0">
-                              <RadioPrimitive.Indicator className="grid size-4.5 place-items-center rounded-full border border-input bg-background data-checked:border-primary data-checked:bg-primary">
-                                {connectionChoice === option.value ? (
-                                  <span className="size-1.5 rounded-full bg-primary-foreground" />
-                                ) : null}
-                              </RadioPrimitive.Indicator>
+                            <span className="block text-xs text-muted-foreground">
+                              {m(option.description)}
                             </span>
-                          </RadioPrimitive.Root>
-                        );
-                      })}
+                          </span>
+                          <span aria-hidden className="size-4.5 shrink-0">
+                            <RadioPrimitive.Indicator className="grid size-4.5 place-items-center rounded-full border border-input bg-background data-checked:border-primary data-checked:bg-primary">
+                              {connectionChoice === option.value ? (
+                                <span className="size-1.5 rounded-full bg-primary-foreground" />
+                              ) : null}
+                            </RadioPrimitive.Indicator>
+                          </span>
+                        </RadioPrimitive.Root>
+                      );
+                    })}
                   </RadioGroup>
                 </div>
               ) : null}
-              {providerView === "connection" &&
-              connectionChoice === "inference" &&
-              inferenceDriver ? (
-                <>
-                  {inference.error && (
-                    <div className="space-y-2">
-                      <p role="status" className="text-sm text-destructive">
-                        {inference.error}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!localSetup && (
-                          <Button size="sm" variant="outline" onClick={() => setLocalSetup(true)}>
-                            <T>Set up accounts here</T>
-                          </Button>
-                        )}
-                        <Link
-                          className="text-sm underline"
-                          to="/settings/inference"
-                          search={{ machine: environmentId }}
-                          onClick={() => onOpenChange(false)}
-                        >
-                          <T>Choose another host</T>
-                        </Link>
-                      </div>
-                    </div>
-                  )}
-                  {localSetup && (
-                    <InferenceProviderAccounts
-                      environmentId={environmentId}
-                      driver={inferenceDriver}
-                      hostLabel={environmentLabel}
-                      enableLocalHosting
-                      onAccountsChanged={() =>
-                        void routeProvider(inferenceDriver, { onlyHostId: environmentId })
-                      }
-                    />
-                  )}
-                </>
-              ) : null}
-
               {wizardStep === 0 &&
               providerView === "catalog" &&
-              (moreProviderOptions.length > 0 || acpRegistryAllowed) ? (
+              (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -784,10 +609,10 @@ export function AddProviderInstanceDialog({
                   <CollapsiblePanel animate={false}>
                     <div className="space-y-4 pt-4">
                       <ProviderOptionGrid
-                        options={moreProviderOptions}
-                        value={selection}
+                        options={moreDriverOptions}
+                        value={driver}
                         disabled={isPreparingRegistryAgent}
-                        onValueChange={selectProvider}
+                        onValueChange={selectDriver}
                         aria-label={gt("More providers")}
                       />
                       {!acpRegistryAllowed ? null : (
@@ -1021,7 +846,7 @@ export function AddProviderInstanceDialog({
               <Button
                 variant={wizardStep === 0 && providerView === "catalog" ? "ghost-muted" : "outline"}
                 size="sm"
-                disabled={isSaving || isPreparingRegistryAgent || inference.pending}
+                disabled={isSaving || isPreparingRegistryAgent}
                 onClick={() => {
                   if (wizardStep === 0) {
                     if (providerView === "connection") {
@@ -1036,23 +861,7 @@ export function AddProviderInstanceDialog({
               >
                 {wizardStep === 0 && providerView === "catalog" ? gt("Cancel") : gt("Back")}
               </Button>
-              {wizardStep === 0 &&
-              providerView === "connection" &&
-              connectionChoice === "inference" &&
-              inferenceDriver ? (
-                <Button
-                  size="sm"
-                  disabled={inference.pending || !inference.canConnect}
-                  onClick={() =>
-                    void routeProvider(
-                      inferenceDriver,
-                      savedRoute ? { preferredHostId: savedRoute.inferenceHostId } : undefined,
-                    )
-                  }
-                >
-                  {inference.pending ? gt("Connecting…") : gt("Continue")}
-                </Button>
-              ) : wizardStep === 0 ? (
+              {wizardStep === 0 ? (
                 <Button
                   size="sm"
                   disabled={isPreparingRegistryAgent}
@@ -1060,10 +869,6 @@ export function AddProviderInstanceDialog({
                     if (providerView === "connection") {
                       if (connectionChoice === "managed") setProviderView("managed");
                       else setWizardStep(1);
-                      return;
-                    }
-                    if (accountHostId) {
-                      setProviderView("accounts");
                       return;
                     }
                     if (hasConnectionChoice) {
