@@ -155,7 +155,7 @@ it.effect("waits for a newly configured provider and preserves its active auth s
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
       providerInstances: {
-        [instanceId]: { driver: provider.driver, config: { setupMode: "cli" } },
+        [instanceId]: { driver: provider.driver, config: { setupMode: "managed" } },
       },
     };
     yield* Queue.offer(events, { version: 1, type: "settingsUpdated", payload: { settings } });
