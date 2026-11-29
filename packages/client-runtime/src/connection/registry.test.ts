@@ -23,6 +23,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
@@ -44,7 +45,7 @@ import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
-import { connectionRouteId, connectionRouteKind } from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -172,6 +173,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly directEndpoints?: ServerConfig["directEndpoints"];
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
+    readonly beforeSetRoutes?: Effect.Effect<void>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -239,7 +241,11 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         }
       }),
     setRoutes: (environmentId, routes) =>
-      Ref.update(storedTargets, (current) => replaceRoutes(current, environmentId, routes)),
+      (options?.beforeSetRoutes ?? Effect.void).pipe(
+        Effect.andThen(
+          Ref.update(storedTargets, (current) => replaceRoutes(current, environmentId, routes)),
+        ),
+      ),
     remove: (environmentId) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRemove?.(environmentId) ?? Effect.void;
@@ -2478,6 +2484,102 @@ describe("EnvironmentRegistry routes", () => {
               network: "tailscale",
             },
           );
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect.each(["disconnect", "remove"] as const)(
+    "%s during a learned route save retry",
+    (action) =>
+      Effect.gen(function* () {
+        const publish = yield* Deferred.make<void>();
+        const firstSaveFinished = yield* Deferred.make<void>();
+        const storageStarted = yield* Deferred.make<void>();
+        const finishStorage = yield* Deferred.make<void>();
+        const removalStarted = yield* Deferred.make<void>();
+        const finishRemoval = yield* Deferred.make<void>();
+        const attempts = yield* Ref.make(0);
+        const harness = yield* makeHarness([RELAY_TARGET], [], [], {
+          configEvents: Stream.fromEffect(
+            Deferred.await(publish).pipe(
+              Effect.as({
+                version: 1,
+                type: "snapshot",
+                config: {
+                  directEndpoints: [
+                    { kind: "tailnet", httpBaseUrl: "https://devbox.tail1234.ts.net/" },
+                  ],
+                } as unknown as ServerConfig,
+              } satisfies ServerConfigStreamEvent),
+            ),
+          ).pipe(
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(firstSaveFinished, undefined)).pipe(Stream.drain),
+            ),
+            Stream.concat(Stream.never),
+          ),
+          beforeProfilePut: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 1
+                ? Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "remote-unavailable",
+                      detail: "Temporary storage failure",
+                    }),
+                  )
+                : Effect.void,
+            ),
+          ),
+          beforeSetRoutes: Deferred.succeed(storageStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishStorage)),
+          ),
+          beforeRegistrationRemove: () =>
+            Deferred.succeed(removalStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(finishRemoval)),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          if (action === "remove") {
+            yield* Deferred.succeed(publish, undefined);
+            yield* Deferred.await(firstSaveFinished);
+            const removal = yield* registry
+              .remove(RELAY_TARGET.environmentId)
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(removalStarted);
+            yield* TestClock.adjust("2 seconds");
+            yield* Deferred.succeed(finishRemoval, undefined);
+            yield* Fiber.join(removal);
+            expect(
+              (yield* SubscriptionRef.get(registry.entries)).has(RELAY_TARGET.environmentId),
+            ).toBe(false);
+            expect(yield* Ref.get(harness.storedTargets)).toEqual([]);
+            return;
+          }
+
+          yield* registry.run(
+            RELAY_TARGET.environmentId,
+            Effect.gen(function* () {
+              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+              yield* Deferred.succeed(publish, undefined);
+              yield* Deferred.await(firstSaveFinished);
+              yield* TestClock.adjust("2 seconds");
+              yield* Deferred.await(storageStarted);
+              yield* supervisor.disconnect;
+              yield* TestClock.adjust(0);
+              yield* Deferred.succeed(finishStorage, undefined);
+              yield* TestClock.adjust(0);
+            }),
+          );
+          const entry = (yield* SubscriptionRef.get(registry.entries)).get(
+            RELAY_TARGET.environmentId,
+          );
+          expect(entry && connectionRoutes(entry).map((route) => route.target)).toEqual(
+            yield* Ref.get(harness.storedTargets),
+          );
+          expect(yield* Ref.get(harness.storedTargets)).toHaveLength(2);
+          expect(yield* Ref.get(harness.releasedSessions)).toBe(1);
         }).pipe(Effect.provide(harness.layer));
       }),
   );
