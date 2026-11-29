@@ -2448,7 +2448,25 @@ const make = Effect.gen(function* () {
                     AND substr(thread_id, 1, ${BILLS_THREAD_PREFIX.length}) <> ${BILLS_THREAD_PREFIX}
                     AND substr(thread_id, 1, ${TRIAGE_THREAD_PREFIX.length}) <> ${TRIAGE_THREAD_PREFIX}))
               ORDER BY started_at DESC, thread_id DESC LIMIT 1`;
-            let existingThreadId = mixed || chatId === null ? null : (live?.threadId ?? null);
+            // A task a mixed wake delegated reports on that wake's one-shot thread, where T3 has
+            // started a run for it: taking that run over keeps one run per finished task.
+            const noticeThreads = [
+              ...new Set(
+                events.flatMap((event) => (event._tag === "task.finished" ? [event.threadId] : [])),
+              ),
+            ];
+            const noticeThread = noticeThreads.length === 1 ? noticeThreads[0] : undefined;
+            const [mixedNotice] =
+              mixed && noticeThread?.startsWith(MIXED_WAKE_THREAD_PREFIX) === true
+                ? yield* sql<{ threadId: ThreadId }>`SELECT thread_id AS "threadId"
+                    FROM kin_agent_threads WHERE org_id = ${orgId} AND agent_id = ${agentId}
+                      AND thread_id = ${noticeThread} AND ended_at IS NULL AND chat_id IS ${chatId}`
+                : [];
+            let existingThreadId = mixed
+              ? (mixedNotice?.threadId ?? null)
+              : chatId === null
+                ? null
+                : (live?.threadId ?? null);
             if (existingThreadId !== null) {
               const existing = yield* threads
                 .getThreadRecords(existingThreadId, [])

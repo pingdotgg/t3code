@@ -3900,6 +3900,57 @@ describe("WakeupRunner", () => {
     }).pipe(provideDeterministicTestRuntime),
   );
 
+  it.effect("a task an owner's mixed wake delegated is answered in the run T3 started", () =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        const queue = yield* KinEventQueue.KinEventQueue;
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+            VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+        const mixed = yield* ownerSays("dispatch-mixed", "private");
+        if (mixed._tag !== "chat.message") throw new Error("Expected a chat event");
+        yield* queue.enqueue({ ...mixed, origin: { agentId, chatId: KinChatId.make("direct") } });
+        yield* Fiber.join(yield* run());
+        const asked = yield* carryProjection;
+        const task = yield* taskNotice(asked.thread.id, asked.runs[0]!, "dispatch");
+        const { run: notice, message } = yield* task.dispatch;
+        yield* (yield* TaskWake.make).enqueue(message);
+        yield* (yield* ThreadManagement.ThreadManagementService)
+          .streamStoredEventsFrom({
+            threadId: asked.thread.id,
+            afterSequence: 0,
+            eventType: "provider-turn.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" &&
+                event.payload.ordinal === notice.ordinal &&
+                event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        const answering = yield* run();
+        yield* Deferred.succeed(held, undefined);
+        yield* Fiber.join(answering);
+        const last = (yield* carryRows).at(-1)!;
+        const [answer] = yield* sql<{ runId: string | null }>`SELECT run_id AS "runId"
+            FROM kin_wakeups WHERE wakeup_id = ${last.wakeupId}`;
+        // One run answers the finished task: the wake takes over T3's, never starts its own beside it.
+        assert.strictEqual(answer?.runId, notice.id);
+        // Still a mixed wake: no chat continues it or stores it as a session.
+        assert.include(last, { threadId: asked.thread.id, reason: "other_chat" });
+        assert.deepStrictEqual(yield* sql`SELECT thread_id FROM kin_session_seen`, []);
+      }).pipe(
+        Effect.provide(
+          carryHarness({ holdRunning: (ordinal) => (ordinal === 2 ? held : undefined) }),
+        ),
+      );
+    }).pipe(provideDeterministicTestRuntime),
+  );
+
   it.effect(
     "teammates carry only their own chat; a co-owner seat with file tools starts fresh",
     () =>
