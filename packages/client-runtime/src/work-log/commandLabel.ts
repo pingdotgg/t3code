@@ -248,7 +248,10 @@ function shellCommandArgumentIndex(
       ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
       : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
     const flags = attachesName ? option.split("o", 1)[0]! : option;
-    const hasShortCommand = /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags);
+    // zsh honors `c` in `+` bundles too (`zsh +bc 'git status'`).
+    const hasShortCommand = (
+      shell === "zsh" ? /^[-+][a-zA-Z]*c[a-zA-Z]*$/ : /^-[a-zA-Z]*c[a-zA-Z]*$/
+    ).test(flags);
     if (shell === "zsh" && /^[-+][a-zA-Z]*b[a-zA-Z]*$/.test(flags)) {
       return commandMode || hasShortCommand ? index + 1 + Number(takesValue) : null;
     }

@@ -217,6 +217,7 @@ describe("commandDisplayText with shell option terminators", () => {
     ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
     ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
     ["zsh -bc '-tool'", "-tool", "-tool"],
+    ["zsh +bc 'git status'", "git", "git status"],
   ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
     expect.soft(commandProgramName(input)).toBe(program);
     expect.soft(commandDisplayText(input)).toBe(script);
