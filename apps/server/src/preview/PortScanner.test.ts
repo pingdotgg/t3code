@@ -890,6 +890,62 @@ effectIt.effect.each(["linux", "darwin"] as const)(
 );
 
 effectIt.effect.each(["linux", "darwin"] as const)(
+  "names an agent's server from T3CODE_SERVER_NAME on %s",
+  (platform) => {
+    const namedPort = 43_128;
+    const plainPort = 43_129;
+    const thread = `${PortScanner.AGENT_THREAD_ENV}=thread-agent`;
+    const name = `${PortScanner.SERVER_NAME_ENV}=web · box-a87c98`;
+    const procFiles: Record<string, string> = {
+      "/proc/4242/environ": `PATH=/usr/bin\0${thread}\0${name}\0HOME=/home/dev\0`,
+      "/proc/4242/cmdline": "redirect\0",
+      "/proc/4243/environ": `${thread}\0${PortScanner.SERVER_NAME_ENV}=  \0`,
+      "/proc/4243/cmdline": "node\0server.js\0",
+    };
+    const missing = FileSystem.makeNoop({});
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? `p4242\ncredirect\nn127.0.0.1:${namedPort}\np4243\ncnode\nn127.0.0.1:${plainPort}\n`
+                    : `  4242 1 redirect PATH=/usr/bin ${thread} ${name} HOME=/Users/dev\n` +
+                        `  4243 1 node server.js ${thread}\n`,
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, () => Promise.reject(new Error()))),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.scan()).toEqual([
+        expect.objectContaining({
+          port: namedPort,
+          agent: { threadId: "thread-agent", name: "web · box-a87c98" },
+        }),
+        expect.objectContaining({ port: plainPort, agent: { threadId: "thread-agent" } }),
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.each(["linux", "darwin"] as const)(
   "attributes listeners to the agent thread in their environment on %s, after the agent exits",
   (platform) => {
     const agentPort = 43_124;
