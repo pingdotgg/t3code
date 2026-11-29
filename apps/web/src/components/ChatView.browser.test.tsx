@@ -1403,6 +1403,7 @@ it("/clear with a still-compressing image offers to steer or queue during a runn
 });
 
 it("the alternate steer shortcut sends the first queued message from an empty composer", async () => {
+  using _welcomeGuide = skipLessonGuides();
   const history = threadWithHistory("steer-first-queued", 3);
   const [active, first, second] = history.runs;
   const thread = {
@@ -1450,6 +1451,7 @@ it("the alternate steer shortcut sends the first queued message from an empty co
 });
 
 it("picking /clear while editing a queued message does not arm a fresh session", async () => {
+  using _welcomeGuide = skipLessonGuides();
   const name = "clear-queued-edit";
   const history = threadWithHistory(name, 2);
   const thread = {

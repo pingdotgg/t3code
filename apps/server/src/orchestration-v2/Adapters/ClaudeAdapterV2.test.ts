@@ -963,6 +963,18 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       },
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
     });
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeMcpQueryOverrides({
+        mcpSession,
+        readOnlySandbox: false,
+        lessonTurn: true,
+      }),
+      {
+        allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
+        mcpServers: T3_MCP_SERVERS,
+        sdkSettings: { skillOverrides: { "grill-me": "off" } },
+      },
+    );
 
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
     const clearedKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
