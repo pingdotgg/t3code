@@ -685,6 +685,7 @@ describe("GitHubIssueTracker", () => {
         key: "42",
       });
       expect(issue.viewerPermissions.comment).toBe(false);
+      expect(issue.locked).toBe(true);
     }),
   );
 

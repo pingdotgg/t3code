@@ -86,6 +86,7 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
+  readonly locked?: boolean | undefined;
   /** Every state the issue can be in, in workflow order; `setState` is asked for one by name. */
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions?: ReadonlyArray<IssueReaction>;

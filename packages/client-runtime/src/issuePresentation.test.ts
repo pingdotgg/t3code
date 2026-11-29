@@ -12,13 +12,20 @@ const workflow: ReadonlyArray<IssueState> = [
   { category: "closed", name: "Duplicate", closeReason: "duplicate" },
 ];
 
-function issue(overrides: { writable?: boolean; setState?: boolean; states?: typeof workflow }) {
+function issue(overrides: {
+  writable?: boolean;
+  setState?: boolean;
+  states?: typeof workflow;
+  comment?: boolean;
+  locked?: boolean;
+}) {
   return {
     writable: overrides.writable ?? true,
     state: { category: "open", name: "Todo" },
     states: overrides.states ?? workflow,
-    capabilities: {},
-    viewerPermissions: { setState: overrides.setState ?? true },
+    capabilities: { comment: true },
+    viewerPermissions: { setState: overrides.setState ?? true, comment: overrides.comment ?? true },
+    locked: overrides.locked,
   } as unknown as IssueDetail;
 }
 
@@ -38,5 +45,15 @@ describe("issueWriteAccess", () => {
     expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual([]);
     expect(issueWriteAccess(issue({}), false).states).toEqual([]);
     expect(issueWriteAccess(issue({ states: [] }), true).states).toEqual([]);
+  });
+
+  it("says a locked conversation is why the viewer cannot comment", () => {
+    expect(issueWriteAccess(issue({ comment: false, locked: true }), true).commentBlocked).toBe(
+      "This conversation is locked, so commenting is unavailable.",
+    );
+    expect(issueWriteAccess(issue({ comment: false }), true).commentBlocked).toBe(
+      "You cannot comment here.",
+    );
+    expect(issueWriteAccess(issue({ locked: true }), true).commentBlocked).toBeNull();
   });
 });

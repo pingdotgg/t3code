@@ -291,6 +291,7 @@ interface GitHubIssueDetail extends TrackerIssueSummary {
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
+  readonly locked: boolean;
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions: ReturnType<typeof toReactions>;
   readonly comments: ReadonlyArray<IssueComment>;
@@ -345,6 +346,7 @@ export function toIssueDetail(
       issue,
       hasStatuses: statuses.length > 0,
     }),
+    locked: issue.locked,
     states: statuses.length > 0 ? statuses.map(toPlanningState) : ISSUE_STATES,
     reactions: toReactions(issue.reactionGroups, viewer),
     comments: toComments(issue.comments, viewer),
