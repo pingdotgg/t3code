@@ -201,7 +201,7 @@ export function PullRequestMergeControls(props: {
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
     adminOverride = false,
-    shownHeadSha = pr.headSha ?? undefined,
+    shownHeadSha?: string,
   ) => {
     if (
       pending.current ||
@@ -209,6 +209,7 @@ export function PullRequestMergeControls(props: {
       (action === "merge" ? (adminOverride ? !canAdminMerge : !canMerge) : !canAutoMerge)
     )
       return false;
+    const expectedHeadSha = shownHeadSha ?? pr.headSha;
     pending.current = true;
     setBusy(true);
     return await (async () => {
@@ -219,9 +220,7 @@ export function PullRequestMergeControls(props: {
           action,
           ...(adminOverride && method ? { adminOverride: true, mergeMethod: method } : {}),
           // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
-          ...(action !== "disable-auto-merge" && shownHeadSha
-            ? { expectedHeadSha: shownHeadSha }
-            : {}),
+          ...(action !== "disable-auto-merge" && expectedHeadSha ? { expectedHeadSha } : {}),
           // A cancel needs no pinned heads, so it keeps the stack scope even while the stack refreshes.
           ...(stack.stack &&
           ((action === "enable-auto-merge" && stackAutoMerge) ||
