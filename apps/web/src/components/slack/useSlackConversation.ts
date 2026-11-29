@@ -110,7 +110,7 @@ export function useSlackConversation(
       return;
     }
     readingNewer.current = true;
-    try {
+    const readLoop = async () => {
       let after = newestTs;
       let known = messages;
       for (;;) {
@@ -132,9 +132,10 @@ export function useSlackConversation(
         queuedLiveTs.current = null;
         fetchedForLiveTs.current = queued;
       }
-    } finally {
+    };
+    await readLoop().finally(() => {
       readingNewer.current = false;
-    }
+    });
   });
 
   const loadMore = async () => {
