@@ -1257,6 +1257,8 @@ describe("table preview select all", () => {
           screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
         );
         await userEvent.tab();
+        expect(document.activeElement?.textContent).toBe("1 row");
+        await userEvent.tab();
         expect(document.activeElement).toBe(scroller);
         await userEvent.keyboard(selectAll);
         const tabSelection = window.getSelection()?.toString() ?? "";
@@ -1371,7 +1373,7 @@ describe("Word document preview select all", () => {
         {sized(<OpenXmlOfficeViewer src="/assets/report.docx" name="report.docx" kind="docx" />)}
       </>,
     );
-    await expect.element(screen.getByText("1 page · Fit to width")).toBeVisible();
+    await expect.element(screen.getByText("1 page", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Quarterly Engineering Brief")).toBeVisible();
 
     await userEvent.click(screen.getByText("Quarterly Engineering Brief"));
@@ -1382,7 +1384,7 @@ describe("Word document preview select all", () => {
     expect(selection).toContain("Quarterly Engineering Brief");
     expect(selection).toContain("Throughput improved after worker migration.");
     expect(selection).not.toContain("Transcript text from the chat thread.");
-    expect(selection).not.toContain("Fit to width");
+    expect(selection).not.toContain("1 page");
   });
 });
 
