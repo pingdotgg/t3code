@@ -49,7 +49,8 @@ export interface CarryFacts {
 
 // Leave five minutes of the one-hour cache for launching the request.
 export const WARM_SESSION_MS = 55 * 60_000;
-// At $8 per million cache-write tokens, 5,000 tokens cost roughly a fresh start ($0.04).
+// Measured past the first briefing: a cold resume rewrites that briefing as a fresh start writes
+// its own, so 5,000 more tokens cap continuity at about $0.04 over a fresh start, at $8 per million.
 export const SMALL_CONVERSATION_TOKENS = 5_000;
 export const warmSession = (gap: number | null) =>
   gap !== null && Number.isFinite(gap) && gap >= 0 && gap < WARM_SESSION_MS;
@@ -353,8 +354,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const [usage] =
     sessionStart === undefined
       ? []
-      : yield* sql<{ read: number | null; size: number | null; fixed: number | null }>`
-        SELECT json_extract(w.cache_measurement, '$.read') AS read, COALESCE(
+      : yield* sql<{ size: number | null; fixed: number | null }>`
+        SELECT COALESCE(
           json_extract(w.cache_measurement, '$.read') + json_extract(w.cache_measurement, '$.written')
             + COALESCE(json_extract(w.cache_measurement, '$.input'), 0),
           w.context_tokens) AS size,
@@ -364,15 +365,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
             AND json_extract(f.cache_measurement, '$.read') >
               COALESCE(json_extract(w.cache_measurement, '$.read'), 0)) AS fixed
         FROM kin_wakeups w WHERE w.org_id = ${orgId} AND w.wakeup_id = ${sessionStart}`;
-  // The base is the shared part, which a warm first request reads exactly: a cold resume rewrites
-  // everything after it, the first briefing included. A first read short of the block finds the
-  // part's next larger read inside its own request.
-  const base =
-    usage?.fixed != null && (usage.size == null || usage.fixed <= usage.size)
-      ? usage.fixed
-      : usage?.read != null && usage.read > 0
-        ? usage.read
-        : usage?.size;
+  // The first read may be only the provider prefix, before Kin's marked block is warm.
+  const base = usage?.size == null ? usage?.fixed : Math.min(usage.size, usage.fixed ?? usage.size);
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
