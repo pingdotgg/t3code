@@ -25,7 +25,12 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import {
+  cancelsNaming,
+  type DiskChange,
+  diskChange,
+  staleAfterSave,
+} from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
@@ -536,7 +541,7 @@ export default function WorkflowDefinitionEditor({
                   value={naming}
                   onChange={(event) => setNaming(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Escape") setNaming(null);
+                    if (cancelsNaming(event.nativeEvent)) setNaming(null);
                   }}
                 />
                 <Button size="sm" type="submit" variant="outline">
