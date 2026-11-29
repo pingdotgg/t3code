@@ -104,3 +104,17 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("items");
   }
 });
+
+it("gives every modelSelection field a JSON Schema type, which Vertex AI requires", () => {
+  for (const [tool, key] of [
+    [ProjectToolkit.tools.t3_thread_launch, "modelSelection"],
+    [ThreadToolkit.tools.t3_thread_configure, "modelSelection"],
+    [ProjectToolkit.tools.t3_project_create, "defaultModelSelection"],
+    [ProjectToolkit.tools.t3_project_update, "defaultModelSelection"],
+  ] as const) {
+    const selection = advertisedOptions(tool, [key]) as { properties: Record<string, object> };
+    for (const [field, schema] of Object.entries(selection.properties)) {
+      expect(schema, `${tool.name}.${key}.${field}`).toHaveProperty("type");
+    }
+  }
+});
