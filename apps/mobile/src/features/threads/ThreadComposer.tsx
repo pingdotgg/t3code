@@ -108,6 +108,13 @@ import {
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
+import {
+  EMPTY_NATIVE_PASTE_DECODE_STATE,
+  adjustScopedCountRecord,
+  applyNativePasteDecodeDelta,
+  shouldAcceptNativePasteImages,
+  type NativePasteDecodeState,
+} from "./native-paste-decode-guard";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
@@ -260,21 +267,6 @@ function SendActionButton(props: {
   );
 }
 
-function adjustScopedCountRecord(
-  current: Readonly<Record<string, number>>,
-  ownerKey: string,
-  delta: number,
-): Readonly<Record<string, number>> {
-  const prev = current[ownerKey] ?? 0;
-  const next = Math.max(0, prev + delta);
-  if (next === prev) return current;
-  if (next === 0) {
-    const { [ownerKey]: _, ...rest } = current;
-    return rest;
-  }
-  return { ...current, [ownerKey]: next };
-}
-
 function adjustScopedCountMap(map: Map<string, number>, ownerKey: string, delta: number): void {
   const next = Math.max(0, (map.get(ownerKey) ?? 0) + delta);
   if (next === 0) {
@@ -298,10 +290,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextCountsRef = useRef(new Map<string, number>());
   const pendingNativeImagePasteCountsRef = useRef(new Map<string, number>());
-  const pendingNativeImageDecodeOwnersRef = useRef<
-    Array<{ ownerKey: string; draftKey: string; count: number }>
-  >([]);
+  const nativePasteDecodeRef = useRef<NativePasteDecodeState>(EMPTY_NATIVE_PASTE_DECODE_STATE);
   const [pendingNativeImageCounts, setPendingNativeImageCounts] = useState<
+    Readonly<Record<string, number>>
+  >({});
+  const [pendingNativeImageDecodeCounts, setPendingNativeImageDecodeCounts] = useState<
     Readonly<Record<string, number>>
   >({});
   const [pendingPastedTextCounts, setPendingPastedTextCounts] = useState<
@@ -338,7 +331,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
-  const pendingNativeImageCount = pendingNativeImageCounts[composerOwnerKey] ?? 0;
+  const pendingNativeImageCount =
+    (pendingNativeImageCounts[composerOwnerKey] ?? 0) +
+    (pendingNativeImageDecodeCounts[composerOwnerKey] ?? 0);
   const pendingPastedTextAttachmentCount = pendingPastedTextCounts[composerOwnerKey] ?? 0;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
@@ -985,10 +980,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (isSubmissionLocked) return;
                     const ownerKey = composerOwnerKey;
                     const draftKey = composerDraftKey;
-                    // Discard async native image decodes started on another thread/draft so they never attach to the current draft.
                     if (
-                      pendingNativeImageDecodeOwnersRef.current.some(
-                        (entry) => entry.ownerKey !== ownerKey || entry.draftKey !== draftKey,
+                      !shouldAcceptNativePasteImages(
+                        nativePasteDecodeRef.current,
+                        ownerKey,
+                        draftKey,
                       )
                     ) {
                       return;
@@ -1005,42 +1001,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     });
                   }}
                   onPasteImagesPending={(delta) => {
-                    if (delta > 0) {
-                      const ownerKey = composerOwnerKey;
-                      const draftKey = composerDraftKey;
-                      pendingNativeImageDecodeOwnersRef.current.push({
-                        ownerKey,
-                        draftKey,
-                        count: delta,
-                      });
-                      setPendingNativeImageCounts((current) =>
-                        adjustScopedCountRecord(current, ownerKey, delta),
-                      );
-                      return;
-                    }
-                    if (delta < 0) {
-                      let remaining = -delta;
-                      const queue = pendingNativeImageDecodeOwnersRef.current;
-                      const decrements: Array<{ ownerKey: string; amount: number }> = [];
-                      while (remaining > 0 && queue.length > 0) {
-                        const head = queue[0]!;
-                        const take = Math.min(head.count, remaining);
-                        decrements.push({ ownerKey: head.ownerKey, amount: take });
-                        head.count -= take;
-                        remaining -= take;
-                        if (head.count === 0) queue.shift();
-                      }
-                      if (remaining > 0) {
-                        decrements.push({ ownerKey: composerOwnerKey, amount: remaining });
-                      }
-                      setPendingNativeImageCounts((current) => {
-                        let next = current;
-                        for (const entry of decrements) {
-                          next = adjustScopedCountRecord(next, entry.ownerKey, -entry.amount);
-                        }
-                        return next;
-                      });
-                    }
+                    const next = applyNativePasteDecodeDelta(
+                      nativePasteDecodeRef.current,
+                      delta,
+                      composerOwnerKey,
+                      composerDraftKey,
+                    );
+                    nativePasteDecodeRef.current = next;
+                    setPendingNativeImageDecodeCounts(next.countsByOwner);
                   }}
                   onPasteText={(paste) => {
                     if (isSubmissionLocked) return;
