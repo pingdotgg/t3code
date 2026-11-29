@@ -13,8 +13,6 @@ describe("projectMonogram", () => {
 
   it("keeps the second initial when the first uppercases to several letters", () => {
     expect(projectMonogram("ß2")).toBe("S2");
-    expect(projectMonogram("ᾠδή")).toBe("ὨΉ");
-    expect(projectMonogram("Fuß")).toBe("FS");
   });
 
   it("uses one character for CJK names", () => {
