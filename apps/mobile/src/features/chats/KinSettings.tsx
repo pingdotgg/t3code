@@ -26,7 +26,9 @@ import { useSettingsPageBack } from "../settings/useSettingsPageBack";
 import { useKinTab, kinTabFoot } from "./components/KinTab";
 import { KinBriefsSection } from "./KinBriefs";
 import { KinMailRulesSettingsRow } from "./connections/KinMailRules";
+import { KinRulesSettingsRow } from "./KinRulesScreen";
 import { KinChatsSettleRows } from "./KinChatsSettleRows";
+import { kinClient } from "./state/kinClient";
 import { KinQuietHoursRows } from "./KinQuietHoursRows";
 import { useKinIsHome } from "./state/kinHome";
 import { openKinNotificationSettings } from "./notifications/installKinNotifications";
@@ -115,7 +117,11 @@ export function KinSettings(props: {
     host._tag === "host" && orgId !== null && ownerLevel
       ? { environmentId: host.environmentId, orgId }
       : null;
-  const rows = kinPhoneSettingsRows({ ownerLevel: company !== null });
+  // The owner alone, as the host gates `kin.memory.saveRules`; a co-owner's Company has no row.
+  const rules = useAtomValue(
+    kinClient.memorySaveRules.permissionAtom(host._tag === "host" ? host.environmentId : null),
+  );
+  const rows = kinPhoneSettingsRows({ ownerLevel: company !== null, rules });
   // What Kin checked is everyone's: a teammate's holds the watches on their own things.
   const here =
     host._tag === "host" && orgId !== null ? { environmentId: host.environmentId, orgId } : null;
@@ -240,6 +246,7 @@ export function KinSettings(props: {
             <SettingsSection title="Company">
               {rows.company.map((page) => {
                 if (page === "mailRules") return <KinMailRulesSettingsRow key={page} {...here} />;
+                if (page === "rules") return <KinRulesSettingsRow key={page} {...here} />;
                 const row = COMPANY_ROWS[page];
                 if (row === undefined) return null;
                 return (

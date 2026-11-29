@@ -15,7 +15,7 @@ where you were. What you see in each depends on your place in the team; see
 
 Settings has **You** (your profile, notifications and appearance) for everyone, and for the owner and co-owners
 **Company** (Team, Agents, Check-ins, Connections, Deals, Memory, Company details, Approvals, and
-Recommendations for the owner himself). A member with **Can see Clients** has a Company group with
+Standing rules and Recommendations for the owner alone). A member with **Can see Clients** has a Company group with
 Deals only, to read the company's deal stages. On the
 computer Kin runs on, **This computer** holds the app's own settings, such as providers and models,
 and how much of each provider's usage your agents have spent.
@@ -774,6 +774,21 @@ stays with the owner. **Forget** an item and agents stop using it; bring it back
 Agents use what the team can know in chats with teammates only while **Agents use team memory in
 chats with teammates** is on, at the top of the page. It starts off on a new Kin, and a change applies from the
 next reply. Nothing under **Only you** reaches a teammate's chat either way.
+
+### Standing rules
+
+Standing rules are the one text every agent in your company follows, in every chat and task: how
+to treat clients, what never to promise, who to ask first. They live in your memory repository.
+Edit them in **Settings → Standing rules** on the computer or the phone; on the computer, the
+command palette finds them too. Only the owner sees them, from their own signed-in device; co-owners and
+teammates don't.
+
+Your agents follow saved rules from their next turn. If the rules changed since you opened them,
+from another device or in the repository, Kin keeps your text and shows the current rules with
+it, so nothing is overwritten until you save again. Rules can be up to 256 KiB and can't contain
+passwords or keys. Saving them empty withdraws every rule. Where your memory repository takes
+changes by pull request, closing that pull request doesn't withdraw a rule: to withdraw one, change
+it here.
 
 ### Finding a decision again
 

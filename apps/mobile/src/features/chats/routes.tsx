@@ -1,4 +1,5 @@
 import { KIN_WAITING_TITLE } from "@t3tools/client-runtime/kin/kinInboxModel";
+import { KIN_RULES_COPY } from "@t3tools/client-runtime/kin/kinRules";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 
 import { pageRoute, sheetRoute } from "../layout/route-options";
@@ -43,6 +44,7 @@ import { KinEntryEditScreen } from "./KinListEntryEdit";
 import { KinDatesScreen, KinListScreen } from "./KinListScreen";
 import { KinLeadScreen } from "./KinLeadScreen";
 import { KinMemoryScreen } from "./KinMemoryScreen";
+import { KinRulesScreen } from "./KinRulesScreen";
 import { KinRatesScreen } from "./KinMoneyEstimate";
 import { KinSubscriptionsScreen } from "./KinSubscriptions";
 import { KinMarketingListScreen } from "./KinMarketingListScreen";
@@ -108,6 +110,11 @@ export const KIN_SCREENS = {
     screen: KinMemoryScreen,
     linking: "kin/:environmentId/:orgId/memory",
     options: pageRoute({ title: "Memory" }),
+  }),
+  KinRules: createNativeStackScreen({
+    screen: KinRulesScreen,
+    linking: "kin/:environmentId/:orgId/rules",
+    options: pageRoute({ title: KIN_RULES_COPY.title }),
   }),
   KinWork: createNativeStackScreen({
     screen: KinWorkScreen,
