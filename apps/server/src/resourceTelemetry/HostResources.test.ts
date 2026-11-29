@@ -574,6 +574,23 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("reads I/O pressure from the container's own cgroup, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/io": ["some avg10=60.00 avg60=55.00\nfull avg10=60.00 avg60=55.00\n"],
+          "/sys/fs/cgroup/io.pressure": [
+            "some avg10=5.00 avg60=4.50\nfull avg10=4.00 avg60=4.50\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   it.effect("warns about a small volume that is nearly full beside a large roomy one", () =>
     Effect.gen(function* () {
       setup();
