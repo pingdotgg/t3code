@@ -55,7 +55,7 @@ export function createScratchProjectActions(input: {
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
-  // Machines set to "Manual only" are skipped unless no other machine can take the thread.
+  // Machines set to "Manual only" count only when no other machine offers a scratch root.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
     const weights = input.loadBalancingWeights();
     const offers = (environmentId: EnvironmentId | null): environmentId is EnvironmentId =>
@@ -69,7 +69,8 @@ export function createScratchProjectActions(input: {
       const offering = [...input.environments()].filter((entry) => eligible(entry.environmentId));
       return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
     };
-    return pick(automatic) ?? pick(offers);
+    const anyAutomatic = [...input.environments()].some((entry) => automatic(entry.environmentId));
+    return pick(anyAutomatic ? automatic : offers);
   };
 
   const openScratchProject = async (
