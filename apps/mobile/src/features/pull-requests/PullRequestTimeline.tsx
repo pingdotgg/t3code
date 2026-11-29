@@ -13,17 +13,15 @@ import {
 } from "@t3tools/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { byTimestamp, relativeTime } from "../../lib/time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
-import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
-import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
+import { collapsedTimelineCommentMarkdown, hasCommentBody } from "./PullRequestTimeline.logic";
 import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
@@ -93,11 +91,6 @@ function TimelineComment({
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
-  const content = useMemo(
-    () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
-    [comment.body, messages],
-  );
-  const preview = content.preview;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
   const changes = state === "CHANGES_REQUESTED";
@@ -143,7 +136,7 @@ function TimelineComment({
           {comment.path}
         </Text>
       ) : null}
-      {preview.trim() || content.attachments.length ? (
+      {hasCommentBody(comment.body) ? (
         <View
           className={
             linked
