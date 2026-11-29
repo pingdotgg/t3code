@@ -25,12 +25,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -490,7 +492,7 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 ) {
   const platform = yield* HostProcess.Platform;
   const env = yield* readBrowserLaunchEnv;
-  return buildBrowserLaunch(target, platform, env);
+  return { launch: buildBrowserLaunch(target, platform, env), env };
 });
 
 // Editors and the file manager open on the desktop session, so a boot-started
@@ -919,20 +921,36 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   );
 });
 
+const isSpawnNotFound = (error: ExternalLauncherError) =>
+  error._tag === "ExternalLauncherBrowserSpawnError" &&
+  PlatformError.isPlatformError(error.cause) &&
+  error.cause.reason._tag === "NotFound" &&
+  error.cause.reason.method === "spawn";
+
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
-  const launch = yield* resolveBrowserLaunch(target);
-  return yield* launchProcess(
-    launch,
-    (cause) =>
-      new ExternalLauncherBrowserSpawnError({
-        target,
-        command: launch.command,
-        args: launch.args,
-        cause,
-      }),
-  );
+  const { launch, env } = yield* resolveBrowserLaunch(target);
+  const spawnBrowser = (command: string) =>
+    launchProcess(
+      { ...launch, command },
+      (cause) =>
+        new ExternalLauncherBrowserSpawnError({ target, command, args: launch.args, cause }),
+    );
+  const wslDefault = launch.command === resolveWslPowerShellPath();
+  const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
+  if (firstAttempt._tag === "Success") return;
+  if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
+    return yield* firstAttempt.failure;
+  }
+  // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
+  const mounted = yield* toHostDrivePath(resolvePowerShellPath(env));
+  if (mounted.startsWith("/") && mounted !== launch.command) {
+    const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
+    if (mountedAttempt._tag === "Success") return;
+    if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
+  }
+  return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
 });
 
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (

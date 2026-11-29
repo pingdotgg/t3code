@@ -787,11 +787,11 @@ describe("question answer paths", () => {
             "book.opf":
               '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
             "chapter.xhtml":
-              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Board<em>&shy;</em><img alt="Anchor symbol"/>&shy;here.</p><p>Dock<img alt="&shy;Anchor&shy;"/>now.</p><p>Stop!&shy;<img alt="Anchor"/>.</p></body></html>',
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Board<em>&shy;</em><img alt="Anchor symbol"/>&shy;here.</p><p>Dock<img alt="&shy;Anchor&shy;"/>now.</p><p>Stop!&shy;<img alt="Anchor"/>.</p><p>Fare: <img alt="$"/>10.</p></body></html>',
           },
           // Soft hyphens are kept but do not decide whether a description touches a word.
           expected: [
-            "Board\u00ad Anchor symbol \u00adhere.\nDock \u00adAnchor\u00ad now.\nStop!\u00adAnchor.",
+            "Board\u00ad Anchor symbol \u00adhere.\nDock \u00adAnchor\u00ad now.\nStop!\u00adAnchor.\nFare: $10.",
           ],
         },
         {
@@ -1890,6 +1890,20 @@ describe("question answer paths", () => {
               "odt",
               '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:title>Arrow</svg:title><svg:desc>Points left</svg:desc></draw:custom-shape>here.</text:p></office:text>',
               "Turn left Arrow Points left here.",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow.</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+              "Turn left Arrow. here.",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape></text:p>' +
+                '<text:p>Press the button,<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow (red)</svg:desc></draw:custom-shape>then wait.</text:p>' +
+                '<text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>She said “Done.”</svg:desc></draw:custom-shape>Next.</text:p>' +
+                '<text:p>See (<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape>). He said “<draw:custom-shape text:anchor-type="as-char"><svg:desc>Stop</svg:desc></draw:custom-shape>”. Read &quot;<draw:custom-shape text:anchor-type="as-char"><svg:desc>Exit&quot;</svg:desc></draw:custom-shape>here.</text:p>' +
+                '<text:p>Fare: <draw:custom-shape text:anchor-type="as-char"><svg:desc>$</svg:desc></draw:custom-shape>10. Non-<draw:custom-shape text:anchor-type="as-char"><svg:desc>linear/</svg:desc></draw:custom-shape>log.</text:p></office:text>',
+              'Turn left. Arrow\nPress the button, Arrow (red) then wait.\nShe said “Done.” Next.\nSee (Arrow). He said “Stop”. Read "Exit" here.\nFare: $10. Non-linear/log.',
             ],
           ] as const
         ).map(([ext, body, exact]) => ({
