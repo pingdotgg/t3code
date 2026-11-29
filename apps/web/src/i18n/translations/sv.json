@@ -13171,5 +13171,11 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
   "9429f8ff8866edac": "Processor",
-  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt."
+  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
+  "d5c8d167af69159c": "The 3D model could not be downloaded.",
+  "1dec6b29476ec79d": "The STEP parser could not be loaded.",
+  "02ccb8de66424076": "The STEP model could not be parsed.",
+  "c7d4fd82ab7e1208": "The 3D model could not be loaded.",
+  "bbda58b9e707aa58": "{name} 3D preview",
+  "5451c90a8fbbb1af": "Loading 3D preview…"
 }

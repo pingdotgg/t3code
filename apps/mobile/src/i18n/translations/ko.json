@@ -5753,5 +5753,10 @@
   "5d9bc70d1cb3b596": "{count}대의 머신에 디스크 공간이 거의 없습니다",
   "7bb6d3c4fe5cea0f": "{count}대의 머신이 과부하 상태입니다",
   "b48a4b390016a4f0": "메모리 때문에 에이전트가 느려지는 동안 {usage}를 사용하고 있습니다. 중지하면 나머지에 도움이 됩니다.",
-  "0d23483df1d6fc87": "이 머신이 과부하 상태인 동안 {usage}를 사용하고 있습니다. 중지하면 나머지에 도움이 됩니다."
+  "0d23483df1d6fc87": "이 머신이 과부하 상태인 동안 {usage}를 사용하고 있습니다. 중지하면 나머지에 도움이 됩니다.",
+  "d5c8d167af69159c": "The 3D model could not be downloaded.",
+  "1dec6b29476ec79d": "The STEP parser could not be loaded.",
+  "02ccb8de66424076": "The STEP model could not be parsed.",
+  "c7d4fd82ab7e1208": "The 3D model could not be loaded.",
+  "c577bbc94b732b31": "Loading 3D preview…"
 }

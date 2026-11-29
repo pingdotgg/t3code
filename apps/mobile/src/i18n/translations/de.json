@@ -5775,5 +5775,10 @@
   "5d9bc70d1cb3b596": "{count} Rechnern geht der Speicherplatz aus",
   "7bb6d3c4fe5cea0f": "{count} Rechner sind überlastet",
   "b48a4b390016a4f0": "Belegt {usage}, während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen.",
-  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
+  "0d23483df1d6fc87": "Belegt {usage}, während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen.",
+  "d5c8d167af69159c": "The 3D model could not be downloaded.",
+  "1dec6b29476ec79d": "The STEP parser could not be loaded.",
+  "02ccb8de66424076": "The STEP model could not be parsed.",
+  "c7d4fd82ab7e1208": "The 3D model could not be loaded.",
+  "c577bbc94b732b31": "Loading 3D preview…"
 }
