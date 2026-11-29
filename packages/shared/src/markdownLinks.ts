@@ -906,9 +906,8 @@ function blankCodeBlocks(text: string): string {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
+export function* markdownLinkDestinationRanges(text: string) {
   const markdown = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -942,9 +941,16 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       // A link cannot contain a link, but it can contain an image.
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
-      const href = trimAscii(markdown.slice(destination.hrefStart, destination.hrefEnd));
-      if (href) hrefs.push(href);
+      yield destination;
     }
+  }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  const hrefs: string[] = [];
+  for (const { hrefStart, hrefEnd } of markdownLinkDestinationRanges(text)) {
+    const href = trimAscii(text.slice(hrefStart, hrefEnd));
+    if (href) hrefs.push(href);
   }
   return hrefs;
 }

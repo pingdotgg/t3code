@@ -1,3 +1,5 @@
+import { markdownLinkDestinationRanges } from "./markdownLinks.ts";
+
 export type TextDirection = "ltr" | "rtl";
 
 // Hebrew through Arabic Extended-A, their presentation forms, and the
@@ -6,7 +8,9 @@ export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
 const SENTENCE_END = /(?<=[.!?؟])(?<!\b(?:e\.g|i\.e)\.)[\s\u200B]+|\n+/i;
-const WORD_SEPARATOR = /[\s\u200B\u2014]+/;
+const URL_WORD_BREAK = /[\u200B\u2014]/;
+const WORD_SEPARATOR_CHARACTERS = String.raw`\s${URL_WORD_BREAK.source.slice(1, -1)}`;
+const WORD_SEPARATOR = new RegExp(`[${WORD_SEPARATOR_CHARACTERS}]+`);
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -51,9 +55,27 @@ export function textDirection(text: string): TextDirection | undefined {
   );
 }
 
-const MARKDOWN_CODE_OR_URL =
-  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s\u200B]+/gi;
+const MARKDOWN_CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)/;
+const MARKDOWN_CODE_OR_URL = new RegExp(
+  String.raw`${MARKDOWN_CODE.source}|<https?://[^${WORD_SEPARATOR_CHARACTERS}<>]+>|https?://[^${WORD_SEPARATOR_CHARACTERS}]+`,
+  "gi",
+);
+
+function withoutExplicitHttpDestinations(markdown: string): string {
+  if (!markdown.includes("](") || !URL_WORD_BREAK.test(markdown)) return markdown;
+  let prose = "";
+  let copied = 0;
+  for (const { hrefStart, hrefEnd } of markdownLinkDestinationRanges(markdown)) {
+    const href = markdown.slice(hrefStart, hrefEnd);
+    if (!/^https?:\/\//i.test(href) || !URL_WORD_BREAK.test(href)) continue;
+    prose += markdown.slice(copied, hrefStart) + " ";
+    copied = hrefEnd;
+  }
+  return prose + markdown.slice(copied);
+}
 
 export function markdownProseDirection(markdown: string): TextDirection | undefined {
-  return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));
+  return textDirection(
+    withoutExplicitHttpDestinations(markdown).replace(MARKDOWN_CODE_OR_URL, " "),
+  );
 }

@@ -91,6 +91,29 @@ describe("markdownProseDirection", () => {
     ["Hebrew around a URL", "ראה https://github.com/pingdotgg/t3code/pull/24050 לפני", "rtl"],
     ["Hebrew after an uppercase URL scheme", "HTTP://example.org שלום", "rtl"],
     ["Hebrew immediately after an angle autolink", "<https://example.org>שלום", "rtl"],
+    ["Arabic after a zero-width space", "https://x.com\u200Bمرحبا\u200Bبكم English", "rtl"],
+    ["Arabic after an em dash", "https://x.com—مرحبا—بكم English", "rtl"],
+    ["Arabic in a visible angle autolink", "<https://x.com\u200Bمرحبا\u200Bبكم> English", "rtl"],
+    [
+      "English link label with a zero-width space in its URL",
+      "[English](https://x.com/a\u200Bمرحبا\u200Bبكم)",
+      "ltr",
+    ],
+    [
+      "English link label with parentheses and em dashes in its URL",
+      "[English](https://x.com/(a)—مرحبا—بكم)",
+      "ltr",
+    ],
+    [
+      "English link label with an angle-delimited destination",
+      "[English](<https://x.com/a\u200Bمرحبا\u200Bبكم>)",
+      "ltr",
+    ],
+    [
+      "Arabic after a URL in an unclosed link",
+      "[English](https://x.com\u200Bمرحبا\u200Bبكم",
+      "rtl",
+    ],
     ["English around inline code", "Should I edit `useMemo` or keep it?", "ltr"],
     ["English quoting one Hebrew word", "Please check the שלום label before the release", "ltr"],
   ])("reads %s", (_, markdown, direction) => {
