@@ -1150,6 +1150,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let length = 0;
   let col = 0;
   let savedCol: number | undefined;
+  // Columns before this boundary are already blank, including any attached marks.
+  let clearedPrefix = 0;
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
@@ -1181,12 +1183,13 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       if (eraseBudget < 0) return false;
       columns.fill(0, 0, length);
       length = 0;
+      clearedPrefix = 0;
       prefixes.clear();
       suffixes.clear();
       return true;
     }
     const boundary = Math.min(length, mode === 0 ? col : col + 1);
-    const start = mode === 0 ? boundary : 0;
+    const start = mode === 0 ? boundary : Math.min(clearedPrefix, boundary);
     const end = mode === 0 ? length : boundary;
     if (mode === 0) prefixes.delete(end);
     if (start === end) return true;
@@ -1201,19 +1204,23 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         suffixes.delete(at);
       }
     }
-    if (mode === 0) length = boundary;
+    if (mode === 0) {
+      length = boundary;
+      clearedPrefix = Math.min(clearedPrefix, boundary);
+    } else clearedPrefix = boundary;
     return true;
   };
 
   for (let index = 0; index < line.length;) {
     const point = line.codePointAt(index)!;
-    if (replayEdits && (point === 0x1b || (point >= 0x80 && point <= 0x9f))) {
+    if (point === 0x1b || (point >= 0x80 && point <= 0x9f)) {
       const start = index;
       SAVED_CSI.lastIndex = index;
       const csi = SAVED_CSI.exec(line);
       if (csi) {
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
+        if (!replayEdits) continue;
         const [, params, intermediates, command] = csi;
         if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
         const [first, second] = params!.split(";", 2).map(Number);
@@ -1255,8 +1262,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index =
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
-        if (introducer === "7") savedCol = col;
-        else if (introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        if (replayEdits && introducer === "7") savedCol = col;
+        else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
         const size = escapeLength(line, index);
         index = size === -1 ? line.length : index + size;
       } else index += 1;
@@ -1268,16 +1275,17 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
       continue;
     }
-    if (point < 0x20 && (replayEdits || point === 0x0d)) {
+    if (point < 0x20) {
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
       else if (point === 0x08) col = Math.max(0, col - 1);
       continue;
     }
-    if (replayEdits && point === 0x7f) continue;
+    if (point === 0x7f) continue;
     const character = String.fromCodePoint(point);
     const width = characterWidth(character);
+    if (col < clearedPrefix) clearedPrefix = col;
     if (width === 0) {
       if (base === undefined) {
         prefixes.set(col, (prefixes.get(col) ?? "") + character);

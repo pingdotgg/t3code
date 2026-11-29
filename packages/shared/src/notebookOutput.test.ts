@@ -12,6 +12,8 @@ it.each([
   ["done\t\u001b[K", "done"],
   ["\t\t\t\u001b[1CX\u001b[K", " ".repeat(25) + "X"],
   [("\t".repeat(8) + "X\r\u001b[2K").repeat(20) + "Done", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\rZ\u001b[1Kdone\u001b[K", " done"],
   ["\u009b31mStatus: waiting\r\u009b9G\u009bKdone", "Status: done"],
   ["HELLO\u001b[s\u001b[1G\u001b[KX\u001b[u!", "X    !"],
   ["def\u001b[F\u001b[Kdone", "done"],
@@ -37,6 +39,11 @@ it.each([
 it.each([
   ["a\tbc\rXYZW", "XYZW    bc"],
   ["abcdefghij\r\tX", "abcdefghXj"],
+  ["ab\u0007cdefg\th\rZ", "Zbcdefg h"],
+  ["ab\u009b31mcdefg\th\rZ", "Zbcdefg h"],
+  ["ab\u001b]0;title\u0007cdefg\th\rZ", "Zbcdefg h"],
+  ["ab\u007fcdefg\th\rZ", "Zbcdefg h"],
+  ["a\tb\rX\bY", "Y       b"],
 ])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
   expect(notebookStreamText(input)).toBe(expected);
 });
