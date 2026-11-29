@@ -1014,6 +1014,54 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect("disconnects a saved alias whose ssh config User changed while connected", () =>
+    Effect.gen(function* () {
+      let configUser = "developer";
+      let tunnelKilled = false;
+      const remoteHosts: Array<string | undefined> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser ${configUser}\nport 22\n`),
+          );
+        }
+        if (args.includes("-N")) {
+          return Effect.succeed(
+            makeRunningProcess(() => {
+              tunnelKilled = true;
+            }),
+          );
+        }
+        remoteHosts.push(args[args.indexOf("--") + 1]);
+        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const added = yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+        configUser = "deploy";
+        remoteHosts.length = 0;
+        yield* manager.disconnectEnvironment(added.target);
+        assert.isTrue(tunnelKilled, "the open tunnel was left running");
+        assert.deepStrictEqual(new Set(remoteHosts), new Set(["developer@devbox"]));
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect.each([
     {
       name: "a different explicit port",

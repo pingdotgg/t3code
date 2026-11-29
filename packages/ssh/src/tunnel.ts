@@ -2328,13 +2328,25 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
     };
-    const key = targetConnectionKey(resolvedTarget);
+    const resolvedKey = targetConnectionKey(resolvedTarget);
+    // The alias's ssh config can change while connected; its one open tunnel is still the one to close.
+    const opened = tunnels.has(resolvedKey)
+      ? []
+      : [...tunnels.values()].filter(
+          (entry) =>
+            entry.target.alias === (target.alias || target.hostname) &&
+            (target.username === null || entry.target.username === target.username) &&
+            (target.port === null || entry.target.port === target.port),
+        );
+    const openedEntry = opened.length === 1 ? opened[0] : undefined;
+    const stopTarget = openedEntry?.target ?? resolvedTarget;
+    const key = openedEntry?.key ?? resolvedKey;
     yield* withTargetLock(
       key,
       Effect.gen(function* () {
         const entry = tunnels.get(key) ?? null;
         yield* Effect.logDebug("ssh.environment.disconnect.targetResolved", {
-          ...sshTargetLogFields(resolvedTarget),
+          ...sshTargetLogFields(stopTarget),
           key,
           hasTunnel: entry !== null,
         });
@@ -2348,11 +2360,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         const launcherId = yield* resolveLauncherId;
         yield* runWithSshAuth({
           key,
-          target: resolvedTarget,
-          operation: (authOptions) => stopRemoteServer(resolvedTarget, authOptions, launcherId),
+          target: stopTarget,
+          operation: (authOptions) => stopRemoteServer(stopTarget, authOptions, launcherId),
         });
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {
-          ...sshTargetLogFields(resolvedTarget),
+          ...sshTargetLogFields(stopTarget),
           key,
         });
       }),
