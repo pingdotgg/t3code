@@ -266,3 +266,22 @@ it("scans each streamed line once while a long code fence is still open", () => 
   text += "```\n";
   assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
 });
+
+it("compares a long streamed paragraph's prefix only when it may deliver more", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  let text = "Intro\n\n";
+  assert.equal(shown(filter.filter(snapshot("m", text, true), 0)), "Intro\n\n");
+  const startsWith = vi.spyOn(String.prototype, "startsWith");
+  try {
+    for (let update = 1; update <= 1_000; update++) {
+      text += "word ".repeat(12) + "end. ";
+      assert.isNull(filter.filter(snapshot("m", text, true), update * 50));
+    }
+    const comparedChars = startsWith.mock.calls.reduce((sum, [prefix]) => sum + prefix.length, 0);
+    expect(comparedChars).toBeLessThan(text.length);
+  } finally {
+    startsWith.mockRestore();
+  }
+  text += "\n\nNext";
+  assert.equal(shown(filter.filter(snapshot("m", text, true), 50_050)), text.slice(0, -4));
+});

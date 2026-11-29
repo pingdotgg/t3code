@@ -78,9 +78,17 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
-/** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
-function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+/**
+ * Scans the terminated lines of `text`, resuming after `previous` when `text` extends it.
+ * `appended` trusts a longer `text` to extend it without comparing the whole prefix.
+ */
+function advanceScan(
+  previous: AssistantTextScan,
+  text: string,
+  appended = false,
+): AssistantTextScan {
+  const resumed =
+    text.length >= previous.text.length && (appended || text.startsWith(previous.text));
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -189,6 +197,8 @@ interface StreamTrack {
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
+  // Latest scan whose text was compared in full; `scan` may only assume appends since.
+  readonly checked: AssistantTextScan;
 }
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
@@ -253,29 +263,38 @@ export function makeAssistantStreamingFilter(
       if (mode === "turn") return null;
       const previous = tracks.get(key);
       const delivered = previous?.text ?? "";
-      const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
+      const checked = previous?.checked ?? EMPTY_SCAN;
+      const hold = (scan = previous?.scan ?? EMPTY_SCAN, checkedScan = checked) => {
         track(key, {
           text: delivered,
           at: previous?.at ?? Number.NEGATIVE_INFINITY,
           held: message.text !== delivered ? event : null,
           dueAt: now + idleFlushMs,
           scan,
+          checked: checkedScan,
         });
         return null;
       };
       if (previous && now - previous.at < 400) return hold();
-      const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
+      // Comparing every snapshot's whole prefix made long replies quadratic, so a longer snapshot
+      // is scanned as an append, and checked in full only once it may deliver more.
+      const base = previous?.scan ?? EMPTY_SCAN;
+      const appended = message.text.length >= base.text.length;
+      const optimistic = advanceScan(base, message.text, appended);
+      if (appended && readyBoundary(optimistic) <= delivered.length) return hold(optimistic);
+      const scan = appended ? advanceScan(checked, message.text) : optimistic;
       const boundary = readyBoundary(scan);
       const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
       // An idle delivery may already show more than the next boundary; never shrink it. A
       // provider rewrite or truncation is not a prefix and replaces it.
-      if (delivered.startsWith(ready)) return hold(scan);
+      if (delivered.startsWith(ready)) return hold(scan, scan);
       track(key, {
         text: ready,
         at: now,
         held: ready !== message.text ? event : null,
         dueAt: now + idleFlushMs,
         scan,
+        checked: scan,
       });
       return withText(event, ready);
     },
@@ -298,6 +317,7 @@ export function makeAssistantStreamingFilter(
           held: null,
           dueAt: now,
           scan: current.scan,
+          checked: current.checked,
         });
       }
       return due;
