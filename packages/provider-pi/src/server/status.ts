@@ -304,13 +304,17 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         );
   const speedCatalog =
     family === "codey" && !launchArgs.includes("--api-key")
-      ? yield* runPiVersionCommand(
-          piSettings,
-          environment,
-          cwd,
-          family,
+      ? yield* runPiVersionCommand(piSettings, environment, cwd, family, [
           "--codex-speed-capabilities",
-        ).pipe(
+          "--mode",
+          "rpc",
+          "--no-session",
+          "--no-extensions",
+          "--no-tools",
+          "--no-mcp",
+          "--no-approve",
+          "--offline",
+        ]).pipe(
           Effect.map((result) =>
             result.code !== 0 || result.stdout.length > 16_384
               ? undefined
@@ -437,12 +441,16 @@ export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionComma
   environment: NodeJS.ProcessEnv,
   cwd?: string,
   family: PiFamily = "pi",
-  versionFlag = "--version",
+  flags: string | ReadonlyArray<string> = "--version",
 ) {
   const command = piSettings.binaryPath || family;
-  const spawnCommand = yield* resolveSpawnCommand(command, [versionFlag], {
-    env: environment,
-  });
+  const spawnCommand = yield* resolveSpawnCommand(
+    command,
+    typeof flags === "string" ? [flags] : [...flags],
+    {
+      env: environment,
+    },
+  );
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {

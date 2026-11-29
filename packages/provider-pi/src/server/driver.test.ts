@@ -169,7 +169,15 @@ it.layer(layerTest)("Pi-family workspace discovery", (it) => {
           [["--version"], ["--pi-version"]],
         );
         yield* instance.snapshotForCwd!("/project");
-        const rpc = launches.filter((launch) => launch.args.includes("rpc"));
+        const probe = launches.find((launch) => launch.args.includes("--codex-speed-capabilities"));
+        assert.includeMembers(
+          [...(probe?.args ?? [])],
+          ["--no-mcp", "--no-extensions", "--no-tools", "--offline"],
+        );
+        const rpc = launches.filter(
+          (launch) =>
+            launch.args.includes("rpc") && !launch.args.includes("--codex-speed-capabilities"),
+        );
         assert.lengthOf(rpc, 2);
         for (const launch of rpc) {
           assert.equal(launch.command, "codey");
