@@ -6,6 +6,7 @@ import {
   CommandId,
   MessageId,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -36,9 +37,11 @@ import {
   type ResumeCandidate,
   resumeCandidates,
   resumedElsewhere,
+  resumedOnOtherEnvironment,
   resumeLeaseName,
   resumePrompt,
   scoreHost,
+  stoppedResumeCandidates,
   threadReports,
 } from "./clusterModel.ts";
 
@@ -79,6 +82,7 @@ const make = Effect.gen(function* () {
   const moves = yield* Ref.make<ReadonlyArray<ClusterMove>>([]);
   const cluster = yield* Ref.make<ReadonlyArray<ClusterHost>>([]);
   const handled = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const checkedStopped = yield* Ref.make<ReadonlySet<string>>(new Set());
   const tasks = yield* Ref.make<ReadonlyMap<string, { key: string; text: string | null }>>(
     new Map(),
   );
@@ -247,6 +251,7 @@ const make = Effect.gen(function* () {
       },
       createdBy: "system",
       creationSource: "server",
+      ...(thread.delegatedFrom ? { delegatedFrom: thread.delegatedFrom } : {}),
     });
     const at = yield* Clock.currentTimeMillis;
     const record: ResumeRecord = {
@@ -280,6 +285,11 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
   ) {
     yield* markHandled(target.threadId);
+    yield* Ref.update(checkedStopped, (set) => {
+      const next = new Set(set);
+      next.delete(target.threadId);
+      return next;
+    });
     const resumed = yield* client.readState(resumeLeaseName(target.threadId));
     if (Option.isNone(resumed)) return;
     yield* threads.interruptThread({
@@ -289,6 +299,37 @@ const make = Effect.gen(function* () {
       reason: `Resumed on ${target.holder} while this host was unreachable.`,
     });
     yield* Effect.logWarning("cluster: stopped a thread another host resumed", target);
+  });
+
+  // Fenced threads stay Stopped in the list although their work goes on elsewhere; settle them.
+  // Auto-settle, so a thread the user took back (unsettled, new message) is left alone.
+  const settleOne = Effect.fn("ClusterNode.settleOne")(function* (
+    thread: OrchestrationV2ThreadShell,
+    selfEnvironmentId: string,
+  ) {
+    const record = yield* client.readState(resumeLeaseName(thread.id));
+    const markChecked = Ref.update(checkedStopped, (set) => new Set([...set, thread.id]));
+    if (
+      Option.isNone(record) ||
+      !resumedOnOtherEnvironment({
+        record: record.value,
+        selfEnvironmentId,
+        latestUserMessageAt: thread.latestUserMessageAt,
+      })
+    ) {
+      return yield* markChecked;
+    }
+    const at = yield* Clock.currentTimeMillis;
+    yield* threads.dispatch({
+      type: "thread.auto-settle",
+      commandId: CommandId.make(`cluster-settle:${thread.id}:${at}`),
+      threadId: thread.id,
+      snapshotAt: thread.updatedAt,
+    });
+    yield* markChecked;
+    yield* Effect.logInfo("cluster: settled a thread another host resumed", {
+      threadId: thread.id,
+    });
   });
 
   const tick = Effect.gen(function* () {
@@ -313,6 +354,15 @@ const make = Effect.gen(function* () {
     })) {
       yield* stopOne(target, projectOf.get(target.threadId)!).pipe(
         Effect.catchCause((cause) => Effect.logWarning("cluster: fencing failed", { cause })),
+      );
+    }
+
+    const checked = yield* Ref.get(checkedStopped);
+    const stoppedIds = new Set(stoppedResumeCandidates({ threads: workingThreads, checked }));
+    for (const thread of workingThreads) {
+      if (!stoppedIds.has(thread.id)) continue;
+      yield* settleOne(thread, report.environmentId).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("cluster: settling failed", { cause })),
       );
     }
 
