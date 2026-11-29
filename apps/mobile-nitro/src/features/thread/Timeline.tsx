@@ -49,9 +49,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { Markdown } from "../markdown/Markdown.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { ForkButton } from "./ForkButton.tsx";
+import { Markdown } from "../markdown/Markdown.tsx";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -356,7 +357,7 @@ function AssistantMessage(props: {
       }}
     >
       {message.text.trim().length > 0 ? (
-        <Markdown text={message.text} streaming={message.streaming} />
+        <MessageMarkdown threadRef={threadRef} text={message.text} streaming={message.streaming} />
       ) : null}
       {attachments.map((attachment) =>
         isImage(attachment) ? (
@@ -573,6 +574,7 @@ function WorkRowDetail(props: {
   readonly fetched: DetailResult | null;
 }) {
   const { row } = props;
+  const { threadRef } = useActions();
   const fetched = props.fetched ?? AsyncResult.initial();
   const fetchedItem =
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
@@ -580,7 +582,7 @@ function WorkRowDetail(props: {
   if (reasoning) {
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
-        <Markdown text={reasoning.text} />
+        <MessageMarkdown threadRef={threadRef} text={reasoning.text} />
       </View>
     );
   }
@@ -759,6 +761,7 @@ function WorkRow(props: { readonly row: ThreadFeedActivity; readonly expanded: b
 
 function ProposedPlan(props: { readonly markdown: string }) {
   const theme = useTheme();
+  const { threadRef } = useActions();
   const contents = `${props.markdown.trimEnd()}\n`;
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
@@ -772,7 +775,7 @@ function ProposedPlan(props: { readonly markdown: string }) {
           </Text>
           <CopyButton text={contents} size={30} />
         </View>
-        <Markdown text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
       </View>
     </View>
   );

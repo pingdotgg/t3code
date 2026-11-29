@@ -1,3 +1,4 @@
+import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { useRoute } from "react-nitro-navigation";
 import { Image, useSafeAreaInsets, View } from "react-nitro-renderer";
 
@@ -72,11 +73,29 @@ export function urlMenuItems(url: string | null) {
       ];
 }
 
-/** One image full screen, from a message attachment or the workspace. */
+/** One image full screen, from a message attachment, the workspace or the web. */
 export function ImagePreviewScreen() {
-  const theme = useTheme();
   const params = useRoute().params as DetailRoutes["ImagePreview"];
-  const url = useAssetUrl(params.environmentId, params.resource);
+  return "url" in params ? (
+    <ImagePreview title={params.title} url={params.url} />
+  ) : (
+    <AssetImagePreview {...params} />
+  );
+}
+
+function AssetImagePreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly resource: AssetResource;
+}) {
+  return (
+    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+  );
+}
+
+function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
+  const theme = useTheme();
+  const { url } = params;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar

@@ -13,6 +13,12 @@ export declare class T3MarkdownView extends View {
   styleJson: string;
   /** Holds back unfinished blocks (a table row still arriving) until they complete. */
   streaming: boolean;
+  /** This document's own link variants (pills, icons) as JSON, tried before the style's. */
+  linksJson: string;
   /** Called when the content height changed without a prop change, such as an image loading. */
   setOnLayoutInvalidated(listener?: () => void): void;
+  /** A link tapped or opened from its menu; without a listener, web links open in Safari. */
+  setOnLinkPress(listener?: (url: string) => void): void;
+  /** An image the renderer draws itself was tapped. */
+  setOnImagePress(listener?: (url: string) => void): void;
 }

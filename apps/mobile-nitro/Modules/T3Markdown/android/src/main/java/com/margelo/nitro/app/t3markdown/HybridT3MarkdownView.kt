@@ -24,8 +24,13 @@ private constructor(
 
   override var styleJson: String = ""
   override var streaming: Boolean = false
+  override var linksJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) = Unit
+
+  override fun setOnLinkPress(listener: Callback<(url: String) -> Unit>?) = Unit
+
+  override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) = Unit
 
   init {
     nativeState.bind(this)

@@ -4,10 +4,17 @@
 #import "ENRMCodeBlockContainerView.h"
 #import "ENRMDynamicBlockProps.h"
 #import "ENRMImageAttachment.h"
+#import "ENRMLinkContextMenus.h"
+#import "ENRMLinkRegexConfig.h"
 #import "ENRMMarkdownParser.h"
+#import "ENRMSpoilerTapUtils.h"
+#import "ENRMTextInteractionUtils.h"
 #import "ENRMTextRenderer.h"
+#import "EditMenuUtils.h"
 #import "EnrichedMarkdownInternalText.h"
+#import "LinkTapUtils.h"
 #import "MarkdownASTNode.h"
+#import "MarkdownExtractor.h"
 #import "ParagraphStyleUtils.h"
 #import "RenderedMarkdownSegment.h"
 #import "SegmentReconciler.h"
@@ -19,10 +26,13 @@
 
 // A port of the fork's Fabric component (ios/EnrichedMarkdown.mm) down to its render pipeline.
 // Left out: the async render queue and render pacer, smooth stream pacing and arrival effects,
-// block slots, selection and link menus, and press events.
+// block slots, task list toggles and text press events.
 
-static UIColor *_Nullable T3ColorFromHex(NSString *value)
+static UIColor *_Nullable T3ColorFromHex(id value)
 {
+  if (![value isKindOfClass:[NSString class]]) {
+    return nil;
+  }
   NSString *hex = [value hasPrefix:@"#"] ? [value substringFromIndex:1] : value;
   if (hex.length != 6 && hex.length != 8) {
     return nil;
@@ -40,32 +50,250 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
                          alpha:(rgba & 0xFF) / 255.0];
 }
 
-@interface T3NitroMarkdownView () <ENRMImageLayoutObserver>
+static NSString *T3String(id value)
+{
+  return [value isKindOfClass:[NSString class]] ? value : @"";
+}
+
+static id _Nullable T3ParseJSON(NSString *json)
+{
+  NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+  return data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+}
+
+/** A link icon by its path in the bundled `icons` folder; the fork's icon loader reads it as a file. */
+static NSString *T3IconPath(id name)
+{
+  NSString *relative = T3String(name);
+  if (relative.length == 0) {
+    return @"";
+  }
+  static NSString *root;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+#ifdef SWIFTPM_MODULE_BUNDLE
+    NSBundle *bundle = SWIFTPM_MODULE_BUNDLE;
+#else
+    NSString *path = [NSBundle.mainBundle pathForResource:@"T3Markdown_T3MarkdownCore" ofType:@"bundle"];
+    NSBundle *bundle = path != nil ? [NSBundle bundleWithPath:path] : NSBundle.mainBundle;
+#endif
+    root = [bundle.resourcePath stringByAppendingPathComponent:@"icons"];
+  });
+  return root != nil ? [root stringByAppendingPathComponent:relative] : @"";
+}
+
+/** One `linkVariants` entry: `pattern` (ICU), or `url` for exactly that link. */
+static LinkVariantConfig *_Nullable T3LinkVariant(id value)
+{
+  if (![value isKindOfClass:[NSDictionary class]]) {
+    return nil;
+  }
+  NSDictionary *entry = value;
+  NSString *pattern = T3String(entry[@"pattern"]);
+  if (pattern.length == 0) {
+    NSString *url = T3String(entry[@"url"]);
+    if (url.length == 0) {
+      return nil;
+    }
+    pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:url]];
+  }
+  LinkVariantConfig *variant = [[LinkVariantConfig alloc] init];
+  variant.pattern = pattern;
+  variant.color = T3ColorFromHex(entry[@"color"]);
+  variant.underline = NO;
+  variant.fontFamily = T3String(entry[@"fontFamily"]);
+  NSString *icon = T3IconPath(entry[@"icon"]);
+  UIColor *tint = T3ColorFromHex(entry[@"iconTint"]);
+  NSDictionary *pillValue = entry[@"pill"];
+  if ([pillValue isKindOfClass:[NSDictionary class]]) {
+    LinkPillConfig *pill = [[LinkPillConfig alloc] init];
+    pill.label = T3String(pillValue[@"label"]);
+    pill.iconUri = icon;
+    pill.iconTintColor = tint;
+    pill.borderRadius = [pillValue[@"radius"] doubleValue];
+    pill.paddingHorizontal = [pillValue[@"paddingHorizontal"] doubleValue];
+    pill.paddingVertical = [pillValue[@"paddingVertical"] doubleValue];
+    pill.borderWidth = 0;
+    pill.borderColor = UIColor.clearColor;
+    variant.pill = pill;
+  } else if (icon.length > 0) {
+    LinkInlineIconConfig *inlineIcon = [[LinkInlineIconConfig alloc] init];
+    inlineIcon.iconUri = icon;
+    inlineIcon.iconTintColor = tint;
+    variant.inlineIcon = inlineIcon;
+  }
+  return variant;
+}
+
+static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
+{
+  if (![value isKindOfClass:[NSArray class]]) {
+    return @[];
+  }
+  NSMutableArray<LinkVariantConfig *> *variants = [NSMutableArray arrayWithCapacity:[value count]];
+  for (id entry in value) {
+    LinkVariantConfig *variant = T3LinkVariant(entry);
+    if (variant != nil) {
+      [variants addObject:variant];
+    }
+  }
+  return variants;
+}
+
+/** A parsed style JSON. Views showing the same style share it, and the configs derived from it. */
+@interface T3MarkdownStyle : NSObject
+@property (nonatomic, strong) StyleConfig *config;
+@property (nonatomic, strong, nullable) ENRMLinkRegexConfig *inlineCodeLinkRegex;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *labels;
+/** The config with a document's link variants in front, by its links JSON. */
+@property (nonatomic, strong) NSCache<NSString *, StyleConfig *> *linkConfigs;
+@end
+
+@implementation T3MarkdownStyle
+
++ (nullable instancetype)styleForJSON:(NSString *)json
+{
+  static NSCache<NSString *, T3MarkdownStyle *> *styles;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    styles = [NSCache new];
+    styles.countLimit = 16;
+  });
+  T3MarkdownStyle *cached = [styles objectForKey:json];
+  if (cached != nil) {
+    return cached;
+  }
+  NSDictionary *style = T3ParseJSON(json);
+  if (![style isKindOfClass:[NSDictionary class]]) {
+    return nil;
+  }
+  T3MarkdownStyle *result = [[T3MarkdownStyle alloc] init];
+  StyleConfig *config = [[StyleConfig alloc] init];
+  NSMutableDictionary<NSString *, NSString *> *labels = [NSMutableDictionary dictionary];
+  [style enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
+    if ([key isEqualToString:@"codeBlockSyntaxColors"]) {
+      // Token names in Markdown::HighlightTokenType order; tokens left out fall back to the code color.
+      NSArray<NSString *> *tokens = @[
+        @"keyword", @"operator", @"punctuation", @"string", @"number", @"constant", @"comment", @"function",
+        @"type", @"variable", @"property", @"tag", @"attribute", @"embedded"
+      ];
+      if ([value isKindOfClass:[NSDictionary class]]) {
+        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(NSString *token, id hex, BOOL *innerStop) {
+          NSUInteger index = [tokens indexOfObject:token];
+          UIColor *color = T3ColorFromHex(hex);
+          if (index != NSNotFound && color != nil) {
+            [config setCodeBlockSyntaxColor:color forToken:(NSInteger)index];
+          }
+        }];
+      }
+      return;
+    }
+    if ([key isEqualToString:@"linkVariants"]) {
+      [config setLinkVariants:T3LinkVariants(value)];
+      return;
+    }
+    if ([key isEqualToString:@"inlineCodeLinkPattern"]) {
+      NSString *pattern = T3String(value);
+      result.inlineCodeLinkRegex =
+          pattern.length > 0 ? [ENRMLinkRegexConfig cachedConfigWithPattern:pattern caseInsensitive:NO dotAll:NO]
+                             : nil;
+      return;
+    }
+    if ([key isEqualToString:@"labels"]) {
+      if ([value isKindOfClass:[NSDictionary class]]) {
+        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(NSString *name, id text, BOOL *innerStop) {
+          if ([text isKindOfClass:[NSString class]]) {
+            labels[name] = text;
+          }
+        }];
+      }
+      return;
+    }
+    id resolved = value;
+    if ([key hasSuffix:@"Color"] && [value isKindOfClass:[NSString class]]) {
+      resolved = T3ColorFromHex(value);
+      if (resolved == nil) {
+        return;
+      }
+    }
+    @try {
+      [config setValue:resolved forKey:key];
+    } @catch (NSException *exception) {
+      NSLog(@"[T3Markdown] Unknown style key %@", key);
+    }
+  }];
+  result.config = config;
+  result.labels = labels;
+  result.linkConfigs = [NSCache new];
+  result.linkConfigs.countLimit = 64;
+  [styles setObject:result forKey:json];
+  return result;
+}
+
+- (NSString *)label:(NSString *)name fallback:(NSString *)fallback
+{
+  NSString *label = _labels[name];
+  return label.length > 0 ? label : fallback;
+}
+
+- (StyleConfig *)configForLinksJSON:(NSString *)linksJSON
+{
+  if (linksJSON.length == 0) {
+    return _config;
+  }
+  StyleConfig *cached = [_linkConfigs objectForKey:linksJSON];
+  if (cached != nil) {
+    return cached;
+  }
+  NSArray<LinkVariantConfig *> *variants = T3LinkVariants(T3ParseJSON(linksJSON));
+  StyleConfig *config = _config;
+  if (variants.count > 0) {
+    config = [_config copy];
+    [config setLinkVariants:[variants arrayByAddingObjectsFromArray:_config.linkVariants]];
+  }
+  [_linkConfigs setObject:config forKey:linksJSON];
+  return config;
+}
+
+@end
+
+@interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
 @end
 
 @implementation T3NitroMarkdownView {
   ENRMMarkdownParser *_parser;
   ENRMMd4cFlags *_flags;
+  T3MarkdownStyle *_style;
+  NSString *_linksJSON;
   StyleConfig *_config;
   ENRMDynamicBlockProps *_dynamicBlockProps;
+  ENRMLinkContextMenus *_linkMenus;
   ENRMSegmentViewRegistry *_registry;
   NSMutableArray<UIView *> *_segmentViews;
   NSMutableArray<NSNumber *> *_segmentSignatures;
   ENRMCodeBlockSegment *_pendingCodeBlockSegment;
   NSWritingDirection _layoutDirection;
   BOOL _recreateSegments;
+  BOOL _needsRender;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
   if (self = [super initWithFrame:frame]) {
     _markdown = @"";
+    _linksJSON = @"";
     _parser = [[ENRMMarkdownParser alloc] init];
     _flags = [ENRMMd4cFlags defaultFlags];
     _flags.admonitions = NO;
     _flags.latexMath = NO;
+    _flags.preserveWindowsPaths = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
+    _linkMenus = [[ENRMLinkContextMenus alloc] init];
+    __weak T3NitroMarkdownView *weakSelf = self;
+    _linkMenus.onPress = ^(NSString *url, NSString *pattern, NSString *itemText) {
+      [weakSelf linkMenuItem:itemText pressedForURL:url];
+    };
     _segmentViews = [NSMutableArray array];
     _segmentSignatures = [NSMutableArray array];
     _layoutDirection = UIApplication.sharedApplication.userInterfaceLayoutDirection ==
@@ -91,6 +319,10 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
                             T3NitroMarkdownView *strongSelf = weakSelf;
                             EnrichedMarkdownInternalText *view =
                                 [[EnrichedMarkdownInternalText alloc] initWithConfig:strongSelf->_config];
+                            ENRMTapRecognizer *tap = [[ENRMTapRecognizer alloc] initWithTarget:strongSelf
+                                                                                        action:@selector(textTapped:)];
+                            [view.textView addGestureRecognizer:tap];
+                            view.textView.delegate = strongSelf;
                             [strongSelf configureTextView:view withResult:segment.textResult];
                             return view;
                           }
@@ -111,7 +343,8 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
                             view.dynamicProps = strongSelf->_dynamicBlockProps;
                             ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong,
                                                     strongSelf->_layoutDirection);
-                            view.onLinkPress = ^(NSString *url) { [weakSelf openURL:url]; };
+                            view.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
+                            view.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
                             [view applyTableNode:segment.tableSegment.tableNode];
                             return view;
                           }
@@ -156,7 +389,8 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
                             view.allowFontScaling = YES;
                             view.lineBreakStrategy = NSLineBreakStrategyNone;
                             view.dynamicProps = strongSelf->_dynamicBlockProps;
-                            view.onLinkPress = ^(NSString *url) { [weakSelf openURL:url]; };
+                            view.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
+                            view.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
                             view.onCopyPress = ^(NSString *code, NSString *language) {
                               UIPasteboard.generalPasteboard.string = code;
                             };
@@ -186,12 +420,148 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
   view.renderedRevision = result.revision;
 }
 
-- (void)openURL:(NSString *)url
+#pragma mark - Presses
+
+- (void)emitLinkPress:(NSString *)url
 {
+  if (url.length == 0) {
+    return;
+  }
+  if (_onLinkPress) {
+    _onLinkPress(url);
+    return;
+  }
   NSURL *target = [NSURL URLWithString:url];
-  if (target != nil) {
+  NSString *scheme = target.scheme.lowercaseString;
+  if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"mailto"] ||
+      [scheme isEqualToString:@"tel"]) {
     [UIApplication.sharedApplication openURL:target options:@{} completionHandler:nil];
   }
+}
+
+- (void)emitImagePress:(NSString *)url
+{
+  if (_onImagePress && url.length > 0) {
+    _onImagePress(url);
+  }
+}
+
+- (void)textTapped:(ENRMTapRecognizer *)recognizer
+{
+  UITextView *textView = (UITextView *)recognizer.view;
+  for (UIView *segment in _segmentViews) {
+    if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]] &&
+        ((EnrichedMarkdownInternalText *)segment).textView == textView) {
+      if (handleSpoilerTap(textView, recognizer, ((EnrichedMarkdownInternalText *)segment).spoilerManager)) {
+        return;
+      }
+      break;
+    }
+  }
+  if (ENRMHandleTapOnTextView(textView, recognizer, ^(NSString *url) { [self emitLinkPress:url]; })) {
+    return;
+  }
+  if (_onImagePress) {
+    NSDictionary<NSString *, NSString *> *image = imageAtTapLocation(textView, recognizer);
+    if (image) {
+      [self emitImagePress:image[@"url"]];
+    }
+  }
+}
+
+- (void)linkMenuItem:(NSString *)itemText pressedForURL:(NSString *)url
+{
+  if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
+    [self emitLinkPress:url];
+  } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
+    UIPasteboard.generalPasteboard.string = url;
+  } else {
+    [self shareURL:url];
+  }
+}
+
+- (void)shareURL:(NSString *)url
+{
+  UIViewController *presenter = self.window.rootViewController;
+  while (presenter.presentedViewController != nil) {
+    presenter = presenter.presentedViewController;
+  }
+  if (presenter == nil) {
+    return;
+  }
+  NSURL *target = [NSURL URLWithString:url];
+  UIActivityViewController *share =
+      [[UIActivityViewController alloc] initWithActivityItems:@[ target ?: url ] applicationActivities:nil];
+  share.popoverPresentationController.sourceView = self;
+  share.popoverPresentationController.sourceRect = self.bounds;
+  [presenter presentViewController:share animated:YES completion:nil];
+}
+
+- (void)updateLinkMenus
+{
+  ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
+  entry.pattern = @"^";
+  NSMutableArray<ENRMLinkContextMenuItem *> *items = [NSMutableArray array];
+  for (NSArray<NSString *> *item in @[
+         @[ [_style label:@"openLink" fallback:@"Open link"], @"arrow.up.right.square" ],
+         @[ [_style label:@"copyLink" fallback:@"Copy link"], @"doc.on.doc" ],
+         @[ [_style label:@"shareLink" fallback:@"Share link"], @"square.and.arrow.up" ]
+       ]) {
+    ENRMLinkContextMenuItem *menuItem = [[ENRMLinkContextMenuItem alloc] init];
+    menuItem.text = item[0];
+    menuItem.icon = item[1];
+    [items addObject:menuItem];
+  }
+  entry.items = items;
+  _linkMenus.entries = @[ entry ];
+  _dynamicBlockProps.linkContextMenus = _linkMenus;
+}
+
+#pragma mark - UITextViewDelegate
+
+// Taps go through textTapped:, so UIKit's own link action (opening the URL) must not run too.
+- (UIAction *)textView:(UITextView *)textView
+    primaryActionForTextItem:(UITextItem *)textItem
+               defaultAction:(UIAction *)defaultAction API_AVAILABLE(ios(17.0))
+{
+  return textItem.contentType == UITextItemContentTypeLink ? nil : defaultAction;
+}
+
+- (UITextItemMenuConfiguration *)textView:(UITextView *)textView
+             menuConfigurationForTextItem:(UITextItem *)textItem
+                              defaultMenu:(UIMenu *)defaultMenu API_AVAILABLE(ios(17.0))
+{
+  return ENRMLinkMenuConfigurationForTextItem(textView, textItem, defaultMenu, _linkMenus, YES, nil);
+}
+
+- (ENRMLinkContextMenus *)linkContextMenusForTextView:(UITextView *)textView
+{
+  return _linkMenus;
+}
+
+- (UIMenu *)textView:(UITextView *)textView
+    editMenuForTextInRange:(NSRange)range
+          suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions API_AVAILABLE(ios(16.0))
+{
+  if (_style == nil) {
+    return nil;
+  }
+  NSString *copyLabel = [_style label:@"copy" fallback:@"Copy"];
+  NSString *copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
+  NSString *copyImageUrlLabel = [_style label:@"copyImageUrl" fallback:@"Copy Image URL"];
+  NSString *copyImageUrlsLabel = [_style label:@"copyImageUrls" fallback:@"Copy Image URLs"];
+  ENRMSelectionMenuConfig menuConfig = {
+      .copyAsMarkdown = YES,
+      .copyImageURL = YES,
+      .copyLabel = copyLabel,
+      .copyAsMarkdownLabel = copyAsMarkdownLabel,
+      .copyImageUrlLabel = copyImageUrlLabel,
+      .copyImageUrlsLabel = copyImageUrlsLabel,
+      .copyImageUrlPluralTemplates = nil,
+  };
+  NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
+  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
+                                   menuConfig, nil);
 }
 
 #pragma mark - Props
@@ -202,7 +572,7 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
     return;
   }
   _markdown = [markdown copy];
-  [self render];
+  [self setNeedsRender];
 }
 
 - (void)setStreaming:(BOOL)streaming
@@ -211,54 +581,56 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
     return;
   }
   _streaming = streaming;
-  [self render];
+  [self setNeedsRender];
 }
 
 - (void)applyStyleJSON:(NSString *)json
 {
-  NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
-  NSDictionary *style = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-  if (![style isKindOfClass:[NSDictionary class]]) {
+  T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:json];
+  if (style == nil || style == _style) {
     return;
   }
-  StyleConfig *config = [[StyleConfig alloc] init];
-  [style enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
-    if ([key isEqualToString:@"codeBlockSyntaxColors"]) {
-      // Token names in Markdown::HighlightTokenType order; tokens left out fall back to the code color.
-      NSArray<NSString *> *tokens = @[
-        @"keyword", @"operator", @"punctuation", @"string", @"number", @"constant", @"comment", @"function",
-        @"type", @"variable", @"property", @"tag", @"attribute", @"embedded"
-      ];
-      if ([value isKindOfClass:[NSDictionary class]]) {
-        [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(NSString *token, id hex, BOOL *innerStop) {
-          NSUInteger index = [tokens indexOfObject:token];
-          UIColor *color = [hex isKindOfClass:[NSString class]] ? T3ColorFromHex(hex) : nil;
-          if (index != NSNotFound && color != nil) {
-            [config setCodeBlockSyntaxColor:color forToken:(NSInteger)index];
-          }
-        }];
-      }
-      return;
-    }
-    id resolved = value;
-    if ([key hasSuffix:@"Color"] && [value isKindOfClass:[NSString class]]) {
-      resolved = T3ColorFromHex(value);
-      if (resolved == nil) {
-        return;
-      }
-    }
-    @try {
-      [config setValue:resolved forKey:key];
-    } @catch (NSException *exception) {
-      NSLog(@"[T3Markdown] Unknown style key %@", key);
-    }
-  }];
+  _style = style;
+  [self updateLinkMenus];
+  [self updateConfig];
+}
+
+- (void)applyLinksJSON:(NSString *)json
+{
+  if ([_linksJSON isEqualToString:json]) {
+    return;
+  }
+  _linksJSON = [json copy];
+  [self updateConfig];
+}
+
+- (void)updateConfig
+{
+  StyleConfig *config = [_style configForLinksJSON:_linksJSON];
+  if (config == nil || config == _config) {
+    return;
+  }
   _config = config;
   _recreateSegments = YES;
-  [self render];
+  [self setNeedsRender];
 }
 
 #pragma mark - Rendering
+
+- (void)setNeedsRender
+{
+  _needsRender = YES;
+  [self setNeedsLayout];
+}
+
+- (void)renderIfNeeded
+{
+  if (!_needsRender) {
+    return;
+  }
+  _needsRender = NO;
+  [self render];
+}
 
 - (void)render
 {
@@ -278,7 +650,7 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
                                             flags:_flags
                                             isGFM:YES
                                         linkRegex:nil
-                              inlineCodeLinkRegex:nil
+                              inlineCodeLinkRegex:_style.inlineCodeLinkRegex
                                activeBlockSlotIds:nil
                                    annotateImages:NO];
     if (ast != nil) {
@@ -382,6 +754,7 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
 
 - (CGSize)measuredSizeForWidth:(CGFloat)width
 {
+  [self renderIfNeeded];
   if (_segmentViews.count == 0 || width <= 0) {
     return CGSizeMake(width, 0);
   }
@@ -393,6 +766,7 @@ static UIColor *_Nullable T3ColorFromHex(NSString *value)
 - (void)layoutSubviews
 {
   [super layoutSubviews];
+  [self renderIfNeeded];
   if (self.bounds.size.width > 0 && _segmentViews.count > 0) {
     [self layoutSegmentsForWidth:self.bounds.size.width applyFrames:YES];
   }

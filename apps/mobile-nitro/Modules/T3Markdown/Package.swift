@@ -38,6 +38,8 @@ let highlightSources =
 func grammarDefine(_ id: String) -> String {
   "ENRM_GRAMMAR_" + id.uppercased().replacingOccurrences(of: "[^A-Z0-9]", with: "_", options: .regularExpression)
 }
+// apps/mobile's link and file icons, copied by scripts/vendor.sh; link pills load them by path.
+let iconResources = "vendor/icons"
 let coreSources = [
   "native",
   "\(enrm)/ios",
@@ -103,8 +105,9 @@ let package = Package(
     .target(
       name: "\(name)Core",
       path: ".",
-      exclude: excludes(in: ".", keeping: coreSources) + reactOnlySources,
+      exclude: excludes(in: ".", keeping: coreSources + [iconResources]) + reactOnlySources,
       sources: coreSources,
+      resources: [.copy(iconResources)],
       publicHeadersPath: "native/include",
       cSettings: coreHeaderSearchPaths.map { .headerSearchPath($0) }
         + coreDefines.map { .define($0.0, to: $0.1) },

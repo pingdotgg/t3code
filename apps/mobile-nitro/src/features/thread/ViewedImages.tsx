@@ -38,7 +38,7 @@ function svgLoaderFor(url: string): ImageLoader {
 }
 
 /** apps/mobile's resolveMarkdownImageDisplaySize, else its 16:9 placeholder. */
-function displaySize(width: number, source: { width: number; height: number } | undefined) {
+export function displaySize(width: number, source: { width: number; height: number } | undefined) {
   if (source === undefined || source.width <= 0 || source.height <= 0) {
     return { width, height: Math.round((width * 9) / 16) };
   }
@@ -51,7 +51,7 @@ function displaySize(width: number, source: { width: number; height: number } | 
   return { width: source.width * scale, height: source.height * scale };
 }
 
-function ViewedImage(props: {
+export function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
   readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
   readonly width: number;

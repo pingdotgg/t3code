@@ -434,7 +434,7 @@ const TERM_LONG: Record<TermKind, string> = {
 /** Opens a change request in its PR screen when a project here reads it, else in Safari. */
 export function openThreadPullRequest(
   navigation: Navigation,
-  target: ThreadGitTarget,
+  target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   url: string,
 ) {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);

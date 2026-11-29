@@ -139,8 +139,11 @@ export type DetailRoutes = AddProjectRoutes & {
   ImagePreview: {
     readonly environmentId: EnvironmentId;
     readonly title: string;
-    readonly resource: AssetResource;
-  };
+  } & (
+    | { readonly resource: AssetResource }
+    /** A web image, such as one a message embeds. */
+    | { readonly url: string }
+  );
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

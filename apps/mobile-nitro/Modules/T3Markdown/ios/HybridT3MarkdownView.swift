@@ -57,8 +57,24 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var linksJson: String = "" {
+    didSet {
+      guard linksJson != oldValue else { return }
+      view.applyLinksJSON(linksJson)
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
   func setOnLayoutInvalidated(listener: (any Callback<(), Void>)?) throws {
     layoutListener = listener
+  }
+
+  func setOnLinkPress(listener: (any Callback<(String), Void>)?) throws {
+    view.onLinkPress = listener.map { listener in { url in listener.callAndForget(url) } }
+  }
+
+  func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {
+    view.onImagePress = listener.map { listener in { url in listener.callAndForget(url) } }
   }
 
   // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
