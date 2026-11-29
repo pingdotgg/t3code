@@ -19,7 +19,8 @@ describe("Android Date locale formatter cache", () => {
     Date.prototype.toLocaleString = native.toLocaleString;
     Date.prototype.toLocaleDateString = native.toLocaleDateString;
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
-    process.env.TZ = timeZone;
+    if (timeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = timeZone;
   });
 
   it("keeps different Intl.Locale objects apart", () => {
