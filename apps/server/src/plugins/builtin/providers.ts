@@ -2,6 +2,7 @@ import { builtinServiceLayer, builtinLifecycleLayer } from "@t3tools/shared/plug
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { layerNativeTelemetry } from "./resources.ts";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
@@ -74,6 +75,7 @@ export const layerProviderRegistry = ProviderRegistry.layer;
 
 export const layerProviderInstanceRegistryHydration = ProviderInstanceRegistryHydration.layer.pipe(
   Layer.provide(SqlitePersistence.layerConfig),
+  Layer.provide(layerNativeTelemetry),
 );
 
 export const layerProviderInstallations = Layer.mergeAll(

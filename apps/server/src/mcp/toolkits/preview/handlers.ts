@@ -78,20 +78,22 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     (operation !== "evaluate" && typeof result === "object" && result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
-  const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
-      scope,
-      operation: "status",
-      input: {},
-      updateCurrentTab: false,
-      ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
-    })
-    // The icon is optional. Interrupt this lookup without declaring the host
-    // disconnected when a busy page misses the icon's short deadline.
-    .pipe(
-      Effect.timeout(500),
-      Effect.orElseSucceed(() => null),
-    );
+  const page = yield* (
+    broker
+      .invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+        updateCurrentTab: false,
+        ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
+      })
+      // The icon is optional. Interrupt this lookup without declaring the host
+      // disconnected when a busy page misses the icon's short deadline.
+      .pipe(
+        Effect.timeout(500),
+        Effect.orElseSucceed(() => null),
+      )
+  );
   return {
     result,
     ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096

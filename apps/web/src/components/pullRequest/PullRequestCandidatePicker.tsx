@@ -10,8 +10,8 @@ import {
   ComboboxPopup,
   ComboboxTrigger,
 } from "../ui/combobox";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PullRequestPeopleGhost } from "./PullRequestGhosts";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { definePluginComponent } from "~/plugins/features";
 
 export const PullRequestCandidatePicker = definePluginComponent(
@@ -64,16 +64,15 @@ function PluginOriginalPullRequestCandidatePicker<T>({
 }) {
   if (!allowed) {
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button size="icon-xs" variant="ghost" aria-disabled="true" aria-label={label}>
-              {icon}
-            </Button>
-          }
-        />
-        <TooltipPopup side="bottom">{disabledReason}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <Button size="icon-xs" variant="ghost" aria-disabled="true" aria-label={label}>
+            {icon}
+          </Button>
+        }
+        label={disabledReason}
+        side="bottom"
+      />
     );
   }
 
@@ -114,7 +113,7 @@ function PluginOriginalPullRequestCandidatePicker<T>({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
-        <ComboboxList className="max-h-72">
+        <ComboboxList scrollAreaClassName="max-h-72">
           {isPending ? (
             <PullRequestPeopleGhost rows={4} />
           ) : error !== null ? (

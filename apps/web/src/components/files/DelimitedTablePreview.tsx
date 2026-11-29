@@ -11,6 +11,7 @@ const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 function PluginOriginalDelimitedTablePreview(props: {
   readonly name: string;
   readonly text: string;
+  readonly truncated: boolean;
   readonly delimiter: "," | "\t";
 }) {
   return (

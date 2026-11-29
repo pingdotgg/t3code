@@ -1,7 +1,10 @@
-import { definePluginComponent } from "~/plugins/features";
 import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   isJsonToolText,
   toolCallLines,
@@ -15,6 +18,9 @@ import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
+import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
+import { useOpenLink } from "../../browser/useOpenLink";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { resolveDiffThemeName } from "../../lib/diffRendering";
@@ -25,11 +31,35 @@ import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { FileSearchResults } from "./FileSearchResults";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
+import { fileSearchInspectorShowsPattern, formatFileChangeLine } from "./V2ItemInspector.logic";
+import { definePluginComponent } from "~/plugins/features";
+
+const SyntaxTokens = definePluginComponent(
+  "component:components/chat/V2ItemInspector/SyntaxTokens",
+  PluginOriginalSyntaxTokens,
+);
+const StructuredValue = definePluginComponent(
+  "component:components/chat/V2ItemInspector/StructuredValue",
+  PluginOriginalStructuredValue,
+);
+const ToolOutput = definePluginComponent(
+  "component:components/chat/V2ItemInspector/ToolOutput",
+  PluginOriginalToolOutput,
+);
+export const FetchedToolOutput = definePluginComponent(
+  "component:components/chat/V2ItemInspector/FetchedToolOutput",
+  PluginOriginalFetchedToolOutput,
+);
+const ToolCallBody = definePluginComponent(
+  "component:components/chat/V2ItemInspector/ToolCallBody",
+  PluginOriginalToolCallBody,
+);
 
 interface V2ItemInspectorProps {
   readonly onInitialOutputReady?: (() => void) | undefined;
@@ -196,6 +226,41 @@ function PluginOriginalFetchedToolOutput(props: {
   );
 }
 
+function WebSearchResultLink(props: {
+  readonly href: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly children: ReactNode;
+}) {
+  const openLink = useOpenLink(props.threadRef);
+  // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
+  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+  return (
+    <a
+      href={props.href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+      onClick={(event) => {
+        if (
+          resolveLinkTarget({
+            url: props.href,
+            event,
+            preference: linkTargetPreference,
+            canOpenInApp: canOpenLinksInApp(props.threadRef),
+          }) !== "app"
+        ) {
+          return;
+        }
+        event.preventDefault();
+        void openLink(props.href, { event }).catch(console.error);
+      }}
+    >
+      {props.children}
+      <ExternalLinkIcon className="size-3" />
+    </a>
+  );
+}
+
 function PluginOriginalToolCallBody(
   props: ToolOutputState & {
     readonly command?: string;
@@ -331,11 +396,7 @@ const PluginOriginalV2ItemInspector = memo(function V2ItemInspector(props: V2Ite
             <ul className="space-y-1 font-mono text-muted-foreground">
               {item.changes.map((change) => (
                 <li key={JSON.stringify([change.operation, change.oldPath, change.path])}>
-                  {change.operation} {change.oldPath ? `${change.oldPath} → ` : ""}
-                  {formatWorkspaceRelativePath(change.path, props.workspaceRoot)}
-                  {change.fileType || change.mimeType
-                    ? ` (${[change.fileType, change.mimeType].filter(Boolean).join(", ")})`
-                    : ""}
+                  {formatFileChangeLine(change, props.workspaceRoot)}
                 </li>
               ))}
             </ul>
@@ -343,7 +404,7 @@ const PluginOriginalV2ItemInspector = memo(function V2ItemInspector(props: V2Ite
         </div>
       ) : null}
 
-      {item.type === "file_search" && item.pattern?.trim() ? (
+      {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
         <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
       ) : null}
 
@@ -352,20 +413,11 @@ const PluginOriginalV2ItemInspector = memo(function V2ItemInspector(props: V2Ite
       ) : null}
 
       {item.type === "file_search" && item.results?.length ? (
-        <ul className="space-y-1">
-          {item.results.map((result) => (
-            <li key={JSON.stringify(result)}>
-              <span className="font-mono text-foreground/80">
-                {formatWorkspaceRelativePath(result.fileName, props.workspaceRoot)}
-                {result.line === undefined ? "" : `:${result.line}`}
-                {result.column === undefined ? "" : `:${result.column}`}
-              </span>
-              {result.preview ? (
-                <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{result.preview}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+        <FileSearchResults
+          pattern={item.pattern}
+          results={item.results}
+          workspaceRoot={props.workspaceRoot}
+        />
       ) : null}
 
       {item.type === "web_search" && item.results?.length ? (
@@ -375,15 +427,15 @@ const PluginOriginalV2ItemInspector = memo(function V2ItemInspector(props: V2Ite
             return (
               <li key={JSON.stringify(result)}>
                 {safeHref ? (
-                  <a
+                  <WebSearchResultLink
                     href={safeHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                    threadRef={{
+                      environmentId: props.environmentId,
+                      threadId: props.projectedItem.sourceThreadId,
+                    }}
                   >
                     {result.title ?? result.url}
-                    <ExternalLinkIcon className="size-3" />
-                  </a>
+                  </WebSearchResultLink>
                 ) : (
                   <p className="font-medium text-foreground">
                     {result.title ?? result.url ?? gt("Search result")}
@@ -433,32 +485,6 @@ const PluginOriginalV2ItemInspector = memo(function V2ItemInspector(props: V2Ite
     </div>
   );
 });
-
-const SyntaxTokens = definePluginComponent(
-  "component:components/chat/V2ItemInspector/SyntaxTokens",
-  PluginOriginalSyntaxTokens,
-);
-
-const StructuredValue = definePluginComponent(
-  "component:components/chat/V2ItemInspector/StructuredValue",
-  PluginOriginalStructuredValue,
-);
-
-const ToolOutput = definePluginComponent(
-  "component:components/chat/V2ItemInspector/ToolOutput",
-  PluginOriginalToolOutput,
-);
-
-export const FetchedToolOutput = definePluginComponent(
-  "component:components/chat/V2ItemInspector/FetchedToolOutput",
-  PluginOriginalFetchedToolOutput,
-);
-
-const ToolCallBody = definePluginComponent(
-  "component:components/chat/V2ItemInspector/ToolCallBody",
-  PluginOriginalToolCallBody,
-);
-
 export const V2ItemInspector = definePluginComponent(
   "component:components/chat/V2ItemInspector/V2ItemInspector",
   PluginOriginalV2ItemInspector,

@@ -6,11 +6,11 @@ import { cn } from "~/lib/utils";
 import { definePluginComponent } from "~/plugins/features";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   PullRequestFilterOptionIcon,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const PullRequestCompactFilterMenu = definePluginComponent(
   "component:components/pullRequest/PullRequestCompactFilterMenu/PullRequestCompactFilterMenu",
@@ -90,10 +90,12 @@ function PluginOriginalPullRequestCompactFilterMenu<Value extends string>({
             return option.unavailable === undefined ? (
               item
             ) : (
-              <Tooltip key={option.value}>
-                <TooltipTrigger render={item} />
-                <TooltipPopup side="right">{option.unavailable}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                key={option.value}
+                render={item}
+                label={option.unavailable}
+                side="right"
+              />
             );
           })}
         </MenuRadioGroup>
