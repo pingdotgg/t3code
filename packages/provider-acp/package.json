@@ -42,6 +42,14 @@
     "./server/stderr": {
       "types": "./src/server/stderr.ts",
       "import": "./src/server/stderr.ts"
+    },
+    "./server/capabilities": {
+      "types": "./src/server/capabilities.ts",
+      "import": "./src/server/capabilities.ts"
+    },
+    "./server/processTree": {
+      "types": "./src/server/processTree.ts",
+      "import": "./src/server/processTree.ts"
     }
   },
   "scripts": {

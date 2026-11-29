@@ -11,7 +11,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { type FxAdapterV2DriverEnv, makeFxAdapterV2Driver } from "./adapter.ts";
+import type { FxAdapterV2DriverEnv } from "./adapter.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { FxProviderCapabilitiesV2 } from "./capabilities.ts";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialFxProviderSnapshot,
@@ -169,30 +172,43 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* makeFxAdapterV2Driver((cwd) =>
-      readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      ),
-    )
-      .create({
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
         instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: effectiveConfig,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: FX_DRIVER_KIND,
-              instanceId,
-              detail: "Failed to build the fx orchestration adapter.",
-              cause,
-            }),
+        driver: FX_DRIVER_KIND,
+        getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(() =>
+          Effect.succeed(FxProviderCapabilitiesV2),
         ),
-      );
+        planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")((input) =>
+          Effect.succeed(acpSelectionTransition(input)),
+        ),
+      },
+      load: Effect.tryPromise({
+        try: () => import("./adapter.ts"),
+        catch: (cause) =>
+          new ProviderDriverError({
+            driver: FX_DRIVER_KIND,
+            instanceId,
+            detail: "Failed to load the fx orchestration adapter.",
+            cause,
+          }),
+      }).pipe(
+        Effect.flatMap(({ makeFxAdapterV2Driver }) =>
+          makeFxAdapterV2Driver((cwd) =>
+            readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ).create({
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: effectiveConfig,
+          }),
+        ),
+      ),
+    });
 
     return {
       instanceId,

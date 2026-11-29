@@ -14,10 +14,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpErrors from "effect-acp/errors";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/sessionConfig";
 import {
   acpPermissionDisposition,
   type AcpPermissionDisposition,
@@ -201,6 +201,7 @@ export function withFxSessionMode(
       const advertised = state?.availableModes.map((mode) => mode.id) ?? [];
       const target = fxModeId(requested, advertised);
       if (target === undefined) {
+        const EffectAcpErrors = yield* Effect.promise(() => import("effect-acp/errors"));
         return yield* new EffectAcpErrors.AcpRequestError({
           code: -32602,
           errorMessage: `fx cannot run in mode "${requested}"; it advertises ${advertised.join(", ") || "no modes"}.`,
@@ -299,6 +300,7 @@ export const applyFxModelSelection = Effect.fn("applyFxModelSelection")(function
       (modelOption === undefined ||
         !collectSessionConfigOptionValues(modelOption).includes(target.model))
     ) {
+      const EffectAcpErrors = yield* Effect.promise(() => import("effect-acp/errors"));
       return yield* new EffectAcpErrors.AcpRequestError({
         code: -32602,
         errorMessage: "The default fx model is unavailable on its configured backend.",
@@ -355,6 +357,9 @@ export const makeFxAcpRuntime = Effect.fn("makeFxAcpRuntime")(function* (
   EffectAcpErrors.AcpError,
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
 > {
+  const AcpSessionRuntime = yield* Effect.promise(
+    () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+  );
   const { fxSettings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({

@@ -1,7 +1,7 @@
 import * as Path from "effect/Path";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
-import { OpenCode, type OpenCodeClient } from "@opencode/client/effect";
-import { OpenCodeEvent } from "@opencode/protocol/groups/event";
+import type { OpenCodeClient } from "@opencode/client/effect";
+import type { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -133,7 +133,6 @@ export class OpenCode2Client extends Context.Service<
 const SILENT_STREAM_TIMEOUT = "45 seconds";
 const SUBSCRIPTION_TIMEOUT = "10 seconds";
 
-const decodeEvent = Schema.decodeUnknownResult(Schema.fromJsonString(OpenCodeEvent));
 const decodeEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -172,31 +171,32 @@ const undecodable = Effect.fnUntraced(function* (data: string) {
   return Result.failVoid;
 });
 
-const readEvents = HttpClient.HttpClient.pipe(
-  // Recovery subscribes before reading history, so its stream may never be consumed.
-  Effect.flatMap((client) =>
-    HttpClient.withScope(client).get("/api/event", {
-      headers: { accept: "text/event-stream" },
-    }),
-  ),
-  Effect.flatMap(HttpClientResponse.filterStatusOk),
-  Effect.map((response) =>
-    response.stream.pipe(
-      Stream.timeoutOrElse({
-        duration: SILENT_STREAM_TIMEOUT,
-        orElse: () => Stream.fail(new OpenCode2SilentStreamError()),
-      }),
-      Stream.decodeText,
-      Stream.pipeThroughChannel(Sse.decode()),
-      Stream.filterMapEffect((frame) => {
-        const decoded = decodeEvent(frame.data);
-        return Result.isSuccess(decoded)
-          ? Effect.succeed(Result.succeed<OpenCode2StreamEvent>(decoded.success))
-          : undecodable(frame.data);
+const readEvents = (decodeEvent: (data: string) => Result.Result<OpenCodeEvent, unknown>) =>
+  HttpClient.HttpClient.pipe(
+    // Recovery subscribes before reading history, so its stream may never be consumed.
+    Effect.flatMap((client) =>
+      HttpClient.withScope(client).get("/api/event", {
+        headers: { accept: "text/event-stream" },
       }),
     ),
-  ),
-);
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.map((response) =>
+      response.stream.pipe(
+        Stream.timeoutOrElse({
+          duration: SILENT_STREAM_TIMEOUT,
+          orElse: () => Stream.fail(new OpenCode2SilentStreamError()),
+        }),
+        Stream.decodeText,
+        Stream.pipeThroughChannel(Sse.decode()),
+        Stream.filterMapEffect((frame) => {
+          const decoded = decodeEvent(frame.data);
+          return Result.isSuccess(decoded)
+            ? Effect.succeed(Result.succeed<OpenCode2StreamEvent>(decoded.success))
+            : undecodable(frame.data);
+        }),
+      ),
+    ),
+  );
 
 // OpenCode requires UTF-8 Basic credentials; HttpClientRequest.basicAuth uses Latin-1.
 const basicAuthorization = (password: string | Redacted.Redacted) => {
@@ -279,14 +279,19 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const paths = yield* Path.Path.pipe(Effect.provide(Path.layer));
   return OpenCode2Client.of({
-    connect: Effect.fn("OpenCode2Client.connect")(function ({ baseUrl, password }) {
+    connect: Effect.fn("OpenCode2Client.connect")(function* ({ baseUrl, password }) {
+      const [{ OpenCode }, { OpenCodeEvent }] = yield* Effect.all([
+        Effect.promise(() => import("@opencode/client/effect")),
+        Effect.promise(() => import("@opencode/protocol/groups/event")),
+      ]);
+      const decodeEvent = Schema.decodeUnknownResult(Schema.fromJsonString(OpenCodeEvent));
       const authenticated = HttpClient.mapRequest(
         httpClient,
         HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
       );
-      return OpenCode.make({ baseUrl }).pipe(
+      return yield* OpenCode.make({ baseUrl }).pipe(
         Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
-        Effect.map((client) => ({
+        Effect.map((client): OpenCode2Api => ({
           client,
           usageLimits: (directory) =>
             readServerUsageLimits(directory).pipe(
@@ -350,7 +355,7 @@ export const make = Effect.gen(function* () {
             Effect.timeout("10 seconds"),
             Effect.mapError((cause) => new OpenCode2ImageError({ cause })),
           ),
-          events: readEvents.pipe(
+          events: readEvents(decodeEvent).pipe(
             Effect.provideService(
               HttpClient.HttpClient,
               HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)).pipe(

@@ -12,7 +12,10 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import type { PiAdapterV2DriverEnv } from "./adapter.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { PiProviderCapabilitiesV2 } from "./capabilities.ts";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -123,24 +126,39 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
-    const orchestrationAdapter = yield* PiAdapterV2Driver.create({
-      instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
+        instanceId,
+        driver: DRIVER_KIND,
+        getCapabilities: Effect.fn("PiAdapter.getCapabilities")(() =>
+          Effect.succeed(PiProviderCapabilitiesV2),
+        ),
+        planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(() =>
+          Effect.succeed(turnScopedSelectionTransition()),
+        ),
+      },
+      load: Effect.tryPromise({
+        try: () => import("./adapter.ts"),
+        catch: (cause) =>
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build Pi orchestration adapter.",
+            detail: "Failed to load Pi orchestration adapter.",
             cause,
           }),
+      }).pipe(
+        Effect.flatMap(({ PiAdapterV2Driver }) =>
+          PiAdapterV2Driver.create({
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config,
+          }),
+        ),
       ),
-    );
+    });
     const textGeneration = yield* makePiTextGeneration(
       effectiveConfig,
       processEnv,

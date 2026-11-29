@@ -46,6 +46,14 @@
     "./server/CursorSdk": {
       "types": "./src/server/CursorSdk.ts",
       "import": "./src/server/CursorSdk.ts"
+    },
+    "./server/CursorAgentSdkRunner": {
+      "types": "./src/server/CursorAgentSdkRunner.ts",
+      "import": "./src/server/CursorAgentSdkRunner.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
     }
   },
   "scripts": {

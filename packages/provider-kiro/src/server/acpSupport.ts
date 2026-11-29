@@ -13,7 +13,7 @@ import {
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 /**
  * Kiro's default engine is a v2 server this driver does not speak, so V3 is
@@ -140,6 +140,9 @@ export const makeKiroAcpRuntime = Effect.fn("KiroAcpSupport.makeKiroAcpRuntime")
   EffectAcpErrors.AcpError,
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
 > {
+  const AcpSessionRuntime = yield* Effect.promise(
+    () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+  );
   const { settings, environment, ...runtimeOptions } = input;
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({

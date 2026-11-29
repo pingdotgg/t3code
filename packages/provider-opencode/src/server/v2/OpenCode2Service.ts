@@ -1,4 +1,3 @@
-import { Service } from "@opencode/client/effect/service";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -45,6 +44,7 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
     readonly serverUrl: string;
     readonly environment: NodeJS.ProcessEnv;
   }) {
+    const { Service } = yield* Effect.promise(() => import("@opencode/client/effect/service"));
     const { generation, version } = yield* probeOpenCodeBinary(input.binaryPath, input.environment);
     if (generation !== "v2") return;
 

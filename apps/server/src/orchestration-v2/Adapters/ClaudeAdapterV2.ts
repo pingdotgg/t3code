@@ -1,3 +1,28 @@
+import {
+  readClaudeLaunchArgSettings,
+  claudeSdkLaunchArgSettings,
+  resolveClaudeModeAvailability,
+  type ClaudeBypassAvailability,
+} from "../../provider/ClaudeSettings.ts";
+export {
+  readClaudeLaunchArgSettings,
+  ClaudeSettingsLaunchArgError,
+  resolveClaudeModeAvailability,
+} from "../../provider/ClaudeSettings.ts";
+import {
+  ClaudeAgentSdkQueryRunnerError,
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+} from "./ClaudeAgentSdkQueryRunner.ts";
+export {
+  ClaudeAgentSdkQueryRunnerError,
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+} from "./ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
+export { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./ClaudeProviderCapabilities.ts";
+export { ClaudeProviderCapabilitiesV2 } from "./ClaudeProviderCapabilities.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -40,34 +65,29 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
-import {
-  type CanUseTool,
-  type ElicitationRequest,
-  type ElicitationResult,
-  forkSession as forkClaudeSession,
-  type EffortLevel,
-  type ForkSessionOptions,
-  type ForkSessionResult,
-  getSessionMessages,
-  getSubagentMessages,
-  type HookCallback,
-  type McpServerStatus as ClaudeMcpServerStatus,
-  query,
-  resolveSettings as resolveClaudeSettings,
-  type Options as ClaudeQueryOptions,
-  type PermissionMode,
-  type PermissionResult,
-  type PermissionUpdate,
-  type Query as ClaudeQuery,
-  type Settings as ClaudeSdkSettings,
-  type SpawnOptions as ClaudeSpawnOptions,
-  type SpawnedProcess as ClaudeSpawnedProcess,
-  type SDKAssistantMessage,
-  type SDKAPIRetryMessage,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-  type SDKResultMessage,
-  type SDKUserMessage,
+import type {
+  CanUseTool,
+  ElicitationRequest,
+  ElicitationResult,
+  EffortLevel,
+  ForkSessionOptions,
+  ForkSessionResult,
+  HookCallback,
+  McpServerStatus as ClaudeMcpServerStatus,
+  Options as ClaudeQueryOptions,
+  PermissionMode,
+  PermissionResult,
+  PermissionUpdate,
+  Query as ClaudeQuery,
+  Settings as ClaudeSdkSettings,
+  SpawnOptions as ClaudeSpawnOptions,
+  SpawnedProcess as ClaudeSpawnedProcess,
+  SDKAssistantMessage,
+  SDKAPIRetryMessage,
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+  SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AskUserQuestionInput,
@@ -112,7 +132,6 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderGoal,
   type OrchestrationV2PlanArtifact,
@@ -135,7 +154,6 @@ import {
   ProviderMcpSignInError,
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
-  ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
   type ProviderRequestKind,
@@ -154,7 +172,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -271,10 +288,6 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 
-export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
-/** The query exited before the turn attached, so the prompt was never offered. */
-export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
-  "Claude provider query ended before the turn could start.";
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
 
 interface ClaudeCacheCreation {
@@ -698,104 +711,6 @@ export function makeClaudeDescendantPoll(
   };
 }
 
-export const ClaudeProviderCapabilitiesV2 = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: false,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkWhileSourceRunning: true,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: true,
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: false,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: true,
-    supportsBackgroundWait: true,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: true,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: true,
-    acceptsDeveloperContext: true,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: false,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-  runtimePolicy: {
-    enforcement: "native",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
-
 const CLAUDE_CODE_PRESET_TOOLS = {
   type: "preset",
   preset: "claude_code",
@@ -909,18 +824,6 @@ export interface ClaudeAgentSdkQuerySession {
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
 
-export class ClaudeAgentSdkQueryRunnerError extends Schema.TaggedError<ClaudeAgentSdkQueryRunnerError>()(
-  "ClaudeAgentSdkQueryRunnerError",
-  {
-    method: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Claude Agent SDK query failed.";
-  }
-}
-
 export class ClaudeCodeRootRefusalError extends Schema.TaggedError<ClaudeCodeRootRefusalError>()(
   "ClaudeCodeRootRefusalError",
   {
@@ -997,18 +900,6 @@ export class ClaudeAppendSystemPromptMissingValueError extends Schema.TaggedErro
   }
 }
 
-export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
-  "ClaudeSettingsLaunchArgError",
-  {
-    path: Schema.optional(Schema.String),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Claude could not read the --settings launch argument${this.path === undefined ? "" : ` at ${this.path}`} as a JSON object. Fix it in the Claude launch arguments, then send the message again.`;
-  }
-}
-
 export interface ClaudeAgentSdkQueryRunnerShape {
   readonly allocateSessionId: Effect.Effect<string, ClaudeAgentSdkQueryRunnerError>;
   readonly open: (
@@ -1029,11 +920,6 @@ export interface ClaudeAgentSdkQueryRunnerShape {
   ) => Effect.Effect<string | null, ClaudeAgentSdkQueryRunnerError>;
   readonly assertComplete: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
-
-export class ClaudeAgentSdkQueryRunner extends Context.Service<
-  ClaudeAgentSdkQueryRunner,
-  ClaudeAgentSdkQueryRunnerShape
->()("t3/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
@@ -1987,6 +1873,10 @@ export const layerQueryRunner: Layer.Layer<
         });
         return child;
       };
+      const { query } = yield* Effect.tryPromise({
+        try: () => import("@anthropic-ai/claude-agent-sdk"),
+        catch: (cause) => queryRunnerError(cause, "query"),
+      });
       const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
         Effect.try({
           try: () =>
@@ -2417,7 +2307,10 @@ export const layerQueryRunner: Layer.Layer<
           unknown
         > = usesHostConfig
           ? Effect.tryPromise({
-              try: () => forkClaudeSession(input.sessionId, input.options),
+              try: async () => {
+                const { forkSession } = await import("@anthropic-ai/claude-agent-sdk");
+                return forkSession(input.sessionId, input.options);
+              },
               catch: (cause) => queryRunnerError(cause, "forkSession"),
             })
           : forkClaudeSessionInWorker(input).pipe(
@@ -2439,8 +2332,8 @@ export const layerQueryRunner: Layer.Layer<
         // fork's first run appends messages.
         const headMessageId = usesHostConfig
           ? yield* Effect.tryPromise({
-              try: () =>
-                getSessionMessages(
+              try: async () =>
+                (await import("@anthropic-ai/claude-agent-sdk")).getSessionMessages(
                   result.sessionId,
                   input.options.dir === undefined ? {} : { dir: input.options.dir },
                 ),
@@ -2471,11 +2364,15 @@ export const layerQueryRunner: Layer.Layer<
             },
           });
           const messages = yield* Effect.tryPromise({
-            try: () =>
-              getSubagentMessages(input.sessionId, input.agentId, {
-                ...(input.dir === null ? {} : { dir: input.dir }),
-                limit: 1,
-              }),
+            try: async () =>
+              (await import("@anthropic-ai/claude-agent-sdk")).getSubagentMessages(
+                input.sessionId,
+                input.agentId,
+                {
+                  ...(input.dir === null ? {} : { dir: input.dir }),
+                  limit: 1,
+                },
+              ),
             catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
           });
           const toolUseId = messages[0]?.parent_tool_use_id ?? null;
@@ -2491,8 +2388,8 @@ export const layerQueryRunner: Layer.Layer<
         input: ClaudeAgentSdkSubagentLookupInput,
       ) {
         const messages = yield* Effect.tryPromise({
-          try: () =>
-            getSubagentMessages(
+          try: async () =>
+            (await import("@anthropic-ai/claude-agent-sdk")).getSubagentMessages(
               input.sessionId,
               input.agentId,
               input.dir === null ? {} : { dir: input.dir },
@@ -2940,47 +2837,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
       Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
     );
 });
-
-const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
-  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
-/**
- * Reads the --settings launch argument: a value starting with a brace is inline
- * JSON, anything else is a file path that expands a leading ~ and is otherwise
- * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath T3's own settings.
- */
-export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunchArgSettings")(
-  function* (input: {
-    readonly settings: ClaudeSettings | undefined;
-    readonly cwd: string | null;
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-  }) {
-    if (input.settings === undefined) return undefined;
-    const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
-      .settings;
-    if (value === undefined) return undefined;
-    const trimmed = value?.trim() ?? "";
-    if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
-    // The CLI also wants a closing brace, but then malformed JSON, secrets included, would
-    // become the file path in the error message.
-    if (trimmed.startsWith("{")) {
-      return (yield* decodeClaudeLaunchArgSettings(trimmed).pipe(
-        Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
-      )) as ClaudeSdkSettings;
-    }
-    const filePath = input.path.resolve(
-      input.cwd ?? ".",
-      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
-    );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
-      Effect.flatMap(decodeClaudeLaunchArgSettings),
-      Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
-    )) as ClaudeSdkSettings;
-  },
-);
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 
@@ -4041,13 +3897,6 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly installPermissionCallback: boolean;
 }
 
-interface ClaudeBypassAvailability {
-  readonly bypassDisabled: boolean;
-  readonly autoDisabled: boolean;
-  /** The settings that turn auto mode off; the broadest one when several do. */
-  readonly autoDisabledBy?: ProviderRuntimeModeLimitReason;
-}
-
 const CLAUDE_BYPASS_FULLY_AVAILABLE: ClaudeBypassAvailability = {
   bypassDisabled: false,
   autoDisabled: false,
@@ -4101,59 +3950,6 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   };
 }
 
-const ClaudeBypassSettings = Schema.StructWithRest(
-  Schema.Struct({
-    disableAutoMode: Schema.optionalKey(Schema.Literals(["disable", false])),
-    permissions: Schema.optionalKey(
-      Schema.StructWithRest(
-        Schema.Struct({
-          disableBypassPermissionsMode: Schema.optionalKey(Schema.Literals(["disable", false])),
-          disableAutoMode: Schema.optionalKey(Schema.Literals(["disable", false])),
-        }),
-        [Schema.Record(Schema.String, Schema.Unknown)],
-      ),
-    ),
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-);
-const decodeClaudeBypassSettings = Schema.decodeUnknownEffect(
-  fromLenientJson(ClaudeBypassSettings),
-);
-const decodeClaudeLaunchArgBypassSettings = Schema.decodeUnknownEffect(ClaudeBypassSettings);
-
-function claudeSdkBypassSettings(settings: typeof ClaudeBypassSettings.Type) {
-  const { disableAutoMode, permissions, ...rest } = settings;
-  const {
-    disableBypassPermissionsMode,
-    disableAutoMode: nestedAutoMode,
-    ...permissionRest
-  } = permissions ?? {};
-  return {
-    ...rest,
-    ...(disableAutoMode === "disable" ? { disableAutoMode } : {}),
-    ...(permissions
-      ? {
-          permissions: {
-            ...permissionRest,
-            ...(disableBypassPermissionsMode === "disable" ? { disableBypassPermissionsMode } : {}),
-            ...(nestedAutoMode === "disable" ? { disableAutoMode: nestedAutoMode } : {}),
-          },
-        }
-      : {}),
-  };
-}
-
-// --settings travels to the SDK as options.settings, whose type only allows "disable".
-// Shapes the schema rejects keep their current pass-through; resolveBypassAvailability
-// already treats them as a bypass failure.
-const decodeClaudeLaunchArgBypassSettingsOption = Schema.decodeUnknownOption(ClaudeBypassSettings);
-function claudeSdkLaunchArgSettings(settings: ClaudeSdkSettings): ClaudeSdkSettings {
-  const decoded = decodeClaudeLaunchArgBypassSettingsOption(settings);
-  return Option.isNone(decoded)
-    ? settings
-    : (claudeSdkBypassSettings(decoded.value) as ClaudeSdkSettings);
-}
-
 /** --settings with the thread's skill switches on top: a skill either one turns off stays off. */
 function withThreadSkillSettings(
   launch: ClaudeSdkSettings | undefined,
@@ -4194,99 +3990,6 @@ const decodeClaudeEnvSettings = Schema.decodeUnknownOption(
       [Schema.Record(Schema.String, Schema.Unknown)],
     ),
   ),
-);
-
-function claudeBypassAvailability(
-  settings: typeof ClaudeBypassSettings.Type,
-): ClaudeBypassAvailability {
-  return {
-    bypassDisabled: settings.permissions?.disableBypassPermissionsMode === "disable",
-    autoDisabled:
-      settings.disableAutoMode === "disable" || settings.permissions?.disableAutoMode === "disable",
-  };
-}
-
-const CLAUDE_AUTO_DISABLED_BY_ORDER = [
-  "managed-settings",
-  "user-settings",
-  "project-settings",
-] as const satisfies ReadonlyArray<ProviderRuntimeModeLimitReason>;
-
-/**
- * Which of Claude's permission modes its settings turn off for `cwd`, read from the settings
- * files without starting Claude. A setting cannot say what Claude decides at start-up, so a mode
- * reported available here can still be refused.
- */
-export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveModeAvailability")(
-  function* (input: {
-    readonly settings: ClaudeSettings;
-    readonly homePath: string;
-    /** The SDK's user source is the host's home, so a custom one is read here. */
-    readonly customHome: boolean;
-    readonly cwd: string | null;
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-  }) {
-    const { fileSystem, path, homePath, customHome, cwd } = input;
-    const readBypassSettings = (filePath: string) =>
-      fileSystem.readFileString(filePath).pipe(
-        Effect.flatMap(decodeClaudeBypassSettings),
-        Effect.catchReason("PlatformError", "NotFound", () =>
-          Effect.succeed({} as typeof ClaudeBypassSettings.Type),
-        ),
-      );
-    // resolveSettings does not initialize remote-cache eligibility in the SDK host.
-    // Keep the payload intact so the SDK also honors managedSourcesBehavior.
-    const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
-    const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
-    const resolved = yield* Effect.tryPromise({
-      try: () =>
-        resolveClaudeSettings({
-          ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          serverManagedSettings: claudeSdkBypassSettings(remote),
-        }),
-      catch: (cause) => queryRunnerError(cause, "resolveSettings"),
-    });
-    const launchArgSettings = yield* readClaudeLaunchArgSettings({
-      settings: input.settings,
-      cwd,
-      fileSystem,
-      path,
-    });
-    const launch = yield* decodeClaudeLaunchArgBypassSettings(launchArgSettings ?? {});
-    const sources = [resolved.effective, home, remote, launch].map(claudeBypassAvailability);
-    const autoDisabledBy = new Set<ProviderRuntimeModeLimitReason>();
-    if (claudeBypassAvailability(remote).autoDisabled) autoDisabledBy.add("managed-settings");
-    // T3's own launch arguments and a custom Claude home are the person's, like user settings.
-    if ([home, launch].some((source) => claudeBypassAvailability(source).autoDisabled)) {
-      autoDisabledBy.add("user-settings");
-    }
-    for (const { source, settings } of resolved.sources) {
-      if (!claudeBypassAvailability(settings).autoDisabled) continue;
-      autoDisabledBy.add(
-        source === "managed"
-          ? "managed-settings"
-          : source === "user"
-            ? "user-settings"
-            : source === "project" || source === "local"
-              ? "project-settings"
-              : "settings",
-      );
-    }
-    const autoDisabled = sources.some((source) => source.autoDisabled);
-    return {
-      bypassDisabled: sources.some((source) => source.bypassDisabled),
-      autoDisabled,
-      ...(autoDisabled
-        ? {
-            autoDisabledBy:
-              CLAUDE_AUTO_DISABLED_BY_ORDER.find((reason) => autoDisabledBy.has(reason)) ??
-              ("settings" as const),
-          }
-        : {}),
-    } satisfies ClaudeBypassAvailability;
-  },
 );
 
 /**
@@ -6571,8 +6274,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
       const resolved = yield* Effect.tryPromise({
-        try: () =>
-          resolveClaudeSettings({
+        try: async () =>
+          (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
             ...(cwd === null ? {} : { cwd }),
             settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
           }),

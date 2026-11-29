@@ -24,7 +24,10 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { type KiroAdapterV2DriverEnv, makeKiroAdapterV2Driver } from "./adapter.ts";
+import type { KiroAdapterV2DriverEnv } from "./adapter.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { KiroProviderCapabilitiesV2 } from "./capabilities.ts";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
@@ -129,28 +132,41 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     );
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
-    const orchestrationAdapter = yield* makeKiroAdapterV2Driver(
-      snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
-    )
-      .create({
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
         instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: effectiveConfig,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: DRIVER_KIND,
-              instanceId,
-              detail: "Failed to build Kiro orchestration adapter.",
-              cause,
-            }),
+        driver: DRIVER_KIND,
+        getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(() =>
+          Effect.succeed(KiroProviderCapabilitiesV2),
         ),
-      );
+        planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")((input) =>
+          Effect.succeed(acpSelectionTransition(input)),
+        ),
+      },
+      load: Effect.tryPromise({
+        try: () => import("./adapter.ts"),
+        catch: (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to load Kiro orchestration adapter.",
+            cause,
+          }),
+      }).pipe(
+        Effect.flatMap(({ makeKiroAdapterV2Driver }) =>
+          makeKiroAdapterV2Driver(
+            snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
+          ).create({
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: effectiveConfig,
+          }),
+        ),
+      ),
+    });
 
     return {
       instanceId,

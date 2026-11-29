@@ -3,12 +3,14 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
 
-import {
+import type {
   spawnMspConnection,
-  type Connection,
-  type ProcessExit,
-  type SpawnedMspConnection,
+  Connection,
+  ProcessExit,
+  SpawnedMspConnection,
 } from "@muse-code/sdk";
+import { makeMuseEnvironment } from "./environment.ts";
+export { makeMuseEnvironment } from "./environment.ts";
 import type { RuntimeMode } from "@t3tools/contracts";
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -61,19 +63,6 @@ export interface MuseSdkHostOptions {
   readonly signal?: AbortSignal;
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
-}
-
-export function makeMuseEnvironment(
-  environment: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(
-      Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
-    ),
-    MUSE_NO_AUTO_UPDATE: "1",
-  };
 }
 
 function museVerbatimPath(path: string): string {
@@ -167,11 +156,13 @@ export function museInitializeParams(readOnly = false) {
 /** Owns cleanup before the handshake, even if initialize never replies. */
 export async function createMuseSdkHost(
   options: MuseSdkHostOptions,
-  spawn: typeof spawnMspConnection = spawnMspConnection,
+  spawn?: typeof spawnMspConnection,
 ): Promise<MuseSdkHost> {
   options.signal?.throwIfAborted();
   const launch = options.launch ?? { command: options.binaryPath, args: [] };
-  const handshake = spawn({
+  const spawnConnection = spawn ?? (await import("@muse-code/sdk")).spawnMspConnection;
+  options.signal?.throwIfAborted();
+  const handshake = spawnConnection({
     command: launch.command,
     args: [...launch.args, ...(options.launchArgs ?? []), ...museServeArgs(options)],
     ...(options.cwd ? { cwd: options.cwd } : {}),

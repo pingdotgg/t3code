@@ -16,7 +16,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeMuseTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { makeMuseAdapterV2 } from "./adapter.ts";
+import type { MuseAdapterV2Options } from "./adapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
@@ -25,7 +25,10 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
-import { makeMuseEnvironment } from "./sdk.ts";
+import { makeMuseEnvironment } from "./environment.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { MuseProviderCapabilitiesV2 } from "./capabilities.ts";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
 import {
@@ -205,7 +208,7 @@ export const MuseDriver: ProviderDriver<
       ),
     );
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
-    const orchestrationAdapter = yield* makeMuseAdapterV2({
+    const adapterOptions = {
       instanceId,
       settings: effectiveConfig,
       environment: processEnvironment,
@@ -221,6 +224,28 @@ export const MuseDriver: ProviderDriver<
             yield* snapshot.applyUsageLimits({ ...report, complete: true });
           }),
         ),
+    } satisfies MuseAdapterV2Options;
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
+        instanceId,
+        driver: DRIVER_KIND,
+        getCapabilities: Effect.fn("MuseAdapter.getCapabilities")(() =>
+          Effect.succeed(MuseProviderCapabilitiesV2),
+        ),
+        planSelectionTransition: Effect.fn("MuseAdapter.planSelectionTransition")(() =>
+          Effect.succeed(turnScopedSelectionTransition()),
+        ),
+      },
+      load: Effect.tryPromise({
+        try: () => import("./adapter.ts"),
+        catch: (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to load Muse orchestration adapter.",
+            cause,
+          }),
+      }).pipe(Effect.flatMap(({ makeMuseAdapterV2 }) => makeMuseAdapterV2(adapterOptions))),
     });
     const textGeneration = yield* makeMuseTextGeneration(effectiveConfig, {
       environment: processEnvironment,

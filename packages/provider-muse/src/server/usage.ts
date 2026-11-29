@@ -15,7 +15,7 @@ import {
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { MuseSettings } from "../settings.ts";
-import { makeMuseEnvironment } from "./sdk.ts";
+import { makeMuseEnvironment } from "./environment.ts";
 import * as MuseUsageHome from "./MuseUsageHome.ts";
 
 const Entry = Schema.Struct({

@@ -37,7 +37,6 @@ import {
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
 import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";
-import { ServiceUnavailableError } from "@opencode/protocol/errors";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
 const OPENCODE_PRESENTATION = {
@@ -562,7 +561,10 @@ const catalogFingerprint = (models: ReadonlyArray<OpenCode2Model>) =>
 // A cold OpenCode 2.2.5 503s model reads for about a minute while its location plugins activate.
 const PLUGIN_ACTIVATION_DEADLINE = "2 minutes";
 
-const isServiceUnavailable = Schema.is(ServiceUnavailableError);
+const isServiceUnavailable = (cause: unknown): cause is { readonly service: unknown } =>
+  typeof cause === "object" &&
+  cause !== null &&
+  Reflect.get(cause, "_tag") === "ServiceUnavailableError";
 const isActivatingPlugins = (error: unknown): boolean =>
   OpenCodeRuntime.isOpenCodeRuntimeError(error)
     ? isActivatingPlugins(error.cause)
@@ -1112,13 +1114,12 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   }) {
     // Preserve the helper's version even when its inventory request fails.
     version = server.version;
-    return yield* openCodeRuntime.loadOpenCodeInventory(
-      openCodeRuntime.createOpenCodeSdkClient({
-        baseUrl: server.url,
-        directory: cwd,
-        ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
-      }),
-    );
+    const client = yield* openCodeRuntime.createOpenCodeSdkClient({
+      baseUrl: server.url,
+      directory: cwd,
+      ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
+    });
+    return yield* openCodeRuntime.loadOpenCodeInventory(client);
   });
   const inventoryEffect = isExternalServer
     ? openCodeRuntime

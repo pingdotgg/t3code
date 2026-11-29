@@ -5,6 +5,7 @@ import {
   type CodexSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -15,7 +16,10 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexAppServerClientFactory } from "../../orchestration-v2/Adapters/CodexAppServerClientFactory.ts";
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexProviderCapabilities.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -243,21 +247,43 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
-  const orchestrationAdapter = yield* createCodexAdapterV2(input, {
-    onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-    models,
-    resolveRuntime: runtime.resolve,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderDriverError({
-          driver: DRIVER,
-          instanceId,
-          detail: "Failed to build Codex orchestration adapter.",
-          cause,
-        }),
-    ),
-  );
+  const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+    adapter: {
+      instanceId,
+      driver: DRIVER,
+      getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(() =>
+        Effect.succeed(CodexProviderCapabilitiesV2),
+      ),
+      planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(() =>
+        Effect.succeed(turnScopedSelectionTransition()),
+      ),
+    },
+    load: Effect.gen(function* () {
+      const adapter = yield* Effect.tryPromise({
+        try: () => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts"),
+        catch: (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER,
+            instanceId,
+            detail: "Failed to load Codex orchestration adapter.",
+            cause,
+          }),
+      });
+      const existing = yield* Effect.serviceOption(CodexAppServerClientFactory);
+      const create = adapter.createCodexAdapterV2(input, {
+        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        models,
+        resolveRuntime: runtime.resolve,
+      });
+      if (Option.isSome(existing)) {
+        return yield* create.pipe(
+          Effect.provideService(CodexAppServerClientFactory, existing.value),
+        );
+      }
+      const services = yield* Layer.build(adapter.layerAppServerClientFactory);
+      return yield* create.pipe(Effect.provideContext(services));
+    }),
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,

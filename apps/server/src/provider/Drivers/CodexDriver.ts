@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -24,10 +25,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import {
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import type { CodexAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexAppServerClientFactory } from "../../orchestration-v2/Adapters/CodexAppServerClientFactory.ts";
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexProviderCapabilities.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type * as PortScanner from "../../preview/PortScanner.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -142,7 +145,8 @@ function withCodexNativeLatestVersion(
 }
 
 export type CodexDriverEnv =
-  | CodexAdapterV2DriverEnv
+  | Exclude<CodexAdapterV2DriverEnv, CodexAppServerClientFactory>
+  | PortScanner.PortDiscovery
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -263,33 +267,56 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    const orchestrationAdapter = yield* createCodexAdapterV2(
-      {
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
         instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: homeConfig,
-      },
-      {
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-          Effect.map((value) => value.models),
+        driver: DRIVER_KIND,
+        checksVersionAtHandshake: installation.compatibility !== undefined,
+        getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(() =>
+          Effect.succeed(CodexProviderCapabilitiesV2),
         ),
-        compatibility: installation.compatibility,
+        planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(() =>
+          Effect.succeed(turnScopedSelectionTransition()),
+        ),
       },
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
+      load: Effect.gen(function* () {
+        const adapter = yield* Effect.tryPromise({
+          try: () => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts"),
+          catch: (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: "Failed to load Codex orchestration adapter.",
+              cause,
+            }),
+        });
+        const existing = yield* Effect.serviceOption(CodexAppServerClientFactory);
+        const create = adapter.createCodexAdapterV2(
+          {
             instanceId,
-            detail: "Failed to build Codex orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: homeConfig,
+          },
+          {
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            models: Effect.suspend(() => snapshot.getSnapshot).pipe(
+              Effect.map((value) => value.models),
+            ),
+            compatibility: installation.compatibility,
+          },
+        );
+        if (Option.isSome(existing)) {
+          return yield* create.pipe(
+            Effect.provideService(CodexAppServerClientFactory, existing.value),
+          );
+        }
+        const services = yield* Layer.build(adapter.layerAppServerClientFactory);
+        return yield* create.pipe(Effect.provideContext(services));
+      }),
+    });
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.

@@ -1,10 +1,13 @@
+import { resolveClaudeModeAvailability } from "../ClaudeSettings.ts";
 import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Option from "effect/Option";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,11 +25,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import {
-  createClaudeAdapterV2,
-  resolveClaudeModeAvailability,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import type { ClaudeAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeAgentSdkQueryRunner } from "../../orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/ClaudeProviderCapabilities.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type * as PortScanner from "../../preview/PortScanner.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -83,7 +87,8 @@ const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilities
 };
 
 export type ClaudeDriverEnv =
-  | ClaudeAdapterV2DriverEnv
+  | Exclude<ClaudeAdapterV2DriverEnv, ClaudeAgentSdkQueryRunner>
+  | PortScanner.PortDiscovery
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -195,33 +200,55 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
-      {
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
         instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config,
+        driver: DRIVER_KIND,
+        getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(() =>
+          Effect.succeed(ClaudeProviderCapabilitiesV2),
+        ),
+        planSelectionTransition: Effect.fn("ClaudeAdapterV2.planSelectionTransition")(() =>
+          Effect.succeed(turnScopedSelectionTransition()),
+        ),
       },
-      {
-        scopedLimitNames,
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
-        modelCatalog,
-        routeModelCatalog: modelRoutes.route,
-      },
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
+      load: Effect.gen(function* () {
+        const adapter = yield* Effect.tryPromise({
+          try: () => import("../../orchestration-v2/Adapters/ClaudeAdapterV2.ts"),
+          catch: (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: "Failed to load Claude orchestration adapter.",
+              cause,
+            }),
+        });
+        const existing = yield* Effect.serviceOption(ClaudeAgentSdkQueryRunner);
+        const create = adapter.createClaudeAdapterV2(
+          {
             instanceId,
-            detail: "Failed to build Claude orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config,
+          },
+          {
+            scopedLimitNames,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+            modelCatalog,
+            routeModelCatalog: modelRoutes.route,
+          },
+        );
+        if (Option.isSome(existing)) {
+          return yield* create.pipe(
+            Effect.provideService(ClaudeAgentSdkQueryRunner, existing.value),
+          );
+        }
+        const services = yield* Layer.build(adapter.layerQueryRunner);
+        return yield* create.pipe(Effect.provideContext(services));
+      }),
+    });
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,
       processEnv,

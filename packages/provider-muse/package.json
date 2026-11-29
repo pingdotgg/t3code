@@ -22,6 +22,14 @@
     "./testing": {
       "types": "./src/testing.ts",
       "import": "./src/testing.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    },
+    "./server/MuseUsageHome": {
+      "types": "./src/server/MuseUsageHome.ts",
+      "import": "./src/server/MuseUsageHome.ts"
     }
   },
   "scripts": {

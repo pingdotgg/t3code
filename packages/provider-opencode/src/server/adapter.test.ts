@@ -250,7 +250,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
           external: turnSettings.exitCode === undefined,
           exitCode: turnSettings.exitCode ?? null,
         }),
-      createOpenCodeSdkClient: () => client,
+      createOpenCodeSdkClient: () => Effect.succeed(client),
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
       paths: { cwd: "/workspace" },
@@ -3675,7 +3675,7 @@ describe("OpenCodeAdapterV2", () => {
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
           connectToOpenCodeServer: () =>
             Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
+          createOpenCodeSdkClient: () => Effect.succeed(client),
         } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
         Effect.provideService(ProviderHost.ProviderHost, {
           paths: { cwd: "/workspace" },
@@ -4119,7 +4119,7 @@ describe("OpenCodeAdapterV2", () => {
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
           connectToOpenCodeServer: () =>
             Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
+          createOpenCodeSdkClient: () => Effect.succeed(client),
         } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
         Effect.provideService(ProviderHost.ProviderHost, {
           paths: { cwd: "/workspace" },
@@ -4424,7 +4424,7 @@ describe("OpenCodeAdapterV2", () => {
             external: true,
           }),
         runOpenCodeCommand: unused("runOpenCodeCommand"),
-        createOpenCodeSdkClient: () => fakeClient,
+        createOpenCodeSdkClient: () => Effect.succeed(fakeClient),
         loadOpenCodeInventory: unused("loadOpenCodeInventory"),
         loadOpenCodeSkills: unused("loadOpenCodeSkills"),
       };

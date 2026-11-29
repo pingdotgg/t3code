@@ -9,7 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
+import { findModelConfigOption } from "@t3tools/provider-acp/server/sessionConfig";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";

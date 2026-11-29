@@ -81,12 +81,15 @@ describe("Muse SDK host", () => {
   it("selects full access explicitly and keeps other runtime modes sandboxed", async () => {
     for (const mode of ["approval-required", "auto-accept-edits", "auto", "full-access"] as const) {
       const fake = mockSpawn();
-      const running = createMuseSdkHost({
-        binaryPath: "/custom/muse",
-        cwd: "/workspace",
-        runtimeMode: mode,
-        environment: { PATH: "/bin" },
-      });
+      const running = createMuseSdkHost(
+        {
+          binaryPath: "/custom/muse",
+          cwd: "/workspace",
+          runtimeMode: mode,
+          environment: { PATH: "/bin" },
+        },
+        spawnMspConnection,
+      );
       expect(vi.mocked(spawnMspConnection).mock.lastCall?.[0]).toMatchObject({
         command: "/custom/muse",
         cwd: "/workspace",

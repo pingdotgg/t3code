@@ -27,7 +27,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import type { AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { acpRegistryCapabilities } from "./capabilities.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -665,24 +668,44 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
-    const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
-      instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
+    const registryAgentId = effectiveConfig.source === "local" ? "" : effectiveConfig.agentId;
+    const copilot =
+      registryAgentId === "github-copilot-cli" ||
+      (effectiveConfig.source === "local" &&
+        /^copilot(?:\.exe|\.cmd)?$/i.test(effectiveConfig.commandPath.split(/[\\/]/).pop() ?? ""));
+    const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
+      adapter: {
+        instanceId,
+        driver: DRIVER_KIND,
+        getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(() =>
+          Effect.succeed(acpRegistryCapabilities(copilot)),
+        ),
+        planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")((input) =>
+          Effect.succeed(acpSelectionTransition(input)),
+        ),
+      },
+      load: Effect.tryPromise({
+        try: () => import("./adapter.ts"),
+        catch: (cause) =>
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build ACP Registry orchestration adapter.",
+            detail: "Failed to load ACP Registry orchestration adapter.",
             cause,
           }),
+      }).pipe(
+        Effect.flatMap(({ AcpRegistryAdapterV2Driver }) =>
+          AcpRegistryAdapterV2Driver.create({
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config,
+          }),
+        ),
       ),
-    );
+    });
     const readinessInput = {
       ...identity,
       settings: effectiveConfig,

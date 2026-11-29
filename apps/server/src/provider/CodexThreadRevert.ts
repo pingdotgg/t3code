@@ -1,16 +1,18 @@
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type * as CodexClient from "effect-codex-app-server/client";
-import * as CodexErrors from "effect-codex-app-server/errors";
+
 import * as Effect from "effect/Effect";
 
 type CodexRevertClient = Pick<CodexClient.CodexAppServerClient["Service"], "request">;
 
-const repeatedCursorError = () =>
-  CodexErrors.CodexAppServerRequestError.internalError(
+const repeatedCursorError = Effect.fn("CodexThreadRevert.repeatedCursorError")(function* () {
+  const CodexErrors = yield* Effect.promise(() => import("effect-codex-app-server/errors"));
+  return yield* CodexErrors.CodexAppServerRequestError.internalError(
     "Thread history pagination repeated a cursor.",
     undefined,
     { method: "thread/turns/list", operation: "decode-payload" },
   );
+});
 
 export const revertCodexThread = Effect.fn("revertCodexThread")(function* (
   client: CodexRevertClient,
@@ -84,6 +86,7 @@ export const revertCodexThreadAfterTurn = Effect.fn("revertCodexThreadAfterTurn"
     }
     cursor = page.nextCursor ?? null;
     if (cursor === null) {
+      const CodexErrors = yield* Effect.promise(() => import("effect-codex-app-server/errors"));
       return yield* CodexErrors.CodexAppServerRequestError.internalError(
         `Turn ${keptTurnId} is not in Codex thread ${threadId}.`,
         undefined,

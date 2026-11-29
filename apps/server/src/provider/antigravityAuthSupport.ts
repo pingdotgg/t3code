@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as AcpErrors from "effect-acp/errors";
+import type * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -49,8 +49,10 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
-const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
-const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
+const isAcpRequestError = (cause: unknown): cause is AcpErrors.AcpRequestError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpRequestError";
+const isAcpTransportError = (cause: unknown): cause is AcpErrors.AcpTransportError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpTransportError";
 
 // Python splits BROWSER on path separators before parsing quotes. Exit 0 on EPIPE to prevent browser fallback after cancellation.
 const browserHelperSource =
@@ -159,9 +161,10 @@ export interface AntigravityAuthorizationUrl {
   readonly state: string;
 }
 
-function authSupportError(detail: string) {
-  return new AcpErrors.AcpTransportError({ detail, cause: undefined });
-}
+const authSupportError = Effect.fn("antigravityAuthSupport.fail")(function* (detail: string) {
+  const { AcpTransportError } = yield* Effect.promise(() => import("effect-acp/errors"));
+  return yield* new AcpTransportError({ detail, cause: undefined });
+});
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
@@ -450,6 +453,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
 }) {
+  const AcpErrors = yield* Effect.promise(() => import("effect-acp/errors"));
+  const authSupportError = (detail: string) =>
+    new AcpErrors.AcpTransportError({ detail, cause: undefined });
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -607,8 +613,12 @@ export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAutho
     authorizationUrl: string,
     kind: "loopback" | "code" = "loopback",
   ): Effect.fn.Return<AntigravityAuthorizationUrl, AcpErrors.AcpError> {
+    const { AcpTransportError } = yield* Effect.promise(() => import("effect-acp/errors"));
     const invalidUrl = () =>
-      authSupportError("Antigravity returned an invalid Google sign-in URL.");
+      new AcpTransportError({
+        detail: "Antigravity returned an invalid Google sign-in URL.",
+        cause: undefined,
+      });
     if (authorizationUrl.length > maxAuthorizationUrlLength || /\s/.test(authorizationUrl)) {
       return yield* invalidUrl();
     }
@@ -761,7 +771,7 @@ export function makeAntigravityStderrHandler(
         onSuccess: (request) =>
           input.onAuthorizationUrl
             ? input.onAuthorizationUrl(request.authorizationUrl)
-            : Effect.fail(authSupportError(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE)),
+            : authSupportError(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE),
       }),
     );
   });

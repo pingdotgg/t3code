@@ -1,5 +1,4 @@
 // Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
-import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as NodeURL from "node:url";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +29,15 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   connection: OpenCode2Server.OpenCode2Connection,
   input: TextGenerationOperations.Request<Schema.Top>,
 ) {
+  const { AbsolutePath, Location, Model, Provider, Session } = yield* Effect.tryPromise({
+    try: () => import("@opencode/client/effect"),
+    catch: (cause) =>
+      new TextGenerationError({
+        operation: input.operation,
+        detail: "Failed to load OpenCode client.",
+        cause,
+      }),
+  });
   const { resolveAttachmentPath } = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const { client } = connection;

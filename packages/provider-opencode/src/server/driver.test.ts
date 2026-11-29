@@ -214,6 +214,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       // OpenCode 2.2.7: touching a location lists it as loaded with built-in commands and skills
       // at once, while provider.list waits for the scan that adds the project's skills.
       const scanEnded = yield* Deferred.make<void>();
+      const workspaceRead = yield* Deferred.make<void>();
       const builtinSkills = JSON.stringify({
         location: { directory: "/work" },
         data: (
@@ -253,7 +254,14 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":
-            return Deferred.isDone(scanEnded).pipe(
+            return (
+              Option.getOrUndefined(
+                UrlParams.getFirst(request.urlParams, "location[directory]"),
+              ) === "/work"
+                ? Deferred.succeed(workspaceRead, undefined)
+                : Effect.void
+            ).pipe(
+              Effect.andThen(Deferred.isDone(scanEnded)),
               Effect.flatMap((done) =>
                 json(done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body : builtinSkills),
               ),
@@ -265,6 +273,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       const instance = yield* create({ serverUrl: "http://127.0.0.1:4096" }, http);
 
       const snapshot = yield* instance.snapshotForCwd!("/work").pipe(Effect.forkChild);
+      yield* Deferred.await(workspaceRead);
       yield* TestClock.adjust("1 second");
       yield* Deferred.succeed(scanEnded, undefined);
       yield* TestClock.adjust("30 seconds");
@@ -728,16 +737,17 @@ const openCode1Runtime = {
       isRunning: Effect.succeed(true),
       exitCode: Effect.never,
     }),
-  createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) => ({
-    provider: {
-      list: () =>
-        directory === openCode1UnreadableProject
-          ? Promise.reject(new Error("provider list failed"))
-          : Promise.resolve({ data: openCode1Providers(directory) }),
-    },
-    app: { agents: () => Promise.resolve({ data: [] }) },
-    command: { list: () => Promise.resolve({ data: [] }) },
-  }),
+  createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) =>
+    Effect.succeed({
+      provider: {
+        list: () =>
+          directory === openCode1UnreadableProject
+            ? Promise.reject(new Error("provider list failed"))
+            : Promise.resolve({ data: openCode1Providers(directory) }),
+      },
+      app: { agents: () => Promise.resolve({ data: [] }) },
+      command: { list: () => Promise.resolve({ data: [] }) },
+    }),
   loadOpenCodeInventory: () =>
     Effect.succeed({ providerList: openCode1Providers("/machine"), agents: [], skills: [] }),
   loadOpenCodeSkills: () => Effect.succeed([]),

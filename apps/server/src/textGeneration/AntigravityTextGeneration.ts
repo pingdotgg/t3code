@@ -9,19 +9,16 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { type AcpError, AcpRequestError } from "effect-acp/errors";
+import type { AcpError } from "effect-acp/errors";
 
-import {
-  antigravityThinkingConfig,
-  applyAntigravityAcpModelSelection,
-} from "../provider/acp/AntigravityAcpSupport.ts";
+import { antigravityThinkingConfig } from "../provider/acp/AntigravityAcpConfig.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/sessionConfig";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
@@ -148,6 +145,10 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
+        const { AcpRequestError } = yield* Effect.promise(() => import("effect-acp/errors"));
+        const { applyAntigravityAcpModelSelection } = yield* Effect.promise(
+          () => import("../provider/acp/AntigravityAcpSupport.ts"),
+        );
         if (!(yield* available)) {
           return yield* new TextGenerationError({
             operation,

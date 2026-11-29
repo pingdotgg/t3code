@@ -36,13 +36,13 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./Adapters/ClaudeAdapterV2.ts";
+} from "./Adapters/ClaudeAgentSdkQueryRunner.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -284,7 +284,8 @@ const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
   "session/resume",
 ]);
 
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const isAcpRequestError = (cause: unknown): cause is EffectAcpErrors.AcpRequestError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpRequestError";
 
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [

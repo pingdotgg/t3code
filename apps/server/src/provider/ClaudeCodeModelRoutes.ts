@@ -1,8 +1,7 @@
-import {
-  type ModelInfo as ClaudeModelInfo,
-  resolveSettings as resolveClaudeSettings,
-  type SettingSource,
-  type Settings as ClaudeSdkSettings,
+import type {
+  ModelInfo as ClaudeModelInfo,
+  SettingSource,
+  Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,7 +49,11 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
   if (localDirectory !== null && localDirectory !== cwd) {
     const rootLocal = yield* Effect.tryPromise({
-      try: () => resolveClaudeSettings({ cwd: localDirectory, settingSources: ["local"] }),
+      try: async () =>
+        (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
+          cwd: localDirectory,
+          settingSources: ["local"],
+        }),
       catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
     }).pipe(
       Effect.map(({ sources }) => sources.find(({ source }) => source === "local")?.settings),
@@ -59,8 +62,8 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
     if (claudeModelSettingsKey(rootLocal ?? {}) !== NO_MODEL_SETTINGS_KEY) return undefined;
   }
   return yield* Effect.tryPromise({
-    try: () =>
-      resolveClaudeSettings({
+    try: async () =>
+      (await import("@anthropic-ai/claude-agent-sdk")).resolveSettings({
         ...(cwd === null ? {} : { cwd }),
         settingSources: [...settingSources],
       }),

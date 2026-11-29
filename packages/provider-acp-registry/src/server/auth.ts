@@ -15,18 +15,18 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
-import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const isAcpRequestError = (cause: unknown): cause is EffectAcpErrors.AcpRequestError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpRequestError";
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
 const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -114,6 +114,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
+        const AcpSessionRuntime = yield* Effect.promise(
+          () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+        );
         const context = yield* Layer.build(
           AcpSessionRuntime.layer({
             spawn,

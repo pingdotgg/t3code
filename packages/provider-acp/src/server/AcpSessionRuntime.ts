@@ -1,3 +1,10 @@
+import { posixProcessIsZombie } from "./processTree.ts";
+import { type AcpPosixProcessIdentity, type AcpPosixProcessTreeController } from "./processTree.ts";
+export {
+  posixProcessIsZombie,
+  type AcpPosixProcessIdentity,
+  type AcpPosixProcessTreeController,
+} from "./processTree.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -202,24 +209,6 @@ export class AcpProcessGroupTerminationError extends Schema.TaggedError<AcpProce
 }
 
 const isAcpProcessGroupTerminationError = Schema.is(AcpProcessGroupTerminationError);
-
-export interface AcpPosixProcessIdentity {
-  readonly executable: string | undefined;
-  readonly pgid: number;
-  readonly pid: number;
-  readonly ppid: number;
-  readonly sid: number;
-  readonly state?: string;
-  readonly startTime: string;
-}
-
-export interface AcpPosixProcessTreeController {
-  readonly childPidsOf: (pid: number) => ReadonlyArray<number>;
-  readonly childrenOf: (pid: number) => ReadonlyArray<AcpPosixProcessIdentity>;
-  readonly identity: (pid: number) => AcpPosixProcessIdentity | undefined;
-  readonly snapshot: () => ReadonlyArray<AcpPosixProcessIdentity>;
-  readonly signalProcess: (pid: number, signal: NodeJS.Signals) => void;
-}
 
 export interface AcpLinuxCgroupLease {
   readonly contains: (pid: number) => boolean;
@@ -606,9 +595,6 @@ function readLinuxProcessIdentity(pid: number): AcpPosixProcessIdentity | undefi
 }
 
 /** Linux zombies keep pid/starttime until reaped; they are not live survivors. */
-export function posixProcessIsZombie(process: AcpPosixProcessIdentity): boolean {
-  return process.state === "Z";
-}
 
 function readLinuxChildPids(pid: number): ReadonlyArray<number> {
   const childPids = new Set<number>();

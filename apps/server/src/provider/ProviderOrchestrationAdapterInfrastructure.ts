@@ -3,19 +3,18 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
-import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
-import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdkRunner";
+import * as Scope from "effect/Scope";
+import * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export type ProviderOrchestrationAdapterInfrastructure =
-  | ClaudeAdapterV2.ClaudeAgentSdkQueryRunner
-  | CodexAdapterV2.CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
   | IdAllocator.IdAllocatorV2;
@@ -60,14 +59,36 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
 export const layer = Layer.mergeAll(
-  ClaudeAdapterV2.layerQueryRunner,
-  CodexAdapterV2.layerAppServerClientFactory,
-  Layer.unwrap(
+  Layer.effect(
+    CursorAgentSdk.CursorAgentSdkRunner,
     Effect.gen(function* () {
+      const scope = yield* Scope.Scope;
       const path = yield* Path.Path;
-      return CursorAgentSdkProcessRunner.layer(
-        resolveCursorWorkerLaunch.pipe(Effect.provideService(Path.Path, path)),
+      const initialize = Effect.gen(function* () {
+        const runner = yield* Effect.tryPromise({
+          try: () => import("@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner"),
+          catch: (cause) => new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "load", cause }),
+        });
+        const context = yield* Layer.build(
+          runner.layer(resolveCursorWorkerLaunch.pipe(Effect.provideService(Path.Path, path))),
+        );
+        return yield* CursorAgentSdk.CursorAgentSdkRunner.pipe(Effect.provideContext(context));
+      });
+      const context = yield* Effect.context<Effect.Services<typeof initialize>>();
+      const cached = yield* Effect.cachedWithTTL(
+        initialize.pipe(Effect.provideContext(context), Effect.provideService(Scope.Scope, scope)),
+        (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
       );
+      const getRunner = cached.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join));
+      return CursorAgentSdk.CursorAgentSdkRunner.of({
+        open: Effect.fn("LazyCursorAgentSdkRunner.open")((input) =>
+          getRunner.pipe(Effect.flatMap((runner) => runner.open(input))),
+        ),
+        assertComplete: Effect.void,
+        textGenerate: Effect.fn("LazyCursorAgentSdkRunner.textGenerate")((input) =>
+          getRunner.pipe(Effect.flatMap((runner) => runner.textGenerate!(input))),
+        ),
+      });
     }),
   ),
   CursorSdk.layer,

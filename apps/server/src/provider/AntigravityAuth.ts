@@ -17,7 +17,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as AcpErrors from "effect-acp/errors";
+import type * as AcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -48,9 +48,14 @@ const UNREACHABLE_MESSAGE =
 const FORWARDING_FAILED_MESSAGE = "Could not deliver the sign-in response. Start sign-in again.";
 const LOGIN_CODE_FIELD = "code";
 const isSetupError = Schema.is(ProviderSetupError);
-const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
-const isAcpProcessExitedError = Schema.is(AcpErrors.AcpProcessExitedError);
-const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
+const isAcpRequestError = (cause: unknown): cause is AcpErrors.AcpRequestError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpRequestError";
+const isAcpProcessExitedError = (cause: unknown): cause is AcpErrors.AcpProcessExitedError =>
+  typeof cause === "object" &&
+  cause !== null &&
+  Reflect.get(cause, "_tag") === "AcpProcessExitedError";
+const isAcpTransportError = (cause: unknown): cause is AcpErrors.AcpTransportError =>
+  typeof cause === "object" && cause !== null && Reflect.get(cause, "_tag") === "AcpTransportError";
 
 interface AuthSnapshot {
   readonly ownerSessionId: string | null;
@@ -301,6 +306,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             if (activeFlow !== flow || operation !== "auth") return;
             if (flow.pending) {
               if (flow.pending.authorizationUrl === authorization.authorizationUrl) return;
+              const AcpErrors = yield* Effect.promise(() => import("effect-acp/errors"));
               return yield* new AcpErrors.AcpTransportError({
                 detail: "Antigravity started more than one Google sign-in request.",
                 cause: undefined,

@@ -1,4 +1,3 @@
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   MessageId,
   type ModelSelection,
@@ -466,7 +465,9 @@ export const layer: Layer.Layer<
                 messageId: message.id,
                 text: withMessageSenderNote(
                   message,
-                  projectComposerContextForProvider({
+                  (yield* Effect.promise(
+                    () => import("@t3tools/shared/composerContextReferences"),
+                  )).projectComposerContextForProvider({
                     text: message.text,
                     records: message.context?.records ?? [],
                   }),
