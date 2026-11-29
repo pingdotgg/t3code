@@ -343,7 +343,13 @@ function ProjectScriptEditorForm({
     }
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Backspace" || event.key === "Delete") {
+    if (
+      (event.key === "Backspace" || event.key === "Delete") &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
       setKeybinding("");
       return;
     }
