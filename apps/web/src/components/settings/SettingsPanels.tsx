@@ -600,6 +600,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt("Rich text composer")]
       : []),
+    ...(settings.quickPrompt !== DEFAULT_UNIFIED_SETTINGS.quickPrompt ? [gt("Quick prompt")] : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut
       ? [gt("Send shortcut")]
       : []),
@@ -740,6 +741,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+      quickPrompt: DEFAULT_UNIFIED_SETTINGS.quickPrompt,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
@@ -1334,6 +1336,32 @@ export function ChatSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("quick-prompt")}
+          description={gt(
+            "Shown in the empty composer after a turn. Press Tab to insert it, then Enter to send. Escape hides it until the next turn.",
+          )}
+          resetAction={
+            settings.quickPrompt !== DEFAULT_UNIFIED_SETTINGS.quickPrompt ? (
+              <SettingResetButton
+                ariaLabel={gt("Clear quick prompt")}
+                onClick={() =>
+                  updateSettings({ quickPrompt: DEFAULT_UNIFIED_SETTINGS.quickPrompt })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-72"
+              value={settings.quickPrompt}
+              onCommit={(next) => updateSettings({ quickPrompt: next.trim() })}
+              placeholder={gt("e.g. where are we at?")}
+              aria-label={gt("Quick prompt")}
+            />
           }
         />
         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
