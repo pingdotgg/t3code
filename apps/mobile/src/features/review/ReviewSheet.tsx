@@ -296,14 +296,20 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       >
         {file.path}
       </Text>
-      <View className="mt-1 flex-row gap-2">
-        <Text className="text-2xs font-t3-bold text-adaptive-emerald-700-300">
-          +{formatDiffCount(file.additions)}
-        </Text>
-        <Text className="text-2xs font-t3-bold text-adaptive-rose-700-300">
-          -{formatDiffCount(file.deletions)}
-        </Text>
-      </View>
+      {file.additions > 0 || file.deletions > 0 ? (
+        <View className="mt-1 flex-row gap-2">
+          {file.additions > 0 ? (
+            <Text className="text-2xs font-t3-bold text-adaptive-emerald-700-300">
+              +{formatDiffCount(file.additions)}
+            </Text>
+          ) : null}
+          {file.deletions > 0 ? (
+            <Text className="text-2xs font-t3-bold text-adaptive-rose-700-300">
+              −{formatDiffCount(file.deletions)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </PaneListItem>
   );
 };
