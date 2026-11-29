@@ -272,6 +272,7 @@ interface MessagesTimelineProps {
   awaitingUser?: "approval" | "input" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
+  turnFooter?: ReactNode;
   footer?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -386,6 +387,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
+  turnFooter = null,
   footer = null,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
@@ -839,6 +841,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !canResume &&
     parentThreadLink === null &&
     historyControls === undefined &&
+    turnFooter === null &&
     footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
@@ -1241,6 +1244,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     unmatchedPendingApprovals.length === 0 &&
     !compactionAwaitingRow &&
     !isPreparingWorktree &&
+    turnFooter === null &&
     lastTimelineRow !== undefined &&
     ((lastTimelineRow.kind === "thinking" && pendingApprovalsByRequestId.size === 0) ||
       (lastTimelineRow.kind === "work-live" &&
@@ -1485,6 +1489,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={onFooterGrow}
     >
+      {unmatchedPendingApprovals.length > 0 ? (
+        <TimelineRowCtx value={sharedState}>
+          <div className="messages-timeline-row-frame">
+            <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
+              <WorkLogBlock>
+                {unmatchedPendingApprovals.map((approval) => (
+                  <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
+                ))}
+              </WorkLogBlock>
+            </div>
+          </div>
+        </TimelineRowCtx>
+      ) : null}
+      {turnFooter}
       {showStop && requestInterrupt && inlineStopRowId === null ? (
         <div className="messages-timeline-row-frame">
           <div
@@ -1518,19 +1536,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         </div>
       ) : null}
       {footer}
-      {unmatchedPendingApprovals.length > 0 ? (
-        <TimelineRowCtx value={sharedState}>
-          <div className="messages-timeline-row-frame">
-            <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
-              <WorkLogBlock>
-                {unmatchedPendingApprovals.map((approval) => (
-                  <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
-                ))}
-              </WorkLogBlock>
-            </div>
-          </div>
-        </TimelineRowCtx>
-      ) : null}
     </TimelineListFooter>
   );
 
