@@ -2,6 +2,7 @@ import {
   handoffRequestDisplay,
   type HandoffRequestItem,
 } from "@t3tools/client-runtime/handoff-request";
+import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -14,7 +15,9 @@ import { View, type ColorValue } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { SettingsSection } from "../settings/components/SettingsSection";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -23,10 +26,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 
-/**
- * An agent's ask to move its thread. Each machine that can take it is its own button, the
- * agent's suggestion first, so picking one is the answer; "Not now" declines.
- */
+/** An agent's ask to move its thread: the user picks the machine and moves it, or declines. */
 export function HandoffRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
@@ -66,7 +66,8 @@ function PendingHandoffRequest(props: {
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
-  const [busy, setBusy] = useState<EnvironmentId | "decline" | null>(null);
+  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two taps can land before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
@@ -75,17 +76,10 @@ function PendingHandoffRequest(props: {
     scopedThreadKey(props.environmentId, item.threadId),
   );
   const options = targets.data?.options ?? [];
-  const movable = options
-    .filter((option) => option.reason === null)
-    .sort(
-      (left, right) =>
-        Number(right.environmentId === item.environmentId) -
-        Number(left.environmentId === item.environmentId),
-    );
-  const blocked = options.find((option) => option.reason !== null);
+  const chosen = defaultHandoffTarget(options, picked ?? item.environmentId);
 
   const answer = async (
-    key: EnvironmentId | "decline",
+    key: "move" | "decline",
     send: () => ReturnType<typeof start> | ReturnType<typeof cancel>,
   ) => {
     if (inFlight.current) return;
@@ -112,8 +106,8 @@ function PendingHandoffRequest(props: {
             ? gt("A message is still waiting to send from this device. Send or discard it first.")
             : targets.data === null
               ? (targets.error ?? gt("Asking linked machines…"))
-              : movable.length === 0
-                ? (blocked?.reason ?? gt("This machine has no linked machines."))
+              : options.length === 0
+                ? gt("This machine has no linked machines.")
                 : gt(
                     "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
                   )}
@@ -128,28 +122,41 @@ function PendingHandoffRequest(props: {
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </Text>
       ) : null}
-      {movable.map((option, index) => (
-        <Button
-          key={option.environmentId}
-          label={gt("Move to {machine}", { machine: option.label })}
-          tone={index === 0 ? "primary" : "secondary"}
-          fullWidth
-          loading={busy === option.environmentId}
-          disabled={busy !== null || outboxWaiting || !canMove}
-          onPress={() =>
-            void answer(option.environmentId, () =>
-              start({
-                environmentId: props.environmentId,
-                input: {
-                  threadId: item.threadId,
-                  environmentId: option.environmentId,
-                  turnItemId: item.id,
-                },
-              }),
-            )
-          }
-        />
-      ))}
+      {options.length > 0 ? (
+        <SettingsSection title={gt("Machine")}>
+          {options.map((option, index) => (
+            <ListChoiceRow
+              key={option.environmentId}
+              label={option.label}
+              {...(option.reason === null ? {} : { description: option.reason })}
+              selected={chosen?.environmentId === option.environmentId}
+              separated={index > 0}
+              disabled={busy !== null || option.reason !== null || !canMove}
+              onPress={() => setPicked(option.environmentId)}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+      <Button
+        label={gt("Move")}
+        tone="primary"
+        fullWidth
+        loading={busy === "move"}
+        disabled={busy !== null || outboxWaiting || !canMove || chosen === undefined}
+        onPress={() => {
+          if (chosen === undefined) return;
+          void answer("move", () =>
+            start({
+              environmentId: props.environmentId,
+              input: {
+                threadId: item.threadId,
+                environmentId: chosen.environmentId,
+                turnItemId: item.id,
+              },
+            }),
+          );
+        }}
+      />
       <Button
         label={gt("Not now")}
         tone="text"
