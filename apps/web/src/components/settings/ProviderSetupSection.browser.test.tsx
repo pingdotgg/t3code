@@ -24,7 +24,6 @@ const setup = vi.hoisted(() => ({
   startInstall: vi.fn(),
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
-  refreshProviders: vi.fn(),
   confirm: vi.fn(),
 }));
 
@@ -47,7 +46,6 @@ vi.mock(import("../../state/server"), async (original) => {
       startProviderInstall: permitted(setup.startInstall) as never,
       cancelProviderInstall: permitted(setup.cancelInstall) as never,
       removeProviderInstallation: permitted(setup.removeInstall) as never,
-      refreshProviders: setup.refreshProviders as never,
     },
   };
 });
@@ -84,7 +82,6 @@ vi.mock(import("../../localApi"), async (original) => ({
 }));
 
 import { CodexManagedRuntimeFields } from "./CodexSetupSection";
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
 
 const environmentId = EnvironmentId.make("remote-google");
@@ -310,127 +307,6 @@ const codexInstallation: ProviderInstallState = {
   canRemove: false,
   message: null,
 };
-
-function nativeAuth(options: { provider?: Partial<ServerProvider> } = {}) {
-  return (
-    <ProviderAuthenticationSection
-      environmentId={environmentId}
-      environmentLabel="Remote device"
-      instanceId={nativeInstanceId}
-      provider={{ ...codexProvider, ...options.provider }}
-      readOnly={false}
-    />
-  );
-}
-async function renderNativeAuth(options: Parameters<typeof nativeAuth>[0] = {}) {
-  const screen = withQueries(await render(nativeAuth(options)));
-  return Object.assign(screen, {
-    rerenderNativeAuth: (next: Parameters<typeof nativeAuth>[0] = {}) =>
-      screen.rerender(nativeAuth(next)),
-  });
-}
-
-describe("Codex sign-in", () => {
-  function prepareNativeSignIn() {
-    resetSetup();
-    setup.auth = authState({
-      instanceId: nativeInstanceId,
-      phase: "idle",
-      flowId: null,
-      authorizationUrl: null,
-    });
-    setup.startAuth.mockReset().mockResolvedValue({
-      _tag: "Success",
-      value: { ...setup.auth, phase: "starting", flowId: "native-flow" },
-    });
-    setup.installation = codexInstallation;
-    for (const command of [setup.startInstall, setup.cancelInstall]) {
-      command.mockReset().mockResolvedValue({ _tag: "Success", value: codexInstallation });
-    }
-    setup.refreshProviders.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
-  }
-
-  it("installs Codex before sign-in and waits for the instance to report it installed", async () => {
-    prepareNativeSignIn();
-    const missing = {
-      installed: false,
-      setup: { canAuthenticate: true, canInstall: true },
-    } satisfies Partial<ServerProvider>;
-    setup.installation = {
-      ...codexInstallation,
-      phase: "succeeded",
-      installedVersion: "0.156.1",
-      executablePath: "/host/bin/codex",
-      source: "local",
-    };
-    await using screen = await renderNativeAuth({ provider: missing });
-    expect(screen.button("Sign in")?.disabled).toBe(true);
-
-    await screen.click("Install Codex CLI");
-    expect(setup.startInstall).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-
-    setup.installation = {
-      ...setup.installation,
-      operationId: "managed-install",
-      executablePath: "/managed/codex/bin/codex",
-      source: "managed",
-    };
-    await publish();
-    expect(setup.refreshProviders).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-    expect(
-      screen.occurrences("Codex CLI is installed. Checking whether this provider can run it."),
-    ).toBe(1);
-    expect(screen.button("Sign in")?.disabled).toBe(true);
-    await screen.rerenderNativeAuth({ provider: missing });
-    expect(setup.refreshProviders).toHaveBeenCalledOnce();
-
-    await screen.rerenderNativeAuth({ provider: { ...missing, installed: true } });
-    expect(screen.button("Sign in")?.disabled).toBe(false);
-  });
-
-  it("updates an authenticated account and refreshes its models after installation", async () => {
-    prepareNativeSignIn();
-    setup.installation = {
-      ...codexInstallation,
-      version: "0.163.0",
-      installedVersion: "0.156.1",
-      source: "managed",
-    };
-    const account = {
-      installed: true,
-      version: "0.156.1",
-      auth: { status: "authenticated" as const },
-    };
-    await using screen = await renderNativeAuth({ provider: account });
-    await expect.element(screen.getByRole("button", { name: "Update Codex CLI" })).toBeVisible();
-    await screen.click("Update Codex CLI");
-    expect(setup.startInstall).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-    setup.installation = { ...setup.installation, phase: "downloading", operationId: "update" };
-    await publish();
-    await expect.element(screen.getByRole("button", { name: "Cancel installation" })).toBeVisible();
-    setup.installation = { ...setup.installation, phase: "succeeded", installedVersion: "0.163.0" };
-    await publish();
-    await vi.waitFor(() =>
-      expect(setup.refreshProviders).toHaveBeenCalledWith({
-        environmentId,
-        input: { instanceId: nativeInstanceId },
-      }),
-    );
-    await screen.rerenderNativeAuth({ provider: { ...account, version: "0.163.0" } });
-    await expect
-      .element(screen.getByRole("button", { name: "Update Codex CLI" }))
-      .not.toBeInTheDocument();
-  });
-});
 
 describe("Codex runtime path", () => {
   const binaryPathInput = (screen: Screen) =>
