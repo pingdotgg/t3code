@@ -145,4 +145,54 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  // A saved key that Linear cannot be asked about is not a rejected key: the settings row shows
+  // `connected` with no account as "Credential rejected" and hides the team pickers.
+  it.effect.each([
+    { reason: "rate-limited", detail: "Linear's rate limit was reached." },
+    { reason: "failed", detail: "Linear could not be reached." },
+    { reason: "unauthenticated", detail: "Linear rejected the API key." },
+  ] as const)("lists a saved key whose probe fails as $reason", ({ reason, detail }) => {
+    const tracker = {
+      kind: LINEAR,
+      standalone: {
+        tracker: LINEAR,
+        host: "linear.app",
+        credential: { label: "API key", helpUrl: null },
+      },
+      probeCredential: () =>
+        Effect.fail(
+          new IssueTrackerError({ tracker: LINEAR, operation: "viewer", reason, detail }),
+        ),
+    } as unknown as StandaloneIssueTrackerApi;
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: () => Effect.succeedSome(new TextEncoder().encode("saved-key")),
+          }),
+          Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+            list: () => Effect.succeed(new Map()),
+            listAccounts: Effect.succeed([]),
+          }),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const result = yield* Effect.result(connections.list);
+      const rejected =
+        result._tag === "Success" &&
+        result.success.trackers.some((row) => row.connected && row.account === null);
+      expect(rejected).toBe(reason === "unauthenticated");
+    }).pipe(Effect.provide(layer));
+  });
 });
