@@ -337,10 +337,10 @@ const BlockGrip = memo(function BlockGrip(props: {
         // Inline: the grip must stay out of flow even without styles, or it skews the card's measured height.
         style={{ position: "absolute" }}
         className={cn(
-          "z-10 opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
-          // Inside the card, clear of the row's icon with room for the focus ring, beside the first row:
+          "z-10 flex h-7 items-center opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
+          // Inside the card and clear of the row's icon, the focus ring included, centred on the first row:
           // a card's heading, or wherever a row block's content starts (meters pad below a hairline).
-          props.inset === "section" ? "start-1 top-1.25" : "-start-0.75",
+          props.inset === "section" ? "start-0.75 top-1.25" : "-start-1",
           isDragging && "opacity-100",
         )}
       >
@@ -357,9 +357,10 @@ const BlockGrip = memo(function BlockGrip(props: {
           {...attributes}
           {...listeners}
           aria-label={gt("Move {name}", { name: m(props.block.label) })}
-          className="h-7 w-2.5 cursor-grab touch-none active:cursor-grabbing"
+          // Sized to the dots with even room, so the focus ring encloses them.
+          className="h-3.75 w-2.75 cursor-grab touch-none active:cursor-grabbing"
         >
-          <GripVerticalIcon aria-hidden />
+          <GripVerticalIcon aria-hidden className="size-3" />
         </Button>
       </span>
     </>
