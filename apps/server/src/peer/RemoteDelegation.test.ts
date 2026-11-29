@@ -154,6 +154,8 @@ interface BoxThread {
   readonly sent: Ref.Ref<ReadonlyArray<string>>;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
+  /** The tags set on the thread there, such as the placement profile it joined. */
+  readonly tags: Ref.Ref<ReadonlyArray<string>>;
 }
 
 const makeBoxThread = Effect.gen(function* () {
@@ -196,6 +198,7 @@ const makeBoxThread = Effect.gen(function* () {
     releaseStop: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
+    tags: yield* Ref.make<ReadonlyArray<string>>([]),
   } satisfies BoxThread;
 });
 
@@ -518,7 +521,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
             ),
             Effect.as({ sequence: 0, storedEvents: [] } as never),
           )
-        : Effect.die(`The box does not expect ${command.type}`),
+        : command.type === "thread.tag.set" && command.tagged
+          ? Ref.update(thread.tags, (tags) => [...tags, command.tag]).pipe(
+              Effect.as({ sequence: 0, storedEvents: [] } as never),
+            )
+          : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
@@ -1365,6 +1372,87 @@ it.effect("a task naming another driver there never runs its model on the parent
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(
         boxClaude.instanceId,
       );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each<{
+  readonly name: string;
+  readonly asked: Record<string, unknown>;
+  readonly rejected?: string;
+}>([
+  { name: "its id", asked: { placementProfile: "review" } },
+  { name: "its label", asked: { placementProfile: "Review" } },
+  {
+    name: "the placement provider",
+    asked: {
+      target: {
+        environmentId: box.environmentId,
+        providerInstanceId: "placement",
+        model: "review",
+      },
+    },
+  },
+  {
+    name: "its id and a model",
+    asked: {
+      placementProfile: "review",
+      target: { environmentId: box.environmentId, model: "claude-sonnet-4-6" },
+    },
+    rejected: "not both",
+  },
+  { name: "an id only here", asked: { placementProfile: "laptop-only" }, rejected: "Pass one of" },
+])("a task in a profile named by $name is placed by the box's scheduler", ({ asked, rejected }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      // The box's profile runs on Claude there; the parent here runs Codex.
+      yield* b.settings.updateSettings({
+        providerInstances: { [boxClaude.instanceId]: { driver: boxClaude.driver } },
+        placementProfiles: {
+          review: {
+            label: "Review",
+            entries: [
+              {
+                selection: { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+                enabled: true,
+              },
+            ],
+          },
+        },
+      });
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Review the change on the box.",
+        target: { environmentId: box.environmentId },
+        mode: "async",
+        ...asked,
+      });
+      if (rejected !== undefined) {
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain(rejected);
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        return;
+      }
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      // The profile's account there, never the parent's model, and the thread joins
+      // the profile so the box's scheduler moves it between accounts later.
+      const placed = { instanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" };
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(placed);
+      expect(yield* Ref.get(thread.tags)).toEqual(["placement:review"]);
+      const { taskId } = result.structuredContent as { taskId: NodeId };
+      const task = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (subagent) => subagent.id === taskId,
+      );
+      expect(task?.modelSelection).toEqual(placed);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
