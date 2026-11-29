@@ -107,11 +107,11 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   const prefix = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
   const base = columns(prefix + marker) + 5;
   const end = columns(/^[\t ]*/.exec(value)![0], base);
-  return value.replace(/^[\t ]+/gm, (indent) => {
+  return value.replace(/(^|[\r\n])([\t ]+)/g, (_match, lineStart: string, indent: string) => {
     let col = base;
     let at = 0;
     while (at < indent.length && col < end) col = columns(indent[at++]!, col);
-    return " ".repeat(col - base) + indent.slice(at);
+    return lineStart + " ".repeat(col - base) + indent.slice(at);
   });
 }
 

@@ -36,12 +36,23 @@ describe("remarkNormalizeListItemIndentation", () => {
 
   it.each([
     ["-     \tfoo\n          bar", '<span data-leading-whitespace="">  </span>bar'],
+    ["-     \tfoo\r\n          bar", '<span data-leading-whitespace="">  </span>bar'],
     ["-        foo\n      \tbar", "\nbar"],
   ])("keeps continuation indentation aligned to tab stops: %j", (markdown, expected) => {
     const userProcessor = processor().use(remarkEnableLeadingWhitespace);
     const html = toHtml(userProcessor.runSync(userProcessor.parse(markdown), markdown));
     expect(html).toContain(expected);
   });
+
+  it.each(["\u2028", "\u2029"])(
+    "preserves tabs after Unicode separators in inline code: %j",
+    (separator) => {
+      const code = `before${separator}\tafter`;
+      expect(renderMarkdown(`-       \`${code}\``)).toBe(
+        `<ul>\n<li><code>${code}</code></li>\n</ul>`,
+      );
+    },
+  );
 
   it("renders a leading directive in over-indented list content", () => {
     expect(renderMarkdown('-       :codex-file-citation{path="src/a.ts"}')).toBe(
