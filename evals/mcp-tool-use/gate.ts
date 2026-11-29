@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { KIN_LAYOUTS, KIN_PLACEMENTS } from "./kin-session-wire.ts";
+import { kinRunPlacement } from "./kin.ts";
 
 /**
  * The baseline gate: a case is "worse" when a one-sided Fisher exact test on its pass counts
@@ -131,7 +132,7 @@ const sharedValue = (key: (typeof SHARED)[number], manifest: RunManifest) =>
         : manifest[key];
 
 const placementOf = (manifest: RunManifest) =>
-  manifest.kinPlacement ?? (manifest.harness === "claude" ? "first_block" : "system");
+  kinRunPlacement(manifest.harness === "claude" ? "claudeAgent" : "codex", manifest.kinPlacement);
 
 /** Why two runs cannot be compared; empty when they can. */
 export const refusals = (baseline: RunManifest, candidate: RunManifest) => [
