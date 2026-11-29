@@ -38,6 +38,7 @@ import {
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -52,6 +53,11 @@ import {
   pullRequestListKey,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
+import {
+  pullRequestRowMenu,
+  pullRequestRowsWritableAtom,
+  selectPullRequestRowAction,
+} from "./pullRequestListActions.ts";
 import { PullRequestListRow, PullRequestListRowSkeleton } from "./PullRequestListRow.tsx";
 import { PullRequestSavedViewsChip } from "./PullRequestSavedViews.tsx";
 import { usePullRequestListControls } from "./usePullRequestListControls.ts";
@@ -68,21 +74,18 @@ type Rows = {
 function PullRequestRow(props: Rows["pullRequest"]) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { entry } = props;
+  const writable = useAtomValue(pullRequestRowsWritableAtom(entry.environmentId));
   return (
-    <PullRequestListRow
-      entry={entry}
-      nowMs={props.nowMs}
-      onPress={() =>
-        navigation.push("PullRequest", {
-          environmentId: entry.environmentId,
-          projectId: entry.projectId,
-          host: entry.host,
-          repository: entry.repository,
-          number: entry.number,
-          title: `#${entry.number}`,
-        })
-      }
-    />
+    <ContextMenu
+      items={pullRequestRowMenu(entry, writable)}
+      onSelect={(id) => selectPullRequestRowAction(navigation, entry, id)}
+    >
+      <PullRequestListRow
+        entry={entry}
+        nowMs={props.nowMs}
+        onPress={() => selectPullRequestRowAction(navigation, entry, "open")}
+      />
+    </ContextMenu>
   );
 }
 
