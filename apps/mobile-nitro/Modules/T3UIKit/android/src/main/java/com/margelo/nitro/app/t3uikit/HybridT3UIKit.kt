@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.renderer.HybridViewControllerSpec
@@ -79,6 +80,9 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
     Promise.resolved(AttachmentPickResult(arrayOf(), arrayOf()))
 
   override fun impactHaptic() {}
+
+  override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
+    Promise.rejected(UnsupportedOperationException("SVG rasterizing is iOS-only in the trial"))
 
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()

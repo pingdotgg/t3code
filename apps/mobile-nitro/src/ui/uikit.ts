@@ -35,6 +35,12 @@ export function installComposeTab(
   native.installComposeTab(title, systemImage, [...selectedSystemImages], onPress);
 }
 
+/** See T3UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
+export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.rasterizeSvg(svg, pixelSize);
+}
+
 export interface AlertAction {
   readonly title: string;
   readonly style?: "default" | "cancel" | "destructive";

@@ -311,6 +311,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
   }
+
+  func rasterizeSvg(svg: String, pixelSize: Double) throws -> any Promise<ArrayBuffer> {
+    return .async {
+      try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
+    }
+  }
 }
 
 private let isoFormatter: ISO8601DateFormatter = {

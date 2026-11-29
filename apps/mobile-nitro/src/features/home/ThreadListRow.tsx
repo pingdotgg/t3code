@@ -5,10 +5,7 @@ import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2ProviderDrivers,
@@ -35,7 +32,6 @@ import {
 } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
@@ -51,7 +47,8 @@ import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
-import { projectChipColors, type Theme, useTheme } from "../../ui/theme.ts";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, copyText, pickDate } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import * as Actions from "./threadListActions.ts";
@@ -125,43 +122,6 @@ const DONE_STATUS: StatusEntry = {
   icon: "checkmark.circle",
   color: (theme) => theme.done,
 };
-
-/** apps/mobile's ProjectFavicon glyph: the project's emoji or monogram, else an automatic one. */
-export function ProjectChip(props: {
-  readonly title: string;
-  readonly icon: EnvironmentProject["projectIcon"] | undefined;
-  readonly size: number;
-}) {
-  const { size } = props;
-  const icon = props.icon ?? null;
-  const colors = projectChipColors(
-    props.title,
-    icon !== null && "color" in icon ? icon.color : undefined,
-  );
-  if (icon?.kind === "emoji") {
-    return (
-      <View layout={{ width: size, height: size, justifyContent: "center", alignItems: "center" }}>
-        <Text fontSize={size * 0.8}>{icon.emoji}</Text>
-      </View>
-    );
-  }
-  const text = icon?.kind === "monogram" ? icon.text : projectMonogram(props.title);
-  return (
-    <View
-      layout={{ width: size, height: size, justifyContent: "center", alignItems: "center" }}
-      style={{ background: colors.background, cornerRadius: size * 0.25 }}
-    >
-      <Text
-        fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
-        fontWeight="bold"
-        color={colors.foreground}
-        numberOfLines={1}
-      >
-        {text}
-      </Text>
-    </View>
-  );
-}
 
 function useSecondClock(active: boolean): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -458,9 +418,12 @@ export function ThreadListRow(props: {
           <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
             {project === null ? null : (
               <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
-                <ProjectChip
-                  title={projectTitle}
-                  icon={project.projectIcon}
+                <ProjectFavicon
+                  environmentId={thread.environmentId}
+                  projectTitle={projectTitle}
+                  workspaceRoot={project.workspaceRoot}
+                  faviconPath={project.faviconPath}
+                  projectIcon={project.projectIcon}
                   size={PROJECT_ICON_SIZE}
                 />
               </View>
@@ -633,7 +596,14 @@ export function ThreadListRow(props: {
       >
         {project === null ? null : (
           <View style={{ opacity: 0.4 }}>
-            <ProjectChip title={projectTitle} icon={project.projectIcon} size={PROJECT_ICON_SIZE} />
+            <ProjectFavicon
+              environmentId={thread.environmentId}
+              projectTitle={projectTitle}
+              workspaceRoot={project.workspaceRoot}
+              faviconPath={project.faviconPath}
+              projectIcon={project.projectIcon}
+              size={PROJECT_ICON_SIZE}
+            />
           </View>
         )}
         <View layout={{ flex: 1 }}>

@@ -199,4 +199,10 @@ export declare class T3UIKit extends HybridObject {
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
+
+  /**
+   * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
+   * cannot decode SVG. Rejects when CoreSVG cannot read it.
+   */
+  rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
 }
