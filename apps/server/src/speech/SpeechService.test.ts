@@ -503,23 +503,42 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
         { term: "T3 Code", aliases: [] },
         { term: "VSCode", aliases: [] },
         { term: "iOS", aliases: [] },
+        { term: "Latte", aliases: ["café"] },
+        { term: "Dessert", aliases: ["Cre\u0300me brûlée"] },
       ],
     };
     const spoken =
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
       "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
-      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's.";
+      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's. " +
+      `café and ${"café".normalize("NFD")}. git add ${"résumé".normalize("NFD")}.txt. Cre\u0300me brûlée.`;
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
       "GitHub's API, GitHub’s API, git’s hub, McDonald’s menu, King’s Cross. vitamin c and plan c. " +
       "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。" +
-      "Open T3 Code and VSCode. I use iOS, not VSCODE or VSCODE's.";
+      "Open T3 Code and VSCode. I use iOS, not VSCODE or VSCODE's. Latte and Latte. " +
+      `git add ${"résumé".normalize("NFD")}.txt. Dessert.`;
     native.transcribe.mockResolvedValueOnce({ text: spoken });
     native.finish.mockResolvedValueOnce(spoken);
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
     const stream = yield* speech.startStream(options);
     expect(yield* stream.finish).toBe(expected);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("prefers literal aliases in direct calls that bypass dictionary validation", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const options = {
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [
+        { term: "Latte", aliases: ["café"] },
+        { term: "Mocha", aliases: ["cafe\u0301"] },
+      ],
+    };
+    native.transcribe.mockResolvedValueOnce({ text: "café, cafe\u0301." });
+    expect(yield* speech.transcribe(pcm(), options)).toBe("Latte, Mocha.");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
