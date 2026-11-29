@@ -7,7 +7,7 @@ import {
   displayLimitWindows,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
+import { collectLimitNotices, formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
@@ -27,6 +27,7 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const accounts = collectLimitAccounts(presentations);
   const quotaSources = collectHttpQuotaSources(presentations);
+  const notices = collectLimitNotices(presentations, m);
   const limits = useRefreshLimits(null, true);
   return (
     <Sheet title={gt("Usage limits")} onClose={onClose}>
@@ -47,22 +48,29 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
             onPress={() => void limits.refresh()}
           />
         </View>
-        {limits.failedLabels.length > 0 ? (
+        {notices.length > 0 || limits.failedLabels.length > 0 ? (
           <View
             accessible
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
             className="rounded-xl border border-warning-border bg-warning px-3.5 py-3"
           >
-            <Text className="text-sm font-t3-medium text-warning-foreground">
-              <T>
-                <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits. Showing the
-                last known values.
-              </T>
-            </Text>
+            {notices.map((notice) => (
+              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
+                {notice}
+              </Text>
+            ))}
+            {limits.failedLabels.length > 0 ? (
+              <Text className="text-sm font-t3-medium text-warning-foreground">
+                <T>
+                  <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits. Showing the
+                  last known values.
+                </T>
+              </Text>
+            ) : null}
           </View>
         ) : null}
-        {accounts.length === 0 && quotaSources.length === 0 ? (
+        {accounts.length === 0 && quotaSources.length === 0 && notices.length === 0 ? (
           <Text className="text-sm text-foreground-muted">
             {gt("No provider on the selected environments reports subscription limits.")}
           </Text>
