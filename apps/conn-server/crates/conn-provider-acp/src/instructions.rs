@@ -20,7 +20,7 @@ Prefer making reasonable assumptions and carrying out the user's request. Ask a 
 
 ## Conn browser
 
-When browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, `preview_*` is the browser you share with the user: for multi-step goals (searching, filtering, navigating, form flows), prefer `preview_run` first (pass `url` and known text values in `inputs`); otherwise `preview_status` first, then `preview_open` if no tab can be automated. Prefer `preview_snapshot` (`compact: true`) and snapshot locators over coordinates (and `submit: true` on `preview_act` type). Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 
 ## Conn orchestration
 
@@ -45,7 +45,7 @@ In a top-level General thread, when the conversation first identifies one Orbit 
 ### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.
-- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
+- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. For multi-step browsing, searching, filtering, or form flows, prefer `preview_run` first (pass `url` and known text in `inputs`); fall back to `preview_snapshot` (`compact: true`) and `preview_act` when inspecting specific elements or if `preview_run` is unconfigured. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
 
 ACP fallback: if the Conn tools are absent and `T3_ACP_MCP_NODE` is present, call them through the terminal: `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'` (`T3_ACP_MCP_ENTRYPOINT` is unset for a standalone executable). Delegate with `acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'`.
 </conn_instructions>
@@ -59,7 +59,7 @@ Prefer making reasonable assumptions and carrying out the user's request. Ask a 
 
 ## Conn browser
 
-When browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, `preview_*` is the browser you share with the user: for multi-step goals (searching, filtering, navigating, form flows), prefer `preview_run` first (pass `url` and known text values in `inputs`); otherwise `preview_status` first, then `preview_open` if no tab can be automated. Prefer `preview_snapshot` (`compact: true`) and snapshot locators over coordinates (and `submit: true` on `preview_act` type). Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 
 ## Conn devices
 
@@ -93,7 +93,7 @@ In a top-level General thread, when the conversation first identifies one Orbit 
 ### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.
-- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
+- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. For multi-step browsing, searching, filtering, or form flows, prefer `preview_run` first (pass `url` and known text in `inputs`); fall back to `preview_snapshot` (`compact: true`) and `preview_act` when inspecting specific elements or if `preview_run` is unconfigured. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
 
 ACP fallback: if the Conn tools are absent and `T3_ACP_MCP_NODE` is present, call them through the terminal: `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'` (`T3_ACP_MCP_ENTRYPOINT` is unset for a standalone executable). Delegate with `acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'`.
 </conn_instructions>
@@ -115,7 +115,7 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 
 ## Conn browser
 
-When browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, `preview_*` is the browser you share with the user: for multi-step goals (searching, filtering, navigating, form flows), prefer `preview_run` first (pass `url` and known text values in `inputs`); otherwise `preview_status` first, then `preview_open` if no tab can be automated. Prefer `preview_snapshot` (`compact: true`) and snapshot locators over coordinates (and `submit: true` on `preview_act` type). Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 
 ## Conn orchestration
 
@@ -140,7 +140,7 @@ In a top-level General thread, when the conversation first identifies one Orbit 
 ### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.
-- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
+- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. For multi-step browsing, searching, filtering, or form flows, prefer `preview_run` first (pass `url` and known text in `inputs`); fall back to `preview_snapshot` (`compact: true`) and `preview_act` when inspecting specific elements or if `preview_run` is unconfigured. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
 
 ACP fallback: if the Conn tools are absent and `T3_ACP_MCP_NODE` is present, call them through the terminal: `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'` (`T3_ACP_MCP_ENTRYPOINT` is unset for a standalone executable). Delegate with `acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'`.
 </conn_instructions>
@@ -154,7 +154,7 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 
 ## Conn browser
 
-When browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, `preview_*` is the browser you share with the user: for multi-step goals (searching, filtering, navigating, form flows), prefer `preview_run` first (pass `url` and known text values in `inputs`); otherwise `preview_status` first, then `preview_open` if no tab can be automated. Prefer `preview_snapshot` (`compact: true`) and snapshot locators over coordinates (and `submit: true` on `preview_act` type). Switch browsers only if the tools are absent or `preview_open` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 
 ## Conn devices
 
@@ -188,7 +188,7 @@ In a top-level General thread, when the conversation first identifies one Orbit 
 ### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.
-- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
+- Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. For multi-step browsing, searching, filtering, or form flows, prefer `preview_run` first (pass `url` and known text in `inputs`); fall back to `preview_snapshot` (`compact: true`) and `preview_act` when inspecting specific elements or if `preview_run` is unconfigured. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
 
 ACP fallback: if the Conn tools are absent and `T3_ACP_MCP_NODE` is present, call them through the terminal: `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'` (`T3_ACP_MCP_ENTRYPOINT` is unset for a standalone executable). Delegate with `acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'`.
 </conn_instructions>
