@@ -1738,7 +1738,11 @@ const make = Effect.gen(function* () {
     cursor: Cursor,
     chatId: string,
     workChanges?: ReadonlyMap<string, ReadonlySet<number>>,
-    definitions?: { readonly before: SessionDefinitions; readonly after: SessionDefinitions },
+    definitions?: {
+      readonly before: SessionDefinitions;
+      readonly after: SessionDefinitions;
+      readonly rulesHead?: string;
+    },
   ) {
     const from = facts.previousCursor;
     if (from === undefined) return undefined;
@@ -1749,7 +1753,7 @@ const make = Effect.gen(function* () {
     const ruleStamp =
       ruleChanged && cursor.memoryHead !== null
         ? yield* memory
-            .standingChange(row.orgId, cursor.memoryHead)
+            .standingChange(row.orgId, definitions?.rulesHead ?? cursor.memoryHead)
             .pipe(Effect.catch(() => Effect.undefined))
         : undefined;
     if (ruleChanged && ruleStamp === undefined) return { _tag: "unseen" } as const;
@@ -2274,6 +2278,7 @@ const make = Effect.gen(function* () {
               wakeupId,
               events,
               memoryHead: pinned.head,
+              ...(pinned.rulesHead === undefined ? {} : { rulesHead: pinned.rulesHead }),
               budgetContext,
               routineFacts,
               workFor,
@@ -2648,7 +2653,11 @@ const make = Effect.gen(function* () {
                     cursor,
                     cursorChat,
                     decision.refill ? built.fullWorkChanges : built.workChanges,
-                    { before: previous.seen, after: seen },
+                    {
+                      before: previous.seen,
+                      after: seen,
+                      ...(pinned.rulesHead === undefined ? {} : { rulesHead: pinned.rulesHead }),
+                    },
                   );
                   if (changes === undefined) reason = "changes";
                   else if (changes._tag !== "ready") reason = changes._tag;

@@ -2,6 +2,9 @@ import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { assert, it } from "@effect/vitest";
 import {
   AuthSessionId,
+  AuthKinChatScope,
+  AuthKinTasksScope,
+  KinOrgId,
   AuthStandardClientScopes,
   KIN_MEMORY_CHANGES_CARD,
   KinAgentId,
@@ -22,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import * as Audit from "../approvals/Audit.ts";
 import * as PendingActions from "../approvals/PendingActions.ts";
 import * as Chat from "../chat/layer.ts";
@@ -31,6 +35,7 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { DREAM_LEFT_OUT_PREFIX } from "../dreaming/checkDream.ts";
 import * as Kin from "../layer.ts";
 import { dormantLeadDependencies } from "../lead/layer.testkit.ts";
+import { makeKinHandlers } from "../rpcHandlers.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import * as OwnerDocs from "../work/ownerDocs.ts";
 import { KinMemoryChanges, type KinMemoryUndo } from "./MemoryChanges.ts";
@@ -57,6 +62,97 @@ const root = Kin.layer.pipe(
 const decodeCard = Schema.decodeUnknownSync(KinMemoryChangeCard);
 const encodeCard = Schema.encodeSync(KinMemoryChangeCard);
 const decodeHead = Schema.decodeUnknownSync(MemoryItemHead);
+
+it.effect.each([
+  "owner client",
+  "co-owner client",
+  "teammate client",
+  "lead",
+  "agent MCP",
+  "schedule",
+  "owner coding-agent key",
+  "general API key",
+  "revoked owner client",
+  "expired owner client",
+  "wrong company",
+] as const)("standing rules only accept the owner's own client: %s", (kind) =>
+  Effect.gen(function* () {
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const memory = Context.get(services, KinMemoryChanges);
+    const { owner } = Context.get(services, KinIdentity);
+    const { orgId } = owner;
+    const sql = yield* SqlClient.SqlClient;
+    const caller: AuthenticatedSession = {
+      ...session,
+      subject: kind === "owner coding-agent key" ? "kin-coding-agent" : kind,
+      method:
+        kind.endsWith("key") || kind === "agent MCP"
+          ? "bearer-access-token"
+          : "browser-session-cookie",
+      scopes:
+        kind === "co-owner client" || kind === "teammate client"
+          ? [AuthKinChatScope]
+          : kind === "owner coding-agent key"
+            ? [AuthKinTasksScope]
+            : AuthStandardClientScopes,
+    };
+    yield* sql`INSERT INTO auth_sessions (session_id, subject, method, scopes, issued_at, expires_at, revoked_at)
+      VALUES (${caller.sessionId}, ${caller.subject}, ${caller.method}, ${JSON.stringify(caller.scopes)}, '1970-01-01T00:00:00.000Z',
+        ${kind === "expired owner client" ? "1969-12-31T23:59:59.000Z" : "2099-01-01T00:00:00.000Z"},
+        ${kind === "revoked owner client" ? "1970-01-01T00:00:00.000Z" : null})`;
+    if (kind === "co-owner client" || kind === "teammate client") {
+      const person = KinPersonId.make("fixture-teammate");
+      yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, created_at, access)
+        VALUES (${orgId}, ${person}, 'fern', 'Fern Cove', '1970-01-01T00:00:00.000Z',
+          ${kind === "co-owner client" ? "co_owner" : "member"})`;
+      yield* sql`INSERT INTO kin_session_bindings (org_id, session_id, person_id, bound_at)
+        VALUES (${orgId}, ${caller.sessionId}, ${person}, 0)`;
+    }
+    if (kind === "owner client" || kind.endsWith("owner client") || kind === "wrong company")
+      yield* pairSession(caller.sessionId);
+    let writes = 0;
+    const book = {
+      text: "Use the silver ledger.",
+      revision: null,
+      changedAt: null,
+      changedBy: null,
+      lastSyncedAt: null,
+    };
+    yield* memory.attachWriter({
+      readRulesBook: () => Effect.succeed(book),
+      saveRulesBook: (input, authenticate) =>
+        authenticate.pipe(
+          Effect.map((name) => {
+            writes++;
+            return { ...book, text: input.text, changedBy: name };
+          }),
+        ),
+      undo: () => Effect.die("Unused"),
+      relabel: () => Effect.die("Unused"),
+      retire: () => Effect.die("Unused"),
+      restore: () => Effect.die("Unused"),
+      recordDecision: () => Effect.die("Unused"),
+      items: () => Effect.succeed([]),
+    });
+    const target = kind === "wrong company" ? KinOrgId.make("fixture-other") : orgId;
+    const wire = yield* makeKinHandlers(caller);
+    const read = wire["kin.memory.readRules"]({ orgId: target });
+    const save = wire["kin.memory.saveRules"]({
+      orgId: target,
+      text: "New rules.",
+      revision: null,
+    });
+    if (kind === "owner client") {
+      assert.deepStrictEqual(yield* read, book);
+      assert.strictEqual((yield* save).text, "New rules.");
+      assert.strictEqual(writes, 1);
+    } else {
+      assert.strictEqual((yield* read.pipe(Effect.exit))._tag, "Failure");
+      assert.strictEqual((yield* save.pipe(Effect.exit))._tag, "Failure");
+      assert.strictEqual(writes, 0);
+    }
+  }).pipe(Effect.scoped, Effect.provide(root)),
+);
 
 it.effect("only the owner can undo an item on an earlier memory change card", () =>
   Effect.gen(function* () {

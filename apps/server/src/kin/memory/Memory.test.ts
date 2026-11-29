@@ -661,21 +661,21 @@ it.effect(
         const checks = repository.counts();
         yield* memory.prepareWakeup(orgA);
         expect(yield* memory.readIndex(orgA)).toBe(before);
-        // A wake-up validates the writer; fsck and the remote are the background sync's.
+        // An old pin starts one background sync; the next local read stays on that pin.
         expect([repository.counts().fsck, repository.counts().remote]).toEqual([
-          checks.fsck,
-          checks.remote,
+          checks.fsck + 1,
+          checks.remote + 1,
         ]);
         expect(repository.counts().validations).toBeGreaterThan(checks.validations);
         repository.failFsck(true);
         expect((yield* memory.syncCheckout(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
-        expect(repository.counts().fsck).toBe(checks.fsck + 1);
+        expect(repository.counts().fsck).toBe(checks.fsck + 2);
         // Until a sync passes, every wake-up re-runs it and refuses to start.
         expect((yield* memory.prepareWakeup(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
-        expect(repository.counts().fsck).toBe(checks.fsck + 2);
+        expect(repository.counts().fsck).toBe(checks.fsck + 3);
         repository.failFsck(false);
         yield* memory.prepareWakeup(orgA);
-        expect(repository.counts().fsck).toBe(checks.fsck + 3);
+        expect(repository.counts().fsck).toBe(checks.fsck + 4);
         yield* TestClock.adjust("1 hour");
         const refreshed = yield* memory.prepareWakeup(orgA);
         expect(yield* memory.readIndex(orgA)).not.toBe(before);
@@ -1063,6 +1063,65 @@ const fixtureRepository = Effect.fn("Test.fixtureRepository")(function* () {
   yield* commit(source);
   return { root, source, git, commit };
 });
+
+it.effect.each(["healthy", "slow"] as const)("turn-start memory sync with a %s remote", (speed) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const { root, source, git, commit } = yield* fixtureRepository();
+    const remote = `${root}/freshness.git`;
+    yield* git(root, ["clone", "--bare", "--", source, remote]);
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let pauseRemote = false;
+    const intercepted = Layer.succeed(VcsProcess.VcsProcess, {
+      run: Effect.fn("MemoryTest.remoteDelay")(function* (input) {
+        if (pauseRemote && input.args.includes("ls-remote")) {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        }
+        return yield* vcs.run(input);
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const memory = yield* Memory.Memory;
+      const initial = yield* memory.prepareWakeup(orgA, "first");
+      yield* fs.writeFileString(`${source}/rules.md`, "Use the copper ledger.\n");
+      const remoteHead = yield* commit(source);
+      yield* git(source, ["push", "--", remote, "main"]);
+      yield* TestClock.adjust("31 seconds");
+      if (speed === "slow") {
+        pauseRemote = true;
+        const turn = yield* memory.prepareWakeup(orgA, "second").pipe(Effect.forkScoped);
+        yield* Effect.raceFirst(
+          Deferred.await(entered),
+          Fiber.await(turn).pipe(Effect.andThen(Effect.die("No background remote check started."))),
+        );
+        yield* TestClock.adjust("1500 millis");
+        const pinned = yield* Fiber.join(turn);
+        expect(pinned.head).toBe(initial.head);
+        expect((yield* memory.readPromptSnapshot(orgA, pinned.head)).rules).not.toContain("copper");
+        yield* Deferred.succeed(release, undefined);
+        yield* memory.syncCheckout(orgA);
+      }
+      const next = yield* memory.prepareWakeup(orgA, "third");
+      expect(next.head).toBe(remoteHead);
+      expect((yield* memory.readPromptSnapshot(orgA, next.head)).rules).toBe(
+        "Use the copper ledger.\n",
+      );
+    }).pipe(
+      Effect.provide(
+        memoryTestLayer.pipe(
+          Layer.provide(configLayer(`${root}/state`, remote)),
+          Layer.provide(intercepted),
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provide(Layer.mergeAll(gitLayer, NodeServices.layer, databaseLayer)),
+    Effect.scoped,
+  ),
+);
 
 it.live(
   "materializes a large journal checkout in one blob read, staged on the state filesystem",

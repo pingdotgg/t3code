@@ -1,3 +1,5 @@
+import * as Queue from "effect/Queue";
+import { MemoryLanderHooks } from "./MemoryLander.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import { memoryGit } from "./git.ts";
 import * as NodeZlib from "node:zlib";
@@ -51,6 +53,10 @@ it.live.each([
   "two-leads-same-id",
   "recovery-after-other-commit",
   "prompt-snapshot-stale-head",
+  "owner-rules-cas",
+  "journal-push-race",
+  "journal-push-conflict",
+  "journal-push-rewritten",
   "completed",
   "failed",
   "blocked",
@@ -209,6 +215,23 @@ it.live.each([
       ]);
       yield* commit(source);
     }
+    if (scenario === "journal-push-conflict") {
+      yield* fs.makeDirectory(`${source}/journal/2026`, { recursive: true });
+      yield* fs.writeFileString(`${source}/journal/2026/11-08.md`, "Original journal.\n");
+      yield* git(source, ["add", "--", "journal"]);
+      yield* commit(source);
+    }
+    if (scenario === "journal-push-rewritten")
+      yield* git(source, [
+        "-c",
+        "user.name=Fixture Bot",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Later upstream revision",
+      ]);
     yield* git(root, ["clone", "--bare", "--", source, remote]);
     let attack: { objectPath: string; sha: string; expression: string; bytes: Buffer } | undefined;
     let swapped = false;
@@ -224,6 +247,8 @@ it.live.each([
         >)
       | undefined;
     let failBranch = false;
+    let beforeDirectPush: ReturnType<typeof git> | undefined;
+    let refusedPushes = 0;
     let restarted = false;
     const memoryRuns: Array<Vcs.VcsProcessInput> = [];
     const interceptedGit = Layer.succeed(
@@ -250,7 +275,21 @@ it.live.each([
               cause: "fixture branch failure",
             });
           }
-          const result = yield* vcs.run(input);
+          const direct =
+            input.args.includes("push") &&
+            input.args.some((arg) => arg.endsWith(":refs/heads/main"));
+          if (direct && beforeDirectPush !== undefined) {
+            const publishOutside = beforeDirectPush;
+            beforeDirectPush = undefined;
+            yield* publishOutside.pipe(Effect.orDie);
+          }
+          const result = yield* vcs.run(input).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                if (direct) refusedPushes++;
+              }),
+            ),
+          );
           if (substituteTree && input.args.includes("write-tree"))
             return { ...result, stdout: substituteTree };
           if (onRefChange && input.args.includes("update-ref")) {
@@ -263,6 +302,11 @@ it.live.each([
       }),
     );
     const notices: Writer.WriterNotice[] = [];
+    const ownerNotices: string[] = [];
+    const landingSettled = yield* Queue.unbounded<void>();
+    const landerHooks = Layer.succeed(MemoryLanderHooks, {
+      settled: () => Queue.offer(landingSettled, undefined).pipe(Effect.asVoid),
+    });
     const config = Layer.succeed(MemoryConfig, {
       baseDirectory: root,
       credentialHelper: "fixture-server-helper",
@@ -273,7 +317,14 @@ it.live.each([
     const synced: Array<ReadonlyArray<MemoryItemHead>> = [];
     const memoryLayer = Memory.layer.pipe(
       Layer.provide(config),
-      Layer.provide(Layer.succeed(Memory.MemoryRecoveryHooks, { notify: () => Effect.void })),
+      Layer.provide(
+        Layer.succeed(Memory.MemoryRecoveryHooks, {
+          notify: (notice) =>
+            Effect.sync(() => {
+              if (notice.owner !== undefined) ownerNotices.push(notice.owner);
+            }),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(Memory.MemorySyncHooks, {
           syncItems: (_org, snapshot) =>
@@ -314,6 +365,7 @@ it.live.each([
                   scenario === "prompt-snapshot-stale-head" ||
                   scenario === "conflict" ||
                   scenario === "B5-journal" ||
+                  scenario.startsWith("journal-push-") ||
                   scenario === "read-during-record" ||
                   scenario.startsWith("deferral-")
                     ? "L1"
@@ -365,6 +417,7 @@ it.live.each([
     });
     const scan = Scan.layer;
     const layer = Writer.layer.pipe(
+      Layer.provide(landerHooks),
       Layer.provideMerge(memoryLayer),
       Layer.provide(Layer.succeed(Memory.MemoryRecoveryHooks, { notify: () => Effect.void })),
       Layer.provide(config),
@@ -579,6 +632,118 @@ it.live.each([
           `${second.commit}:journal/2026/11-08.md`,
         ]);
         expect(journal).not.toContain(Writer.RESTART_JOURNAL_LINE);
+        return;
+      }
+      if (scenario === "owner-rules-cas") {
+        const sql = yield* SqlClient.SqlClient;
+        const at = "2026-11-08T00:00:00.000Z";
+        yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Fixture', ${at})`;
+        yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at) VALUES ('owner', ${orgId}, 'owner', 'Quill Vale', ${at})`;
+        yield* sql`INSERT INTO kin_agents (agent_id, org_id, display_name, role, owner_person_id, created_at) VALUES (${agentId}, ${orgId}, 'Lead', 'lead', 'owner', ${at})`;
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+          VALUES ('fixture-direct', ${orgId}, 'direct', 'owner:fixture-direct', 0, ${at})`;
+        yield* sql`INSERT INTO kin_leads (agent_id, org_id, name, level, level_since, models_json, worker_projects_json, owner_chat_id)
+          VALUES (${agentId}, ${orgId}, 'Lead', 'L0', 0, '{}', '[]', 'fixture-direct')`;
+        const shadow = yield* writer.commitWakeup(orgId, "wake0", "completed");
+        yield* Queue.take(landingSettled);
+        const initial = yield* writer.readRulesBook(orgId);
+        const view = { lead: agentId };
+        const before = yield* memory.prepareWakeup(orgId, "wake1", view);
+        expect(before.head).toBe(shadow.commit);
+        expect(initial.text).toBe("Invented rules\n");
+        const authenticate = Effect.succeed("Quill Vale");
+        const draft = { orgId, revision: initial.revision, text: "Use the amber ledger.\n" };
+        const saved = yield* writer.saveRulesBook(draft, authenticate);
+        expect(saved).toMatchObject({ text: draft.text, changedBy: "Quill Vale" });
+        expect(saved.revision).not.toBe(initial.revision);
+        const after = yield* memory.prepareWakeup(orgId, "wake2", view);
+        expect(after.head).toBe(before.head);
+        expect(after.rulesHead).toBe(saved.revision);
+        expect(
+          (yield* memory.readPromptSnapshot(orgId, before.head, view, before.rulesHead)).rules,
+        ).toBe(initial.text);
+        expect(
+          (yield* memory.readPromptSnapshot(orgId, after.head, view, after.rulesHead)).rules,
+        ).toBe(draft.text);
+        expect(yield* fs.readFileString(`${after.read}/rules.md`)).toBe(draft.text);
+        expect(yield* memory.standingChange(orgId, after.rulesHead!)).toBeDefined();
+        const tooBig = yield* writer
+          .saveRulesBook(
+            { ...draft, revision: saved.revision, text: "é".repeat(131_073) },
+            authenticate,
+          )
+          .pipe(Effect.flip);
+        expect(tooBig).toMatchObject({ _tag: "KinChatError", reason: "limit" });
+        const badText = yield* writer
+          .saveRulesBook(
+            { ...draft, revision: saved.revision, text: String.fromCharCode(0xd800) },
+            authenticate,
+          )
+          .pipe(Effect.flip);
+        expect(badText).toMatchObject({ _tag: "KinChatError", reason: "invalid_state" });
+        const stale = yield* writer
+          .saveRulesBook({ ...draft, text: "Different text" }, authenticate)
+          .pipe(Effect.flip);
+        expect(stale).toMatchObject({
+          _tag: "KinMemoryRulesChanged",
+          current: { text: saved.text, revision: saved.revision, changedBy: saved.changedBy },
+        });
+        const withdrawn = yield* writer.saveRulesBook(
+          { ...draft, revision: saved.revision, text: "" },
+          authenticate,
+        );
+        expect(withdrawn.text).toBe("");
+        expect((yield* writer.readRulesBook(orgId)).text).toBe("");
+        return;
+      }
+      if (scenario === "journal-push-rewritten") {
+        const parent = yield* git(source, ["rev-parse", "HEAD^"]);
+        yield* git(root, [
+          `--git-dir=${remote}`,
+          "update-ref",
+          "refs/heads/main",
+          parent,
+          original,
+        ]);
+        const journal = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
+        expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(parent);
+        expect(yield* memory.anchor(orgId, "main")).toBe(journal.commit);
+        expect(ownerNotices).toHaveLength(1);
+        yield* memory.syncCheckout(orgId);
+        expect(ownerNotices).toHaveLength(1);
+        return;
+      }
+      if (scenario === "journal-push-race" || scenario === "journal-push-conflict") {
+        const conflicting = scenario === "journal-push-conflict";
+        const path = conflicting ? "journal/2026/11-08.md" : "rules.md";
+        if (conflicting) yield* fs.makeDirectory(`${source}/journal/2026`, { recursive: true });
+        yield* fs.writeFileString(`${source}/${path}`, "An outside edit.\n");
+        yield* git(source, ["add", "--", path]);
+        yield* commit(source);
+        const remoteCommit = yield* git(source, ["rev-parse", "HEAD"]);
+        beforeDirectPush = git(source, ["push", "--", remote, "main"]);
+        yield* writer.appendJournal(orgId, "wake1", ["A local journal line."]);
+        const { commit: journal } = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
+        expect(refusedPushes).toBe(1);
+        const published = yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"]);
+        if (conflicting) {
+          expect(published).toBe(remoteCommit);
+          expect(yield* memory.anchor(orgId, "main")).toBe(journal);
+          expect(ownerNotices).toHaveLength(1);
+          yield* memory.syncCheckout(orgId);
+          expect(ownerNotices).toHaveLength(1);
+        } else {
+          expect(published).not.toBe(remoteCommit);
+          expect(yield* git(root, [`--git-dir=${remote}`, "show", "main:rules.md"])).toBe(
+            "An outside edit.",
+          );
+          expect(
+            yield* git(root, [`--git-dir=${remote}`, "show", "main:journal/2026/11-08.md"]),
+          ).toContain("A local journal line.");
+          expect(ownerNotices).toEqual([]);
+        }
         return;
       }
       if (scenario === "prompt-snapshot-stale-head") {
@@ -801,6 +966,7 @@ it.live.each([
           yield* memory.prepareWakeup(orgId);
         }
         const result = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
         expect(yield* git(root, [`--git-dir=${remote}`, "show", `${result.commit}:rules.md`])).toBe(
           "Invented rules",
         );
@@ -840,6 +1006,7 @@ it.live.each([
           content: fixtureItem({ kind: "claim" }),
         });
         yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
         const remoteRuns = memoryRuns.filter((run) => run.args.includes(remote));
         expect(
           new Set(
@@ -898,6 +1065,7 @@ it.live.each([
         // The remote lost the shadow branch (a refused push, say); the anchored local head is its only copy.
         const shadow = `kin/shadow/${agentId}`;
         const { commit } = yield* writer.commitWakeup(orgId, "wake0", "completed");
+        yield* Queue.take(landingSettled);
         yield* git(root, [`--git-dir=${remote}`, "update-ref", "-d", `refs/heads/${shadow}`]);
         yield* memory.recover(orgId);
         expect(yield* memory.anchor(orgId, shadow)).toBe(commit);
@@ -908,11 +1076,15 @@ it.live.each([
         return;
       }
       if (scenario === "P8-lost-writer" || scenario === "P9-shadow") {
-        if (scenario === "P9-shadow") yield* writer.commitWakeup(orgId, "wake0", "completed");
+        if (scenario === "P9-shadow") {
+          yield* writer.commitWakeup(orgId, "wake0", "completed");
+          yield* Queue.take(landingSettled);
+        }
         yield* fs.remove(paths.writer, { recursive: true });
         yield* memory.recover(orgId);
         yield* memory.prepareWakeup(orgId);
         const result = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
         expect(
           yield* git(root, [
             `--git-dir=${remote}`,
@@ -1272,15 +1444,23 @@ it.live.each([
         expect(yield* git(paths.writer, ["rev-parse", "main"])).toBe(original);
         return;
       }
-      if (scenario === "blocked" || scenario === "conflict") {
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure")
-          expect(result.failure._tag).toBe(
-            scenario === "blocked" ? "MemorySecretBlocked" : "MemorySyncConflict",
-          );
-
+      if (scenario === "conflict") {
+        expect(result._tag).toBe("Success");
+        yield* Queue.take(landingSettled);
+        expect(notices).toHaveLength(0);
+        expect(ownerNotices).toHaveLength(1);
+        expect(yield* git(root, [`--git-dir=${remote}`, "show", "main:claims/new.md"])).toBe(
+          "Owner conflicting fixture",
+        );
+        expect(yield* git(paths.writer, ["show", "main:claims/new.md"])).not.toContain(
+          "Owner conflicting fixture",
+        );
+        return;
+      }
+      if (scenario === "blocked") {
+        expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "MemorySecretBlocked" } });
         expect(notices).toHaveLength(1);
-        if (scenario === "blocked") {
+        {
           expect(JSON.stringify(notices)).not.toContain("aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0iL3oR6");
           expect(yield* git(paths.writer, ["rev-parse", "HEAD"])).toBe(original);
           expect(
@@ -1304,6 +1484,7 @@ it.live.each([
         if (scenario === "B3-execution")
           expect(yield* fs.readFileString(marker).pipe(Effect.orElseSucceed(() => ""))).toBe("");
         if (scenario === "B4-pushurl") {
+          yield* Queue.take(landingSettled);
           expect(
             yield* git(root, [`--git-dir=${remote}`, "rev-parse", `refs/heads/${branch}`]),
           ).toBe(result._tag === "Success" ? result.success.commit : "");
@@ -1850,7 +2031,12 @@ it.effect(
         repositories: [{ orgId, repoUrl: remote, path: "state" }],
       });
       const episodes: Array<{ operation: string; failure: string | undefined }> = [];
+      const landed = yield* Queue.unbounded<void>();
+      const landerHooks = Layer.succeed(MemoryLanderHooks, {
+        settled: () => Queue.offer(landed, undefined).pipe(Effect.asVoid),
+      });
       const layer = Writer.layer.pipe(
+        Layer.provide(landerHooks),
         Layer.provideMerge(
           Memory.layer.pipe(
             Layer.provide(config),
@@ -1913,6 +2099,7 @@ it.effect(
         // An L0 lead's wake-up leaves the same items on its shadow branch.
         yield* writer.appendJournal(orgId, "wake0", ["Only a note."]);
         yield* writer.commitWakeup(orgId, "wake0", "completed");
+        yield* Queue.take(landed);
         const shadow = Memory.shadowBranch(agentId);
         const bare = (args: ReadonlyArray<string>) => git(root, [`--git-dir=${remote}`, ...args]);
         const show = (branch: string, path: string) => bare(["show", `${branch}:${path}`]);

@@ -354,6 +354,7 @@ export interface KinLeadPromptInput {
   readonly wakeupId: KinWakeupId;
   readonly events: ReadonlyArray<KinEvent>;
   readonly memoryHead: string;
+  readonly rulesHead?: string;
   readonly budgetContext?: string;
   readonly observePrompt?: (fingerprint: PromptFingerprint) => void;
   /** The chat the lead's plain text goes to; see the reply bridge. */
@@ -2011,7 +2012,12 @@ export class KinLeadPrompt extends Context.Service<
               );
         const snapshot = ownerOnly
           ? yield* Effect.gen(function* () {
-              const read = yield* memory.readPromptSnapshot(orgId, memoryHead, { lead: agentId });
+              const read = yield* memory.readPromptSnapshot(
+                orgId,
+                memoryHead,
+                { lead: agentId },
+                input.rulesHead,
+              );
               const hidden = yield* sharedOrigins(orgId, agentId);
               return hidden.size === 0
                 ? read
@@ -2037,7 +2043,12 @@ export class KinLeadPrompt extends Context.Service<
         const teamIndex = ownerOnly
           ? ""
           : yield* Effect.gen(function* () {
-              const read = yield* memory.readPromptSnapshot(orgId, memoryHead, { lead: agentId });
+              const read = yield* memory.readPromptSnapshot(
+                orgId,
+                memoryHead,
+                { lead: agentId },
+                input.rulesHead,
+              );
               const items = yield* reaching(
                 orgId,
                 audience,

@@ -284,6 +284,8 @@ const runner = Layer.effectDiscard(
         retire: writer.value.retire,
         restore: writer.value.restore,
         recordDecision: writer.value.recordDecision,
+        readRulesBook: writer.value.readRulesBook,
+        saveRulesBook: writer.value.saveRulesBook,
         items: (orgId) => memory.items(orgId),
         snapshot: (orgId) => memory.snapshotItems(orgId),
       });
