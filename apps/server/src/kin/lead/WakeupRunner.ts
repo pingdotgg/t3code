@@ -1033,7 +1033,8 @@ const make = Effect.gen(function* () {
         SELECT tool, COUNT(*) AS results, SUM(length(result)) AS chars
         FROM results WHERE result IS NOT NULL
         GROUP BY tool ORDER BY chars DESC, tool LIMIT 12`;
-      const driver = driverOf(yield* settings.getSettings, thread.modelSelection);
+      const hostSettings = yield* settings.getSettings;
+      const driver = driverOf(hostSettings, thread.modelSelection);
       const [lead] = yield* sql<{ domain: string }>`SELECT domain FROM kin_leads
         WHERE org_id = ${row.orgId} AND agent_id = ${row.agentId} ORDER BY agent_id`;
       yield* Effect.logInfo("Kin wake-up context.", {
@@ -1062,7 +1063,9 @@ const make = Effect.gen(function* () {
           driver === undefined
             ? null
             : NodeCrypto.createHash("sha256")
-                .update(leadThreadInstructions(threadId, driver))
+                .update(
+                  leadThreadInstructions(threadId, driver, hostSettings.kinInstructionPlacement),
+                )
                 .digest("hex"),
         providerTurns: providerTurns.length,
         contextTokens,
@@ -2387,7 +2390,13 @@ const make = Effect.gen(function* () {
                   driver === undefined
                     ? null
                     : NodeCrypto.createHash("sha256")
-                        .update(leadThreadInstructions(threadId, driver))
+                        .update(
+                          leadThreadInstructions(
+                            threadId,
+                            driver,
+                            hostSettings.kinInstructionPlacement,
+                          ),
+                        )
                         .digest("hex"),
                 bootId,
                 toolListSha,

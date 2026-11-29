@@ -292,6 +292,71 @@ it.effect("every seat's options match Kin byte for byte", () =>
   ),
 );
 
+it.effect.each(["first_block", "system"] as const)(
+  "uses the %s host instruction placement only for conversational seats",
+  (placement) =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      for (const [thread, instructionSeat, short] of [
+        ["kin:tech", "owner", undefined],
+        ["kin-shared:tech", "confined", undefined],
+        ["kin-shared:bills:tech", undefined, BILLS_SEAT_INSTRUCTIONS],
+        ["kin-shared:review:tech", undefined, REVIEW_SEAT_INSTRUCTIONS],
+        ["kin-shared:triage:tech", undefined, TRIAGE_SEAT_INSTRUCTIONS],
+      ] as const) {
+        const { options, leadingCacheBlock } = yield* captureClaudeOptions({
+          thread,
+          cwd: `${stateDir}/kin/memory-read`,
+          model: "claude-haiku-5-5",
+          environment: { PATH: "/usr/bin", HOME: stateDir },
+        });
+        const custom = options.systemPrompt;
+        assert.isTrue(typeof custom === "object" && "type" in custom && custom.type === "custom");
+        assert.strictEqual(
+          typeof custom === "object" && "prompt" in custom ? custom.prompt : undefined,
+          short ??
+            (placement === "system" && instructionSeat !== undefined
+              ? kinInstructions(instructionSeat, "claudeAgent", "system").text
+              : ""),
+          thread,
+        );
+        if (placement === "first_block" && instructionSeat !== undefined)
+          assert.strictEqual(
+            leadingCacheBlock?.text,
+            kinInstructions(instructionSeat, "claudeAgent").text,
+          );
+        else assert.isUndefined(leadingCacheBlock, thread);
+      }
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "kin-claude-placement-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true })),
+          ),
+          Layer.provideMerge(
+            ServerSettingsService.layerTest({ kinInstructionPlacement: placement }),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(KinServer, {
+              taskCardUpdater: Layer.empty,
+              services: Option.some(
+                Context.make(KinAgentSessionPolicy, {
+                  refusal: () => Effect.undefined,
+                  webSearch: () => Effect.undefined,
+                  delegated: () => Effect.succeed(false),
+                  toolDirectories: [],
+                  agentName: () => Effect.undefined,
+                }) as Context.Context<KinServices>,
+              ),
+              subscribeForViewer: Option.none(),
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("an enabled owner seat without KinSessionContext logs one error and still opens", () => {
   const errors: string[] = [];
   return withPreparedContext(

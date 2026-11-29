@@ -1,4 +1,4 @@
-import type { KinCapability } from "@t3tools/contracts";
+import type { KinCapability, ServerSettings } from "@t3tools/contracts";
 import type * as Layer from "effect/Layer";
 
 /**
@@ -20,5 +20,8 @@ export interface KinProvider<Seam> {
 /** Placement of a stable, cacheable instruction block on a provider's request. */
 export type InstructionPlacement = "system" | "leadingBlock";
 
-export const instructionPlacement = (driver: string): InstructionPlacement =>
-  driver === "claudeAgent" ? "leadingBlock" : "system";
+export const instructionPlacement = (
+  driver: string,
+  hostPlacement?: ServerSettings["kinInstructionPlacement"],
+): InstructionPlacement =>
+  driver === "claudeAgent" && hostPlacement !== "system" ? "leadingBlock" : "system";

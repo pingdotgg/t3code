@@ -1417,6 +1417,9 @@ export const ServerSettings = Schema.Struct({
   kinTriggerSendOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Kin: a turn's progress updates leave the chat once its reply is posted; nothing is deleted. */
   kinClearUpdatesAfterReply: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  kinInstructionPlacement: Schema.Literals(["first_block", "system"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("first_block" as const)),
+  ),
   kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   kinSessionCompactAtTokens: KinSessionCompactAtTokens.pipe(
@@ -1915,6 +1918,7 @@ export const ServerSettingsPatch = Schema.Struct({
   kinNonClaudeAgents: Schema.optionalKey(Schema.Boolean),
   kinTriggerSendOnly: Schema.optionalKey(Schema.Boolean),
   kinClearUpdatesAfterReply: Schema.optionalKey(Schema.Boolean),
+  kinInstructionPlacement: Schema.optionalKey(Schema.Literals(["first_block", "system"])),
   kinSessionCarry: Schema.optionalKey(Schema.Boolean),
   kinSessionUpkeep: Schema.optionalKey(Schema.Boolean),
   kinSessionCompactAtTokens: Schema.optionalKey(KinSessionCompactAtTokens),
