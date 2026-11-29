@@ -66,11 +66,7 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-  } else if (
-    nextHeading?.index === start &&
-    nextHeading.end > start &&
-    nextHeading.text.toLowerCase() === "summary"
-  ) {
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
     start = nextHeading.end + 1;
   }
   while (lines[start]?.trim().length === 0) {
