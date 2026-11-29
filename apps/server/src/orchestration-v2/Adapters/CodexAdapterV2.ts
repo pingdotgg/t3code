@@ -1470,7 +1470,8 @@ interface ActiveCodexTurnContext {
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly messagePhases: Map<string, "commentary" | "partial_answer" | "final_answer">;
   readonly asyncMessageIds: Set<string>;
-  /** Open final answers and the first user input delivered while each was streaming. */
+  /** Unfinished answers, and the first user input delivered while each was streaming. */
+  openAnswerIds?: Set<string>;
   firstSteerOrdinalByAnswerId?: Map<string, number>;
   latestCompletedAnswerOrdinal?: number;
   readonly itemPositions: Map<
@@ -5824,13 +5825,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             if (payload.item.type === "userMessage") {
               context.promptPending = false;
-              const open = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(payload.turnId);
-              if (open?.size) {
+              if (context.openAnswerIds?.size) {
                 const steerOrdinal = yield* resolveItemOrdinal(context, payload.item.id);
                 const steered = (context.firstSteerOrdinalByAnswerId ??= new Map());
-                for (const id of open) {
-                  if (!context.asyncMessageIds.has(id) && !steered.has(id))
-                    steered.set(id, steerOrdinal);
+                for (const id of context.openAnswerIds) {
+                  if (!steered.has(id)) steered.set(id, steerOrdinal);
                 }
               }
               yield* emitSubagentUserMessage(
@@ -5871,6 +5870,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (payload.item.phase != null)
                 context.messagePhases.set(payload.item.id, payload.item.phase);
               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
+              else if (payload.item.phase !== "commentary")
+                (context.openAnswerIds ??= new Set()).add(payload.item.id);
               if (payload.item.phase == null || payload.item.phase === "final_answer") {
                 yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
                   const updated = new Map(current);
@@ -6296,6 +6297,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
             const finalAnswer = payload.item.phase == null || payload.item.phase === "final_answer";
             // A late item/completed confirms this answer even if a steer arrived while it streamed.
+            context.openAnswerIds?.delete(payload.item.id);
             context.firstSteerOrdinalByAnswerId?.delete(payload.item.id);
             if (
               finalAnswer &&

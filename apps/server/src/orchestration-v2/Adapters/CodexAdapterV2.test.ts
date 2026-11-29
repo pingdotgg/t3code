@@ -6760,13 +6760,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     });
   };
 
-  it.effect.each(["none", "streamed", "completion-only"] as const)(
-    "settles a visible unfinished answer after a steer (replacement: %s)",
-    (replacementKind) =>
+  it.effect.each(
+    (["final_answer", "partial_answer"] as const).flatMap((draftPhase) =>
+      (["none", "streamed", "completion-only"] as const).map((replacementKind) => ({
+        draftPhase,
+        replacementKind,
+      })),
+    ),
+  )(
+    "settles a visible unfinished $draftPhase after a steer (replacement: $replacementKind)",
+    ({ draftPhase, replacementKind }) =>
       Effect.gen(function* () {
         const scenario = "steered-unfinished-answer";
         const transcript = finalAnswerTranscript(scenario, [
-          { id: "draft", text: "First answer", streamed: true },
+          { id: "draft", text: "First answer", phase: draftPhase, streamed: true },
           ...(replacementKind === "none"
             ? []
             : [
