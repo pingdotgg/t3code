@@ -274,20 +274,14 @@ and your next message starts the agent again with the new setup.
 
 ### One skills library for every provider
 
-Inference routing uses skills from the machine running the thread, not from the inference
-host. OpenCode and Pi keep their usual skill paths. Claude and Codex also pick up personal
-skills from their local profiles; a skill installed directly in the routed profile wins if
-both have the same name. Turning off **Use your Claude profile** keeps those personal skills private.
-
 Turn on **Settings → Labs → Zack → Skills library** to keep one set of
 skills for every provider and account on that environment. T3 Code moves each skill
 folder from `~/.claude/skills`, `~/.codex/skills`, and Antigravity's user skill folders
 into `~/.agents/skills` and links it back, and links every skill there into Claude's
 and Antigravity's skill folders. Codex,
-Cursor, OpenCode, and other agents that read `~/.agents/skills` see the same set. Claude's
-account-synced skills and Codex's bundled skills stay where they are. Configured Claude and
-Codex homes participate too. Claude accounts with **Use your Claude profile** turned off keep
-their private skills.
+Cursor, OpenCode, and other agents that read `~/.agents/skills` see the same set. Configured
+Claude and Codex homes participate too. Claude accounts with **Use your Claude profile**
+turned off keep their private skills.
 
 A skill found in two places with identical contents is kept once. When the contents
 differ, nothing is moved for that skill and the setting lists both paths; delete or
@@ -307,8 +301,7 @@ Provider commands must start the message to run. T3 Code commands such as
 Type `@` followed by part of a model or provider name, such as `@opus` or `@gpt`,
 to insert a reference naming that model for the agent. This is useful for
 delegation, for example “delegate this to …”. It does not change the thread's
-model. Mentions can't contain spaces, so join words with `:`, `/` or `-`, for
-example `@gpt:traex`.
+model. Mentions can't contain spaces, so join words with `:`, `/` or `-`.
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.

@@ -8,7 +8,7 @@ External history finds supported agent conversations automatically. You never en
 
 T3 checks the default and configured homes for Claude Code, Codex, Pi, and OpenCode. Shared homes appear once. Claude Code and Pi use local transcripts. OpenCode uses its current local database format; older formats appear as unsupported. Codex uses its existing app-server history reader and requires an enabled provider with a compatible installed version.
 
-Claude sessions marked as T3 conversations and Codex conversations with a T3 originator are excluded. T3's managed homes and inference histories are excluded from local discovery. Older sessions without an origin marker can still appear. T3 never scans Downloads.
+Claude sessions marked as T3 conversations and Codex conversations with a T3 originator are excluded. T3's managed homes are excluded from local discovery. Older sessions without an origin marker can still appear. T3 never scans Downloads.
 
 Directory filters appear when the selected source supports them. Archived conversations are available only for sources that support that filter. Providers without a verified readable history format appear with a reason under the source list.
 
