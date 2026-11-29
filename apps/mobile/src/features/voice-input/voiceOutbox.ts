@@ -420,14 +420,18 @@ export class VoiceOutbox {
     });
   }
 
-  /** An upload can be given up too: the service may never take it, see failStalledUpload. */
+  /**
+   * An upload can be given up too: the service may never take it, see failStalledUpload. So can a
+   * recording whose service is out of reach: its live words go to the draft, to send from there.
+   */
   dismiss(id: string): Promise<void> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
-      if (!item || item.phase === "processing" || item.phase === "recording") return;
-      const words = item.transcript
-        ? withTranscript(item.prefixText, item.transcript)
-        : item.prefixText;
+      if (!item || item.phase === "recording") return;
+      if (item.phase === "processing" && this.progress.get(id)?.stage !== "unreachable") return;
+      const heard =
+        item.transcript ?? (item.phase === "processing" ? item.previewText?.trim() : "");
+      const words = heard ? withTranscript(item.prefixText, heard) : item.prefixText;
       if (item.heldMessage) await this.settleHeldMessage(item, item.heldMessage);
       else if (words) await this.dependencies.appendDraft(item.ownerKey, words);
       await this.dependencies

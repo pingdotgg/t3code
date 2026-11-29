@@ -54,7 +54,10 @@ export function VoiceItemStatus(props: {
   // The chat would not take it yet; waiting for the next try is no one's only option.
   const canTryNow = rawProgress?.stage === "delivery-retry" && item.phase === "processing";
   // An undelivered transcript goes to the draft instead of away.
-  const keepsWords = item.phase === "failed" && Boolean(item.transcript);
+  // Out of reach, the service can neither finish nor be stopped: the phone's words are the way out.
+  const keepsWords =
+    (item.phase === "failed" && Boolean(item.transcript)) ||
+    (item.phase === "processing" && rawProgress?.stage === "unreachable");
   const settled = item.phase === "no-speech" || item.phase === "failed";
   const label = voiceItemLabel(item, messages);
   const spoken = [label, progress.percent, progress.remaining, progress.notice]
