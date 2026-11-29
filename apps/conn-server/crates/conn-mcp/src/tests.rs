@@ -3094,6 +3094,255 @@ async fn panel_open_delivers_each_panel_to_the_callers_desktop_and_stays_hidden(
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn panel_addon_proxy_lists_and_calls_tools_and_reports_errors() {
+    let f = fixture("panel-addon-proxy");
+    let mut swamp = Client::open(&f.service, client(true)).await;
+    not_offered(&mut swamp, "panel_list_tools", json!({})).await;
+    not_offered(
+        &mut swamp,
+        "panel_call_tool",
+        json!({"panelId":"api","tool":"api_request"}),
+    )
+    .await;
+    let thread = launch_as_swamp(&mut swamp, "AddonPanels", "hang", "full-access", "default").await;
+    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
+
+    // Without a connected desktop, both tools return a clear actionable error.
+    for (name, args) in [
+        ("panel_list_tools", json!({})),
+        (
+            "panel_call_tool",
+            json!({"panelId":"api","tool":"api_request"}),
+        ),
+    ] {
+        let missing = agent
+            .request("tools/call", json!({"name":name,"arguments":args}))
+            .await;
+        assert_eq!(missing["result"]["isError"], true, "{missing}");
+        assert!(
+            error_text(&missing).contains("No Conn desktop app"),
+            "{missing}"
+        );
+    }
+
+    // Blank panelId/tool are rejected with -32602.
+    assert_eq!(
+        rpc_error(&mut agent, "panel_list_tools", json!({"panelId":"   "}))
+            .await
+            .0,
+        -32602
+    );
+    assert_eq!(
+        rpc_error(
+            &mut agent,
+            "panel_call_tool",
+            json!({"panelId":"  ","tool":"api_request"})
+        )
+        .await
+        .0,
+        -32602
+    );
+    assert_eq!(
+        rpc_error(
+            &mut agent,
+            "panel_call_tool",
+            json!({"panelId":"api","tool":"   "})
+        )
+        .await
+        .0,
+        -32602
+    );
+
+    let mut desktop = broker.subscribe().unwrap();
+
+    // panel_list_tools happy path (unfiltered + filtered).
+    let catalog_payload = json!({
+        "panels": [
+            {
+                "id": "api",
+                "name": "API Client",
+                "needsProject": false,
+                "tools": [
+                    {
+                        "name": "api_request",
+                        "description": "Send an HTTP request",
+                        "inputSchema": { "type": "object", "required": ["url"] }
+                    }
+                ]
+            },
+            {
+                "id": "notes",
+                "name": "Notes",
+                "needsProject": true,
+                "tools": []
+            }
+        ]
+    });
+    let (listed, ()) = tokio::join!(agent.ok("panel_list_tools", json!({})), async {
+        let request = desktop.recv().await.unwrap();
+        assert_eq!(request.panel.panel, conn_contract::AgentPanelKind::Addon);
+        assert_eq!(request.thread_id, thread);
+        assert_eq!(request.addon_action.as_deref(), Some("list_tools"));
+        assert_eq!(request.addon_id, None);
+        assert!(!request.focus_window);
+        broker.respond(
+            from_json(json!({
+                "requestId": request.request_id,
+                "ok": true,
+                "deviceName": "Nick Mac",
+                "addonResult": catalog_payload
+            }))
+            .unwrap(),
+        );
+    });
+    assert_eq!(listed["shownOn"], "Nick Mac");
+    assert_eq!(listed["panels"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["panels"][0]["id"], "api");
+
+    let (filtered, ()) = tokio::join!(
+        agent.ok("panel_list_tools", json!({"panelId":"api"})),
+        async {
+            let request = desktop.recv().await.unwrap();
+            assert_eq!(request.addon_action.as_deref(), Some("list_tools"));
+            assert_eq!(request.addon_id.as_deref(), Some("api"));
+            assert!(!request.focus_window);
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "deviceName": "Nick Mac",
+                    "addonResult": catalog_payload
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(filtered["panels"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["panels"][0]["id"], "api");
+
+    // panel_call_tool happy path (explicit arguments + default focusWindow=true).
+    let (called, ()) = tokio::join!(
+        agent.ok(
+            "panel_call_tool",
+            json!({
+                "panelId": "api",
+                "tool": "api_request",
+                "arguments": { "url": "http://127.0.0.1:8080/health", "method": "GET" }
+            })
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            assert_eq!(request.panel.panel, conn_contract::AgentPanelKind::Addon);
+            assert_eq!(request.thread_id, thread);
+            assert_eq!(request.addon_action.as_deref(), Some("call_tool"));
+            assert_eq!(request.addon_id.as_deref(), Some("api"));
+            assert_eq!(request.addon_tool.as_deref(), Some("api_request"));
+            assert_eq!(
+                request.addon_args,
+                Some(json!({ "url": "http://127.0.0.1:8080/health", "method": "GET" }))
+            );
+            assert!(request.focus_window);
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "deviceName": "Nick Mac",
+                    "addonResult": { "status": 200, "ok": true }
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(
+        called,
+        json!({
+            "panelId": "api",
+            "tool": "api_request",
+            "shownOn": "Nick Mac",
+            "result": { "status": 200, "ok": true }
+        })
+    );
+
+    // panel_call_tool defaults arguments to {} and respects focusWindow=false.
+    let (called_default, ()) = tokio::join!(
+        agent.ok(
+            "panel_call_tool",
+            json!({
+                "panelId": "api",
+                "tool": "api_request",
+                "focusWindow": false
+            })
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            assert_eq!(request.addon_args, Some(json!({})));
+            assert!(!request.focus_window);
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "addonResult": null
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(called_default["shownOn"], "Conn desktop");
+    assert_eq!(called_default["result"], Value::Null);
+
+    // Desktop tool failure surfaces cleanly as an MCP tool error.
+    let (failed, ()) = tokio::join!(
+        agent.request(
+            "tools/call",
+            json!({
+                "name": "panel_call_tool",
+                "arguments": { "panelId": "api", "tool": "bogus_tool" }
+            })
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": false,
+                    "error": "Panel 'api' does not declare tool 'bogus_tool'."
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(failed["result"]["isError"], true, "{failed}");
+    assert!(
+        error_text(&failed).contains("does not declare tool 'bogus_tool'"),
+        "{failed}"
+    );
+
+    // Older desktop omitting addonResult fails clearly.
+    let (older, ()) = tokio::join!(
+        agent.request(
+            "tools/call",
+            json!({"name": "panel_list_tools", "arguments": {}})
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "deviceName": "Old Desktop"
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(older["result"]["isError"], true, "{older}");
+    assert!(error_text(&older).contains("older Conn"), "{older}");
+
+    f.service.config.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn saved_secret_refs_sign_webhooks_with_project_scope_one_use_and_safe_replays() {
     let f = fixture_with_tasks("secret-webhook").await;
     let mut swamp = Client::open(&f.service, client(true)).await;

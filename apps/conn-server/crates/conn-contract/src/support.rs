@@ -297,3 +297,15 @@ pub mod double_option {
         Option::<T>::deserialize(d).map(Some)
     }
 }
+
+/// `Option<serde_json::Value>` where an explicit JSON `null` decodes as `Some(Value::Null)`
+/// while an absent key (via `#[serde(default)]`) decodes as `None`.
+pub mod optional_json {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<serde_json::Value>, D::Error> {
+        serde_json::Value::deserialize(d).map(Some)
+    }
+}

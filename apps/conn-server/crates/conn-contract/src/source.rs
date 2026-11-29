@@ -86,6 +86,65 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn addon_panel_request_and_response_round_trip_and_stay_backwards_compatible() {
+        let req: crate::AgentPanelRequest = crate::from_json(serde_json::json!({
+            "requestId": "req-1",
+            "threadId": "thread-1",
+            "panel": "addon",
+            "addonId": "api",
+            "addonAction": "call_tool",
+            "addonTool": "api_request",
+            "addonArgs": { "url": "http://127.0.0.1:8080/health", "method": "GET" },
+            "focusWindow": true
+        }))
+        .unwrap();
+        assert_eq!(req.panel, crate::AgentPanelKind::Addon);
+        assert_eq!(req.addon_id.as_deref(), Some("api"));
+        assert_eq!(req.addon_action.as_deref(), Some("call_tool"));
+        assert_eq!(req.addon_tool.as_deref(), Some("api_request"));
+        assert_eq!(
+            req.addon_args,
+            Some(serde_json::json!({ "url": "http://127.0.0.1:8080/health", "method": "GET" }))
+        );
+        let serialized_req = crate::to_json(&req);
+        assert_eq!(serialized_req["panel"], "addon");
+        assert_eq!(serialized_req["addonId"], "api");
+        assert_eq!(serialized_req["addonAction"], "call_tool");
+
+        // Legacy requests omit addon fields cleanly.
+        let legacy: crate::AgentPanelRequest = crate::from_json(serde_json::json!({
+            "requestId": "req-0",
+            "threadId": "thread-1",
+            "panel": "files",
+            "focusWindow": false
+        }))
+        .unwrap();
+        assert_eq!(legacy.addon_id, None);
+        assert_eq!(legacy.addon_action, None);
+        let serialized_legacy = crate::to_json(&legacy);
+        assert!(serialized_legacy.get("addonId").is_none());
+
+        let resp: crate::AgentPanelResponse = crate::from_json(serde_json::json!({
+            "requestId": "req-1",
+            "ok": true,
+            "deviceName": "Mac",
+            "addonResult": { "status": 200, "ok": true }
+        }))
+        .unwrap();
+        assert_eq!(
+            resp.addon_result,
+            Some(serde_json::json!({ "status": 200, "ok": true }))
+        );
+        let legacy_resp: crate::AgentPanelResponse = crate::from_json(serde_json::json!({
+            "requestId": "req-0",
+            "ok": true
+        }))
+        .unwrap();
+        assert_eq!(legacy_resp.addon_result, None);
+        assert!(crate::to_json(&legacy_resp).get("addonResult").is_none());
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

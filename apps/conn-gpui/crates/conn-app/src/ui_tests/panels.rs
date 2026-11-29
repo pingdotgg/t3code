@@ -1088,3 +1088,578 @@ fn agent_panel_dispatch_mounts_only_target_lazy_panel_with_context(cx: &mut Test
         );
     });
 }
+
+#[gpui_kit::test]
+fn agent_panels_list_tools_rescans_addons_live_and_includes_web_api(cx: &mut TestAppContext) {
+    let temp = tempfile::TempDir::new().expect("tempdir for panels");
+    let _panels_guard = crate::panels::addons::set_test_panels_dir(temp.path().to_path_buf());
+    #[cfg(feature = "panel-api")]
+    let _api_guard =
+        crate::panels::web_panel::set_test_api_panel_url(Some("http://127.0.0.1:5181".to_owned()));
+
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 1. Before any disk add-on exists, list_tools succeeds without opening the right panel and
+    //    reports the built-in "api" panel when CONN_WEB_PANEL_API_URL is set.
+    let mut answer = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-list-1",
+                    "threadId": "thread-other",
+                    "panel": "addon",
+                    "addonAction": "list_tools",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let response = answer.try_recv().expect("list_tools answered").panel;
+    assert!(
+        response.ok,
+        "list_tools should succeed: {:?}",
+        response.error
+    );
+    assert!(
+        cx.read(|cx| !app.read(cx).layout().right_panel_open),
+        "list_tools must not open the right panel"
+    );
+    let panels = response
+        .addon_result
+        .as_ref()
+        .and_then(|v| v.get("panels"))
+        .and_then(serde_json::Value::as_array)
+        .expect("addonResult.panels array");
+    #[cfg(feature = "panel-api")]
+    {
+        assert_eq!(panels.len(), 1, "only built-in api panel listed initially");
+        assert_eq!(panels[0]["id"], "api", "built-in api panel uses id api");
+        assert!(
+            panels[0]["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|t| t["name"] == "api_request")),
+            "built-in api panel includes api_request schema"
+        );
+    }
+    #[cfg(not(feature = "panel-api"))]
+    assert!(panels.is_empty(), "no add-ons installed initially");
+
+    // 2. Write a brand-new add-on manifest onto disk AFTER startup: list_tools re-scans live
+    //    with zero restart and updates RightPanel's discovered add-ons!
+    let custom_dir = temp.path().join("custom-tool");
+    std::fs::create_dir_all(custom_dir.join("dist")).expect("create dist dir");
+    std::fs::write(custom_dir.join("dist/index.html"), "<!doctype html>").expect("write entry");
+    std::fs::write(
+        custom_dir.join("conn-panel.json"),
+        r#"{
+            "id": "custom-tool",
+            "name": "Custom Tool",
+            "icon": "plug",
+            "needsProject": false,
+            "entry": "dist/index.html",
+            "tools": [
+                {
+                    "name": "ping",
+                    "description": "Ping the custom panel",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }
+            ]
+        }"#,
+    )
+    .expect("write manifest");
+
+    let mut answer2 = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-list-2",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonAction": "list_tools",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let response2 = answer2
+        .try_recv()
+        .expect("second list_tools answered")
+        .panel;
+    assert!(
+        response2.ok,
+        "second list_tools failed: {:?}",
+        response2.error
+    );
+    let panels2 = response2
+        .addon_result
+        .as_ref()
+        .and_then(|v| v.get("panels"))
+        .and_then(serde_json::Value::as_array)
+        .expect("addonResult.panels array");
+    assert!(
+        panels2.iter().any(|p| p["id"] == "custom-tool"
+            && p["tools"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|tool| tool["name"] == "ping"))),
+        "live re-scan should discover custom-tool and its ping tool: {panels2:?}"
+    );
+    cx.read(|cx| {
+        let right = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            right
+                .addons_arc()
+                .iter()
+                .any(|addon| addon.manifest.id == "custom-tool"),
+            "RightPanel add-on list should be updated live"
+        );
+    });
+
+    // 3. Filtering by addonId returns only the requested panel.
+    let mut answer3 = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-list-3",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "custom-tool",
+                    "addonAction": "list_tools",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let response3 = answer3
+        .try_recv()
+        .expect("filtered list_tools answered")
+        .panel;
+    assert!(
+        response3.ok,
+        "filtered list_tools failed: {:?}",
+        response3.error
+    );
+    let panels3 = response3
+        .addon_result
+        .as_ref()
+        .and_then(|v| v.get("panels"))
+        .and_then(serde_json::Value::as_array)
+        .expect("filtered addonResult.panels array");
+    assert_eq!(panels3.len(), 1, "panelId filter narrows to one panel");
+    assert_eq!(panels3[0]["id"], "custom-tool", "filtered id matches");
+}
+
+#[gpui_kit::test]
+fn agent_panels_call_tool_validates_and_routes_to_target_panel(cx: &mut TestAppContext) {
+    let temp = tempfile::TempDir::new().expect("tempdir for panels");
+    let custom_dir = temp.path().join("custom-tool");
+    std::fs::create_dir_all(custom_dir.join("dist")).expect("create dist dir");
+    std::fs::write(custom_dir.join("dist/index.html"), "<!doctype html>").expect("write entry");
+    std::fs::write(
+        custom_dir.join("conn-panel.json"),
+        r#"{
+            "id": "custom-tool",
+            "name": "Custom Tool",
+            "icon": "plug",
+            "needsProject": false,
+            "entry": "dist/index.html",
+            "tools": [
+                {
+                    "name": "ping",
+                    "description": "Ping the custom panel",
+                    "inputSchema": { "type": "object" }
+                }
+            ]
+        }"#,
+    )
+    .expect("write manifest");
+
+    let _panels_guard = crate::panels::addons::set_test_panels_dir(temp.path().to_path_buf());
+    #[cfg(feature = "panel-api")]
+    let _api_guard =
+        crate::panels::web_panel::set_test_api_panel_url(Some("http://127.0.0.1:5181".to_owned()));
+
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 1. Background thread cannot execute live call_tool.
+    let mut bg = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-call-bg",
+                    "threadId": "thread-other",
+                    "panel": "addon",
+                    "addonId": "custom-tool",
+                    "addonAction": "call_tool",
+                    "addonTool": "ping",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let bg_resp = bg.try_recv().expect("bg call answered").panel;
+    assert!(!bg_resp.ok, "background call_tool must be refused");
+    assert!(
+        bg_resp
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("looking at another thread")),
+        "unexpected error: {:?}",
+        bg_resp.error
+    );
+
+    // 2. Unknown add-on id returns a clear error without opening the right panel.
+    let mut unknown_panel = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-call-unknown-panel",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "does-not-exist",
+                    "addonAction": "call_tool",
+                    "addonTool": "ping",
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let unknown_panel_resp = unknown_panel
+        .try_recv()
+        .expect("unknown panel answered")
+        .panel;
+    assert!(!unknown_panel_resp.ok, "unknown panel must fail");
+    assert!(
+        unknown_panel_resp
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("not installed")),
+        "unexpected error: {:?}",
+        unknown_panel_resp.error
+    );
+
+    // 3. Unknown tool name on a known add-on fails with available tool names listed.
+    let mut unknown_tool = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-call-unknown-tool",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "custom-tool",
+                    "addonAction": "call_tool",
+                    "addonTool": "bogus",
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let unknown_tool_resp = unknown_tool
+        .try_recv()
+        .expect("unknown tool answered")
+        .panel;
+    assert!(!unknown_tool_resp.ok, "unknown tool must fail");
+    assert!(
+        unknown_tool_resp
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("does not declare tool 'bogus'") && e.contains("ping")),
+        "unexpected error: {:?}",
+        unknown_tool_resp.error
+    );
+
+    // 4. Valid call_tool on a discovered add-on opens its tab and lazily mounts its WebPanelHost.
+    let mut valid_addon = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "addon-call-valid",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "custom-tool",
+                    "addonAction": "call_tool",
+                    "addonTool": "ping",
+                    "addonArgs": { "hello": "world" },
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let valid_addon_resp = valid_addon
+        .try_recv()
+        .expect("valid addon call answered in headless test")
+        .panel;
+    // Chromium is disabled in headless UI tests, so WebPanelHost fails immediately with a clear
+    // surface-unavailable error AFTER opening and mounting the target add-on tab.
+    assert!(
+        !valid_addon_resp.ok
+            && valid_addon_resp
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("unavailable")),
+        "expected unavailable surface error in headless test, got: {valid_addon_resp:?}"
+    );
+    cx.read(|cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.layout().right_panel_open,
+            "call_tool must open the right panel"
+        );
+        assert_eq!(
+            app_ref.layout().right_panel_tab,
+            conn_state::RightPanelTab::Addon("custom-tool".to_owned()),
+            "call_tool must switch to the target add-on tab"
+        );
+        assert!(
+            app_ref
+                .right_panel_for_test()
+                .read(cx)
+                .addon_mounted_for_test("custom-tool"),
+            "call_tool must mount the add-on WebPanelHost"
+        );
+    });
+
+    // 5. Valid call_tool on built-in "api" routes to RightPanelTab::Api and mounts web_api.
+    #[cfg(feature = "panel-api")]
+    {
+        let mut valid_api = cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.dispatch_agent_panel_request_for_test(
+                    panel_request(json!({
+                        "requestId": "addon-call-api",
+                        "threadId": "thread-selected",
+                        "panel": "addon",
+                        "addonId": "api",
+                        "addonAction": "call_tool",
+                        "addonTool": "api_request",
+                        "addonArgs": { "url": "http://127.0.0.1:8080/health" },
+                        "focusWindow": true,
+                    })),
+                    None,
+                    cx,
+                )
+            })
+        });
+        render_frames(cx, window);
+        let _ = valid_api.try_recv().expect("api call answered");
+        cx.read(|cx| {
+            let app_ref = app.read(cx);
+            assert_eq!(
+                app_ref.layout().right_panel_tab,
+                conn_state::RightPanelTab::Api,
+                "api call_tool must switch to RightPanelTab::Api"
+            );
+            assert!(
+                app_ref
+                    .right_panel_for_test()
+                    .read(cx)
+                    .web_api_mounted_for_test(),
+                "api call_tool must mount the web_api WebPanelHost"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn declarative_browser_routes_panel_open_and_preview_host_without_hidden_browser(
+    cx: &mut TestAppContext,
+) {
+    use conn_panel_proto::PanelInbound;
+    use conn_state::{PanelSurface, RightPanelTab};
+
+    let _decl_guard = crate::panels::set_test_declarative_browser_enabled(Some(true));
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // DeclarativeBrowserPanel starts unmounted and no hidden BrowserPanel exists.
+    cx.read(|cx| {
+        let right = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            right.declarative_browser_for_test().is_none(),
+            "declarative browser starts unmounted before panel_open"
+        );
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "no hidden BrowserPanel exists initially"
+        );
+    });
+
+    // Agent calls panel_open(panel: "browser"): lazily mounts DeclarativeBrowserPanel, wires
+    // preview_handles, and NEVER creates a hidden BrowserPanel.
+    let mut answer = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "decl-browser-open-1",
+                    "threadId": "thread-selected",
+                    "panel": "browser",
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let resp = answer
+        .try_recv()
+        .expect("panel_open(browser) answered")
+        .panel;
+    assert!(resp.ok, "panel_open(browser) failed: {:?}", resp.error);
+
+    let (tab_id, decl_entity, right_panel) = cx.read(|cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.layout().right_panel_open,
+            "panel_open(browser) opens the right panel"
+        );
+        assert_eq!(
+            app_ref.layout().right_panel_tab,
+            RightPanelTab::Browser,
+            "panel_open(browser) selects Browser tab"
+        );
+        let tab_id = match app_ref.right_panel_tabs().active() {
+            Some(PanelSurface::Browser(id)) => *id,
+            other => panic!("expected active Browser surface, got {other:?}"),
+        };
+        let right_entity = app_ref.right_panel_for_test().clone();
+        let right = right_entity.read(cx);
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "declarative browser mode must never instantiate hidden BrowserPanel"
+        );
+        let decl = right
+            .declarative_browser_for_test()
+            .expect("panel_open(browser) must lazily mount DeclarativeBrowserPanel");
+        assert!(
+            decl.read(cx).has_preview_handles_for_test(),
+            "DeclarativeBrowserPanel must receive preview_handles"
+        );
+        assert_eq!(
+            decl.read(cx).bound_surface_for_test(tab_id).as_deref(),
+            Some("thread:thread-selected:tab-1"),
+            "active BrowserTabId must bind to thread's declarative surface"
+        );
+        (tab_id, decl, right_entity)
+    });
+
+    // Attach an inbound observer to verify PanelInbound::BrowserState syncs to conn-browser-panel.
+    let (inbound_tx, mut inbound_rx) = tokio::sync::mpsc::unbounded_channel::<PanelInbound>();
+    cx.update(|cx| {
+        decl_entity.update(cx, |decl, _| {
+            decl.set_inbound_observer_for_test(inbound_tx);
+        });
+    });
+
+    // Simulate inbound preview_host Materialize + Navigate ("https://www.bol.com/").
+    cx.update_window(window, |_, window, cx| {
+        right_panel.update(cx, |panel, cx| {
+            panel.host_preview_tab(
+                tab_id,
+                Some("thread:thread-selected".to_owned()),
+                window,
+                cx,
+            );
+            panel.navigate_preview_tab(
+                tab_id,
+                Some("thread:thread-selected".to_owned()),
+                "https://www.bol.com/".to_owned(),
+                window,
+                cx,
+            );
+        });
+    })
+    .expect("window update for preview_host navigate");
+    render_frames(cx, window);
+
+    // Verify:
+    // 1. Still zero hidden BrowserPanels (no fallback).
+    // 2. Active surface's BrowserHandle PageFacts updated to bol.com.
+    // 3. RightPanel top tab strip title & address match bol.com.
+    // 4. PanelInbound::BrowserState emitted with https://www.bol.com/.
+    cx.read(|cx| {
+        let right = right_panel.read(cx);
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "preview_host materialize/navigate must not fall back to hidden BrowserPanel"
+        );
+        assert_eq!(
+            right.browser_tab_title(tab_id, cx),
+            "www.bol.com",
+            "top right-panel tab strip title must reflect declarative browser's active page"
+        );
+        assert_eq!(
+            right.browser_address(tab_id, cx).as_deref(),
+            Some("https://www.bol.com/"),
+            "RightPanel browser_address must reflect declarative browser's navigated URL"
+        );
+        let handle = decl_entity
+            .read(cx)
+            .surface_host_handle_for_test("thread:thread-selected:tab-1")
+            .expect("active surface must hold preview_host BrowserHandle");
+        assert_eq!(
+            handle.facts().url,
+            "https://www.bol.com/",
+            "preview_host BrowserHandle PageFacts must reflect navigated URL"
+        );
+    });
+
+    let mut saw_bol_state = false;
+    while let Ok(msg) = inbound_rx.try_recv() {
+        if let PanelInbound::BrowserState {
+            surface_id, url, ..
+        } = msg
+            && surface_id == "thread:thread-selected:tab-1"
+            && url == "https://www.bol.com/"
+        {
+            saw_bol_state = true;
+        }
+    }
+    assert!(
+        saw_bol_state,
+        "agent navigation must emit PanelInbound::BrowserState to keep declarative child in sync"
+    );
+}

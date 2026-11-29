@@ -52,6 +52,8 @@ pub enum PanelInbound {
         loading: bool,
         can_go_back: bool,
         can_go_forward: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        appearance: Option<ColorScheme>,
     },
 }
 
@@ -366,6 +368,7 @@ mod tests {
                 loading: true,
                 can_go_back: true,
                 can_go_forward: false,
+                appearance: Some(ColorScheme::Dark),
             },
         ];
         for msg in inbound_cases {

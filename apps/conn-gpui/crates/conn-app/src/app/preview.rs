@@ -67,19 +67,58 @@ impl ConnApp {
     ) {
         cx.spawn(async move |this, cx| {
             while let Some(request) = requests.recv().await {
-                let UiRequest::Materialize(id) = request;
-                let Ok(window) = this.read_with(cx, |app, _| app.preview_window) else {
-                    break;
-                };
-                let Some(window) = window else {
-                    continue;
-                };
-                let _ = window.update(cx, |_, window, cx| {
-                    this.update(cx, |app, cx| app.materialize_preview_tab(id, window, cx))
-                });
+                match request {
+                    UiRequest::Materialize(id) => {
+                        let Ok(window) = this.read_with(cx, |app, _| app.preview_window) else {
+                            break;
+                        };
+                        let Some(window) = window else {
+                            continue;
+                        };
+                        let _ = window.update(cx, |_, window, cx| {
+                            this.update(cx, |app, cx| app.materialize_preview_tab(id, window, cx))
+                        });
+                    }
+                    UiRequest::Navigate { tab, url } => {
+                        let Ok(window) = this.read_with(cx, |app, _| app.preview_window) else {
+                            break;
+                        };
+                        let Some(window) = window else {
+                            continue;
+                        };
+                        let _ = window.update(cx, |_, window, cx| {
+                            this.update(cx, |app, cx| {
+                                app.navigate_preview_tab(tab, url, window, cx)
+                            })
+                        });
+                    }
+                    UiRequest::SyncTab { tab, navigated_url } => {
+                        if this
+                            .update(cx, |app, cx| app.sync_preview_tab(tab, navigated_url, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    UiRequest::SetColorScheme { tab, scheme } => {
+                        if this
+                            .update(cx, |app, cx| app.set_preview_color_scheme(tab, &scheme, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
             }
         })
         .detach();
+    }
+
+    fn preview_tab_owner_key(&self, id: BrowserTabId) -> Option<String> {
+        self.thread_panels
+            .all_browser_tabs(&self.right_panel_tabs)
+            .into_iter()
+            .find_map(|(owner, tab)| (tab == id).then(|| format!("thread:{}", owner.thread)))
     }
 
     /// Makes browser tab `id`'s page while it is hidden, if a thread still holds the tab.
@@ -89,16 +128,50 @@ impl ConnApp {
         window: &mut gpui_kit::Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let held = self
-            .thread_panels
-            .all_browser_tabs(&self.right_panel_tabs)
-            .iter()
-            .any(|(_, tab)| *tab == id);
-        if held {
+        if let Some(owner_key) = self.preview_tab_owner_key(id) {
             self.right_panel.update(cx, |panel, cx| {
-                panel.host_browser(id, window, cx);
+                panel.host_preview_tab(id, Some(owner_key), window, cx);
             });
         }
+    }
+
+    /// Navigates browser tab `id` to `url` when an adopted desktop tab opened with an initial URL.
+    fn navigate_preview_tab(
+        &mut self,
+        id: BrowserTabId,
+        url: String,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(owner_key) = self.preview_tab_owner_key(id) {
+            self.right_panel.update(cx, |panel, cx| {
+                panel.navigate_preview_tab(id, Some(owner_key), url, window, cx);
+            });
+        }
+    }
+
+    /// Refreshes the panel's UI state and `PageFacts` after an agent operated on tab `id`.
+    fn sync_preview_tab(
+        &mut self,
+        id: BrowserTabId,
+        navigated_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.right_panel.update(cx, |panel, cx| {
+            panel.sync_preview_tab(id, navigated_url, cx);
+        });
+    }
+
+    /// Syncs an agent-requested color scheme change onto tab `id`.
+    fn set_preview_color_scheme(
+        &mut self,
+        id: BrowserTabId,
+        scheme: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.right_panel.update(cx, |panel, cx| {
+            panel.set_preview_color_scheme(id, scheme, cx);
+        });
     }
 
     /// Gives the preview host these environments instead of the app's own connections.

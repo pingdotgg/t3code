@@ -40,6 +40,7 @@ pub(crate) fn lines() -> impl Iterator<Item = &'static str> {
     CATALOG
         .lines()
         .chain(include_str!("source-tools.jsonl").lines())
+        .chain(include_str!("addon-panel-tools.jsonl").lines())
         .filter(|line| !line.is_empty())
 }
 
@@ -59,7 +60,11 @@ pub(crate) fn offered(tool: &str, outside: bool) -> bool {
     !outside
         || (!matches!(
             tool,
-            "files_selection" | "files_reveal" | "files_definition"
+            "files_selection"
+                | "files_reveal"
+                | "files_definition"
+                | "panel_list_tools"
+                | "panel_call_tool"
         ) && !OUTSIDE_HIDDEN.lines().any(|name| name == tool))
 }
 

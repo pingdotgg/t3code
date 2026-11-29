@@ -315,6 +315,20 @@ impl IsolatedSurface {
         self.view.borrow().as_ref().and_then(BrowserView::cdp)
     }
 
+    /// Returns an error message when this surface cannot load its page (for example, Chromium
+    /// failed to start or is disabled in tests).
+    #[must_use]
+    pub(crate) fn unavailable_reason(&self) -> Option<String> {
+        match &self.phase {
+            SurfacePhase::Failed(why) => Some(why.clone()),
+            SurfacePhase::PageUnavailable => Some("Web panel page is unavailable.".to_owned()),
+            SurfacePhase::Idle
+            | SurfacePhase::Downloading(_)
+            | SurfacePhase::Starting
+            | SurfacePhase::Running => None,
+        }
+    }
+
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.tokens = tokens;
         cx.notify();

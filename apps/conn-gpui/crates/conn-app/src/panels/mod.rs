@@ -14,6 +14,9 @@ mod browser_passkeys;
 #[cfg(feature = "panel-database")]
 use conn_panel_database as database;
 mod declarative_browser;
+pub(crate) use self::declarative_browser::is_enabled as declarative_browser_enabled;
+#[cfg(test)]
+pub(crate) use self::declarative_browser::set_test_enabled as set_test_declarative_browser_enabled;
 pub(crate) use conn_ui::chrome;
 use conn_ui::color;
 mod device;
@@ -114,7 +117,7 @@ pub(crate) use conn_panel_terminal as terminal;
 pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
 mod web_bridge;
-mod web_panel;
+pub(crate) mod web_panel;
 #[cfg(feature = "zed-files")]
 pub(crate) use conn_panel_files::zed_preview;
 pub(crate) use conn_panel_terminal::target as terminal_target;
@@ -231,6 +234,16 @@ pub(crate) enum AgentPanelAction {
     },
     McpConnect(conn_contract::AgentPanelMcpServer),
     McpCall(conn_contract::AgentPanelMcpCall),
+    AddonCallTool {
+        addon_id: String,
+        tool: String,
+        args: serde_json::Value,
+    },
+    /// Lazily mounts the opt-in declarative browser panel when an agent calls
+    /// `panel_open(panel: "browser", ...)` while `CONN_DECLARATIVE_BROWSER` is active.
+    OpenDeclarativeBrowser {
+        tab_id: Option<BrowserTabId>,
+    },
 }
 
 /// Outcome of [`RightPanel::dispatch_agent_action`].
@@ -241,6 +254,7 @@ pub(crate) enum AgentPanelDispatch {
     ),
     McpConnect(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpResult, String>>),
     McpCall(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpCallResult, String>>),
+    AddonTool(tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>>),
 }
 
 /// Right-panel GPUI entity mounted inside Conn's right-panel card.
@@ -483,9 +497,14 @@ impl RightPanel {
         cx: &mut Context<'_, Self>,
     ) {
         if declarative_browser::is_enabled() {
+            let owner_key = self.declarative_owner_key();
             if let Some(panel) = &self.declarative_browser {
-                panel.update(cx, |p, cx| p.navigate(url, cx));
+                panel.update(cx, |p, cx| {
+                    p.navigate_tab(Some(id), &owner_key, url, None, cx)
+                });
             } else {
+                self.pending_browser_urls.retain(|(tab, ..)| *tab != id);
+                self.pending_browser_urls.push((id, url.clone(), source));
                 self.pending_declarative_url = Some(url);
             }
             return;
@@ -523,17 +542,54 @@ impl RightPanel {
         let tokens = self.tokens.clone();
         let panel =
             cx.new(|cx| declarative_browser::DeclarativeBrowserPanel::new(tokens, window, cx));
+        cx.subscribe(
+            &panel,
+            |_, _, event: &declarative_browser::DeclarativeBrowserEvent, cx| match event {
+                declarative_browser::DeclarativeBrowserEvent::TitleChanged => {
+                    cx.emit(RightPanelEvent::BrowserTitleChanged);
+                }
+                declarative_browser::DeclarativeBrowserEvent::AddressChanged => {
+                    cx.emit(RightPanelEvent::BrowserAddressChanged);
+                }
+                declarative_browser::DeclarativeBrowserEvent::NavChanged => {
+                    cx.emit(RightPanelEvent::BrowserNavChanged);
+                }
+                declarative_browser::DeclarativeBrowserEvent::OpenTab(request) => {
+                    cx.emit(RightPanelEvent::OpenBrowserTab {
+                        url: request.url.clone(),
+                        background: request.background,
+                    });
+                }
+            },
+        )
+        .detach();
         let owner_key = self.declarative_owner_key();
         let thread_id = self.thread_id.clone();
         let project_id = self.project_id.clone();
         let workspace_root = self.workspace_root.clone();
         let visible = self.surface_visible && self.tab == RightPanelTab::Browser;
-        let pending_url = self.pending_declarative_url.take();
+        let preview_handles = self.preview_handles.clone();
+        let active_tab = (self.tab == RightPanelTab::Browser)
+            .then_some(self.active_browser)
+            .flatten();
+        let pending_for_active = active_tab.and_then(|id| {
+            self.pending_browser_urls
+                .iter()
+                .position(|(tab, ..)| *tab == id)
+                .map(|idx| self.pending_browser_urls.remove(idx).1)
+        });
+        let pending_url = pending_for_active.or_else(|| self.pending_declarative_url.take());
         panel.update(cx, |p, cx| {
-            p.set_context(owner_key, thread_id, project_id, workspace_root, cx);
+            if let Some(handles) = preview_handles {
+                p.set_preview_handles(handles, cx);
+            }
+            p.set_context(owner_key.clone(), thread_id, project_id, workspace_root, cx);
+            if let Some(id) = active_tab {
+                p.select_tab(id, &owner_key, Some(window), cx);
+            }
             p.set_visible(visible, cx);
             if let Some(url) = pending_url {
-                p.navigate(url, cx);
+                p.navigate_tab(active_tab, &owner_key, url, Some(window), cx);
             }
         });
         self.declarative_browser = Some(panel.clone());
@@ -567,6 +623,21 @@ impl RightPanel {
 
     /// Browser tab `id`'s title for the tab strip (`surfaceTitle`).
     pub fn browser_tab_title(&self, id: BrowserTabId, cx: &App) -> String {
+        if declarative_browser::is_enabled() {
+            if let Some(panel) = &self.declarative_browser
+                && let Some(title) = panel.read(cx).tab_title(id)
+            {
+                return title;
+            }
+            return self
+                .pending_browser_urls
+                .iter()
+                .find(|(tab, ..)| *tab == id)
+                .map_or_else(
+                    || conn_state::browser_tab_title("", ""),
+                    |(_, url, _)| conn_state::browser_tab_title("", url),
+                );
+        }
         if let Some((_, title)) = self.parked_titles.iter().find(|(tab, _)| *tab == id) {
             return title.clone();
         }
@@ -717,16 +788,97 @@ impl RightPanel {
     /// Drops a closed browser tab's browser and its pending address. Only that tab: the shell
     /// can hold tabs this panel has not shown yet (a background tab), and their addresses stay.
     /// Dropping the browser releases its last frame and closes its Chromium view.
-    fn drop_browser(&mut self, surface: &PanelSurface) {
+    fn drop_browser(&mut self, surface: &PanelSurface, cx: &mut Context<'_, Self>) {
         let PanelSurface::Browser(closed) = *surface else {
             return;
         };
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.close_tab(closed, cx));
+        }
         self.browsers.retain(|(id, _)| *id != closed);
         self.pending_browser_urls.retain(|(id, ..)| *id != closed);
         self.browsers_by_use.retain(|id| *id != closed);
         self.parked_titles.retain(|(id, _)| *id != closed);
         if self.active_browser == Some(closed) {
             self.active_browser = None;
+        }
+    }
+
+    /// Materializes browser tab `id` for `preview_host` (routing to [`DeclarativeBrowserPanel`]
+    /// when `CONN_DECLARATIVE_BROWSER` is enabled, otherwise to [`BrowserPanel`]).
+    pub(crate) fn host_preview_tab(
+        &mut self,
+        id: BrowserTabId,
+        owner_key: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if declarative_browser::is_enabled() {
+            let owner_key = owner_key.unwrap_or_else(|| self.declarative_owner_key());
+            let pending_url = self
+                .pending_browser_urls
+                .iter()
+                .position(|(tab, ..)| *tab == id)
+                .map(|idx| self.pending_browser_urls.remove(idx).1);
+            let panel = self.ensure_declarative_browser(window, cx);
+            panel.update(cx, |p, cx| {
+                if let Some(url) = pending_url {
+                    p.queue_tab_url(id, url);
+                }
+                p.materialize_tab(id, &owner_key, None, window, cx);
+            });
+            return;
+        }
+        let _ = self.host_browser(id, window, cx);
+    }
+
+    /// Navigates browser tab `id` for `preview_host` (e.g. an adopted desktop tab opened by
+    /// `panel_open(panel: "browser", url: ...)`).
+    pub(crate) fn navigate_preview_tab(
+        &mut self,
+        id: BrowserTabId,
+        owner_key: Option<String>,
+        url: String,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if declarative_browser::is_enabled() {
+            let owner_key = owner_key.unwrap_or_else(|| self.declarative_owner_key());
+            let panel = self.ensure_declarative_browser(window, cx);
+            panel.update(cx, |p, cx| {
+                p.navigate_tab(Some(id), &owner_key, url, Some(window), cx);
+                p.materialize_tab(id, &owner_key, None, window, cx);
+            });
+            return;
+        }
+        self.navigate_browser(id, url, cx);
+    }
+
+    /// Refreshes the active declarative browser surface after an inbound `preview_host` operation.
+    pub(crate) fn sync_preview_tab(
+        &mut self,
+        id: BrowserTabId,
+        navigated_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if declarative_browser::is_enabled()
+            && let Some(panel) = &self.declarative_browser
+        {
+            panel.update(cx, |p, cx| p.handle_agent_sync_tab(id, navigated_url, cx));
+        }
+    }
+
+    /// Syncs an inbound `preview_host` `setColorScheme` command onto the declarative browser tab.
+    pub(crate) fn set_preview_color_scheme(
+        &mut self,
+        id: BrowserTabId,
+        scheme: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if declarative_browser::is_enabled()
+            && let Some(panel) = &self.declarative_browser
+        {
+            panel.update(cx, |p, cx| p.handle_agent_color_scheme(id, scheme, cx));
         }
     }
 
@@ -780,15 +932,26 @@ impl RightPanel {
         handles: Arc<crate::preview_host::Handles>,
         cx: &mut Context<'_, Self>,
     ) {
-        for (id, browser) in &self.browsers {
-            let handle = handles.get_or_create(*id);
-            browser.update(cx, |b, _| b.set_host_handle(handle));
+        if declarative_browser::is_enabled() {
+            if let Some(panel) = &self.declarative_browser {
+                let handles_for_panel = Arc::clone(&handles);
+                panel.update(cx, |p, cx| p.set_preview_handles(handles_for_panel, cx));
+            }
+        } else {
+            for (id, browser) in &self.browsers {
+                let handle = handles.get_or_create(*id);
+                browser.update(cx, |b, _| b.set_host_handle(handle));
+            }
         }
         self.preview_handles = Some(handles);
     }
 
     /// The address and title browser tab `id` shows, or will show once its browser exists.
     pub(crate) fn browser_tab_facts(&self, id: BrowserTabId, cx: &App) -> (String, String) {
+        if declarative_browser::is_enabled() {
+            let url = self.browser_address(id, cx).unwrap_or_default();
+            return (url, self.browser_tab_title(id, cx));
+        }
         let url = match self.browser(id) {
             Some(browser) => browser.read(cx).page_url(),
             None => self
@@ -923,6 +1086,18 @@ impl RightPanel {
         Arc::clone(&self.addons)
     }
 
+    /// Replaces the discovered add-on list live (for example, on `panel_list_tools` re-scan).
+    pub(crate) fn set_addons(
+        &mut self,
+        addons: Arc<[addons::PanelAddon]>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.addons = addons;
+        self.addon_hosts
+            .retain(|id, _| self.addons.iter().any(|addon| addon.manifest.id == *id));
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_addons_for_test(&mut self, addons: Arc<[addons::PanelAddon]>) {
         self.addons = addons;
@@ -931,6 +1106,11 @@ impl RightPanel {
     #[cfg(test)]
     pub(crate) fn addon_mounted_for_test(&self, id: &str) -> bool {
         self.addon_hosts.contains_key(id)
+    }
+
+    #[cfg(all(test, feature = "panel-api"))]
+    pub(crate) fn web_api_mounted_for_test(&self) -> bool {
+        self.web_api.is_some()
     }
 
     fn web_panel_context(&self) -> web_panel::WebPanelContext {
@@ -1005,11 +1185,8 @@ impl RightPanel {
         Some(host)
     }
 
-    /// Invokes a live tool handler on add-on `addon_id`, mounting its web panel host on demand.
-    #[expect(
-        dead_code,
-        reason = "wired by Phase B MCP tool dispatch in conn-server"
-    )]
+    /// Invokes a live tool handler on add-on `addon_id` (or `"api"` when `CONN_WEB_PANEL_API_URL`
+    /// is active), mounting its web panel host on demand.
     pub(crate) fn invoke_addon_tool(
         &mut self,
         addon_id: &str,
@@ -1018,6 +1195,13 @@ impl RightPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>> {
+        #[cfg(feature = "panel-api")]
+        if addon_id == "api"
+            && let Some(url) = web_panel::configured_api_panel_url()
+        {
+            let host = self.ensure_web_api(&url, window, cx);
+            return host.update(cx, |panel, cx| panel.invoke_tool(tool, args, cx));
+        }
         let Some(host) = self.ensure_addon_host(addon_id, window, cx) else {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = tx.send(Err(format!("Add-on panel '{addon_id}' is not installed.")));
@@ -1260,6 +1444,24 @@ impl RightPanel {
                     AgentPanelDispatch::McpCall(rx)
                 }
             }
+            AgentPanelAction::AddonCallTool {
+                addon_id,
+                tool,
+                args,
+            } => AgentPanelDispatch::AddonTool(
+                self.invoke_addon_tool(&addon_id, &tool, args, window, cx),
+            ),
+            AgentPanelAction::OpenDeclarativeBrowser { tab_id } => {
+                if declarative_browser::is_enabled() {
+                    let owner_key = self.declarative_owner_key();
+                    let target_tab = tab_id.or(self.active_browser);
+                    let panel = self.ensure_declarative_browser(window, cx);
+                    if let Some(id) = target_tab {
+                        panel.update(cx, |p, cx| p.select_tab(id, &owner_key, Some(window), cx));
+                    }
+                }
+                AgentPanelDispatch::Immediate(Ok(()))
+            }
         }
     }
 
@@ -1321,6 +1523,19 @@ impl RightPanel {
 
     /// The address browser tab `id` shows or will load, for saving the thread's layout.
     pub fn browser_address(&self, id: BrowserTabId, cx: &App) -> Option<String> {
+        if declarative_browser::is_enabled() {
+            let url = self
+                .declarative_browser
+                .as_ref()
+                .and_then(|panel| panel.read(cx).tab_url(id))
+                .or_else(|| {
+                    self.pending_browser_urls
+                        .iter()
+                        .find(|(tab, ..)| *tab == id)
+                        .map(|(_, url, _)| url.clone())
+                })?;
+            return (!url.is_empty()).then_some(url);
+        }
         let url = match self.browser(id) {
             Some(browser) => browser.read(cx).page_url(),
             None => self
@@ -1330,6 +1545,18 @@ impl RightPanel {
                 .map(|(_, url, _)| url.clone())?,
         };
         (!url.is_empty()).then_some(url)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn declarative_browser_for_test(
+        &self,
+    ) -> Option<Entity<declarative_browser::DeclarativeBrowserPanel>> {
+        self.declarative_browser.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn browser_count_for_test(&self) -> usize {
+        self.browsers.len()
     }
 
     #[cfg(test)]
@@ -1750,6 +1977,12 @@ impl RightPanel {
         self.add_menu_open = false;
         self.tab = RightPanelTab::Browser;
         self.active_browser = Some(id);
+        if declarative_browser::is_enabled()
+            && let Some(panel) = &self.declarative_browser
+        {
+            let owner_key = self.declarative_owner_key();
+            panel.update(cx, |p, cx| p.select_tab(id, &owner_key, None, cx));
+        }
         self.sync_surface_visibility(cx);
         cx.notify();
     }
@@ -1860,7 +2093,7 @@ impl RightPanel {
     /// Forgets a tab the shell closed; a browser tab's Chromium view closes with it.
     pub fn close_surface(&mut self, surface: &PanelSurface, cx: &mut Context<'_, Self>) {
         self.tabs.close(surface);
-        self.drop_browser(surface);
+        self.drop_browser(surface, cx);
         self.release_closed_file(surface, cx);
         cx.notify();
     }
@@ -1879,7 +2112,7 @@ impl RightPanel {
             return;
         }
         if let Some(closed) = self.tabs.close(surface) {
-            self.drop_browser(surface);
+            self.drop_browser(surface, cx);
             self.release_closed_file(surface, cx);
             if let Some(next) = closed.activated {
                 self.set_surface(&next, cx);

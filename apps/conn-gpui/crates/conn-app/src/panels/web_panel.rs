@@ -33,10 +33,47 @@ pub(crate) const WEB_PANEL_API_URL_ENV: &str = "CONN_WEB_PANEL_API_URL";
 /// Default timeout for a live `window.__connPanel.handleToolCall(tool, args)` evaluation.
 const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Maximum time to wait for a newly mounted web panel's initial `PageLoaded` before failing a
+/// queued `invoke_tool` call.
+const PAGE_LOAD_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
+
+#[cfg(all(test, feature = "panel-api"))]
+std::thread_local! {
+    static TEST_WEB_PANEL_API_URL: std::cell::RefCell<Option<Option<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Thread-local override for [`configured_api_panel_url`] in tests so parallel tests never race
+/// on process-wide `CONN_WEB_PANEL_API_URL`.
+#[cfg(all(test, feature = "panel-api"))]
+pub(crate) struct TestApiPanelUrlGuard {
+    previous: Option<Option<String>>,
+}
+
+#[cfg(all(test, feature = "panel-api"))]
+impl Drop for TestApiPanelUrlGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_WEB_PANEL_API_URL.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
+#[cfg(all(test, feature = "panel-api"))]
+pub(crate) fn set_test_api_panel_url(url: Option<String>) -> TestApiPanelUrlGuard {
+    let previous = TEST_WEB_PANEL_API_URL.with(|slot| slot.borrow_mut().replace(url));
+    TestApiPanelUrlGuard { previous }
+}
+
 /// Returns the configured web API panel URL when `CONN_WEB_PANEL_API_URL` is set and non-empty.
 #[cfg(feature = "panel-api")]
 #[must_use]
 pub(crate) fn configured_api_panel_url() -> Option<String> {
+    #[cfg(test)]
+    if let Some(overridden) = TEST_WEB_PANEL_API_URL.with(|slot| slot.borrow().clone()) {
+        return overridden
+            .map(|raw| raw.trim().to_owned())
+            .filter(|trimmed| !trimmed.is_empty());
+    }
     std::env::var(WEB_PANEL_API_URL_ENV)
         .ok()
         .map(|raw| raw.trim().to_owned())
@@ -236,7 +273,8 @@ fn build_panel_call_js(kind: &str, method: &str, payload: &Value) -> Option<Stri
     ))
 }
 
-/// Builds an async JS expression invoking `window.__connPanel.handleToolCall(tool, args)`.
+/// Builds an async JS expression invoking `window.__connPanel.handleToolCall(tool, args)`,
+/// briefly waiting for the page's module script to register `window.__connPanel` on cold boot.
 fn build_tool_call_js(tool: &str, args: &Value) -> Result<String, String> {
     let tool_json = escape_js_json(
         serde_json::to_string(tool)
@@ -248,6 +286,10 @@ fn build_tool_call_js(tool: &str, args: &Value) -> Result<String, String> {
     );
     Ok(format!(
         "(async function(tool, args) {{\
+            const deadline = Date.now() + 5000;\
+            while ((!window.__connPanel || typeof window.__connPanel.handleToolCall !== \"function\") && Date.now() < deadline) {{\
+                await new Promise((resolve) => setTimeout(resolve, 50));\
+            }}\
             if (!window.__connPanel || typeof window.__connPanel.handleToolCall !== \"function\") {{\
                 throw new Error(\"Panel does not implement window.__connPanel.handleToolCall\");\
             }}\
@@ -273,10 +315,6 @@ fn parse_cdp_eval_reply(reply: &Value) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
-#[expect(
-    dead_code,
-    reason = "used by WebPanelHost::invoke_tool for Phase B MCP tool dispatch"
-)]
 fn evaluate_tool_call_on_cdp(
     cdp: conn_web::CdpHandle,
     tool: &str,
@@ -323,6 +361,13 @@ fn evaluate_tool_call_on_cdp(
     result_rx
 }
 
+struct PendingToolCall {
+    id: u64,
+    tool: String,
+    args: Value,
+    reply: oneshot::Sender<Result<Value, String>>,
+}
+
 /// GPUI entity hosting a mini web-app panel inside an offscreen CEF surface with live theme,
 /// context, authenticated loopback bridge, static asset serving, and Annotator surface sync.
 pub(crate) struct WebPanelHost {
@@ -332,6 +377,8 @@ pub(crate) struct WebPanelHost {
     tokens: Tokens,
     context: WebPanelContext,
     page_loaded: bool,
+    next_tool_call_id: u64,
+    pending_tool_calls: Vec<PendingToolCall>,
 }
 
 impl fmt::Debug for WebPanelHost {
@@ -391,6 +438,7 @@ impl WebPanelHost {
                 this.push_bridge(cx);
                 this.push_theme(cx);
                 this.push_context(cx);
+                this.flush_pending_tool_calls(cx);
             }
         });
 
@@ -401,6 +449,8 @@ impl WebPanelHost {
             tokens,
             context,
             page_loaded: false,
+            next_tool_call_id: 1,
+            pending_tool_calls: Vec::new(),
         }
     }
 
@@ -430,22 +480,84 @@ impl WebPanelHost {
 
     /// Invokes `window.__connPanel.handleToolCall(tool, args)` via CDP `Runtime.evaluate`
     /// (`awaitPromise: true, returnByValue: true`) with a bounded timeout.
-    #[expect(
-        dead_code,
-        reason = "wired by Phase B MCP tool dispatch in conn-server"
-    )]
+    ///
+    /// If the offscreen surface is still loading its initial `PageLoaded`, the call is queued
+    /// cleanly and dispatched as soon as the page finishes loading (bounded by
+    /// `PAGE_LOAD_WAIT_TIMEOUT`).
     pub(crate) fn invoke_tool(
         &mut self,
         tool: &str,
         args: Value,
         cx: &mut Context<'_, Self>,
     ) -> oneshot::Receiver<Result<Value, String>> {
-        let Some(cdp) = self.surface.read(cx).cdp() else {
+        if self.page_loaded {
+            if let Some(cdp) = self.surface.read(cx).cdp() {
+                return evaluate_tool_call_on_cdp(cdp, tool, &args, TOOL_CALL_TIMEOUT);
+            }
             let (tx, rx) = oneshot::channel();
             let _ = tx.send(Err("Web panel surface is not ready yet.".to_owned()));
             return rx;
-        };
-        evaluate_tool_call_on_cdp(cdp, tool, &args, TOOL_CALL_TIMEOUT)
+        }
+        if let Some(reason) = self.surface.read(cx).unavailable_reason() {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(Err(format!("Web panel surface is unavailable: {reason}")));
+            return rx;
+        }
+
+        let (tx, rx) = oneshot::channel();
+        let id = self.next_tool_call_id;
+        self.next_tool_call_id = self.next_tool_call_id.wrapping_add(1);
+        self.pending_tool_calls.push(PendingToolCall {
+            id,
+            tool: tool.to_owned(),
+            args,
+            reply: tx,
+        });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAGE_LOAD_WAIT_TIMEOUT).await;
+            let _ = this.update(cx, |host, cx| {
+                if let Some(pos) = host.pending_tool_calls.iter().position(|c| c.id == id) {
+                    let pending = host.pending_tool_calls.remove(pos);
+                    let message = host.surface.read(cx).unavailable_reason().map_or_else(
+                        || {
+                            format!(
+                                "Web panel did not finish loading within {}s.",
+                                PAGE_LOAD_WAIT_TIMEOUT.as_secs()
+                            )
+                        },
+                        |reason| format!("Web panel surface is unavailable: {reason}"),
+                    );
+                    let _ = pending.reply.send(Err(message));
+                }
+            });
+        })
+        .detach();
+        rx
+    }
+
+    fn flush_pending_tool_calls(&mut self, cx: &mut Context<'_, Self>) {
+        if self.pending_tool_calls.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending_tool_calls);
+        let cdp = self.surface.read(cx).cdp();
+        for call in pending {
+            let Some(cdp) = cdp.clone() else {
+                let _ = call
+                    .reply
+                    .send(Err("Web panel surface is not ready yet.".to_owned()));
+                continue;
+            };
+            let eval_rx = evaluate_tool_call_on_cdp(cdp, &call.tool, &call.args, TOOL_CALL_TIMEOUT);
+            let reply = call.reply;
+            crate::live::RT.spawn(async move {
+                let outcome = match eval_rx.await {
+                    Ok(res) => res,
+                    Err(_) => Err("Panel tool call cancelled.".to_owned()),
+                };
+                let _ = reply.send(outcome);
+            });
+        }
     }
 
     fn push_bridge(&self, cx: &Context<'_, Self>) {

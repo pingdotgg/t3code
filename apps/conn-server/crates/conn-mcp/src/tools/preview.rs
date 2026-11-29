@@ -512,6 +512,10 @@ async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thr
         run: None,
         mcp_server: None,
         mcp_call: None,
+        addon_id: None,
+        addon_action: None,
+        addon_tool: None,
+        addon_args: None,
         focus_window: false,
     };
     if panels

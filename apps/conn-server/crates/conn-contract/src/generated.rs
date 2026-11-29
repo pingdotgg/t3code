@@ -13985,6 +13985,8 @@ pub enum AgentPanelKind {
     Files,
     #[serde(rename = "terminal")]
     Terminal,
+    #[serde(rename = "addon")]
+    Addon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -14041,6 +14043,18 @@ pub struct AgentPanelRequest {
     pub mcp_server: Option<AgentPanelMcpServer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_call: Option<AgentPanelMcpCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_tool: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::support::optional_json::deserialize"
+    )]
+    pub addon_args: Option<Json>,
     pub focus_window: bool,
 }
 
@@ -14107,6 +14121,12 @@ pub struct AgentPanelResponse {
     pub mcp: Option<AgentPanelMcpResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_call: Option<AgentPanelMcpCallResult>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::support::optional_json::deserialize"
+    )]
+    pub addon_result: Option<Json>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

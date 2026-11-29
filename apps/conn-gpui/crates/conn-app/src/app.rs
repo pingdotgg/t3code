@@ -1135,7 +1135,7 @@ pub(crate) fn start_frame_log(cx: &mut App) {
 }
 
 /// The right-panel tab an agent's `panel_open` request shows.
-fn agent_panel_tab(panel: conn_contract::AgentPanelKind) -> RightPanelTab {
+fn agent_panel_tab(panel: conn_contract::AgentPanelKind, addon_id: Option<&str>) -> RightPanelTab {
     use conn_contract::AgentPanelKind;
     match panel {
         AgentPanelKind::Browser => RightPanelTab::Browser,
@@ -1144,6 +1144,14 @@ fn agent_panel_tab(panel: conn_contract::AgentPanelKind) -> RightPanelTab {
         AgentPanelKind::Diff => RightPanelTab::Diff,
         AgentPanelKind::Files => RightPanelTab::Files,
         AgentPanelKind::Terminal => RightPanelTab::Terminal,
+        AgentPanelKind::Addon => match addon_id {
+            #[cfg(feature = "panel-api")]
+            Some("api") if crate::panels::web_panel::configured_api_panel_url().is_some() => {
+                RightPanelTab::Api
+            }
+            Some(id) if !id.is_empty() => RightPanelTab::Addon(id.to_owned()),
+            _ => RightPanelTab::Files,
+        },
     }
 }
 
