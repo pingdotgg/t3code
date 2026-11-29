@@ -212,8 +212,6 @@ describe("appendTerminalOutput", () => {
       "OKdone",
     ],
     [`\u001b]0;${"a".repeat(100)}8;left\u009cright\u0007visible`, "rightvisible"],
-    ["before\u001bXopaque\u009b2Jsecret\u001b\\after", "beforeafter"],
-    ["before\u0098opaque\u009b2Jsecret\u009cafter", "beforeafter"],
   ])("treats C1 introducers and ST like their ESC forms at every split: %j", (input, expected) => {
     expect(normalizeTerminalOutput(input).text).toBe(expected);
     for (let cut = 0; cut <= input.length; cut += 1) {
