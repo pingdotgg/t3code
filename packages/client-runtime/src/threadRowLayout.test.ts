@@ -163,26 +163,16 @@ describe.each([
   const normalStored = { top: ["title", "time"], bottom: ["branch"] };
   const normal = resolveSidebarRowLayout(normalStored, defaults);
 
-  it("follow the normal layout until edited, then keep their own through normal edits", () => {
+  it("follow the normal layout until edited, then keep their own until reset", () => {
     expect(resolvePinnedSidebarRowLayout({}, normalStored, defaults)).toEqual(normal);
+    // An edit that changes nothing, such as tapping the selected row height, keeps following.
+    expect(storedPinnedSidebarRowLayout(normal, normal, {})).toEqual({});
     const edited = moveSidebarRowToken(normal, "time", "hidden", 0);
-    const pinnedStored = storedPinnedSidebarRowLayout(edited, normal);
+    const pinnedStored = storedPinnedSidebarRowLayout(edited, normal, {});
     expect(resolvePinnedSidebarRowLayout(pinnedStored, {}, defaults)).toEqual(edited);
-    // Even a pinned layout that matches the built-in default is its own.
-    const builtIn = resolveSidebarRowLayout({}, defaults);
-    expect(
-      resolvePinnedSidebarRowLayout(
-        storedPinnedSidebarRowLayout(builtIn, normal),
-        normalStored,
-        defaults,
-      ),
-    ).toEqual(builtIn);
-  });
-
-  it("go back to following once edited to match the normal layout", () => {
-    expect(
-      storedPinnedSidebarRowLayout(moveSidebarRowToken(normal, "title", "top", 0), normal),
-    ).toEqual({});
+    // Edited back to match the normal layout, it stays its own, so later normal edits skip it.
+    const matching = storedPinnedSidebarRowLayout(normal, edited, pinnedStored);
+    expect(resolvePinnedSidebarRowLayout(matching, { top: ["title"] }, defaults)).toEqual(normal);
   });
 });
 

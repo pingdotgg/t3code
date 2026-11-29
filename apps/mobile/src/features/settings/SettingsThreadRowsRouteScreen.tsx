@@ -233,7 +233,6 @@ export function SettingsThreadRowsRouteScreen() {
   const sample = useSampleContent();
   const [dragging, setDragging] = useState(false);
   const [formKey, setFormKey] = useState<string | null>(null);
-  // Pinned threads use the normal layout until theirs is edited.
   const [target, setTarget] = useState<"normal" | "pinned">("normal");
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : null;
   const storedNormal = saved?.threadRowLayout ?? {};
@@ -250,17 +249,18 @@ export function SettingsThreadRowsRouteScreen() {
     void save({
       transform: (current) => {
         const normal = current.threadRowLayout ?? {};
+        const pinned = current.pinnedThreadRowLayout ?? {};
+        const currentPinned = resolvePinnedSidebarRowLayout(
+          pinned,
+          normal,
+          MOBILE_DEFAULT_STORED_LAYOUT,
+        );
         return target === "pinned"
           ? {
               pinnedThreadRowLayout: storedPinnedSidebarRowLayout(
-                change(
-                  resolvePinnedSidebarRowLayout(
-                    current.pinnedThreadRowLayout ?? {},
-                    normal,
-                    MOBILE_DEFAULT_STORED_LAYOUT,
-                  ),
-                ),
-                resolveSidebarRowLayout(normal, MOBILE_DEFAULT_STORED_LAYOUT),
+                change(currentPinned),
+                currentPinned,
+                pinned,
               ),
             }
           : {

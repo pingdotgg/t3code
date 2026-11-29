@@ -115,16 +115,17 @@ function useRowLayouts() {
   const storedNormal = useClientSettings((settings) => settings.sidebarRowLayout);
   const storedPinned = useClientSettings((settings) => settings.sidebarPinnedRowLayout);
   const normal = resolveSidebarRowLayout(storedNormal);
+  const pinned = resolvePinnedSidebarRowLayout(storedPinned, storedNormal);
   const save: Record<LayoutTarget, SaveLayout> = {
     normal: (layout) => updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) }),
     pinned: (layout) =>
       updateClientSettings({
-        sidebarPinnedRowLayout: storedPinnedSidebarRowLayout(layout, normal),
+        sidebarPinnedRowLayout: storedPinnedSidebarRowLayout(layout, pinned, storedPinned),
       }),
   };
   return {
     normal,
-    pinned: resolvePinnedSidebarRowLayout(storedPinned, storedNormal),
+    pinned,
     pinnedFollowsNormal: !hasStoredSidebarRowLayout(storedPinned),
     save,
   };
@@ -421,7 +422,7 @@ function SidebarRowLayoutEditor(props: {
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar target={props.target} normal={props.normal} pinned={props.pinned} />
+          <PreviewSidebar layout={layout} pinned={props.target === "pinned"} />
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -756,11 +757,7 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: {
-  target: LayoutTarget;
-  normal: SidebarRowLayout;
-  pinned: SidebarRowLayout;
-}) {
+function PreviewSidebar(props: { layout: SidebarRowLayout; pinned: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -845,64 +842,60 @@ function PreviewSidebar(props: {
               event.stopPropagation();
             }}
           >
-            {threads.map((sample) => {
-              // Editing the pinned layout pins every sample, so each one shows it.
-              const isPinned = props.target === "pinned" || sample.pinned;
-              return (
-                <SidebarThreadRow
-                  key={sample.thread.id}
-                  preview
-                  thread={sample.thread}
-                  variant="card"
-                  layout={isPinned ? props.pinned : props.normal}
-                  variantAction="settle"
-                  settlementSupported
-                  snoozeSupported
-                  pinningSupported
-                  isPinned={isPinned}
-                  dropVerb={null}
-                  dragOverPinned={false}
-                  sweepAction={null}
-                  snoozeWakeLabelText={null}
-                  wokeAt={sample.wokeAt}
-                  isActive={sample.thread.id === selectedId}
-                  isRouteThread={false}
-                  readOpensPullRequestsInRightPanel={() => false}
-                  jumpLabel={null}
-                  environmentLabel={
-                    showsEnvironments && sample.remote
-                      ? gt("Studio Mac", { $context: "sample computer name" })
-                      : localLabel
-                  }
-                  environmentMachine={
-                    showsEnvironments && sample.remote
-                      ? "laptop"
-                      : (machines.get(environmentId) ?? "server")
-                  }
-                  project={sample.project}
-                  projectDisplayName={sample.project.title}
-                  providerEntryByInstanceId={entries}
-                  timestampFormat={timestampFormat}
-                  onThreadClick={noop}
-                  onThreadActivate={noop}
-                  onStartRename={noop}
-                  onRenameTitleChange={noop}
-                  onCommitRename={noop}
-                  onCancelRename={noop}
-                  isRenaming={false}
-                  renamingTitle=""
-                  onContextMenu={noop}
-                  onSettle={noop}
-                  onActionSweepStart={noop}
-                  onUnsettle={noop}
-                  onSnooze={noop}
-                  onUnsnooze={noop}
-                  onPin={noop}
-                  onUnpin={noop}
-                  onAcknowledgeWoke={noop}
-                />
-              );
-            })}
+            {threads.map((sample) => (
+              <SidebarThreadRow
+                key={sample.thread.id}
+                preview
+                thread={sample.thread}
+                variant="card"
+                layout={props.layout}
+                variantAction="settle"
+                settlementSupported
+                snoozeSupported
+                pinningSupported
+                isPinned={props.pinned}
+                dropVerb={null}
+                dragOverPinned={false}
+                sweepAction={null}
+                snoozeWakeLabelText={null}
+                wokeAt={sample.wokeAt}
+                isActive={sample.thread.id === selectedId}
+                isRouteThread={false}
+                readOpensPullRequestsInRightPanel={() => false}
+                jumpLabel={null}
+                environmentLabel={
+                  showsEnvironments && sample.remote
+                    ? gt("Studio Mac", { $context: "sample computer name" })
+                    : localLabel
+                }
+                environmentMachine={
+                  showsEnvironments && sample.remote
+                    ? "laptop"
+                    : (machines.get(environmentId) ?? "server")
+                }
+                project={sample.project}
+                projectDisplayName={sample.project.title}
+                providerEntryByInstanceId={entries}
+                timestampFormat={timestampFormat}
+                onThreadClick={noop}
+                onThreadActivate={noop}
+                onStartRename={noop}
+                onRenameTitleChange={noop}
+                onCommitRename={noop}
+                onCancelRename={noop}
+                isRenaming={false}
+                renamingTitle=""
+                onContextMenu={noop}
+                onSettle={noop}
+                onActionSweepStart={noop}
+                onUnsettle={noop}
+                onSnooze={noop}
+                onUnsnooze={noop}
+                onPin={noop}
+                onUnpin={noop}
+                onAcknowledgeWoke={noop}
+              />
+            ))}
           </ul>
           <PreviewWidthHandle
             width={width}

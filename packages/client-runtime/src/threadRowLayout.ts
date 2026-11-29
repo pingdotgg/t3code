@@ -214,12 +214,16 @@ export function resolvePinnedSidebarRowLayout(
   return resolveSidebarRowLayout(hasStoredSidebarRowLayout(pinned) ? pinned : normal, defaults);
 }
 
-/** A pinned layout equal to the normal one saves as `{}`, so it goes on following that layout. */
+/**
+ * An edit saves the pinned layout in full, so it stays its own even when it later matches the
+ * normal one; only Reset (`{}`) makes it follow again. An edit that changes nothing saves nothing.
+ */
 export function storedPinnedSidebarRowLayout(
-  layout: SidebarRowLayout,
-  normal: SidebarRowLayout,
+  next: SidebarRowLayout,
+  current: SidebarRowLayout,
+  stored: StoredSidebarRowLayout,
 ): StoredSidebarRowLayout {
-  return sameSidebarRowLayout(layout, normal) ? {} : storedLines(layout);
+  return sameSidebarRowLayout(next, current) ? stored : storedLines(next);
 }
 
 export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {
