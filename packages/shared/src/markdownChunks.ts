@@ -46,21 +46,26 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 // Charge for parser startup even when a block is only a few characters long.
 const MIN_FLOW_PARSE_COST = 512;
+const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
+// A plain line in this position cannot be a table, link definition, or block opener.
+const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
+type FlowLineKind = "indented-code" | "paragraph";
 
 /** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
 export function markdownFlowLineLookup(source: string) {
-  const indentedCodeLines = new Set<number>();
+  const knownLines = new Map<number, FlowLineKind>();
   const chunks =
     source.length <= HTML_PARSE_BUDGET_CHARS
       ? [{ text: source, lines: Infinity }]
-      : splitMarkdownBlocks(source, 0, indentedCodeLines).chunks;
+      : splitMarkdownBlocks(source, 0, knownLines).chunks;
   let remaining = HTML_PARSE_BUDGET_CHARS;
   let precedingLines = 0;
   let chunkIndex = 0;
   let kinds: ReturnType<typeof classifyFlowLines> | undefined;
 
   return (line: number) => {
-    if (indentedCodeLines.has(line)) return "indented-code";
+    const known = knownLines.get(line);
+    if (known) return known;
     let chunk = chunks[chunkIndex];
     while (chunk && line > precedingLines + chunk.lines) {
       precedingLines += chunk.lines;
@@ -79,7 +84,7 @@ export function markdownFlowLineLookup(source: string) {
 }
 
 function classifyFlowLines(source: string) {
-  const kinds = new Map<number, "indented-code" | "paragraph">();
+  const kinds = new Map<number, FlowLineKind>();
   const nodes = [...flowParser.parse(source).children];
   const topLevelCount = nodes.length;
   const bomOffset = source.startsWith("\uFEFF") ? 1 : 0;
@@ -501,7 +506,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
 function splitMarkdownBlocks(
   text: string,
   targetChars: number,
-  indentedCodeLines?: Set<number>,
+  knownLines?: Map<number, FlowLineKind>,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -586,12 +591,15 @@ function splitMarkdownBlocks(
   let parsedThrough = 0;
   let htmlStarts: Set<number> | undefined;
   let parseBudget = HTML_PARSE_BUDGET_CHARS;
+  let afterClosedBlock = false;
+  let afterPlainProse = false;
   const resetFlow = (start: number) => {
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
   };
-  for (const [lineIndex, line] of sourceLines.entries()) {
+  for (const [lineIndex, sourceLine] of sourceLines.entries()) {
+    const line = knownLines && first ? sourceLine.replace(/^\uFEFF/, "") : sourceLine;
     const chars = lineStarts[lineIndex]! - lineStarts[chunkStartLine]!;
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
@@ -601,10 +609,13 @@ function splitMarkdownBlocks(
     const dedented = indent < listContentIndent;
     let handledAsFootnote = false;
     let interruptedFootnote = false;
+    let closedBlock = false;
+    let plainProse = false;
 
     if (closes !== null) {
       if (closes(line)) {
         closes = null;
+        closedBlock = true;
         resetFlow(lineIndex + 1);
       }
     } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
@@ -639,24 +650,25 @@ function splitMarkdownBlocks(
 
       if (!handledAsFootnote) {
         if (chars >= WRAPPED_MAX_CHARS) openWrappers = 0;
-        const startsDedentedBlock = dedented && !blank && (first || afterBlankLine || afterHeading);
+        const startsDedentedBlock =
+          dedented && !blank && (first || afterBlankLine || afterHeading || afterClosedBlock);
         // Outside an open container, four columns at a block boundary start indented code.
         if (
-          indentedCodeLines &&
+          knownLines &&
           !ambiguousHtml &&
           openWrappers === 0 &&
           indent >= 4 &&
           !blank &&
-          (startsDedentedBlock || indentedCodeLines.has(lineIndex))
+          (startsDedentedBlock || knownLines.get(lineIndex) === "indented-code")
         ) {
-          indentedCodeLines.add(lineIndex + 1);
+          knownLines.set(lineIndex + 1, "indented-code");
         }
         const cutPoint =
           !ambiguousHtml &&
           chars >= targetChars &&
           ((line.startsWith("#") && ATX_HEADING.test(line)) ||
             (afterBlankLine && BLOCK_START.test(line) && !LIST_ITEM.test(line)) ||
-            (indentedCodeLines !== undefined && chars > 0 && startsDedentedBlock));
+            (knownLines !== undefined && chars > 0 && startsDedentedBlock));
         if (cutPoint && openWrappers === 0) flush(lineIndex);
         else if (cutPoint) heldCut = lineIndex;
 
@@ -690,6 +702,7 @@ function splitMarkdownBlocks(
         } else {
           const closer = blockCloser(line);
           closes = closer ?? null;
+          closedBlock = closer === null;
           if (closer === null || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line)) {
             resetFlow(lineIndex + 1);
           } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
@@ -750,6 +763,15 @@ function splitMarkdownBlocks(
             (!paragraphOpen ||
               continuesList ||
               (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
+          if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
+            // An ordered list can interrupt a paragraph only when it starts at 1.
+            if (afterPlainProse && item && !opensItem) {
+              knownLines.set(lineIndex + 1, "paragraph");
+            }
+            if (afterPlainProse && SETEXT_EQUALS.test(line)) closedBlock = true;
+            plainProse =
+              !item && (startsDedentedBlock || afterPlainProse) && PLAIN_PROSE.test(line);
+          }
           let startsIndentedCode = false;
           if (item && opensItem) {
             const markerEnd = indent + item[1]!.length;
@@ -843,6 +865,8 @@ function splitMarkdownBlocks(
       openWrappers = 0;
     }
     afterBlankLine = blank;
+    afterClosedBlock = closedBlock;
+    afterPlainProse = plainProse;
     if (afterBlankLine) {
       ambiguousHtml = false;
       resetFlow(lineIndex + 1);
