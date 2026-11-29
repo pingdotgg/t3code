@@ -58,7 +58,7 @@ const MAX_SESSION_STATE_TIMEOUT_MS = 60_000;
 const SESSION_STATE_RETRY_BASE_MS = 2_000;
 const SESSION_STATE_RETRY_MAX_MS = 60_000;
 
-const isSessionRejectionError = Schema.is(
+const isRejectionErrorSchema = Schema.is(
   Schema.Union([
     EnvironmentAuthInvalidError,
     EnvironmentScopeRequiredError,
@@ -82,13 +82,16 @@ export function sessionDeniesScope(
 }
 
 function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
-  const error = Option.getOrNull(Cause.findErrorOption(cause));
+  return isSessionRejectionError(Option.getOrNull(Cause.findErrorOption(cause)));
+}
+
+function isSessionRejectionError(error: unknown): boolean {
   if (isUndeclaredStatusError(error)) {
     return error.status === 401 || error.status === 403;
   }
   // A twice-rejected relay credential arrives wrapping the `authenticated: false` response.
   if (isAuthFetchError(error)) return isSessionResponse(error.cause);
-  return isSessionRejectionError(error);
+  return isRejectionErrorSchema(error);
 }
 
 export const fetchEnvironmentSessionState = Effect.fn(
@@ -219,6 +222,15 @@ function makeEnvironmentSessionAtoms<R, E>(
           backoffConnection = connection.value;
           consecutiveFailures = 0;
         }
+        // Only a rejection or an answer without a scope takes access away. A check that failed on
+        // the way keeps the grant, or every gated reader would drop and re-read on each blip.
+        const granted = Option.map(
+          Option.filter(
+            get.self<AsyncResult.AsyncResult<AuthSessionState, unknown>>(),
+            AsyncResult.isSuccess,
+          ),
+          (result) => result.value,
+        );
         return Effect.gen(function* () {
           const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
           const remoteAuthorization = yield* Effect.serviceOption(
@@ -248,6 +260,17 @@ function makeEnvironmentSessionAtoms<R, E>(
               Effect.forkScoped,
             );
           }),
+          (check) =>
+            Option.match(granted, {
+              onNone: () => check,
+              onSome: (session) =>
+                check.pipe(
+                  Effect.catchIf(
+                    (error) => !isSessionRejectionError(error),
+                    () => Effect.succeed(session),
+                  ),
+                ),
+            }),
         );
       })
       .pipe(
