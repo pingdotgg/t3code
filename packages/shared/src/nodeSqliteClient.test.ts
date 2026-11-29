@@ -23,6 +23,7 @@ const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
+const firstCheckpoint = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -38,7 +39,20 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       );
       startedWorkers.push(this);
       workerExits.set(this, new Promise((resolve) => this.once("exit", () => resolve())));
-      if (args[1]?.workerData?.frames !== undefined) checkpointWorkers.push(this);
+      if (args[1]?.workerData?.frames !== undefined) {
+        checkpointWorkers.push(this);
+        firstCheckpoint.set(
+          this,
+          new Promise((resolve) => {
+            const onMessage = (message: { type?: string; catchUpArmed?: boolean }) => {
+              if (message.type !== "checked" || message.catchUpArmed) return;
+              this.off("message", onMessage);
+              resolve();
+            };
+            this.on("message", onMessage);
+          }),
+        );
+      }
     }
     override terminate() {
       // A "ready" already queued when termination starts reaches the parent before "exit".
@@ -727,6 +741,124 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       yield* sql`DELETE FROM blobs WHERE rowid = 2`;
       assert.isAtMost(yield* walSize, limit);
       assert.deepEqual(yield* sql`SELECT COUNT(*) FROM blobs`.values, [[23]]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("retires every idle reader, keeps claimed readers, and respawns on demand", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const holders = yield* Effect.forEach([0, 1], () =>
+        Effect.gen(function* () {
+          const held = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const fiber = yield* sql
+            .withTransaction(
+              countEntries(sql).pipe(
+                Effect.andThen(Deferred.succeed(held, undefined)),
+                Effect.andThen(Deferred.await(release)),
+              ),
+            )
+            .pipe(SqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(held);
+          return { fiber, release, worker: startedWorkers.at(-1)! };
+        }),
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.gen(function* () {
+        yield* Deferred.succeed(holders[1]!.release, undefined);
+        yield* Fiber.join(holders[1]!.fiber);
+        vi.advanceTimersByTime(30_000);
+        yield* Effect.promise(() => workerExits.get(holders[1]!.worker)!);
+        assert.isAbove(holders[0]!.worker.threadId, 0);
+        using messages = vi.spyOn(holders[0]!.worker, "postMessage");
+        yield* Deferred.succeed(holders[0]!.release, undefined);
+        yield* Fiber.join(holders[0]!.fiber);
+        vi.advanceTimersByTime(30_000);
+        assert.isTrue(messages.mock.calls.some(([message]) => message.type === "close"));
+        yield* Effect.promise(() => workerExits.get(holders[0]!.worker)!);
+        assert.equal(holders[0]!.worker.threadId, -1);
+        const before = startedWorkers.length;
+        assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+        assert.equal(startedWorkers.length, before + 1);
+        assert.isAbove(startedWorkers.at(-1)!.threadId, 0);
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    }),
+  ),
+);
+
+it.effect("closes after cancelling a recursive reader query", () =>
+  Effect.gen(function* () {
+    const worker = yield* withReaderClient((sql) =>
+      Effect.gen(function* () {
+        yield* countEntries(sql).pipe(SqliteClient.readOnly);
+        const worker = startedWorkers.at(-1)!;
+        const batch = yield* Deferred.make<void>();
+        const received = (reply: { more?: boolean }) => {
+          if (reply.more) Deferred.doneUnsafe(batch, Exit.void);
+        };
+        worker.on("message", received);
+        yield* Effect.gen(function* () {
+          const query = yield* sql`WITH RECURSIVE numbers(n) AS (
+            SELECT 1 UNION ALL SELECT n + 1 FROM numbers
+          ) SELECT n FROM numbers`.pipe(SqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(batch);
+          yield* Fiber.interrupt(query);
+        }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", received))));
+        return worker;
+      }),
+    );
+    assert.equal(worker.threadId, -1);
+  }),
+);
+
+it.effect("waits for a reader already retiring when the client closes", () =>
+  Effect.gen(function* () {
+    const worker = yield* withReaderClient((sql) =>
+      Effect.gen(function* () {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        return yield* Effect.gen(function* () {
+          yield* countEntries(sql).pipe(SqliteClient.readOnly);
+          const worker = startedWorkers.at(-1)!;
+          using messages = vi.spyOn(worker, "postMessage");
+          vi.advanceTimersByTime(30_000);
+          assert.isTrue(messages.mock.calls.some(([message]) => message.type === "close"));
+          assert.isAbove(worker.threadId, 0);
+          return worker;
+        }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+      }),
+    );
+    assert.equal(worker.threadId, -1);
+  }),
+);
+
+it.effect("starts checkpoints on demand and retires and restarts the worker", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-checkpoint-idle-" });
+    const filename = path.join(directory, "state.sqlite");
+    const before = checkpointWorkers.length;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.equal(checkpointWorkers.length, before);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.gen(function* () {
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* eventLoopTurn;
+        const worker = checkpointWorkers.at(-1)!;
+        assert.equal(checkpointWorkers.length, before + 1);
+        yield* Effect.promise(() => firstCheckpoint.get(worker)!);
+        worker.emit("message", { type: "checked", id: null, catchUpArmed: true });
+        vi.advanceTimersByTime(30_000);
+        assert.isAbove(worker.threadId, 0);
+        worker.emit("message", { type: "checked", id: null, catchUpArmed: false });
+        vi.advanceTimersByTime(30_000);
+        yield* Effect.promise(() => workerExits.get(worker)!);
+        yield* sql`CREATE TABLE example(value INTEGER)`;
+        yield* eventLoopTurn;
+        assert.equal(checkpointWorkers.length, before + 2);
+      }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
