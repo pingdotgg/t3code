@@ -1815,6 +1815,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 ): Effect.fn.Return<SshEnvironmentManagerShape, never, Scope.Scope> {
   const managerScope = yield* Scope.Scope;
   const tunnels = new Map<string, SshTunnelEntry>();
+  // Saved targets may leave User or Port to ssh config, which can change while connected.
+  const openedTargets = new Map<string, DesktopSshEnvironmentTarget>();
   const tunnelClaims = new Map<string, SshTunnelEntry>();
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
@@ -2303,10 +2305,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           remoteServerKind: entry.remoteServerKind,
           issuedPairingToken: pairingToken !== null,
         });
+        // Callers save this target; a user or port ssh -G resolved would pin the alias's
+        // current User or Port.
+        const savedTarget = { ...entry.target, username: target.username, port: target.port };
+        openedTargets.set(targetConnectionKey(savedTarget), entry.target);
         return {
-          // Callers save this target; a user or port ssh -G resolved would pin the alias's
-          // current User or Port.
-          target: { ...entry.target, username: target.username, port: target.port },
+          target: savedTarget,
           httpBaseUrl: entry.httpBaseUrl,
           wsBaseUrl: entry.wsBaseUrl,
           pairingToken,
@@ -2328,19 +2332,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...(target.username !== null ? { username: target.username } : {}),
       ...(target.port !== null ? { port: target.port } : {}),
     };
-    const resolvedKey = targetConnectionKey(resolvedTarget);
-    // The alias's ssh config can change while connected; its one open tunnel is still the one to close.
-    const opened = tunnels.has(resolvedKey)
-      ? []
-      : [...tunnels.values()].filter(
-          (entry) =>
-            entry.target.alias === (target.alias || target.hostname) &&
-            (target.username === null || entry.target.username === target.username) &&
-            (target.port === null || entry.target.port === target.port),
-        );
-    const openedEntry = opened.length === 1 ? opened[0] : undefined;
-    const stopTarget = openedEntry?.target ?? resolvedTarget;
-    const key = openedEntry?.key ?? resolvedKey;
+    const savedKey = targetConnectionKey(target);
+    const stopTarget = openedTargets.get(savedKey) ?? resolvedTarget;
+    const key = targetConnectionKey(stopTarget);
     yield* withTargetLock(
       key,
       Effect.gen(function* () {
@@ -2363,6 +2357,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           target: stopTarget,
           operation: (authOptions) => stopRemoteServer(stopTarget, authOptions, launcherId),
         });
+        openedTargets.delete(savedKey);
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {
           ...sshTargetLogFields(stopTarget),
           key,

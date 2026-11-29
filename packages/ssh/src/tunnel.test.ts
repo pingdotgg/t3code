@@ -1017,7 +1017,7 @@ describe("ssh tunnel scripts", () => {
   it.effect("disconnects a saved alias whose ssh config User changed while connected", () =>
     Effect.gen(function* () {
       let configUser = "developer";
-      let tunnelKilled = false;
+      const killedTunnels: Array<string | undefined> = [];
       const remoteHosts: Array<string | undefined> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
@@ -1027,11 +1027,8 @@ describe("ssh tunnel scripts", () => {
           );
         }
         if (args.includes("-N")) {
-          return Effect.succeed(
-            makeRunningProcess(() => {
-              tunnelKilled = true;
-            }),
-          );
+          const host = args[args.indexOf("--") + 1];
+          return Effect.succeed(makeRunningProcess(() => killedTunnels.push(host)));
         }
         remoteHosts.push(args[args.indexOf("--") + 1]);
         return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
@@ -1053,10 +1050,12 @@ describe("ssh tunnel scripts", () => {
           username: null,
           port: null,
         });
+        // Another saved connection on the alias names the User the config changes to.
+        yield* manager.ensureEnvironment({ ...added.target, username: "deploy" });
         configUser = "deploy";
         remoteHosts.length = 0;
         yield* manager.disconnectEnvironment(added.target);
-        assert.isTrue(tunnelKilled, "the open tunnel was left running");
+        assert.deepStrictEqual(killedTunnels, ["developer@devbox"]);
         assert.deepStrictEqual(new Set(remoteHosts), new Set(["developer@devbox"]));
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
