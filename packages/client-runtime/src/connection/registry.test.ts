@@ -5,8 +5,10 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
   type ServerConfig,
+  type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
+import { expect } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -168,6 +170,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     ) => Effect.Effect<ConnectionBlockedError | undefined>;
     readonly initialDisabled?: ReadonlyArray<EnvironmentId>;
     readonly directEndpoints?: ServerConfig["directEndpoints"];
+    readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
+    readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -323,11 +327,15 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Effect.map((current) => Option.fromUndefinedOr(current.get(connectionId))),
       ),
     put: (profile) =>
-      Ref.update(storedProfiles, (current) => {
-        const next = new Map(current);
-        next.set(profile.connectionId, profile);
-        return next;
-      }),
+      (options?.beforeProfilePut ?? Effect.void).pipe(
+        Effect.andThen(
+          Ref.update(storedProfiles, (current) => {
+            const next = new Map(current);
+            next.set(profile.connectionId, profile);
+            return next;
+          }),
+        ),
+      ),
     remove: (connectionId) =>
       Ref.update(storedProfiles, (current) => {
         const next = new Map(current);
@@ -419,13 +427,14 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
               ? Effect.die(new Error("Config is not used by registry tests."))
               : Effect.succeed({ directEndpoints: options.directEndpoints } as ServerConfig),
           subscribeServerConfig: () =>
-            options?.directEndpoints === undefined
+            options?.configEvents ??
+            (options?.directEndpoints === undefined
               ? Stream.never
               : Stream.make({
                   version: 1 as const,
                   type: "snapshot" as const,
                   config: { directEndpoints: options.directEndpoints } as ServerConfig,
-                }),
+                })),
           ready: Effect.void,
           probe: Effect.void,
           inboundFrames: Effect.succeed(0),
@@ -2404,6 +2413,73 @@ describe("EnvironmentRegistry routes", () => {
         );
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "saves a direct route when a later snapshot repeats an endpoint after a write failure",
+    () =>
+      Effect.gen(function* () {
+        const storageAvailable = yield* Deferred.make<void>();
+        const firstSnapshotProcessed = yield* Deferred.make<void>();
+        const snapshotsProcessed = yield* Deferred.make<void>();
+        const httpBaseUrl = "https://devbox.tail1234.ts.net/";
+        const snapshot = {
+          version: 1,
+          type: "snapshot",
+          config: {
+            availableEditors: [],
+            directEndpoints: [{ kind: "tailnet", httpBaseUrl }],
+          } as unknown as ServerConfig,
+        } satisfies ServerConfigStreamEvent;
+        const harness = yield* makeHarness([RELAY_TARGET], [], [], {
+          beforeProfilePut: Deferred.isDone(storageAvailable).pipe(
+            Effect.flatMap((available) =>
+              available
+                ? Effect.void
+                : Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "remote-unavailable",
+                      detail: "Temporary storage failure",
+                    }),
+                  ),
+            ),
+          ),
+          configEvents: Stream.concat(
+            Stream.make(snapshot),
+            Stream.fromEffect(
+              Deferred.succeed(firstSnapshotProcessed, undefined).pipe(
+                Effect.andThen(Deferred.await(storageAvailable)),
+                Effect.as({
+                  ...snapshot,
+                  config: { ...snapshot.config, availableEditors: ["file-manager"] },
+                } satisfies ServerConfigStreamEvent),
+              ),
+            ),
+          ).pipe(Stream.ensuring(Deferred.succeed(snapshotsProcessed, undefined))),
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          yield* Deferred.await(firstSnapshotProcessed);
+          expect(yield* Ref.get(harness.storedTargets)).toEqual([RELAY_TARGET]);
+          yield* Deferred.succeed(storageAvailable, undefined);
+          yield* Deferred.await(snapshotsProcessed);
+          const routes = routesOf(
+            yield* Ref.get(harness.storedTargets),
+            RELAY_TARGET.environmentId,
+          );
+          expect(routes.length).toBe(2);
+          const learned = routes.find((route) => route._tag === "BearerConnectionTarget");
+          expect(learned).toMatchObject({ environmentId: RELAY_TARGET.environmentId });
+          expect((yield* Ref.get(harness.storedProfiles)).get(learned!.connectionId)).toMatchObject(
+            {
+              httpBaseUrl,
+              learned: true,
+              network: "tailscale",
+            },
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("saves the Tailscale mark when the server reports a learned address as tailnet", () =>
