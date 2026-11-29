@@ -214,7 +214,6 @@ const apply = (
             type: "custom" as const,
             // Empty custom text suppresses T3's default append without adding a Kin system block.
             prompt: session.leadingInstructions === undefined ? plan.instructions.text : "",
-            snapshot: false,
           },
         }),
     ...(tools === undefined ? {} : { tools }),
