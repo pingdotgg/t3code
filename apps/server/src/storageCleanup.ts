@@ -46,6 +46,7 @@ import { parse as parseYaml } from "yaml";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -120,6 +121,8 @@ const DAY_MS = 86_400_000;
 // A pass deletes at most this many subagent chats, so the first one on a large backlog stays short.
 const SUBAGENT_CHATS_PER_PASS = 2_000;
 const SUBAGENT_CHAT_PAGE = 500;
+// A purge that has not settled by then is competing with real work, so the pass ends.
+const SUBAGENT_PURGE_TIMEOUT_MS = 60_000;
 // Sweeps that deletions themselves request must not each delete another batch.
 const SUBAGENT_PRUNE_INTERVAL_MS = 50 * 60 * 1_000;
 // Give settle scripts time to open terminals that protect the worktree.
@@ -346,6 +349,7 @@ const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
+  const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
@@ -2190,9 +2194,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Finished subagent chats under a finished top-level chat. A page is one read-only query: the
-   * candidates after `cursor`, oldest first, each with whether its top-level ancestor is settled
-   * and neither pinned nor snoozed.
+   * Finished subagent chats under a finished owner. A page is one read-only query: the
+   * candidates after `cursor`, oldest first, each with whether its owner is settled and neither
+   * pinned nor snoozed. The owner is the first ancestor that is not itself a subagent, so a
+   * fork or side chat owns its subagents instead of the chat it was forked from.
    */
   const readSubagentChatPage = Effect.fn("StorageCleanup.readSubagentChatPage")(function* (
     cutoff: string,
@@ -2229,6 +2234,7 @@ const make = Effect.gen(function* () {
         FROM ancestry a
         JOIN orchestration_v2_projection_threads p ON p.thread_id = a.ancestor_id
         WHERE a.depth < 32
+          AND json_extract(p.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
           AND json_extract(p.payload_json, '$.lineage.parentThreadId') IS NOT NULL
       )
       SELECT c.thread_id AS "threadId", c.updated_at AS "updatedAt",
@@ -2236,7 +2242,7 @@ const make = Effect.gen(function* () {
           SELECT 1 FROM ancestry a
           JOIN orchestration_v2_projection_threads root ON root.thread_id = a.ancestor_id
           WHERE a.candidate_id = c.thread_id
-            AND json_extract(root.payload_json, '$.lineage.parentThreadId') IS NULL
+            AND json_extract(root.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
             AND (
               root.deleted_at IS NOT NULL
               OR root.archived_at IS NOT NULL
@@ -2258,6 +2264,7 @@ const make = Effect.gen(function* () {
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
     let deleted = 0;
     let failed = 0;
+    let stopped = false;
     let cursor = { updatedAt: "", threadId: "" };
     // Keeps the work near 10% duty, like database compaction, so a large backlog cannot stall the server.
     let sliceStarted = yield* Clock.monotonicTimeNanos;
@@ -2267,19 +2274,17 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
-    while (deleted + failed < SUBAGENT_CHATS_PER_PASS) {
+    while (!stopped && deleted + failed < SUBAGENT_CHATS_PER_PASS) {
       const page = yield* readSubagentChatPage(cutoff, nowIso, cursor);
       yield* pace;
       for (const row of page) {
         if (row.rootFinished === 0) continue;
         if (deleted + failed >= SUBAGENT_CHATS_PER_PASS) break;
-        // A deterministic id lets a retried or crashed pass converge on the first receipt.
+        // A rejected command id is refused forever, so each pass uses its own. The candidate
+        // query re-reads state, which is what keeps a retry from deleting anything twice.
+        const commandId = CommandId.make(`storage-cleanup:subagent-chat:${row.threadId}:${now}`);
         const accepted = yield* engine
-          .dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`storage-cleanup:subagent-chat:${row.threadId}`),
-            threadId: ThreadId.make(row.threadId),
-          })
+          .dispatch({ type: "thread.delete", commandId, threadId: ThreadId.make(row.threadId) })
           .pipe(
             Effect.as(true),
             Effect.catch((error) =>
@@ -2289,15 +2294,31 @@ const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
             ),
           );
-        if (accepted) deleted++;
-        else failed++;
+        if (accepted) {
+          deleted++;
+          // The purge runs in the shared background slots, so wait for it before the next delete.
+          const purged = yield* effectOutbox
+            .awaitSettled(`effect:${commandId}:thread-content.purge`)
+            .pipe(
+              Effect.timeoutOption(SUBAGENT_PURGE_TIMEOUT_MS),
+              Effect.catch((error) =>
+                Effect.logWarning("storage cleanup could not watch a chat purge", { error }).pipe(
+                  Effect.as(Option.none<void>()),
+                ),
+              ),
+            );
+          if (Option.isNone(purged)) {
+            stopped = true;
+            break;
+          }
+        } else failed++;
         yield* pace;
       }
       const last = page.at(-1);
       if (page.length < SUBAGENT_CHAT_PAGE || last === undefined) break;
       cursor = { updatedAt: last.updatedAt, threadId: last.threadId };
     }
-    return { deleted, failed };
+    return { deleted, failed, stopped };
   });
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
@@ -2526,7 +2547,7 @@ const make = Effect.gen(function* () {
     ) {
       lastSubagentPruneAt = now;
       yield* pruneSubagentChats(settings.subagentChatsAfterDays, now).pipe(
-        Effect.map(({ deleted, failed }) =>
+        Effect.map(({ deleted, failed, stopped }) =>
           entries.push({
             kind: "subagent-chats",
             outcome: failed > 0 && deleted === 0 ? "failed" : deleted > 0 ? "removed" : "kept",
@@ -2538,6 +2559,7 @@ const make = Effect.gen(function* () {
                       ? `Deleted ${deleted.toLocaleString("en-US")} finished subagent ${deleted === 1 ? "chat" : "chats"}`
                       : null,
                     failed > 0 ? `${failed.toLocaleString("en-US")} could not be deleted` : null,
+                    stopped ? "stopped early because a purge was slow" : null,
                   ]
                     .filter(Boolean)
                     .join("; "),
