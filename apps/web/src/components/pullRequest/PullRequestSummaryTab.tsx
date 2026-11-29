@@ -887,7 +887,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           actor={actor}
           profileUrl={
             actor
-              ? sourceControlClients.get(detail.provider).authorProfileUrl(actor.login, detail.url)
+              ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
               : null
           }
           createdAt={comment.createdAt}
