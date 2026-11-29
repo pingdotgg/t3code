@@ -30,6 +30,7 @@ const SETTINGS_SEARCH_TERMS = {
     "telegram",
     msg("bot token", { $context: "settings search keyword" }),
     msg("chat id", { $context: "settings search keyword" }),
+    msg("remote control", { $context: "settings search keyword" }),
   ],
   SettingsAppearance: [
     msg("theme", { $context: "settings search keyword" }),

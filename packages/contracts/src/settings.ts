@@ -1389,6 +1389,7 @@ export const TelegramNotificationSettings = Schema.Struct({
   notifyOnApproval: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   notifyOnInput: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   notifyOnWorkflows: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  remoteControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type TelegramNotificationSettings = typeof TelegramNotificationSettings.Type;
 
@@ -1912,6 +1913,7 @@ export const ServerSettingsPatch = Schema.Struct({
       notifyOnApproval: Schema.optionalKey(Schema.Boolean),
       notifyOnInput: Schema.optionalKey(Schema.Boolean),
       notifyOnWorkflows: Schema.optionalKey(Schema.Boolean),
+      remoteControl: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

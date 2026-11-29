@@ -35,7 +35,7 @@ const fakeClient = (
     return Effect.succeed(
       HttpClientResponse.fromWeb(
         request,
-        new Response(JSON.stringify(step.body ?? { ok: true }), {
+        new Response(JSON.stringify(step.body ?? { ok: true, result: { message_id: 1 } }), {
           status: step.status,
           headers: { "content-type": "application/json" },
         }),
@@ -212,4 +212,138 @@ it.effect("gives up with a clear error after three failed attempts", () => {
     assert.equal(error.message, "Telegram could not be reached after several attempts.");
     assert.notInclude(error.message, "secret-token");
   }).pipe(Effect.provide(layerFor(calls, [{ status: 503, body: { ok: false } }])));
+});
+
+it.effect("sendMessage returns the message id and sends keyboard and reply threading", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    const sent = yield* api.sendMessage({
+      token: TOKEN,
+      chatId: "-100",
+      text: "needs you",
+      replyMarkup: { inline_keyboard: [[{ text: "Approve", callback_data: "a:t:0" }]] },
+      replyToMessageId: 77,
+    });
+    assert.deepEqual(sent, { messageId: 99 });
+    assert.deepEqual(JSON.parse(calls[0]!.body!), {
+      chat_id: "-100",
+      text: "needs you",
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "a:t:0" }]] },
+      reply_to_message_id: 77,
+    });
+  }).pipe(
+    Effect.provide(
+      layerFor(calls, [{ status: 200, body: { ok: true, result: { message_id: 99 } } }]),
+    ),
+  );
+});
+
+it.effect("getUpdates posts the long poll with allowed_updates, offset and timeout", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    const updates = yield* api.getUpdates({ token: TOKEN, offset: 41, timeoutSeconds: 25 });
+    assert.lengthOf(calls, 1);
+    const call = calls[0]!;
+    assert.include(call.url, "/bot123:secret-token/getUpdates");
+    assert.deepEqual(JSON.parse(call.body!), {
+      timeout: 25,
+      allowed_updates: ["message", "callback_query"],
+      offset: 41,
+    });
+    assert.lengthOf(updates, 1);
+    assert.equal(updates[0]!.update_id, 41);
+    assert.equal(updates[0]!.message?.message_id, 5);
+    assert.equal(updates[0]!.message?.reply_to_message?.message_id, 4);
+    assert.equal(updates[0]!.message?.chat.id, -100);
+    assert.equal(updates[0]!.callback_query, undefined);
+  }).pipe(
+    Effect.provide(
+      layerFor(calls, [
+        {
+          status: 200,
+          body: {
+            ok: true,
+            result: [
+              {
+                update_id: 41,
+                message: {
+                  message_id: 5,
+                  date: 1700000000,
+                  text: "hi",
+                  chat: { id: -100, type: "supergroup", title: "Team" },
+                  from: { id: 7, first_name: "Ada" },
+                  reply_to_message: { message_id: 4 },
+                },
+              },
+            ],
+          },
+        },
+      ]),
+    ),
+  );
+});
+
+it.effect("getUpdates makes exactly one attempt even when the first fails", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    yield* api.getUpdates({ token: TOKEN, timeoutSeconds: 0 }).pipe(Effect.flip);
+    assert.lengthOf(calls, 1);
+  }).pipe(Effect.provide(layerFor(calls, [{ status: 503, body: { ok: false } }])));
+});
+
+it.effect("maps a 409 to its own conflict message without the token", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    const error = yield* api.getUpdates({ token: TOKEN, timeoutSeconds: 0 }).pipe(Effect.flip);
+    assert.instanceOf(error, TelegramError);
+    assert.equal(error.message, "Another getUpdates session or webhook holds the bot.");
+    assert.equal(error.statusCode, 409);
+    assert.notInclude(error.message, "secret-token");
+  }).pipe(Effect.provide(layerFor(calls, [{ status: 409, body: { ok: false } }])));
+});
+
+it.effect("answerCallbackQuery posts the callback id and text", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    yield* api.answerCallbackQuery({ token: TOKEN, callbackQueryId: "cbq-1", text: "Approved" });
+    assert.lengthOf(calls, 1);
+    assert.include(calls[0]!.url, "/bot123:secret-token/answerCallbackQuery");
+    assert.deepEqual(JSON.parse(calls[0]!.body!), {
+      callback_query_id: "cbq-1",
+      text: "Approved",
+    });
+  }).pipe(Effect.provide(layerFor(calls, [{ status: 200 }])));
+});
+
+it.effect("editMessageReplyMarkup clears the keyboard with an empty one", () => {
+  const calls: RecordedCall[] = [];
+  return Effect.gen(function* () {
+    const api = yield* TelegramBotApi;
+    yield* api.editMessageReplyMarkup({
+      token: TOKEN,
+      chatId: "42",
+      messageId: 9,
+      replyMarkup: null,
+    });
+    assert.deepEqual(JSON.parse(calls[0]!.body!), {
+      chat_id: "42",
+      message_id: 9,
+      reply_markup: { inline_keyboard: [] },
+    });
+    yield* api.editMessageReplyMarkup({
+      token: TOKEN,
+      chatId: "42",
+      messageId: 9,
+      replyMarkup: { inline_keyboard: [[{ text: "Stop", callback_data: "s:t" }]] },
+    });
+    assert.deepEqual(JSON.parse(calls[1]!.body!).reply_markup, {
+      inline_keyboard: [[{ text: "Stop", callback_data: "s:t" }]],
+    });
+  }).pipe(Effect.provide(layerFor(calls, [{ status: 200 }])));
 });

@@ -108,6 +108,26 @@ describe("TelegramNotificationSettings", () => {
       .toBeVisible();
   });
 
+  it("turns remote control on and off from the switch", async () => {
+    savedTelegram({ botToken: "redacted", remoteControl: false });
+    await using screen = await render(<TelegramNotificationSettings />, { router: false });
+    state.updateSettings.mockReset().mockImplementation((patch) => {
+      savedTelegram(patch.telegramNotifications ?? {});
+      void screen.rerender(<TelegramNotificationSettings />);
+    });
+
+    const toggle = page.getByRole("switch", { name: "Telegram remote control" });
+    await expect.element(toggle).toBeVisible();
+    await expect
+      .element(page.getByText("Anyone in the configured chat can do this.", { exact: false }))
+      .toBeVisible();
+
+    await toggle.click();
+    expect(state.updateSettings).toHaveBeenCalledWith({
+      telegramNotifications: { remoteControl: true },
+    });
+  });
+
   it("reports a sent test message with the saved chat", async () => {
     savedTelegram({ botToken: "redacted", chatId: "42" });
     state.calls = [];

@@ -2,6 +2,8 @@ import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.t
 import {
   isListedThreadLineage,
   TelegramRequestError,
+  type OrchestrationV2PendingRuntimeRequestSummary,
+  type ProjectId,
   type TelegramChatSummary,
   type TelegramNotificationSettings,
   type ThreadId,
@@ -35,6 +37,7 @@ import {
 } from "../relay/AgentAwarenessRelay.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import { TelegramBotApi, TelegramError } from "./TelegramBotApi.ts";
+import { TelegramRemoteControl } from "./TelegramRemoteControl.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 
 const COMPLETION_CONFIRM_MS = 5_000;
@@ -206,8 +209,16 @@ export function diffWorkflowRuns(input: {
   return { next, messages };
 }
 
+export interface TelegramDeliverContext {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly request: OrchestrationV2PendingRuntimeRequestSummary | null;
+  readonly running: boolean;
+}
+
 export const make = Effect.gen(function* () {
   const api = yield* TelegramBotApi;
+  const remoteControl = yield* TelegramRemoteControl;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -239,24 +250,45 @@ export const make = Effect.gen(function* () {
     return { token: token.trim(), chatId: telegram.chatId.trim() };
   });
 
-  const deliver = Effect.fn("TelegramNotifier.deliver")(function* (text: string) {
+  const deliver = Effect.fn("TelegramNotifier.deliver")(function* (
+    text: string,
+    context?: TelegramDeliverContext,
+  ) {
     const credentials = yield* readCredentials;
     if (credentials === null) {
       return { delivered: false, reason: NOT_CONFIGURED } satisfies TelegramNotifyResult;
     }
-    yield* api.sendMessage({
+    const replyMarkup =
+      context === undefined
+        ? undefined
+        : yield* remoteControl
+            .keyboardFor({
+              threadId: context.threadId,
+              projectId: context.projectId,
+              request: context.request,
+              running: context.running,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+    const sent = yield* api.sendMessage({
       token: Redacted.make(credentials.token),
       chatId: credentials.chatId,
       text,
+      ...(replyMarkup !== undefined ? { replyMarkup } : {}),
     });
+    if (context !== undefined) {
+      remoteControl.remember(sent.messageId, {
+        threadId: context.threadId,
+        projectId: context.projectId,
+      });
+    }
     return { delivered: true } satisfies TelegramNotifyResult;
   });
 
   const deliveryFailureDetail = (error: unknown) =>
     isTelegramError(error) ? error.message : String(error);
 
-  const deliverQuietly = (text: string) =>
-    deliver(text).pipe(
+  const deliverQuietly = (text: string, context?: TelegramDeliverContext) =>
+    deliver(text, context).pipe(
       Effect.catch((error) =>
         Effect.logWarning("telegram notification delivery failed", {
           detail: deliveryFailureDetail(error),
@@ -314,6 +346,12 @@ export const make = Effect.gen(function* () {
         message: "Save a bot token first, or paste one to detect chats.",
       });
     }
+    // While the remote-control poller holds getUpdates, a second one would 409
+    // it; the poller's own sightings answer instead.
+    const polled = yield* remoteControl.detectedChats.pipe(Effect.orElseSucceed(() => null));
+    if (polled !== null && polled.active) {
+      return { chats: polled.chats };
+    }
     const chats = yield* api
       .listChats({ token: Redacted.make(token) })
       .pipe(Effect.mapError((error) => new TelegramRequestError({ message: error.message })));
@@ -368,6 +406,12 @@ export const make = Effect.gen(function* () {
       startedAt,
       settings: settings.telegramNotifications,
     });
+    const context: TelegramDeliverContext = {
+      threadId,
+      projectId: threadShell.projectId,
+      request: threadShell.pendingRuntimeRequest,
+      running: threadShell.activeRunId !== null,
+    };
     if (decision.action === "confirm") {
       const now = (yield* DateTime.now).epochMilliseconds;
       const pending = confirmDeadlines.get(threadId);
@@ -375,7 +419,7 @@ export const make = Effect.gen(function* () {
         if (now < pending.deadline) return;
         confirmDeadlines.delete(threadId);
         identityByThread.set(threadId, decision.identity);
-        yield* deliverQuietly(decision.message!);
+        yield* deliverQuietly(decision.message!, context);
         return;
       }
       confirmDeadlines.set(threadId, {
@@ -388,7 +432,7 @@ export const make = Effect.gen(function* () {
     confirmDeadlines.delete(threadId);
     identityByThread.set(threadId, decision.identity);
     if (decision.action === "send" && decision.message !== undefined) {
-      yield* deliverQuietly(decision.message);
+      yield* deliverQuietly(decision.message, context);
     }
   });
 

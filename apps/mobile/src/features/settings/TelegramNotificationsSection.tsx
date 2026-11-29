@@ -139,6 +139,17 @@ function TelegramEnvironmentSection({
         </Separated>
       ))}
       <Separated>
+        <SettingsSwitchRow
+          label={gt("Remote control")}
+          subtitle={gt(
+            "Approve requests, answer questions, stop threads and message them by replying to the bot. Anyone in the configured chat can do this.",
+          )}
+          value={settings.remoteControl}
+          disabled={!canWrite || !settings.enabled}
+          onValueChange={(value) => patch({ remoteControl: value })}
+        />
+      </Separated>
+      <Separated>
         <ListActionRow
           label={sending ? gt("Sending…") : gt("Send test message")}
           loading={sending}

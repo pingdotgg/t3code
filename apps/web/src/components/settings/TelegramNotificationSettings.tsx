@@ -232,6 +232,26 @@ function TelegramNotificationForm() {
         />
       ))}
       <SettingsRow
+        title={<T>Remote control</T>}
+        description={
+          <T>
+            Approve requests, answer questions, stop threads and message them by replying to the
+            bot. Anyone in the configured chat can do this.
+          </T>
+        }
+        control={
+          <ScopedSwitch
+            settingKeys={["telegramNotifications"]}
+            checked={saved.remoteControl}
+            disabled={!canWrite}
+            onCheckedChange={(checked) =>
+              patch({ telegramNotifications: { remoteControl: checked } })
+            }
+            aria-label={gt("Telegram remote control")}
+          />
+        }
+      />
+      <SettingsRow
         title={<T>Test message</T>}
         description={
           testState.status === "failed" ? (

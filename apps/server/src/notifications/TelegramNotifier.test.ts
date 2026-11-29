@@ -33,6 +33,7 @@ import { snoozedCompletion } from "../relay/AgentAwarenessRelay.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { TelegramBotApi } from "./TelegramBotApi.ts";
+import { TelegramRemoteControl } from "./TelegramRemoteControl.ts";
 import {
   diffWorkflowRuns,
   make as makeTelegramNotifier,
@@ -437,7 +438,10 @@ const runEvent = (id: string): OrchestrationV2DomainEvent => ({
 interface SentMessage {
   readonly chatId: string;
   readonly text: string;
+  readonly replyMarkup?: unknown;
 }
+
+const unusedBotApi = () => Effect.die("Unexpected TelegramBotApi call") as never;
 
 const makeTestNotifier = Effect.fnUntraced(function* (options: {
   readonly sentMessages: Array<SentMessage>;
@@ -448,17 +452,37 @@ const makeTestNotifier = Effect.fnUntraced(function* (options: {
   readonly snapshotReads?: Queue.Queue<void>;
   readonly sentQueue?: Queue.Queue<SentMessage>;
   readonly chats?: ReadonlyArray<{ id: string; title: string; type: string }>;
+  readonly remoteControl?: {
+    readonly keyboard?: {
+      readonly inline_keyboard: ReadonlyArray<
+        ReadonlyArray<{ readonly text: string; readonly callback_data: string }>
+      >;
+    };
+    readonly detected?: {
+      readonly active: boolean;
+      readonly chats: ReadonlyArray<{ id: string; title: string; type: string }>;
+    } | null;
+    readonly remembered?: Array<{ readonly messageId: number; readonly threadId: string }>;
+  };
 }) {
   const api = TelegramBotApi.of({
     sendMessage: (input) =>
       Effect.gen(function* () {
-        const message = { chatId: input.chatId, text: input.text };
+        const message = {
+          chatId: input.chatId,
+          text: input.text,
+          replyMarkup: input.replyMarkup,
+        };
         options.sentMessages.push(message);
         if (options.sentQueue !== undefined) {
           yield* Queue.offer(options.sentQueue, message);
         }
+        return { messageId: 100 + options.sentMessages.length };
       }),
     listChats: () => Effect.succeed(options.chats ?? []),
+    getUpdates: unusedBotApi,
+    answerCallbackQuery: unusedBotApi,
+    editMessageReplyMarkup: unusedBotApi,
   });
   const threads = ThreadManagementService.ThreadManagementService.of({
     getThreadShell: unused,
@@ -532,8 +556,17 @@ const makeTestNotifier = Effect.fnUntraced(function* (options: {
     updatedAt: NOW,
     deletedAt: null,
   };
+  const remoteControl = TelegramRemoteControl.of({
+    keyboardFor: () => Effect.succeed(options.remoteControl?.keyboard),
+    remember: (messageId, context) => {
+      options.remoteControl?.remembered?.push({ messageId, threadId: context.threadId });
+    },
+    start: () => Effect.void,
+    detectedChats: Effect.succeed(options.remoteControl?.detected ?? { active: false, chats: [] }),
+  });
   return yield* makeTelegramNotifier.pipe(
     Effect.provideService(TelegramBotApi, api),
+    Effect.provideService(TelegramRemoteControl, remoteControl),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ProjectService.ProjectService, {
       create: unused,
@@ -743,6 +776,104 @@ describe("TelegramNotifier", () => {
       );
       const message = yield* Queue.take(sentQueue);
       assert.include(message.text, 'Pipeline "Release": failed');
+    }),
+  );
+});
+
+describe("TelegramNotifier remote control delivery", () => {
+  it.effect("attaches the keyboard and remembers the message when remote control answers one", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const snapshotReads = yield* Queue.unbounded<void>();
+      const sentQueue = yield* Queue.unbounded<SentMessage>();
+      const sentMessages: Array<SentMessage> = [];
+      const remembered: Array<{ readonly messageId: number; readonly threadId: string }> = [];
+      const keyboard = {
+        inline_keyboard: [[{ text: "Approve", callback_data: "a:tok:0" }]],
+      };
+      const notifier = yield* makeTestNotifier({
+        sentMessages,
+        sentQueue,
+        snapshotReads,
+        remoteControl: { keyboard, remembered },
+        readShell: () =>
+          shell({ status: "completed", latestRunId: RUN_ID, latestRunCompletedAt: AFTER_START }),
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* notifier.start();
+      yield* Queue.take(pulls);
+      yield* Queue.offer(events, runEvent("event-complete"));
+      yield* Queue.take(snapshotReads);
+      yield* TestClock.adjust("5 seconds");
+      const message = yield* Queue.take(sentQueue);
+      assert.deepEqual(message.replyMarkup, keyboard);
+      assert.lengthOf(remembered, 1);
+      assert.equal(remembered[0]!.threadId, THREAD_ID);
+    }),
+  );
+
+  it.effect(
+    "sends without a keyboard when remote control has none, and still remembers the thread",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const pulls = yield* Queue.unbounded<void>();
+        const snapshotReads = yield* Queue.unbounded<void>();
+        const sentQueue = yield* Queue.unbounded<SentMessage>();
+        const sentMessages: Array<SentMessage> = [];
+        const remembered: Array<{ readonly messageId: number; readonly threadId: string }> = [];
+        const notifier = yield* makeTestNotifier({
+          sentMessages,
+          sentQueue,
+          snapshotReads,
+          remoteControl: { remembered },
+          readShell: () =>
+            shell({ status: "completed", latestRunId: RUN_ID, latestRunCompletedAt: AFTER_START }),
+          domainEvents: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+          ),
+        });
+        yield* notifier.start();
+        yield* Queue.take(pulls);
+        yield* Queue.offer(events, runEvent("event-complete"));
+        yield* Queue.take(snapshotReads);
+        yield* TestClock.adjust("5 seconds");
+        const message = yield* Queue.take(sentQueue);
+        assert.equal(message.replyMarkup, undefined);
+        assert.lengthOf(remembered, 1);
+      }),
+  );
+
+  it.effect("detectChats uses the poller cache while it is active", () =>
+    Effect.gen(function* () {
+      const sentMessages: Array<SentMessage> = [];
+      const notifier = yield* makeTestNotifier({
+        sentMessages,
+        chats: [{ id: "-1", title: "FromApi", type: "private" }],
+        remoteControl: {
+          detected: { active: true, chats: [{ id: "-2", title: "FromPoller", type: "group" }] },
+        },
+        readShell: () => null,
+      });
+      const result = yield* notifier.detectChats({});
+      assert.deepEqual(result, { chats: [{ id: "-2", title: "FromPoller", type: "group" }] });
+    }),
+  );
+
+  it.effect("detectChats falls back to the bot api while the poller is inactive", () =>
+    Effect.gen(function* () {
+      const sentMessages: Array<SentMessage> = [];
+      const notifier = yield* makeTestNotifier({
+        sentMessages,
+        chats: [{ id: "-1", title: "FromApi", type: "private" }],
+        remoteControl: { detected: { active: false, chats: [] } },
+        readShell: () => null,
+      });
+      const result = yield* notifier.detectChats({});
+      assert.deepEqual(result, { chats: [{ id: "-1", title: "FromApi", type: "private" }] });
     }),
   );
 });

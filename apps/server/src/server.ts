@@ -121,6 +121,7 @@ import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as TelegramBotApi from "./notifications/TelegramBotApi.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
+import * as TelegramRemoteControl from "./notifications/TelegramRemoteControl.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -726,6 +727,14 @@ const layerServerRestart = Layer.effect(
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   TelegramNotifier.layer.pipe(
+    // provideMerge: the startup sequence also starts the poller, so the remote
+    // control service must stay visible outside the notifier, not just feed it.
+    Layer.provideMerge(
+      TelegramRemoteControl.layer.pipe(
+        Layer.provide(TelegramBotApi.layer),
+        Layer.provide(FetchHttpClient.layer),
+      ),
+    ),
     Layer.provide(TelegramBotApi.layer),
     Layer.provide(FetchHttpClient.layer),
   ),
