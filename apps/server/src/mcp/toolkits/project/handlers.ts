@@ -568,6 +568,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           descriptors: providerOptionDescriptors(provider),
           held: undefined,
         });
+        // A mode this provider does not offer steps down, so the thread shows what it runs in.
+        const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
+          modelSelection: input.modelSelection,
+          supportedRuntimeModes: provider?.supportedRuntimeModes,
+        });
         const projects = yield* access;
         const project = yield* projects
           .getById(input.projectId)
@@ -581,7 +586,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const imports = yield* ThreadImportService.ThreadImportService;
         return yield* imports
-          .importThread({ ...input, runtimeMode, interactionMode, linkOrigin })
+          .importThread({ ...input, runtimeMode: offeredMode, interactionMode, linkOrigin })
           .pipe(
             Effect.mapError(
               (error) =>
