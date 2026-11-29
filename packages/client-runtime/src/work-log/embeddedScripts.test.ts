@@ -149,6 +149,8 @@ describe("embeddedScripts", () => {
     [`ruby -e'puts 1' -- -e'puts 2'`, "ruby", "puts 1"],
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
+    [`pwsh -NoProfile -Command - <<'EOF'\nGet-ChildItem\nEOF`, "powershell", "Get-ChildItem\n"],
+    [`pwsh -File - <<'EOF'\nGet-ChildItem\nEOF`, "powershell", "Get-ChildItem\n"],
     [
       `osascript -e 'tell application "Finder" to activate'`,
       "applescript",
