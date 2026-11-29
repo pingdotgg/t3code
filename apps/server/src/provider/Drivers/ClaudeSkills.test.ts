@@ -5,7 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
+import { CLI_PROXY_IDENTITY_ENV } from "../CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  CLI_PROXY_CLAUDE_CONFLICT,
+  discoverClaudeSkills as discoverSkills,
+} from "./ClaudeSkills.ts";
 import { planClaudeSkillDispatch } from "./ClaudeSkillDispatch.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
@@ -26,6 +31,36 @@ const writeSkill = Effect.fn(function* (
   const skillDir = path.join(skillsDir, directoryName);
   yield* fs.makeDirectory(skillDir, { recursive: true });
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
+});
+
+it.layer(NodeServices.layer)("Claude CLI proxy settings", (it) => {
+  it.effect("rejects a settings file redirect without disclosing the configured value", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-proxy-" });
+      const settingsPath = path.join(homePath, "settings.json");
+      const check = (env: NodeJS.ProcessEnv) =>
+        claudeCliProxySettingsConflict({ homePath }, undefined, env).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+      const proxyEnv = {
+        [CLI_PROXY_IDENTITY_ENV]: "hash",
+        ANTHROPIC_AUTH_TOKEN: "proxy-secret-sentinel",
+      };
+      yield* fs.writeFileString(settingsPath, '{"env":{"OTHER":"ok"}}');
+      assert.isUndefined(yield* check(proxyEnv));
+      yield* fs.writeFileString(
+        settingsPath,
+        '{"env":{"ANTHROPIC_BASE_URL":"https://other.example.test"}}',
+      );
+      const conflict = yield* check(proxyEnv);
+      assert.equal(conflict, CLI_PROXY_CLAUDE_CONFLICT);
+      assert.notInclude(conflict ?? "", "proxy-secret-sentinel");
+      assert.notInclude(conflict ?? "", "other.example.test");
+      assert.isUndefined(yield* check({}));
+    }),
+  );
 });
 
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {

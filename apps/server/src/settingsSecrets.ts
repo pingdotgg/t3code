@@ -1,6 +1,7 @@
 import {
   AntigravitySettings,
   ClaudeSettings,
+  CliProxyConnection,
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
@@ -49,6 +50,8 @@ const providerSecretFields = new Map([
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
 ]);
+export const CLI_PROXY_SECRET_NAME = "cli-proxy-client-api-key";
+const cliProxySecretFields = secretSettingsFields(CliProxyConnection);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -252,6 +255,15 @@ function mapSecretFieldGroups(
 
   return {
     ...settings,
+    ...(settings.cliProxy === undefined
+      ? {}
+      : {
+          cliProxy: mapFields(
+            settings.cliProxy,
+            cliProxySecretFields,
+            () => CLI_PROXY_SECRET_NAME,
+          ) as CliProxyConnection,
+        }),
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -337,9 +349,16 @@ export function withoutRedirectedSecrets(
       ? { ...entry, [secret]: "" }
       : entry;
   };
+  const previousProxyAddresses = current.cliProxy?.addresses ?? [];
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
     ...next,
+    ...(next.cliProxy !== undefined &&
+    current.cliProxy !== undefined &&
+    next.cliProxy.addresses.some((address) => !previousProxyAddresses.includes(address)) &&
+    kept(next.cliProxy.apiKey, current.cliProxy.apiKey)
+      ? { cliProxy: { ...next.cliProxy, apiKey: "" } }
+      : {}),
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

@@ -129,7 +129,7 @@ const withBundledCompatibility = (snapshot: ServerProvider) =>
 
 const layerUnusedMutator = Layer.mock(
   ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
-)({});
+)({ refreshRuntimeConfigs: Effect.void });
 
 const layerTestHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -3011,6 +3011,7 @@ it.layer(
               ProviderRegistry.layer.pipe(
                 Layer.provide(
                   Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({
+                    refreshRuntimeConfigs: Effect.void,
                     rebuild: (ids) => Effect.sync(() => void rebuilt.push(ids)),
                   }),
                 ),

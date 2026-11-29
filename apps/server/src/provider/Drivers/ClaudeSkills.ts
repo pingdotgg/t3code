@@ -1,3 +1,6 @@
+import * as Predicate from "effect/Predicate";
+import { CLI_PROXY_IDENTITY_ENV } from "../CliProxyRuntime.ts";
+import { competingCliEnvironment } from "../cliProxyEnvironment.ts";
 import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -699,6 +702,43 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   }
   return settingsEnv;
 });
+
+export const claudeCliProxySettingsConflict = Effect.fn("ClaudeSkills.cliProxySettingsConflict")(
+  function* (
+    config: Pick<ClaudeSettings, "homePath">,
+    cwd: string | undefined,
+    environment: NodeJS.ProcessEnv,
+  ) {
+    if (!environment[CLI_PROXY_IDENTITY_ENV]) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+    const root = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
+    const platform = yield* HostProcess.Platform;
+    for (const file of [
+      ...claudeSettingsPaths(path, dir, cwd, platform, environment, root),
+      path.join(dir, "remote-settings.json"),
+    ]) {
+      const settings = yield* fs.readFileString(file).pipe(
+        Effect.flatMap(decodeSettingsRecord),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (claudeCliProxySettingsOverride(settings)) return CLI_PROXY_CLAUDE_CONFLICT;
+    }
+    return undefined;
+  },
+);
+
+export const CLI_PROXY_CLAUDE_CONFLICT =
+  "Claude settings override CLI proxy authentication or routing. Remove the conflicting Claude setting, then refresh.";
+
+export const claudeCliProxySettingsOverride = (settings: Record<string, unknown> | undefined) =>
+  settings !== undefined &&
+  (Object.hasOwn(settings, "apiKeyHelper") ||
+    (Predicate.isObject(settings.env) &&
+      Object.keys(settings.env).some((key) =>
+        Object.hasOwn(competingCliEnvironment.claudeAgent, key.toUpperCase()),
+      )));
 
 const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),

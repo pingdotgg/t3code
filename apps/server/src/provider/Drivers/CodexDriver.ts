@@ -1,3 +1,4 @@
+import { cliProxyContinuationKey } from "../CliProxyRuntime.ts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
@@ -214,7 +215,10 @@ export const CodexDriver: ProviderDriver<
       yield* HostProcess.Environment,
     );
     const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
-    const continuationIdentity = codexContinuationIdentity(homeLayout);
+    const continuationIdentity = codexContinuationIdentity({
+      ...homeLayout,
+      continuationKey: cliProxyContinuationKey(homeLayout.continuationKey, processEnv),
+    });
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,

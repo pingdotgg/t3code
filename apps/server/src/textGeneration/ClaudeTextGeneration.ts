@@ -1,3 +1,9 @@
+import { CLI_PROXY_IDENTITY_ENV } from "../provider/CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  claudeCliProxySettingsOverride,
+  CLI_PROXY_CLAUDE_CONFLICT,
+} from "../provider/Drivers/ClaudeSkills.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -307,6 +313,22 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           launchArgSettings,
         )
       : launchArgSettings;
+    if (claudeEnvironment[CLI_PROXY_IDENTITY_ENV]) {
+      const conflict =
+        (yield* claudeCliProxySettingsConflict(
+          claudeSettings,
+          workingDirectory,
+          claudeEnvironment,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )) ??
+        (claudeCliProxySettingsOverride(invocationSettings)
+          ? CLI_PROXY_CLAUDE_CONFLICT
+          : undefined);
+      if (conflict !== undefined)
+        return yield* new TextGenerationError({ operation, detail: conflict });
+    }
     const settings = claudePrivateSettings({
       ...invocationSettings,
       disableAllHooks: true,

@@ -44,6 +44,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("opt-in experimental settings", () => {
@@ -583,5 +584,41 @@ describe("provider secret settings", () => {
     expect(secretSettingsFields(AntigravitySettings)).toEqual(["apiKey"]);
     expect(secretSettingsFields(CodexSettings)).toEqual([]);
     expect(secretSettingsFields(ClaudeSettings)).toEqual([]);
+  });
+});
+
+describe("CLI proxy settings", () => {
+  it("normalizes proxy addresses for persistence and defaults existing settings to off", () => {
+    expect(decodeServerSettings({}).cliProxy).toBeUndefined();
+    expect(decodeCodexSettings({}).useCliProxy).toBe(false);
+    expect(decodeClaudeSettings({}).useCliProxy).toBe(false);
+    const decoded = decodeServerSettings({
+      cliProxy: {
+        addresses: ["HTTP://example.test:80", "https://example.test/", "http://[::1]:8317/v1"],
+      },
+    });
+    expect(encodeServerSettings(decoded).cliProxy).toEqual({
+      addresses: ["http://example.test", "https://example.test", "http://[::1]:8317"],
+      apiKey: "",
+    });
+  });
+
+  it.each([
+    "ftp://example.test",
+    "https://name:pass@example.test",
+    "https://@example.test",
+    "http://example.test?",
+    "http://example.test#",
+    "http://example.test/v1/",
+    "http://example.test/elsewhere",
+    "http://example.test/dot/../v1",
+  ])("rejects %s", (address) => {
+    expect(() => decodeServerSettingsPatch({ cliProxy: { addresses: [address] } })).toThrow();
+  });
+
+  it("caps the address list at four", () => {
+    expect(() =>
+      decodeServerSettings({ cliProxy: { addresses: Array(5).fill("http://example.test") } }),
+    ).toThrow();
   });
 });

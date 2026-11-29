@@ -1,3 +1,5 @@
+import { cliProxyContinuationKey } from "../CliProxyRuntime.ts";
+import { claudeCliProxySettingsConflict } from "./ClaudeSkills.ts";
 import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
@@ -151,7 +153,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
+    const conflict = yield* claudeCliProxySettingsConflict(effectiveConfig, undefined, processEnv);
+    if (conflict !== undefined)
+      return yield* new ProviderDriverError({ driver: DRIVER_KIND, instanceId, detail: conflict });
+    const continuationGroupKey = cliProxyContinuationKey(
+      yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv),
+      processEnv,
+    );
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()

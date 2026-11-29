@@ -2,7 +2,6 @@ import {
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
   type ResolvedProviderInstanceEnvironment,
@@ -27,6 +26,7 @@ import * as Stream from "effect/Stream";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
+import { cliProxyDriver, type RuntimeProviderConfigMap } from "./CliProxyRuntime.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -263,7 +263,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   readonly parentScope: Scope.Scope;
   readonly instanceId: ProviderInstanceId;
   readonly rawInstanceId: string;
-  readonly entry: ProviderInstanceConfig;
+  readonly entry: RuntimeProviderConfigMap[string];
   readonly deferSecrets: boolean;
   readonly carriedSecrets?: InstanceSecrets | undefined;
 }): Effect.fn.Return<
@@ -285,7 +285,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     deferSecrets,
     carriedSecrets,
   } = input;
-  const blocked = input.blockedReason(entry.driver);
+  const blocked = input.blockedReason(entry.driver) ?? entry.cliProxyError;
   if (blocked !== undefined) {
     return {
       kind: "unavailable" as const,
@@ -295,6 +295,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: blocked,
+        enabled:
+          entry.cliProxyError !== undefined && input.blockedReason(entry.driver) === undefined,
       }),
     };
   }
@@ -404,6 +406,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
+        enabled: cliProxyDriver(entry) !== undefined,
       }),
     };
   }
@@ -429,7 +432,7 @@ const makeReconcile = <R>(input: {
   readonly blockedReason: BlockedReason;
   readonly parentScope: Scope.Scope;
 }): ((
-  configMap: ProviderInstanceConfigMap,
+  configMap: RuntimeProviderConfigMap,
   rebuild?: ReadonlySet<ProviderInstanceId>,
   deferSecrets?: boolean,
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
@@ -487,6 +490,7 @@ const makeReconcile = <R>(input: {
           const instanceId = ProviderInstanceId.make(rawInstanceId);
           const kept = previousEntries.has(instanceId) && !replacedIds.has(instanceId);
           return kept ||
+            entry.cliProxyError !== undefined ||
             carried.has(instanceId) ||
             parkedSnapshot(instanceId, entry) !== undefined ||
             !(yield* isEntryEnabled(driversById, entry))
@@ -592,7 +596,8 @@ export const makeProviderInstanceRegistry = Effect.fn(
   "ProviderInstanceRegistry.makeProviderInstanceRegistry",
 )(function* <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
-  readonly configMap: ProviderInstanceConfigMap;
+  readonly configMap: RuntimeProviderConfigMap;
+  readonly refreshRuntimeConfigs?: Effect.Effect<Option.Option<RuntimeProviderConfigMap>>;
   /** A reason to show instead of running a driver, such as an administrator's policy. */
   readonly blockedReason?: BlockedReason | undefined;
 }): Effect.fn.Return<
@@ -651,7 +656,9 @@ export const makeProviderInstanceRegistry = Effect.fn(
     ) {
       const configMap = yield* Ref.get(configMapRef);
       const targets = yield* Effect.filter(Object.entries(configMap), ([rawInstanceId, entry]) =>
-        select(rawInstanceId, entry) && secretReferencesOf(driversById, entry).length > 0
+        entry.cliProxyError === undefined &&
+        select(rawInstanceId, entry) &&
+        secretReferencesOf(driversById, entry).length > 0
           ? isEntryEnabled(driversById, entry)
           : Effect.succeed(false),
       );
@@ -740,7 +747,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
     ),
   );
   const startupReferences = yield* Effect.filter(Object.entries(input.configMap), ([, entry]) =>
-    secretReferencesOf(driversById, entry).length > 0
+    entry.cliProxyError === undefined && secretReferencesOf(driversById, entry).length > 0
       ? isEntryEnabled(driversById, entry)
       : Effect.succeed(false),
   ).pipe(
@@ -779,7 +786,33 @@ export const makeProviderInstanceRegistry = Effect.fn(
     },
   };
 
+  const refreshRuntimeConfigs = input.refreshRuntimeConfigs;
   const mutator: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape = {
+    refreshRuntimeConfigs:
+      refreshRuntimeConfigs === undefined
+        ? Effect.void
+        : semaphore
+            .withPermits(1)(
+              Effect.gen(function* () {
+                const next = yield* refreshRuntimeConfigs;
+                if (Option.isNone(next)) return;
+                const previous = yield* Ref.get(configMapRef);
+                const unavailable = yield* Ref.get(state.unavailable);
+                if (
+                  Equal.equals(previous, next.value) &&
+                  !Object.entries(next.value).some(
+                    ([id, entry]) =>
+                      cliProxyDriver(entry) !== undefined &&
+                      entry.cliProxyError === undefined &&
+                      unavailable.has(ProviderInstanceId.make(id)),
+                  )
+                )
+                  return;
+                yield* Ref.set(configMapRef, next.value);
+                yield* reconcileWithR(next.value);
+              }),
+            )
+            .pipe(Effect.provideContext(driverContext)),
     reconcile,
     reloadSecrets,
     rebuild,
@@ -791,7 +824,8 @@ export const makeProviderInstanceRegistry = Effect.fn(
 
 export const layer = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
-  readonly configMap: ProviderInstanceConfigMap;
+  readonly configMap: RuntimeProviderConfigMap;
+  readonly refreshRuntimeConfigs?: Effect.Effect<Option.Option<RuntimeProviderConfigMap>>;
   readonly blockedReason?: BlockedReason | undefined;
 }): Layer.Layer<
   ProviderInstanceRegistry | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,

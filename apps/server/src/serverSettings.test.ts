@@ -1,3 +1,4 @@
+import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
 import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -334,9 +335,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const retiredCliConfig = { setupMode: "cli" };
       const retiredCliProfile = { shareProfile: false };
+      const saved = {
+        name: "openai_api_key",
+        value: "",
+        sensitive: true,
+        secret: { provider: "personal", reference: "op://vault/account/key" },
+      };
+      const retireEnv = (driver: "codex" | "claudeAgent", omit?: string) =>
+        Object.keys(competingCliEnvironment[driver])
+          .filter((name) => name !== omit)
+          .map((name) => ({ name, value: "", sensitive: false }));
       const providerInstances = {
         codex_work: {
           driver: "codex",
+          environment: [saved, ...retireEnv("codex", "OPENAI_API_KEY")],
           config: {
             homePath: "/native/codex",
             launchArgs: "--native",
@@ -345,12 +357,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
         codex_shadow: {
           driver: "codex",
+          environment: retireEnv("codex"),
           config: {
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_shadow", "cli"),
           },
         },
         codex_second: {
           driver: "codex",
+          environment: retireEnv("codex"),
           config: {
             binaryPath: "/native/bin/codex",
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_second", "cli"),
@@ -358,10 +372,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
         claude_work: {
           driver: "claudeAgent",
+          environment: retireEnv("claudeAgent"),
           config: { homePath: path.join(stateDir, "providers", "claude", "claude_work", "cli") },
         },
         claude_second: {
           driver: "claudeAgent",
+          environment: retireEnv("claudeAgent"),
           config: {
             binaryPath: "/native/bin/claude",
             homePath: path.join(stateDir, "providers", "claude", "claude_second", "cli"),
@@ -375,7 +391,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           projectSettingsFolded: true,
           providerInstances: {
             codex_work: {
-              ...providerInstances.codex_work,
+              driver: "codex",
+              environment: [saved],
               config: { ...providerInstances.codex_work.config, ...retiredCliConfig },
             },
             codex_shadow: {
@@ -387,7 +404,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               config: { binaryPath: "/native/bin/codex", ...retiredCliConfig },
             },
             claude_work: {
-              ...providerInstances.claude_work,
+              driver: "claudeAgent",
               config: {
                 ...providerInstances.claude_work.config,
                 ...retiredCliConfig,
@@ -406,7 +423,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         }),
       );
       const upgraded = yield* service.getSettings;
-      assert.deepEqual(upgraded.providerInstances, providerInstances);
+      assert.deepEqual<unknown>(upgraded.providerInstances, {
+        ...providerInstances,
+        codex_work: {
+          ...providerInstances.codex_work,
+          environment: [
+            { name: saved.name, value: saved.secret, sensitive: true },
+            ...retireEnv("codex", "OPENAI_API_KEY"),
+          ],
+        },
+      });
       const written = yield* fs.readFileString(settingsPath);
       assert.deepEqual(JSON.parse(written).providerInstances, providerInstances);
       const clean = JSON.stringify(JSON.parse(written), null, 4) + "\n";
@@ -421,6 +447,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(reloaded, upgraded);
       assert.equal(yield* fs.readFileString(settingsPath), clean);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+  it.effect(
+    "stores the CLI proxy client key separately and clears it on adding a destination",
+    () =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const key = "proxy-key-sentinel-do-not-send";
+        const addresses = ["https://proxy.example.test"];
+        const settings = yield* service.updateSettings({ cliProxy: { addresses, apiKey: key } });
+        assert.equal(settings.cliProxy?.apiKey, key);
+        const disk = yield* fs.readFileString(settingsPath);
+        assert.isFalse(disk.includes(key));
+        assert.deepEqual(JSON.parse(disk).cliProxy, { addresses, apiKey: SECRET_REDACTED });
+        const shown = ServerSettingsModule.redactServerSettingsForClient(settings, {
+          secretReferences: true,
+        });
+        assert.deepEqual(shown.cliProxy, { addresses, apiKey: SECRET_REDACTED });
+        assert.isFalse(JSON.stringify(shown).includes(key));
+        const changed = yield* service.updateSettings({
+          cliProxy: {
+            addresses: [...addresses, "https://other.example.test"],
+            apiKey: SECRET_REDACTED,
+          },
+        });
+        assert.equal(changed.cliProxy?.apiKey, "");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
@@ -2468,6 +2522,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.sync(() => {
       // Shipped clients decode these as strings. Each must be covered by the older-client case above.
       assert.deepEqual(strictSecretReferencePaths(ServerSettings.ast), [
+        "cliProxy.apiKey",
         "cloudSpeechCredentials.openai",
         "cloudSpeechCredentials.xai",
         "cloudSpeechCredentials.openrouter",

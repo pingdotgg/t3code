@@ -856,7 +856,8 @@ export const layer = Layer.effect(
         // Syncing first keeps a refresh right after a rebuild from probing the replaced instance.
         yield* manifestService.current.pipe(
           Effect.flatMap(({ updatedAt }) =>
-            syncLiveSourcesAndContinue.pipe(
+            instanceRegistryMutator.refreshRuntimeConfigs.pipe(
+              Effect.andThen(syncLiveSourcesAndContinue),
               Effect.andThen(Ref.get(liveSubsRef)),
               Effect.flatMap((instances) =>
                 Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
@@ -890,6 +891,7 @@ export const layer = Layer.effect(
       instanceId: ProviderInstanceId,
     ) {
       yield* refreshHostPath;
+      yield* instanceRegistryMutator.refreshRuntimeConfigs;
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
       if (!instance) {
