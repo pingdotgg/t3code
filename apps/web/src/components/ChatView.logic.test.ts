@@ -3,12 +3,12 @@ import * as session from "../state/session";
 import {
   environmentContextRecord,
   environmentContextReference,
-  attachmentContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import {
   formatComposerContextReference,
   threadContextRecord,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import {
   prepareRevertedMessageAttachments,
@@ -924,7 +924,7 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's inline image and mentions beside the existing draft", async () => {
+  it("restores the rewound message's thread and machine mentions beside the existing draft", async () => {
     const { state, projection } = projectionAtom();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
@@ -940,22 +940,10 @@ describe("waitForRevertedMessage", () => {
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
     useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
     const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
-    const attachment = {
-      type: "image" as const,
-      id: "uploaded-image",
-      name: "image.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    };
-    const imageRecord = attachmentContextRecord({ attachment, attachmentId: attachment.id });
-    using _fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
-    const withImage = (reference: string) => `Compare ${reference} with the previous design.`;
-    const sentPrompt = ensureInlineContextReferences(
-      withImage(formatComposerContextReference(imageRecord)),
-      [threadContextReference(mentioned), environmentContextReference(machine)],
-    ).trim();
+    const sentPrompt = ensureInlineContextReferences("Review", [
+      threadContextReference(mentioned),
+      environmentContextReference(machine),
+    ]).trim();
 
     const result = await rewindToMessage({
       message: {
@@ -966,8 +954,83 @@ describe("waitForRevertedMessage", () => {
         createdAt: "2026-03-29T00:00:10.000Z",
         updatedAt: "2026-03-29T00:00:10.000Z",
         text: sentPrompt,
-        attachments: [attachment],
-        context: { version: 1, records: [mentioned, machine, imageRecord] },
+        context: { version: 1, records: [mentioned, machine] },
+      },
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () => {
+        throw new Error("No attachment expected");
+      },
+      revertThreadCheckpoint: async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
+    expect(result).toEqual({ error: null, prompt });
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
+      prompt,
+      threadContexts: [drafted, mentioned],
+      environmentContexts: [machine],
+    });
+  });
+
+  it("restores the rewound message's inline image chip pointing at the restored image", async () => {
+    const { state, projection } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    const record = {
+      version: 1 as const,
+      kind: "image" as const,
+      contextId: toKindScopedComposerContextId("image", "draft-image"),
+      label: "red.png",
+      attachmentId: "sent-image",
+      name: "red.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    const result = await rewindToMessage({
+      message: {
+        id: messageId,
+        role: "user",
+        runId: projection.messages[0]!.runId,
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: `Look at this image ${formatComposerContextReference(record)} and describe it`,
+        attachments: [
+          {
+            type: "image",
+            id: "sent-image",
+            name: "red.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+          },
+        ],
+        context: { version: 1, records: [record] },
       },
       environmentId: threadRef.environmentId,
       routeThreadRef: threadRef,
@@ -978,7 +1041,7 @@ describe("waitForRevertedMessage", () => {
       draftTarget: threadRef,
       composerHasPendingAttachments: false,
       createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/attachment/image.png", expiresAt: 0 }),
+        AsyncResult.success({ relativeUrl: "/attachment/red.png", expiresAt: 0 }),
       revertThreadCheckpoint: async () => {
         appAtomRegistry.set(state, {
           data: Option.some({
@@ -997,25 +1060,14 @@ describe("waitForRevertedMessage", () => {
     });
 
     const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
-    expect(draft.images).toHaveLength(1);
-    const restoredImage = draft.images[0]!;
-    expect(restoredImage.id).not.toBe(attachment.id);
-    const restoredPrompt = sentPrompt.replace(
-      formatComposerContextReference(imageRecord),
-      formatComposerContextReference(
-        attachmentContextRecord({
-          attachment: restoredImage,
-          attachmentId: restoredImage.id,
-        }),
-      ),
-    );
-    const prompt = `${draftPrompt}\n\n${restoredPrompt}`;
+    const [image] = draft.images;
+    const prompt = `Look at this image ${formatComposerContextReference({
+      kind: "image",
+      contextId: toKindScopedComposerContextId("image", image!.id),
+      label: "red.png",
+    })} and describe it`;
     expect(result).toEqual({ error: null, prompt });
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-      prompt,
-      threadContexts: [drafted, mentioned],
-      environmentContexts: [machine],
-    });
+    expect(draft.prompt).toBe(prompt);
   });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {

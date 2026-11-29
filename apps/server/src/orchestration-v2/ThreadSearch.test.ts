@@ -987,6 +987,35 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     }),
   );
 
+  it.effect("reads an escaped link label with a parenthesised address as its text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:dunlin");
+      const linked = ThreadId.make("thread:dunlin-linked");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(linked, project),
+          message(
+            linked,
+            "dunlin-linked",
+            "user",
+            "Open [\\_\\_dunlin\\_\\_.py](https://dunlin.dev/wiki/Dunlin_(bird)/sandpiper) now",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // The thread shows "Open __dunlin__.py now", so no part of the address can be found.
+      assert.deepEqual((yield* search.search({ query: "sandpiper" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "__dunlin__" })).matches.map((match) => match.snippet),
+        ["Open __dunlin__.py now"],
+      );
+    }),
+  );
+
   it.effect("reads links with bracketed labels or parenthesised addresses as their text", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

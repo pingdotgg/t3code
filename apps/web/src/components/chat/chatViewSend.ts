@@ -1,6 +1,5 @@
 import {
   CommandId,
-  type ComposerContextId,
   type EnvironmentId,
   type ModelSelection,
   type ScopedThreadRef,
@@ -35,10 +34,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -53,6 +49,8 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
+import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -254,8 +252,8 @@ export async function rewindToMessage(input: {
       });
     }
     const images: ComposerImageAttachment[] = [];
-    const restoredImagesByAttachmentId = new Map<string, ComposerImageAttachment>();
     const restoredFiles: ComposerFileAttachment[] = [];
+    const chipsByAttachmentId = new Map<string, string>();
     files.forEach((file, index) => {
       const attachment = {
         id: randomUUID(),
@@ -265,6 +263,7 @@ export async function rewindToMessage(input: {
         file,
       };
       const original = message.attachments?.[index];
+      let reference;
       if (original?.type === "image") {
         const image = {
           ...attachment,
@@ -272,24 +271,26 @@ export async function rewindToMessage(input: {
           previewUrl: URL.createObjectURL(file),
         };
         images.push(image);
-        restoredImagesByAttachmentId.set(original.id, image);
+        reference = imageContextReference(image);
       } else {
-        restoredFiles.push({ ...attachment, type: "file" });
+        const restoredFile = { ...attachment, type: "file" as const };
+        restoredFiles.push(restoredFile);
+        reference = fileContextReference(restoredFile);
       }
+      if (original) chipsByAttachmentId.set(original.id, formatInlineContextReference(reference));
     });
-    const acceptedImageIds = new Set(
-      store.addImages(draftTarget, images, { allowDuplicates: true }),
+    // The sent text names attachments by their old chip ids; point those chips at the copies.
+    const attachmentChips = new Map(
+      (message.context?.records ?? []).flatMap((record) => {
+        const chip =
+          (record.kind === "image" || record.kind === "file") && "attachmentId" in record
+            ? chipsByAttachmentId.get(record.attachmentId)
+            : undefined;
+        return chip === undefined ? [] : [[record.contextId, chip] as const];
+      }),
     );
-    const imageContextIds = new Map<ComposerContextId, ComposerContextId>();
-    for (const record of message.context?.records ?? []) {
-      if (record.kind !== "image" || !("attachmentId" in record)) continue;
-      const image = restoredImagesByAttachmentId.get(record.attachmentId);
-      if (image && acceptedImageIds.has(image.id)) {
-        imageContextIds.set(record.contextId, toKindScopedComposerContextId("image", image.id));
-      }
-    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, imageContextIds);
+    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
@@ -302,6 +303,7 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
+    store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
