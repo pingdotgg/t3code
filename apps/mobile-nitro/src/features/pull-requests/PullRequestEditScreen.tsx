@@ -11,6 +11,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
+import {
+  PullRequestCompletionSuggestions,
+  usePullRequestCompletions,
+} from "./PullRequestCompletions.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
@@ -37,6 +41,13 @@ export function PullRequestEditScreen() {
         : (pr?.body ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
+  // Titles take no mentions or references, as in apps/mobile.
+  const completions = usePullRequestCompletions({
+    environmentId: params.environmentId,
+    projectId: params.projectId,
+    support: params.field === "title" ? null : (pr?.capabilities ?? null),
+    onChangeText: setDraft,
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -120,6 +131,7 @@ export function PullRequestEditScreen() {
       <ScrollViewContent
         layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
       >
+        <PullRequestCompletionSuggestions completions={completions} />
         <View
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
@@ -130,10 +142,10 @@ export function PullRequestEditScreen() {
             // Keyed so the host's copy fills the field once it loads.
             <TextInput
               key="loaded"
+              {...completions.inputProps}
               multiline={params.field !== "title"}
               defaultValue={value}
               placeholder={params.field === "title" ? "Title" : "Write in Markdown…"}
-              onTextChanged={(change) => setDraft(change.text)}
               layout={
                 params.field === "title"
                   ? { height: 44 }

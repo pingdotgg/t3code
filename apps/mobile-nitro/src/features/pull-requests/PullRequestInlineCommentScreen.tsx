@@ -12,6 +12,10 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
 import { TextButton } from "../forge/ForgeUI.tsx";
+import {
+  PullRequestCompletionSuggestions,
+  usePullRequestCompletions,
+} from "./PullRequestCompletions.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { reviewPositionLabel } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -33,6 +37,12 @@ export function PullRequestInlineCommentScreen() {
   const detailError =
     detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
   const permissions = usePullRequestPermissions(params.environmentId, pr);
+  const completions = usePullRequestCompletions({
+    environmentId: params.environmentId,
+    projectId: params.projectId,
+    support: pr?.capabilities ?? null,
+    onChangeText: setBody,
+  });
   const stale = pr !== null && pr.headSha !== params.headSha;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -109,6 +119,7 @@ export function PullRequestInlineCommentScreen() {
             {params.code}
           </Text>
         </View>
+        <PullRequestCompletionSuggestions completions={completions} />
         <View
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
@@ -116,10 +127,10 @@ export function PullRequestInlineCommentScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
+            {...completions.inputProps}
             multiline
             defaultValue={body}
             placeholder="Write feedback on this line…"
-            onTextChanged={(change) => setBody(change.text)}
             layout={{ height: undefined, minHeight: 128, maxHeight: 320 }}
           />
         </View>

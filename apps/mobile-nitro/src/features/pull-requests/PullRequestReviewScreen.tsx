@@ -18,6 +18,10 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTerm } from "./pullRequestActions.ts";
+import {
+  PullRequestCompletionSuggestions,
+  usePullRequestCompletions,
+} from "./PullRequestCompletions.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { reviewPositionLabel } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -45,6 +49,12 @@ export function PullRequestReviewScreen() {
     store.update((draft) =>
       reviewing ? { ...draft, summary: text } : { ...draft, comment: text },
     );
+  const completions = usePullRequestCompletions({
+    environmentId: params.environmentId,
+    projectId: params.projectId,
+    support: pr?.capabilities ?? null,
+    onChangeText: setBody,
+  });
   const lineComments = store.draft.comments;
   const stale = pr !== null && lineComments.some((comment) => comment.headSha !== pr.headSha);
   const canSubmitComments = lineComments.length === 0 || permissions.canInlineComment;
@@ -166,6 +176,7 @@ export function PullRequestReviewScreen() {
         <Text fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
           {reviewing ? "Summary" : "Comment"}
         </Text>
+        <PullRequestCompletionSuggestions completions={completions} />
         <View
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
@@ -173,6 +184,7 @@ export function PullRequestReviewScreen() {
           <TextInput
             // Remounts with the saved draft once the file is read.
             key={store.ready ? "ready" : "loading"}
+            {...completions.inputProps}
             multiline
             defaultValue={body}
             placeholder={
@@ -182,7 +194,6 @@ export function PullRequestReviewScreen() {
                   : "Summarize your review…"
                 : "Write a comment…"
             }
-            onTextChanged={(change) => setBody(change.text)}
             layout={{ height: undefined, minHeight: 144, maxHeight: 320 }}
           />
         </View>
