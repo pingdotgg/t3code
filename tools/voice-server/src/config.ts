@@ -17,6 +17,11 @@ export type Config = {
   readonly t3Command: string;
   /** Tried in this order; a failing engine hands the recording to the next. Default: cloud, local. */
   readonly engines?: ReadonlyArray<EngineName>;
+  /**
+   * false: no preview text while someone records, so whisper runs only as the fallback engine.
+   * The preview audio still arrives, so the final upload stays short. Default: true.
+   */
+  readonly livePreview?: boolean;
   readonly cloud?: CloudConfig;
 };
 
@@ -30,6 +35,10 @@ export type CloudConfig = {
 };
 
 export const DEFAULT_ENGINES: ReadonlyArray<EngineName> = ["cloud", "local"];
+/** The preview needs this host's whisper.cpp, and the config can turn it off. */
+export const showsLivePreview = (config: Config, runsWhisper: boolean): boolean =>
+  runsWhisper && config.livePreview !== false;
+
 export const DEFAULT_CLOUD_URL = "https://gils-voice.gils.workers.dev";
 export const defaultTokenFile = (): string =>
   NodePath.join(NodeOS.homedir(), ".gils-hosts", "token");
