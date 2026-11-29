@@ -8,6 +8,7 @@ import { ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SlackMentionButton } from "./mention/SlackMentionButton";
 import { safeLinkUrl } from "./slackMrkdwn";
 
 export type SlackConversationActionsPlacement = "header" | "footer" | "row";
@@ -23,38 +24,62 @@ interface SlackConversationActionsProps {
   readonly placement: SlackConversationActionsPlacement;
 }
 
-export function SlackConversationActions({ permalink, placement }: SlackConversationActionsProps) {
+export function SlackConversationActions({
+  environmentId,
+  conversation,
+  summary,
+  permalink,
+  readable,
+  placement,
+}: SlackConversationActionsProps) {
   const gt = useGT();
   const href = permalink === null ? null : safeLinkUrl(permalink);
-  if (href === null) return null;
-  const link = <a href={href} target="_blank" rel="noopener noreferrer" />;
+  if (!readable && href === null) return null;
+  const link = href === null ? null : <a href={href} target="_blank" rel="noopener noreferrer" />;
+  const mention = readable ? (
+    <SlackMentionButton
+      environmentId={environmentId}
+      conversation={conversation}
+      summary={summary}
+      permalink={href}
+      variant={placement === "row" ? "icon" : "filled"}
+    />
+  ) : null;
 
   if (placement === "row") {
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt("Open in Slack")}
-              render={link}
-            />
-          }
-        >
-          <ExternalLinkIcon aria-hidden className="size-3.5" />
-        </TooltipTrigger>
-        <TooltipPopup>{gt("Open in Slack")}</TooltipPopup>
-      </Tooltip>
+      <>
+        {mention}
+        {link === null ? null : (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("Open in Slack")}
+                  render={link}
+                />
+              }
+            >
+              <ExternalLinkIcon aria-hidden className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup>{gt("Open in Slack")}</TooltipPopup>
+          </Tooltip>
+        )}
+      </>
     );
   }
 
   return (
     <div className="flex items-center gap-2">
-      <Button size="sm" variant="outline" render={link}>
-        <ExternalLinkIcon aria-hidden />
-        {gt("Open in Slack")}
-      </Button>
+      {mention}
+      {link === null ? null : (
+        <Button size="sm" variant="outline" render={link}>
+          <ExternalLinkIcon aria-hidden />
+          {gt("Open in Slack")}
+        </Button>
+      )}
     </div>
   );
 }
