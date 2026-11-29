@@ -39,6 +39,8 @@ interface Interpreter {
   readonly scriptFileOptions?: ReadonlySet<string>;
   /** A script file named `-` is read from stdin. */
   readonly stdinScriptFile?: boolean;
+  /** An inline script given as `-` is read from stdin. */
+  readonly stdinInline?: boolean;
   readonly stdin: "always" | "without-script-file" | "never";
   readonly positionalScript?: number;
   readonly repeatable?: boolean;
@@ -161,6 +163,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     valueOptions: new Set(["-executionpolicy", "-workingdirectory", "-windowstyle"]),
     scriptFileOptions: new Set(["-f", "-file", "-encodedcommand"]),
     stdinScriptFile: true,
+    stdinInline: true,
     stdin: "never",
     ignoreCase: true,
   },
@@ -369,8 +372,8 @@ function commandScripts(
       scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, script.start) });
     }
     readsStdinScript =
-      (interpreter.stdin !== "never" || found.useStdin === true) &&
-      (found.useStdin || (found.scripts.length === 0 && !found.scriptFromFile));
+      found.useStdin === true ||
+      (interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile);
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
@@ -454,8 +457,7 @@ function interpreterArgs(
       }
       if (interpreter.inline(name)) {
         const next = args[index + 1];
-        // pwsh's `-Command -` reads the script from stdin.
-        if (interpreter.language === "powershell" && (value ?? next?.value) === "-") {
+        if (interpreter.stdinInline && (value ?? next?.value) === "-") {
           useStdin = true;
           if (value === undefined) index += 1;
           continue;
