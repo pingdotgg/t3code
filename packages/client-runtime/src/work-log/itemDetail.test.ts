@@ -70,10 +70,23 @@ describe("tool image output parsing", () => {
         expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
-      for (const structuredContent of [null, {}, [], ""]) {
-        const item = toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] });
-        expect(turnItemOutputText(item)).toBe("Sunny");
+      for (const structuredContent of [null, {}, [], "", undefined]) {
+        expect(turnItemOutputText(toolItem({ structuredContent, content }))).toBe(
+          shape === "image-only" ? null : shape === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
+        );
+        expect(
+          turnItemOutputText(
+            toolItem({ structuredContent, content: [{ type: "text", text: "   " }] }),
+          ),
+        ).toBeNull();
       }
+      const unrecognized = {
+        structuredContent: null,
+        content: [{ type: "audio", data: "abc" }],
+      };
+      expect(turnItemOutputText(toolItem(unrecognized))).toBe(
+        JSON.stringify(unrecognized, null, 2),
+      );
       expect(
         turnItemOutputText(
           toolItem({
