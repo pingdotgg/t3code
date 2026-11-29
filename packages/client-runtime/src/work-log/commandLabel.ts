@@ -244,12 +244,15 @@ function shellCommandArgumentIndex(
     const takesValue = attachesName
       ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
       : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
+    const flags = attachesName ? option.split("o", 1)[0]! : option;
+    const hasShortCommand = /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags);
+    if (hasShortCommand && shell !== "fish") {
+      index += attachesName ? Number(takesValue) : (flags.match(/[oO]/g)?.length ?? 0);
+    } else if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
       index += 1;
       continue;
     }
-    const flags = attachesName ? option.split("o", 1)[0]! : option;
-    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags)) {
+    if (option === "--command" || hasShortCommand) {
       // fish takes the next token as the script even when it is `--`.
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
     }
