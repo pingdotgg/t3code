@@ -38,6 +38,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -3006,6 +3007,80 @@ it.effect(
         },
       ]);
     }),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "ProviderSessionManagerV2 keeps MCP servers that reference an empty login-shell export",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const shell = path.join(dir, "sh");
+      yield* fs.writeFileString(
+        shell,
+        "#!/bin/sh\nexport T3_SWEEP_OPTIONAL=''\nexport T3_SWEEP_PROFILE='local'\nunset T3_SWEEP_MISSING\nexec /bin/sh -c \"$2\"\n",
+      );
+      yield* fs.chmod(shell, 0o755);
+
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        mcpServers: {
+          docs: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "docs-mcp",
+              args: [],
+              env: [{ name: "PROFILE", value: "${T3_SWEEP_PROFILE}", sensitive: false }],
+            },
+          },
+          missing: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "missing-mcp",
+              args: [],
+              env: [{ name: "MISSING", value: "${T3_SWEEP_MISSING}", sensitive: false }],
+            },
+          },
+          tracker: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "tracker-mcp",
+              args: [],
+              env: [{ name: "OPTIONAL", value: "${T3_SWEEP_OPTIONAL}", sensitive: false }],
+            },
+          },
+        },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { SHELL: shell }),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+
+      assert.deepEqual(captured?.tools?.servers, [
+        {
+          name: "docs",
+          transport: {
+            type: "stdio",
+            command: "docs-mcp",
+            args: [],
+            env: [{ name: "PROFILE", value: "local", sensitive: false }],
+          },
+        },
+        {
+          name: "tracker",
+          transport: {
+            type: "stdio",
+            command: "tracker-mcp",
+            args: [],
+            env: [{ name: "OPTIONAL", value: "", sensitive: false }],
+          },
+        },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("ProviderSessionManagerV2 revokes MCP credentials when release persistence fails", () =>
