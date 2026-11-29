@@ -196,7 +196,12 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
         // Without an event, JS would keep its loading state over a surface that never fills.
         post {
           if (generation == rowsDecodeGeneration) {
-            onDebug(mapOf("message" to "rows-decode-failed", "error" to (error.message ?: "layout failed")))
+            onDebug(
+              mapOf(
+                "message" to "rows-decode-failed",
+                "error" to (error.message ?: "layout failed"),
+              ),
+            )
           }
         }
         return@execute
@@ -1201,8 +1206,15 @@ private class DiffCanvasView(context: Context) : View(context) {
       val deletions = if (row.deletions > 0) "\u2212${formatDiffCount(row.deletions)}" else null
       val additionsWidth = additions?.let(boldTextPaint::measureText) ?: 0f
       val deletionsWidth = deletions?.let(boldTextPaint::measureText) ?: 0f
-      val gap = if (additions != null && deletions != null) FILE_HEADER_COUNT_GAP_DP * density else 0f
-      FileHeaderCounts(additions, additionsWidth, deletions, deletionsWidth, additionsWidth + gap + deletionsWidth)
+      val hasBothCounts = additions != null && deletions != null
+      val gap = if (hasBothCounts) FILE_HEADER_COUNT_GAP_DP * density else 0f
+      FileHeaderCounts(
+        additions,
+        additionsWidth,
+        deletions,
+        deletionsWidth,
+        additionsWidth + gap + deletionsWidth
+      )
     }
   }
 
@@ -1486,7 +1498,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     val additionsWidth: Float,
     val deletions: String?,
     val deletionsWidth: Float,
-    val width: Float,
+    val width: Float
   )
 
   private data class FileHeaderPathLayout(
