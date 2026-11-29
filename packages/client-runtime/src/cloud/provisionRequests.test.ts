@@ -172,6 +172,22 @@ describe("draft provisioning requests", () => {
     expect(store.reserve("draft-2", request)).toEqual(other);
   });
 
+  it("forgets live requests whose draft is gone and keeps cancelled ones for disposal", () => {
+    const { records, storage } = memoryStorage();
+    const store = createStore(storage);
+    const kept = store.reserve("draft-live", request);
+    store.reserve("draft-promoted", request);
+    store.reserve("draft-deleted", request);
+    store.cancel("draft-deleted");
+    store.forgetOrphans((draftId) => draftId === "draft-live");
+    expect(Object.keys(JSON.parse(records.get(PROVISION_REQUESTS_STORAGE_KEY)!)).sort()).toEqual([
+      "draft-deleted",
+      "draft-live",
+    ]);
+    expect(store.current("draft-live")).toEqual(kept);
+    expect(store.current("draft-promoted")).toBe(null);
+  });
+
   it("keeps a completed send successful when request cleanup cannot be persisted", () => {
     const { storage } = memoryStorage();
     let writable = true;

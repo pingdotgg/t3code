@@ -109,7 +109,7 @@ describe("draft deletion and promotion", () => {
     ).toEqual([draftId]);
   });
 
-  it("keeps an environment when its draft is promoted into a thread", async () => {
+  it("forgets the request but keeps the environment when its draft is promoted into a thread", async () => {
     const draftId = DraftId.make("promoted-draft");
     reserveProvisionRequest(draftId, request);
     const store = useComposerDraftStore.getState();
@@ -124,7 +124,8 @@ describe("draft deletion and promotion", () => {
       scopeThreadRef(environmentId, ThreadId.make("promotion-thread")),
     );
     store.finalizePromotedDraftThread(draftId);
-    expect(isProvisionRequestActive(draftId)).toBe(true);
+    expect(isProvisionRequestActive(draftId)).toBe(false);
+    expect(JSON.parse(persisted.get("t3code:draft-provision-requests:v1")!)).toEqual({});
     const dispose = vi.fn(async () => ({ kind: "disposed" as const }));
     expect(await drainProvisionCancellations(dispose)).toEqual([]);
     expect(dispose).not.toHaveBeenCalled();
