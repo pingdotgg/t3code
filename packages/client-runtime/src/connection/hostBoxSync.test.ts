@@ -17,6 +17,7 @@ import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.
 import {
   chatShellSnapshot,
   planHostBoxSync,
+  savedBoxQuestion,
   withHostChat,
   withPullRequestsLoaded,
 } from "./hostBoxSync.ts";
@@ -249,6 +250,24 @@ describe("planHostBoxSync", () => {
       { _tag: "Reseed", environmentId: "older", chat: chat(7) },
       { _tag: "Reseed", environmentId: "uncached", chat: chat(2) },
     ]);
+  });
+});
+
+describe("savedBoxQuestion", () => {
+  it("asks about every saved environment except a box already marked missing", () => {
+    const entries = new Map([
+      saved("live"),
+      saved("unpaired", { paired: false }),
+      saved("already-missing", { missing: true }),
+      saved("remote", { managerId: null }),
+    ]);
+    expect(savedBoxQuestion(entries)).toEqual({
+      environmentIds: ["live", "unpaired", "remote"],
+      addresses: [
+        { environmentId: "live", httpBaseUrl: "https://live.example.test" },
+        { environmentId: "remote", httpBaseUrl: "https://remote.example.test" },
+      ],
+    });
   });
 });
 

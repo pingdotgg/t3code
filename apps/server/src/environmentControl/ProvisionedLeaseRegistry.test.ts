@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - lease tests use fixed timestamps.
+// @effect-diagnostics globalDate:off globalDateInEffect:off - lease tests use fixed timestamps.
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -7,10 +7,12 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { createProvisionedChatStore, ownerChat } from "./provisionedChats.ts";
 import {
   createProvisionedLeaseRegistry,
   type ProvisionedLeaseRegistry,
 } from "./ProvisionedLeaseRegistry.ts";
+import { boxShell, boxThread } from "./shellTestFixture.ts";
 
 const withRegistry = (
   body: (registry: ProvisionedLeaseRegistry, second: ProvisionedLeaseRegistry) => Promise<void>,
@@ -283,4 +285,86 @@ it.effect(
       expect((await second.findById("late"))?.removedAt).toBeUndefined();
       expect(await first.markRemoved("late")).toBeNull();
     }),
+);
+
+const DAY_MS = 86_400_000;
+
+it.effect("drops disposed leases and their chats once retention passes, and nothing else", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = new Date("2026-11-29T12:00:00.000Z");
+    const ago = (days: number) => new Date(now.getTime() - days * DAY_MS);
+    const legacy = JSON.stringify([
+      {
+        leaseId: "imported",
+        sandboxId: "imported-box",
+        providerInstanceId: "codex",
+        state: "disposed",
+        owner: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-01T00:15:00.000Z",
+      },
+    ]);
+    const registry = createProvisionedLeaseRegistry(sql, legacy);
+    const chats = createProvisionedChatStore(sql);
+    yield* Effect.promise(async () => {
+      for (const [leaseId, days] of [
+        ["old-disposed", 45],
+        ["fresh-disposed", 2],
+        ["old-active", 45],
+        ["old-removed", 45],
+        ["old-missing", 45],
+      ] as const) {
+        const registered = { leaseId, sandboxId: `${leaseId}-box`, providerInstanceId: "codex" };
+        await registry.register({ ...registered, now: ago(days) });
+        const chat = ownerChat(
+          boxShell([boxThread(`${leaseId}-thread`, "project-app", "Chat")]),
+          `${leaseId}-thread`,
+        );
+        if (!chat) throw new Error("the fixture shell holds the thread");
+        await chats.record(leaseId, chat);
+      }
+      await registry.markDisposed("old-disposed", ago(45));
+      await registry.markDisposed("fresh-disposed", ago(2));
+      await registry.markRemoved("old-removed", ago(45));
+      await registry.markMissing("old-missing", ago(45));
+    });
+
+    expect(yield* Effect.promise(() => registry.pruneDisposed(now))).toBe(1);
+
+    const left = yield* Effect.promise(async () => ({
+      leases: await Promise.all(
+        [
+          "old-disposed",
+          "fresh-disposed",
+          "old-active",
+          "old-removed",
+          "old-missing",
+          "imported",
+        ].map(
+          async (leaseId) => [leaseId, (await registry.findById(leaseId))?.state ?? null] as const,
+        ),
+      ),
+      chats: [...(await chats.heldThreads()).keys()].toSorted(),
+    }));
+    expect(left.leases).toEqual([
+      ["old-disposed", null],
+      ["fresh-disposed", "disposed"],
+      ["old-active", "active"],
+      ["old-removed", "removed"],
+      ["old-missing", "missing"],
+      // An imported JSON lease is read back at every start, so dropping it would revive it.
+      ["imported", "disposed"],
+    ]);
+    expect(left.chats).toEqual(["fresh-disposed", "old-active", "old-missing", "old-removed"]);
+    expect(
+      yield* Effect.promise(() => registry.pruneDisposed(now)),
+      "a second pass finds nothing left",
+    ).toBe(0);
+    expect(
+      yield* Effect.promise(() => registry.pruneDisposed(new Date(now.getTime() + 60 * DAY_MS))),
+      "a later pass drops the lease that has since aged out",
+    ).toBe(1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)))),
 );
