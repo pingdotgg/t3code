@@ -1,3 +1,4 @@
+import { topLevelIndentedCodeLines } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -382,6 +383,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   };
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
+  let indentedCodeLines: ReadonlySet<number> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -403,6 +405,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       openFence = null;
     }
     const fenceMatch = FENCE_PATTERN.exec(line);
+    if (
+      openFence === null &&
+      fenceMatch !== null &&
+      INDENTED_CODE_PATTERN.test(line) &&
+      (indentedCodeLines !== undefined || LIST_ITEM_PATTERN.test(line)) &&
+      (indentedCodeLines ??= topLevelIndentedCodeLines(body)).has(index + 1)
+    ) {
+      markdown.push(line);
+      continue;
+    }
     // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
     // A span that runs past this line is left an opener, so its lines stay out of media.
     const isInlineCode =
