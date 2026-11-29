@@ -151,7 +151,7 @@ export function buildWindowsThreadToastXml({
   const escapedActionLabel = escapeXml(stripInvalidXmlChars(actionLabel));
 
   return (
-    `<toast launch="type=action&amp;action=0&amp;tag=${escapedId}">` +
+    `<toast scenario="reminder" launch="type=action&amp;action=0&amp;tag=${escapedId}">` +
     `<visual><binding template="ToastGeneric"><text>${escapedTitle}</text>${bodyNode}</binding></visual>` +
     `<audio silent="true"/>` +
     `<actions><action activationType="foreground" arguments="type=action&amp;action=0&amp;tag=${escapedId}" content="${escapedActionLabel}"/></actions>` +

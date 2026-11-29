@@ -338,7 +338,9 @@ describe("buildWindowsThreadToastXml", () => {
       actionLabel: `Open & <view> "thread"`,
     });
 
-    expect(xml).toContain(`launch="type=action&amp;action=0&amp;tag=t3a-1"`);
+    expect(xml).toContain(
+      `<toast scenario="reminder" launch="type=action&amp;action=0&amp;tag=t3a-1">`,
+    );
     expect(xml).toContain(`<text>A &amp; &lt;B&gt; &quot;C&quot; &apos;D&apos;\t\n\r</text>`);
     expect(xml).toContain(
       `<text>Line 1 &lt;tag&gt; &amp; &apos;quote&apos; &quot;double&quot;</text>`,
@@ -347,7 +349,6 @@ describe("buildWindowsThreadToastXml", () => {
     expect(xml).toContain(
       `<actions><action activationType="foreground" arguments="type=action&amp;action=0&amp;tag=t3a-1" content="Open &amp; &lt;view&gt; &quot;thread&quot;"/></actions>`,
     );
-    expect(xml).not.toContain(`scenario="reminder"`);
     expect(xml).not.toMatch(/Close|Dismiss/i);
 
     const noBodyXml = buildWindowsThreadToastXml({

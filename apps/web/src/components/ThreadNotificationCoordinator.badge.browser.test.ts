@@ -859,7 +859,7 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     tag: WINDOWS_THREAD_NOTIFICATION_TAG,
     silent: true,
     renotify: true,
-    requireInteraction: false,
+    requireInteraction: true,
     actions: [{ action: "open-thread", title: "Open thread" }],
     data: { environmentId: "one", threadId: "thread-a", url: "/one/thread-a" },
   });
@@ -928,7 +928,7 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     tag: WINDOWS_THREAD_NOTIFICATION_TAG,
     silent: true,
     renotify: true,
-    requireInteraction: false,
+    requireInteraction: true,
     data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
   });
 
@@ -945,7 +945,7 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     tag: WINDOWS_THREAD_NOTIFICATION_TAG,
     silent: true,
     renotify: true,
-    requireInteraction: false,
+    requireInteraction: true,
     data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
   });
 
@@ -981,7 +981,7 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
     tag: WINDOWS_THREAD_NOTIFICATION_TAG,
     silent: true,
     renotify: true,
-    requireInteraction: false,
+    requireInteraction: true,
   });
 
   state.shells.set(

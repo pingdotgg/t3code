@@ -343,7 +343,7 @@ export function startThreadNotifications(
           tag: WINDOWS_THREAD_NOTIFICATION_TAG,
           silent: true,
           renotify: true,
-          requireInteraction: false,
+          requireInteraction: true,
         };
         const notification = new Notification(title, options);
         activeWindowsWebNotification = { notification, environmentId, threadId };
@@ -383,7 +383,7 @@ export function startThreadNotifications(
         tag: WINDOWS_THREAD_NOTIFICATION_TAG,
         silent: true,
         renotify: true,
-        requireInteraction: false,
+        requireInteraction: true,
         data: {
           environmentId,
           threadId,
