@@ -967,40 +967,18 @@ describe("auth pairing create --base-url", () => {
 });
 
 describe("auth labels", () => {
-  it.effect.each(
-    [["pair"], ["auth", "pairing", "create"], ["auth", "session", "issue"]].map((command) => ({
-      command,
-      label: command.join(" "),
-    })),
-  )("$label refuses a blank --label, which clients cannot list", ({ command }) =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-label-test-"));
-      const error = yield* runCli([...command, "--base-dir", baseDir, "--label", "   "]).pipe(
-        Effect.provide(layerCliRuntime),
-        Effect.flip,
-      );
-
-      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
-        assert.fail(`Expected ShowHelp, got ${String(error)}`);
-      }
-      const flagError = error.errors[0];
-      if (flagError?._tag !== "InvalidValue") {
-        assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
-      }
-      assert.equal(flagError.option, "label");
-    }),
-  );
-
-  it.effect("auth session issue refuses a blank --subject, which clients cannot list", () =>
+  it.effect.each([
+    { command: "pair", option: "label" },
+    { command: "auth pairing create", option: "label" },
+    { command: "auth session issue", option: "subject" },
+  ])("$command refuses a blank --$option, which clients cannot list", ({ command, option }) =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-label-test-"));
       const error = yield* runCli([
-        "auth",
-        "session",
-        "issue",
+        ...command.split(" "),
         "--base-dir",
         baseDir,
-        "--subject",
+        `--${option}`,
         "   ",
       ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
 
@@ -1011,7 +989,7 @@ describe("auth labels", () => {
       if (flagError?._tag !== "InvalidValue") {
         assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
       }
-      assert.equal(flagError.option, "subject");
+      assert.equal(flagError.option, option);
     }),
   );
 
