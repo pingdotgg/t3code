@@ -1,3 +1,8 @@
+import * as NodeURL from "node:url";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
 // @effect-diagnostics nodeBuiltinImport:off - the test runs a real TLS h2 server to see which protocol fetch negotiates.
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
@@ -90,6 +95,70 @@ describe("installHttp1FetchDispatcher", () => {
         installHttp1FetchDispatcher();
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
+  );
+});
+
+const runNode = Effect.fnUntraced(function* (args: Array<string>, env?: Record<string, string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make(process.execPath, args, {
+      env,
+      cwd: NodeURL.fileURLToPath(new URL("../", import.meta.url)),
+    }),
+  );
+  return yield* Effect.all(
+    {
+      stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+      stderr: child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      exitCode: child.exitCode.pipe(Effect.map(Number)),
+    },
+    { concurrency: "unbounded" },
+  );
+}, Effect.scoped);
+
+describe("keepOutboundFetchOnHttp1", () => {
+  it.effect.each([false, true])(
+    "defers undici until concurrent first fetches (env proxy: %s)",
+    (proxy) =>
+      Effect.gen(function* () {
+        if (!builtinFetchUsesHttp2(process.versions.undici)) return;
+        const child = yield* runNode(
+          [
+            ...(proxy ? ["--use-env-proxy"] : []),
+            "--input-type=module",
+            "--eval",
+            `
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import * as tls from "node:tls";
+import { keepOutboundFetchOnHttp1 } from ${JSON.stringify(new URL("./outboundHttp.ts", import.meta.url).href)};
+const require = createRequire(import.meta.url);
+const loaded = () => Object.keys(require.cache).some(path => path.includes("/undici/"));
+tls.setDefaultCACertificates([${JSON.stringify(TEST_CERT)}]);
+const originalFetch = globalThis.fetch;
+keepOutboundFetchOnHttp1();
+assert.equal(loaded(), false);
+const lazyFetch = globalThis.fetch;
+const versions = await Promise.all([lazyFetch(${JSON.stringify(origin)}), lazyFetch(${JSON.stringify(origin)})].map(async response => (await response).text()));
+assert.deepEqual(versions, ["1.1", "1.1"]);
+assert.equal(loaded(), true);
+assert.equal(globalThis.fetch, originalFetch);
+const undici = require("undici");
+const dispatcher = undici.getGlobalDispatcher();
+${proxy ? 'assert.equal(dispatcher.constructor.name, "EnvHttpProxyAgent");' : ""}
+assert.equal(await (await lazyFetch(${JSON.stringify(origin)})).text(), "1.1");
+assert.equal(undici.getGlobalDispatcher(), dispatcher);
+await dispatcher.close();
+`,
+          ],
+          {
+            HTTP_PROXY: "http://127.0.0.1:1",
+            HTTPS_PROXY: "http://127.0.0.1:1",
+            NO_PROXY: "127.0.0.1",
+          },
+        );
+        expect(child.exitCode, child.stderr).toBe(0);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

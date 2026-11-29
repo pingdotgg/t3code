@@ -96,6 +96,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
+    readonly hasProjects: Effect.Effect<boolean, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
@@ -325,6 +326,11 @@ export const make = Effect.gen(function* () {
     apply,
     get,
     list,
+    // Background polling can inspect an empty store without starting a reader worker.
+    hasProjects: sql`SELECT 1 FROM projection_projects LIMIT 1`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      mapError("hasProjects"),
+    ),
     findActiveByWorkspaceRoot,
     getShell: Effect.fn("ProjectStoreV2.getShell")(function (projectId) {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));

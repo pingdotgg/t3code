@@ -137,6 +137,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         }),
       }),
       Layer.mock(ProjectStore.ProjectStoreV2)({
+        hasProjects: Effect.succeed(true),
         listShells: () => Effect.succeed(snapshot.projects),
       }),
       Layer.mock(ProjectService.ProjectService)({ snapshot: Effect.succeed(snapshot) }),

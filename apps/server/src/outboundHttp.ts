@@ -28,7 +28,20 @@ export function installHttp1FetchDispatcher(): void {
 
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 export function keepOutboundFetchOnHttp1(): void {
-  if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
+  if (!builtinFetchUsesHttp2(process.versions.undici)) return;
+  const fetch = globalThis.fetch;
+  let installed = false;
+  globalThis.fetch = async (...args) => {
+    // Synchronous require and installation finish before any concurrent request can dispatch.
+    // Keep the guard for clients that capture this wrapper before its first call.
+    if (!installed) {
+      installHttp1FetchDispatcher();
+      installed = true;
+      globalThis.fetch = fetch;
+    }
+    // @effect-diagnostics-next-line globalFetch:off -- This guard also configures FetchHttpClient's transport.
+    return fetch(...args);
+  };
 }
 
 // @types/node does not declare setTypeOfService yet.

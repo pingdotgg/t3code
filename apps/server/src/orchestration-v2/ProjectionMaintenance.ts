@@ -231,7 +231,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       let deletedEventCount = 0;
       let deletedReceiptCount = 0;
       let legacyReceiptsThrough = 0;
-      for (let cursor = 0; ;) {
+      for (let cursor = 0; cursor < throughSequence;) {
         const rows = yield* sql<{ readonly sequence: number; readonly imported: number }>`
           SELECT
             event.sequence,
@@ -259,7 +259,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         if (rows.length < PAGE_SIZE) break;
         cursor = rows.at(-1)?.sequence ?? cursor;
       }
-      for (let cursor = 0; ;) {
+      for (let cursor = 0; cursor < throughReceiptRowId;) {
         const rows = yield* sql<{
           readonly row_id: number;
           readonly command_id: string;
@@ -406,6 +406,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
     ) {
+      // Empty scheduled maintenance must not start a reader just to find no threads.
+      const anyThread = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads LIMIT 1`;
+      if (anyThread.length === 0) return 0;
       const threads = yield* purgeableThreads(deletedThreadId);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
@@ -554,7 +557,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
             ${LEGACY_RECEIPTS_THROUGH}
           )
-        `.pipe(NodeSqliteClient.readOnly);
+        `;
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
         const mark = read(EVENT_LOG_PRUNE_MARK);
@@ -564,7 +567,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT
             COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0) AS sequence,
             COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
-        `.pipe(NodeSqliteClient.readOnly);
+        `;
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
@@ -578,9 +581,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
-          deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
+          if (throughSequence > 0) {
+            deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
+          }
         }
-        if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
+        // An empty log needs no retention mark; writing one wakes every event-stream reader.
+        if (head > 0 && (mark === undefined || markIsDue)) {
+          yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
+        }
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.

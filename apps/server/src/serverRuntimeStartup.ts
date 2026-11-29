@@ -582,6 +582,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullEnabledProjects = Effect.gen(function* () {
+      if (!(yield* projectStore.hasProjects)) return;
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
       yield* autoPullProjects(projects, settings);
