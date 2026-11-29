@@ -32,7 +32,7 @@ pub(crate) use self::composer_state::{
     local_branch_name_from_remote_ref, plan_approval_send, previous_worktree,
 };
 mod draft_hero;
-mod embedded_document;
+pub(crate) mod embedded_document;
 mod embedded_mount;
 mod icons;
 pub(crate) mod image_store;

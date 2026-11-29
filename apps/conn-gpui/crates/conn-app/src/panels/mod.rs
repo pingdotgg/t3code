@@ -110,6 +110,10 @@ mod tasks;
 pub(crate) use conn_panel_terminal as terminal;
 pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
+#[cfg(feature = "panel-api")]
+mod web_bridge;
+#[cfg(feature = "panel-api")]
+mod web_panel;
 #[cfg(feature = "zed-files")]
 pub(crate) use conn_panel_files::zed_preview;
 pub(crate) use conn_panel_terminal::target as terminal_target;
@@ -281,6 +285,8 @@ pub struct RightPanel {
     annotations: Option<(Vec<AnnotationRecord>, bool, bool)>,
     #[cfg(feature = "panel-api")]
     api: Option<Entity<ApiPanel>>,
+    #[cfg(feature = "panel-api")]
+    web_api: Option<Entity<web_panel::WebPanelHost>>,
     #[cfg(feature = "panel-database")]
     database: Option<Entity<DatabasePanel>>,
     #[cfg(feature = "panel-mcp")]
@@ -420,6 +426,8 @@ impl RightPanel {
             annotations: None,
             #[cfg(feature = "panel-api")]
             api: None,
+            #[cfg(feature = "panel-api")]
+            web_api: None,
             #[cfg(feature = "panel-database")]
             database: None,
             #[cfg(feature = "panel-mcp")]
@@ -850,6 +858,51 @@ impl RightPanel {
         api
     }
 
+    #[cfg(feature = "panel-api")]
+    fn web_api_context(&self) -> web_panel::WebPanelContext {
+        let owner_key = self
+            .owner
+            .as_ref()
+            .map(|owner| format!("{}:{}", owner.environment, owner.thread))
+            .or_else(|| self.thread_id.clone())
+            .or_else(|| self.project_id.as_ref().map(|id| format!("project:{id}")))
+            .unwrap_or_else(|| "standalone".to_owned());
+        web_panel::WebPanelContext {
+            owner_key,
+            thread_id: self.thread_id.clone(),
+            project_id: self.project_id.clone(),
+            workspace_root: self.workspace_root.clone(),
+        }
+    }
+
+    #[cfg(feature = "panel-api")]
+    fn sync_web_api_context(&self, cx: &mut Context<'_, Self>) {
+        if let Some(web_api) = &self.web_api {
+            let context = self.web_api_context();
+            web_api.update(cx, |host, cx| host.set_context(context, cx));
+        }
+    }
+
+    /// Mounts the web-hosted API panel on first use when `CONN_WEB_PANEL_API_URL` is configured.
+    #[cfg(feature = "panel-api")]
+    fn ensure_web_api(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<web_panel::WebPanelHost> {
+        if let Some(web_api) = &self.web_api {
+            return web_api.clone();
+        }
+        let tokens = self.tokens.clone();
+        let context = self.web_api_context();
+        let host = cx.new(|cx| web_panel::WebPanelHost::new(url, tokens, context, window, cx));
+        let visible = self.surface_visible && self.tab == RightPanelTab::Api;
+        host.update(cx, |panel, cx| panel.set_visible(visible, cx));
+        self.web_api = Some(host.clone());
+        host
+    }
+
     /// Mounts the Database panel on first use with the latest theme tokens, owner, linked
     /// environment, and project context.
     #[cfg(feature = "panel-database")]
@@ -1112,8 +1165,12 @@ impl RightPanel {
         if let Some(database) = &self.database {
             database.update(cx, |p, _| p.set_owner(owner));
         }
-        #[cfg(not(feature = "panel-database"))]
+        #[cfg(feature = "panel-api")]
+        self.sync_web_api_context(cx);
+        #[cfg(not(any(feature = "panel-database", feature = "panel-api")))]
         let _ = (owner, cx);
+        #[cfg(all(not(feature = "panel-database"), feature = "panel-api"))]
+        let _ = owner;
     }
 
     /// The shown thread's linked environment (`None`: the primary), before its project is set,
@@ -1272,6 +1329,10 @@ impl RightPanel {
         if let Some(api) = &self.api {
             api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
+        #[cfg(feature = "panel-api")]
+        if let Some(web_api) = &self.web_api {
+            web_api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
@@ -1375,6 +1436,8 @@ impl RightPanel {
         }
         let root = self.workspace_root.clone();
         for_each_thread_panel(self, root, thread_id, thread_shell, cx);
+        #[cfg(feature = "panel-api")]
+        self.sync_web_api_context(cx);
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.deliver_pending(cx));
@@ -1465,6 +1528,8 @@ impl RightPanel {
         let shows = |tab: RightPanelTab| self.surface_visible && self.tab == tab;
         let (show_browser, show_device) =
             (shows(RightPanelTab::Browser), shows(RightPanelTab::Device));
+        #[cfg(feature = "panel-api")]
+        let show_api = shows(RightPanelTab::Api);
         let (show_diff, show_pr, show_pr_inbox, show_linked) = (
             shows(RightPanelTab::Diff),
             shows(RightPanelTab::PullRequest),
@@ -1485,6 +1550,10 @@ impl RightPanel {
         self.refresh_shown_browser(cx);
         if let Some(device) = &self.device {
             device.update(cx, |d, cx| d.set_visible(show_device, cx));
+        }
+        #[cfg(feature = "panel-api")]
+        if let Some(web_api) = &self.web_api {
+            web_api.update(cx, |p, cx| p.set_visible(show_api, cx));
         }
         // Diff, Pull request and Linked items load only while shown, as in Conn. Before, every
         // thread switch fired their git, GitHub and three full `getThreadProjection` calls
@@ -1798,7 +1867,13 @@ impl Render for RightPanel {
                 None => div().into_any_element(),
             },
             #[cfg(feature = "panel-api")]
-            RightPanelTab::Api => self.ensure_api(window, cx).into_any_element(),
+            RightPanelTab::Api => {
+                if let Some(url) = web_panel::configured_api_panel_url() {
+                    self.ensure_web_api(&url, window, cx).into_any_element()
+                } else {
+                    self.ensure_api(window, cx).into_any_element()
+                }
+            }
             #[cfg(not(feature = "panel-api"))]
             RightPanelTab::Api => {
                 chrome::empty_state(&self.tokens, "The API panel is not enabled in this build.")
