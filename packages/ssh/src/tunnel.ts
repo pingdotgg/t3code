@@ -1339,7 +1339,23 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-  });
+  }).pipe(
+    // The desktop's CLI refuses to migrate a database an older running server owns.
+    Effect.catchIf(
+      (error): error is SshCommandError =>
+        error._tag === "SshCommandError" && error.stderr.includes("ServerOwnsDatabaseError"),
+      (cause) =>
+        Effect.fail(
+          new SshPairingError({
+            // The web client matches "[ssh_pairing:server_older]" to explain version-skewed SSH pairing.
+            message:
+              "[ssh_pairing:server_older] The running remote T3 server is older than this desktop, so its CLI could not issue a pairing credential.",
+            stdout: cause.stdout ?? "",
+            cause,
+          }),
+        ),
+    ),
+  );
   if (!getLastNonEmptyOutputLine(result.stdout)) {
     return yield* new SshPairingError({
       message: "SSH pairing did not return a credential.",

@@ -31,6 +31,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -251,6 +252,39 @@ const ensureDesktopSshEnvironment = (
     catch: sshPreparationError,
   });
 
+const versionSkewedPairingError = (descriptor: ExecutionEnvironmentDescriptor) =>
+  new ConnectionBlockedError({
+    reason: "configuration",
+    detail: m(
+      msg(
+        "{label} runs T3 Code {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the T3 server on {label} so it runs {appVersion}, then retry.",
+        {
+          label: descriptor.label,
+          serverVersion: descriptor.serverVersion,
+          appVersion: APP_VERSION,
+        },
+      ),
+    ),
+  });
+
+// The desktop's CLI refused to issue a credential against an older running server.
+const isOlderServerPairingError = (error: ReturnType<typeof sshPreparationError>) =>
+  error._tag === "ConnectionTransientError" && error.detail.includes("[ssh_pairing:server_older]");
+
+// The tunnel is already up; read the running server's version through it.
+const olderServerPairingError = (
+  bridge: DesktopBridge,
+  target: DesktopSshEnvironmentTarget,
+  original: ReturnType<typeof sshPreparationError>,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      const bootstrap = await bridge.ensureSshEnvironment(target, { issuePairingToken: false });
+      return bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl);
+    },
+    catch: () => original,
+  }).pipe(Effect.flatMap((descriptor) => Effect.fail(versionSkewedPairingError(descriptor))));
+
 export const provisionDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.provisionDesktop",
 )(function* (
@@ -261,7 +295,13 @@ export const provisionDesktopSshEnvironment = Effect.fn(
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel).pipe(
+          Effect.catchIf(isOlderServerPairingError, (error) =>
+            olderServerPairingError(bridge, target, error),
+          ),
+        ),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -324,19 +364,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       ) {
         return error;
       }
-      return new ConnectionBlockedError({
-        reason: "configuration",
-        detail: m(
-          msg(
-            "{label} runs T3 Code {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the T3 server on {label} so it runs {appVersion}, then retry.",
-            {
-              label: descriptor.label,
-              serverVersion: descriptor.serverVersion,
-              appVersion: APP_VERSION,
-            },
-          ),
-        ),
-      });
+      return versionSkewedPairingError(descriptor);
     },
   });
   return {

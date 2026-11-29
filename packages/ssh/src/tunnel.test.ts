@@ -660,6 +660,36 @@ describe("ssh tunnel scripts", () => {
     }).pipe(Effect.provide(layerProcess));
   });
 
+  it.effect("reports a CLI refused by an older running server as a version-skewed pairing", () => {
+    const stderr = new TextEncoder().encode(
+      "ServerOwnsDatabaseError: Another T3 Code process, usually a running server, owns /home/julius/.t3/userdata\n",
+    );
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed({
+        ...makeSuccessfulProcess(""),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+        stderr: Stream.make(stderr),
+      }),
+    );
+    return Effect.gen(function* () {
+      const error = yield* SshTunnel.issueRemotePairingToken(
+        { alias: "devbox", hostname: "devbox.example.com", username: null, port: null },
+        undefined,
+        ARCHIVE,
+      ).pipe(Effect.flip);
+      assert.equal(error._tag, "SshPairingError");
+      assert.include(error.message, "[ssh_pairing:server_older]");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
   it.effect("retains a bounded diagnostic tail when the tunnel exits before readiness", () =>
     Effect.gen(function* () {
       const diagnostic = "Connection refused: café";
