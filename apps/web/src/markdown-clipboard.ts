@@ -1053,9 +1053,15 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     chain.unshift(node);
   }
   let clone: Node | null = container;
+  // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
+  const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
     if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
+    if (source.tagName === "TR" && firstCopied instanceof Element) {
+      rowPadding.push([clone, firstCopied]);
+    }
     if (source.tagName === "LI" && clone.tagName === "LI") {
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
@@ -1064,9 +1070,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       }
       continue;
     }
-    if (source.tagName !== "OL") continue;
-    const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (!firstCopied) continue;
+    if (source.tagName !== "OL" || !firstCopied) continue;
     const shown = numberedListItems(source).find(
       ({ item }) =>
         item === firstCopied ||
@@ -1075,6 +1079,13 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     const cloned = numberedListItems(clone)[0];
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
+    }
+  }
+  for (const [row, firstCell] of rowPadding) {
+    const table = row.closest("table");
+    if (!table || table.querySelectorAll(":scope > tr, :scope > * > tr").length < 2) continue;
+    for (let cell = firstCell.previousElementSibling; cell; cell = cell.previousElementSibling) {
+      row.prepend(cell.cloneNode(false));
     }
   }
   if (wrappers.at(-1)?.tagName === "TABLE") {
