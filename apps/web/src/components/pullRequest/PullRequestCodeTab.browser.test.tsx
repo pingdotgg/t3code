@@ -760,6 +760,65 @@ it("hides a resolved conversation behind avatars on its line until they are clic
     .toBeVisible();
 });
 
+it("offers more comments once a refresh reports a reply past the first page", async () => {
+  setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  const firstPage = Array.from({ length: 10 }, (_, index) => ({
+    id: `comment-${index}`,
+    author: { login: "reviewer", name: null, avatarUrl: null },
+    body: `Note ${index}`,
+    createdAt: "2026-09-01T00:00:00Z",
+    url: null,
+  }));
+  const withThread = (commentCount: number, nextCommentsCursor?: string) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={detail}
+      detail={{
+        ...detail,
+        reviewThreads: [
+          {
+            id: "thread",
+            path: "a.ts",
+            line: 3,
+            side: "right",
+            isResolved: false,
+            isOutdated: false,
+            comments: firstPage,
+            commentCount,
+            ...(nextCommentsCursor === undefined ? {} : { nextCommentsCursor }),
+          },
+        ],
+      }}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />
+  );
+  await using screen = await render(withThread(10), { container });
+  await expect.element(screen.getByRole("button", { name: "Open · 10 comments" })).toBeVisible();
+
+  await screen.rerender(withThread(11));
+  await expect.element(screen.getByRole("button", { name: "Open · 11 comments" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(withThread(11, "page-2"));
+
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .toBeVisible();
+});
+
 // regression: #37996
 it("keeps an unsent reply when the appearance switches between light and dark", async () => {
   setup({ paged: false });
