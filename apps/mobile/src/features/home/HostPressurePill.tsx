@@ -20,13 +20,11 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { Sheet } from "../../components/ui/Sheet";
 import { Toast } from "../../components/ui/Toast";
 import { formatBytes } from "../../lib/formatBytes";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -50,7 +48,8 @@ type Strained = {
 
 /**
  * Only severe pressure earns a warning: a machine that is merely busy is working as intended.
- * One pill however many machines are strained; swiping it away hides it until the problem clears.
+ * One pill however many machines are strained. It expands in place to explain and offer hide
+ * options; swiping it away hides it until the problem clears.
  */
 export function HostPressurePill(props: { readonly onSelectThread: SelectThread }) {
   const gt = useGT();
@@ -59,7 +58,7 @@ export function HostPressurePill(props: { readonly onSelectThread: SelectThread 
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const now = useNowMinuteMs();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   // Until preferences load it is unknown what was hidden, so nothing shows rather than flashing.
   const dismissals = AsyncResult.isSuccess(preferences)
     ? (preferences.value.hostPressureDismissals ?? [])
@@ -93,7 +92,7 @@ export function HostPressurePill(props: { readonly onSelectThread: SelectThread 
       : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
-    setDetailsOpen(false);
+    setExpanded(false);
     void savePreferences({
       transform: (current) => ({
         hostPressureDismissals: hideHostPressure(
@@ -106,53 +105,47 @@ export function HostPressurePill(props: { readonly onSelectThread: SelectThread 
     });
   };
   return (
-    <>
-      <Toast
-        message={title}
-        tone="warning"
-        singleLine
-        action={{ label: gt("Details"), onPress: () => setDetailsOpen(true) }}
-        dismissMode="swipe"
-        onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
-      />
-      {detailsOpen ? (
-        <DetailsSheet
-          title={title}
+    <Toast
+      message={title}
+      tone="warning"
+      singleLine
+      action={{
+        label: expanded ? gt("Less") : gt("Details"),
+        onPress: () => setExpanded(!expanded),
+      }}
+      dismissMode="swipe"
+      onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+    >
+      {expanded ? (
+        <Details
           strained={strained}
           machineName={only !== null && configs.size > 1 ? only.label : null}
           canHideUntilClear={canHideUntilClear}
           onHide={hide}
-          onClose={() => setDetailsOpen(false)}
           onSelectThread={(thread) => {
-            setDetailsOpen(false);
+            setExpanded(false);
             props.onSelectThread(thread);
           }}
         />
       ) : null}
-    </>
+    </Toast>
   );
 }
 
-function DetailsSheet(props: {
-  readonly title: string;
+function Details(props: {
   readonly strained: ReadonlyArray<Strained>;
   readonly machineName: string | null;
   readonly canHideUntilClear: boolean;
   readonly onHide: (choice: HostPressureHide) => void;
-  readonly onClose: () => void;
   readonly onSelectThread: SelectThread;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const only = props.strained.length === 1 ? props.strained[0]! : null;
   return (
-    <Sheet title={props.title} onClose={props.onClose}>
-      <ScrollView
-        className="flex-1 bg-sheet-solid"
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 p-5"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
-      >
+    <View className="gap-3">
+      {/* Several machines can outgrow the screen; the pill stays clear of the header. */}
+      <ScrollView style={{ maxHeight: height * 0.45 }} contentContainerClassName="gap-3">
         {only === null ? (
           <MachinesDetails strained={props.strained} onSelectThread={props.onSelectThread} />
         ) : (
@@ -162,30 +155,33 @@ function DetailsSheet(props: {
             onSelectThread={props.onSelectThread}
           />
         )}
-        <View className="gap-2 border-t border-border pt-4">
-          {props.canHideUntilClear ? (
-            <Button
-              label={gt("Hide until it clears")}
-              tone="secondary"
-              fullWidth
-              onPress={() => props.onHide("untilClear")}
-            />
-          ) : null}
-          <Button
-            label={gt("Hide for 1 hour")}
-            tone="secondary"
-            fullWidth
-            onPress={() => props.onHide("hour")}
-          />
-          <Button
-            label={gt("Hide until tomorrow")}
-            tone="secondary"
-            fullWidth
-            onPress={() => props.onHide("tomorrow")}
-          />
-        </View>
       </ScrollView>
-    </Sheet>
+      <AppText textRole="footnote" className="text-foreground-muted">
+        {gt("Hide")}
+      </AppText>
+      <View className="-mt-1 flex-row flex-wrap gap-2">
+        {props.canHideUntilClear ? (
+          <Button
+            label={gt("Until it clears")}
+            tone="secondary"
+            size="compact"
+            onPress={() => props.onHide("untilClear")}
+          />
+        ) : null}
+        <Button
+          label={gt("1 hour")}
+          tone="secondary"
+          size="compact"
+          onPress={() => props.onHide("hour")}
+        />
+        <Button
+          label={gt("Tomorrow")}
+          tone="secondary"
+          size="compact"
+          onPress={() => props.onHide("tomorrow")}
+        />
+      </View>
+    </View>
   );
 }
 

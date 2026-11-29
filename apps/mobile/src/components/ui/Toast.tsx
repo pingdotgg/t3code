@@ -1,12 +1,13 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { AccessibilityInfo, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   Easing,
+  FadeIn,
   FadeOut,
   ReduceMotion,
   runOnJS,
@@ -31,6 +32,8 @@ export type ToastProps = {
   readonly tone?: "default" | "success" | "warning" | "danger";
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
+  /** Shown below the message, such as details the notice expands to reveal. */
+  readonly children?: ReactNode;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -125,6 +128,14 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
         ) : null}
       </View>
       {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
+      {props.children ? (
+        <Animated.View
+          entering={TOAST_CONTENT_ENTERING}
+          className={Platform.OS === "ios" ? "px-3 pt-1 pb-2" : "pt-3"}
+        >
+          {props.children}
+        </Animated.View>
+      ) : null}
     </GlassSurface>
   );
   return Platform.OS === "ios" ? (
@@ -155,6 +166,10 @@ const ENTER_TIMING = {
   reduceMotion: ReduceMotion.System,
 };
 const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
+// The glass surface resizes at once, so revealed content fades in rather than the toast growing.
+const TOAST_CONTENT_ENTERING = FadeIn.duration(MOBILE_MOTION.enter).reduceMotion(
+  ReduceMotion.System,
+);
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
