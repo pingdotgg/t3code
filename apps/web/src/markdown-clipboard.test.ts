@@ -266,6 +266,15 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
+  it("copies bracketed prose that does not read back as display math", () => {
+    const value = "Tags [WIP] and [done]";
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)), {
+      math: true,
+    });
+    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+  });
+
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
     const el = (tag: string, ...children: Array<FakeElement | string>) =>
       new FakeElement(tag).append(
@@ -392,6 +401,7 @@ describe("serializeRenderedMarkdownFragment", () => {
 
   it.each([
     ["array[index]", "https://example.com"] as const,
+    ["C:\\repo\\file[1].ts", "https://example.com"] as const,
     ...[
       "support@example.com?subject=Help",
       "foo",
@@ -867,6 +877,23 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps values under their headers across colspans and rowspans", () => {
+    const cell = (tag: string, text: string, attributes: Record<string, string> = {}) =>
+      new FakeElement(tag, [], attributes).append(new FakeText(text));
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(cell("TH", "A"), cell("TH", "B"), cell("TH", "C"))),
+      new FakeElement("TBODY").append(
+        row(cell("TD", "wide", { colspan: "2" }), cell("TD", "c1")),
+        row(cell("TD", "tall", { rowspan: "2" }), cell("TD", "b2"), cell("TD", "c2")),
+        row(cell("TD", "b3"), cell("TD", "c3")),
+      ),
+    );
+
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
+      "A,B,C\nwide,,c1\ntall,b2,c2\n,b3,c3",
+    );
+  });
+
   it("aligns columns with spaces inside a code fence for chat apps", () => {
     const table = new FakeElement("TABLE").append(
       new FakeElement("THEAD").append(
@@ -922,7 +949,7 @@ describe("copying a table as CSV", () => {
     expect(text).toBe(["```", "A   B", "-  --", "x  yy", "t   9", "```"].join("\n"));
   });
 
-  it("counts flag and keycap emoji as two columns, and plain digits as one", () => {
+  it("counts emoji and CJK as two columns, and digits and combining marks as one", () => {
     const table = new FakeElement("TABLE").append(
       new FakeElement("THEAD").append(
         row(new FakeElement("TH").append(new FakeText("ID")), td(new FakeText("Value"))),
@@ -931,12 +958,54 @@ describe("copying a table as CSV", () => {
         row(td(new FakeText("🇺🇸")), td(new FakeText("x"))),
         row(td(new FakeText("1️⃣")), td(new FakeText("y"))),
         row(td(new FakeText("1")), td(new FakeText("z"))),
+        row(td(new FakeText("𠮷")), td(new FakeText("w"))),
+        row(td(new FakeText("𛀀")), td(new FakeText("v"))),
+        row(td(new FakeText("A\u3099")), td(new FakeText("u"))),
       ),
     );
 
     const { text } = serializeTableElementForChat(table as unknown as Element);
     expect(text).toBe(
-      ["```", "ID  Value", "--  -----", "🇺🇸  x", "1️⃣  y", "1   z", "```"].join("\n"),
+      [
+        "```",
+        "ID  Value",
+        "--  -----",
+        "🇺🇸  x",
+        "1️⃣  y",
+        "1   z",
+        "𠮷  w",
+        "𛀀  v",
+        "A\u3099   u",
+        "```",
+      ].join("\n"),
+    );
+  });
+
+  it("counts text-style symbols such as ™, © and ↔ as one column unless shown as emoji", () => {
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(new FakeElement("TH").append(new FakeText("Name")), td(new FakeText("Note"))),
+      ),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("Acme™")), td(new FakeText("a"))),
+        row(td(new FakeText("©2026")), td(new FakeText("b"))),
+        row(td(new FakeText("A↔B")), td(new FakeText("c"))),
+        row(td(new FakeText("❤️")), td(new FakeText("d"))),
+      ),
+    );
+
+    const { text } = serializeTableElementForChat(table as unknown as Element);
+    expect(text).toBe(
+      [
+        "```",
+        "Name   Note",
+        "-----  ----",
+        "Acme™  a",
+        "©2026  b",
+        "A↔B    c",
+        "❤️     d",
+        "```",
+      ].join("\n"),
     );
   });
 
