@@ -317,6 +317,35 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
     }
   }
+  func setFocusedTextSelection(start: Double, end: Double) throws {
+    DispatchQueue.main.async {
+      guard let input = focusedTextInput() else { return }
+      let length = input.offset(from: input.beginningOfDocument, to: input.endOfDocument)
+      guard
+        let from = input.position(
+          from: input.beginningOfDocument, offset: min(max(0, Int(start)), length)),
+        let to = input.position(
+          from: input.beginningOfDocument, offset: min(max(0, Int(end)), length))
+      else { return }
+      input.selectedTextRange = input.textRange(from: from, to: to)
+    }
+  }
+}
+
+private func focusedTextInput() -> (UIView & UITextInput)? {
+  func search(_ view: UIView) -> (UIView & UITextInput)? {
+    if view.isFirstResponder, let input = view as? UIView & UITextInput { return input }
+    for subview in view.subviews {
+      if let found = search(subview) { return found }
+    }
+    return nil
+  }
+  for scene in UIApplication.shared.connectedScenes {
+    for window in (scene as? UIWindowScene)?.windows ?? [] where window.isKeyWindow {
+      if let found = search(window) { return found }
+    }
+  }
+  return nil
 }
 
 private let isoFormatter: ISO8601DateFormatter = {

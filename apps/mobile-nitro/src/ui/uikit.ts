@@ -155,6 +155,12 @@ export function impactHaptic(): void {
   native.impactHaptic();
 }
 
+/** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
+export function setFocusedTextSelection(start: number, end: number = start): void {
+  native ??= new T3UIKit();
+  native.setFocusedTextSelection(start, end);
+}
+
 /** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
 export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();

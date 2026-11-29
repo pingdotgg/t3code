@@ -205,4 +205,10 @@ export declare class T3UIKit extends HybridObject {
    * cannot decode SVG. Rejects when CoreSVG cannot read it.
    */
   rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
+
+  /**
+   * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
+   * React Nitro's TextInput keeps its selection across `setText`, so an insertion moves it here.
+   */
+  setFocusedTextSelection(start: number, end: number): void;
 }

@@ -84,6 +84,8 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.rejected(UnsupportedOperationException("SVG rasterizing is iOS-only in the trial"))
 
+  override fun setFocusedTextSelection(start: Double, end: Double) = Unit
+
   companion object : HybridT3UIKitSpec.Companion {
     override fun constructor() = HybridT3UIKit()
   }
