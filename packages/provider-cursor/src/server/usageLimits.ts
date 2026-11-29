@@ -79,8 +79,8 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       DEFAULT_CURSOR_API_ENDPOINT
     ).replace(/\/$/, "");
     let token = environment.CURSOR_AUTH_TOKEN?.trim();
-    const apiKey = token ? undefined : environment.CURSOR_API_KEY?.trim();
-    if (apiKey) {
+    const apiKey = environment.CURSOR_API_KEY?.trim();
+    if (!token && apiKey) {
       if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -106,7 +106,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       yield* HttpClientResponse.filterStatusOk(response),
     );
     const limits = cursorUsageResponseToLimits(body, checkedAt);
-    const subject = apiKey ? decodeCursorAccessToken(token)?.sub : undefined;
+    const subject = decodeCursorAccessToken(token)?.sub;
     if (!subject || limits.unavailable) return limits;
     const digest = yield* Digest.Digest;
     const fingerprint = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(subject));
