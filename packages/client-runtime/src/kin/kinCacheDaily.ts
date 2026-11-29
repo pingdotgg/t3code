@@ -28,6 +28,7 @@ const FRESH_REASON_LABELS: Readonly<Record<string, string>> = {
   tool_list: "tools changed",
   lead: "agent changed",
   members: "people changed",
+  other_chat: "another chat's text",
   lists: "lists changed",
   budgets: "budgets changed",
   recipes: "recipes changed",

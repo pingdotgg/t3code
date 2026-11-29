@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the provider uses independent native UUIDs.
 import * as NodeCrypto from "node:crypto";
-import { KinWakeupId } from "@t3tools/contracts";
+import { KinWakeupId, type ServerSettings } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,10 +12,7 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { KinBudget } from "../lead/KinBudget.ts";
 import { KinDevClock } from "../DevClock.ts";
-import {
-  instructionPlacement,
-  type InstructionPlacement,
-} from "../lead/turn/providers/provider.ts";
+import { instructionPlacement } from "../lead/turn/providers/provider.ts";
 import type { CachePart } from "./cacheParts.ts";
 import { tick as compactIdleSessions } from "./sessionCompaction.ts";
 import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
@@ -132,12 +129,13 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
 
 export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
   readonly enabled: boolean;
-  readonly placement: InstructionPlacement;
+  /** The host's setting: under "system" nothing is shared between sessions, so a ping only spends. */
+  readonly placement: ServerSettings["kinInstructionPlacement"];
   readonly current: (part: Candidate) => string | undefined;
   readonly ping: SendPing;
   readonly wallMillis?: Effect.Effect<number>;
 }) {
-  if (!input.enabled || input.placement === "system") return;
+  if (!input.enabled || instructionPlacement("claudeAgent", input.placement) === "system") return;
   const sql = yield* SqlClient.SqlClient;
   const budget = yield* KinBudget;
   const time = input.wallMillis ?? Clock.currentTimeMillis;
@@ -258,7 +256,7 @@ export const layer = Layer.effectDiscard(
         const current = (part: Candidate) => cache.current(part, part.modelsJson, settings);
         yield* check({
           enabled: settings.kinSessionUpkeep,
-          placement: instructionPlacement("claudeAgent"),
+          placement: settings.kinInstructionPlacement,
           current: (part) => current(part)?.part.fingerprint,
           ...(clock === undefined ? {} : { wallMillis: clock.wallMillis }),
           ping: Effect.fn("KinSessionUpkeep.ping")(function* (part, stillDue) {
@@ -274,6 +272,7 @@ export const layer = Layer.effectDiscard(
                     latest,
                     (value) =>
                       value.kinSessionUpkeep &&
+                      value.kinInstructionPlacement !== "system" &&
                       cache.current(part, part.modelsJson, value)?.part.fingerprint ===
                         part.fingerprint,
                   ) && (yield* stillDue)

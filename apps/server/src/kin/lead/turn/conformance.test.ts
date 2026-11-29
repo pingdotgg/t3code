@@ -124,9 +124,9 @@ it.each([
     pair.map(({ placement }) => placement),
     ["system", "system"],
   );
-  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 123\n")));
+  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 122\n")));
   const wire = JSON.stringify(
-    pair.map(({ text }) => text.replace(/^instructions-version: 123/, "instructions-version: 121")),
+    pair.map(({ text }) => text.replace(/^instructions-version: 122/, "instructions-version: 121")),
   );
   assert.strictEqual(NodeCrypto.createHash("sha256").update(wire).digest("hex"), expected);
 });

@@ -15,7 +15,11 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import type { KinCacheSessions, LeadingBlock } from "./cacheSessions.ts";
-import { COMPACT_INSTRUCTIONS, SESSION_CONTEXT_CHARS } from "../lead/LeadPrompt.ts";
+import {
+  COMPACT_INSTRUCTIONS,
+  KEEP_WARM_PROMPT,
+  SESSION_CONTEXT_CHARS,
+} from "../lead/LeadPrompt.ts";
 import {
   growthOf,
   hasUsage,
@@ -26,8 +30,6 @@ import {
   zero,
   type SessionUsage,
 } from "./sessionUsage.ts";
-
-const UPKEEP_LINE = "Reply with one word: Ready.";
 
 export const PingUsage = Schema.Struct({
   read: Schema.Number,
@@ -68,7 +70,7 @@ export const makePingRequest = (
       type: "user",
       message: {
         role: "user",
-        content: [input.block, { type: "text", text: UPKEEP_LINE }],
+        content: [input.block, { type: "text", text: KEEP_WARM_PROMPT }],
       },
       parent_tool_use_id: null,
       session_id: sessionId,
