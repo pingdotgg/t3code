@@ -153,6 +153,7 @@ const withPackagedWslHarness = <A, E, R>(
     readonly forbidFallback?: string;
     readonly cleanupLegacy?: Effect.Effect<void>;
     readonly forbidCleanup?: string;
+    readonly desktopSettings?: DesktopAppSettings.DesktopSettings;
   },
   effect: (
     context: PackagedWslHarnessContext,
@@ -204,7 +205,7 @@ const withPackagedWslHarness = <A, E, R>(
       Effect.provide(
         layerBackendConfiguration().pipe(
           Layer.provideMerge(layerServerExposure),
-          Layer.provideMerge(DesktopAppSettings.layerTest()),
+          Layer.provideMerge(DesktopAppSettings.layerTest(input.desktopSettings)),
           Layer.provideMerge(layerServerTree),
           Layer.provideMerge(
             DesktopWslEnvironment.layerTest({
@@ -228,6 +229,34 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
+  it.effect("starts the WSL primary with the selected Tailscale HTTPS settings", () =>
+    withPackagedWslHarness(
+      {
+        archiveHash: "a".repeat(64),
+        desktopSettings: {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          wslBackendEnabled: true,
+          wslOnly: true,
+          tailscaleServeEnabled: true,
+          tailscaleServePort: 8443,
+        },
+        wsl: () => ({
+          prepareRuntime: () => ({ ok: true, linuxAppRoot: "/runtime/t3" }),
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolvePrimary;
+          assert.equal(config.executablePath, "wsl.exe");
+          assert.isTrue(Option.isNone(config.preflightFailure));
+          const serve = config.hostTailscaleServe ?? config.bootstrap;
+          assert.isFalse(config.bootstrap.tailscaleServeEnabled);
+          assert.deepEqual([serve.tailscaleServeEnabled, serve.tailscaleServePort], [true, 8443]);
+        }),
+    ),
+  );
+
   it.effect("resolvePrimary produces a stable scoped bootstrap token", () =>
     withHarness(
       Effect.gen(function* () {
