@@ -129,10 +129,11 @@ import Migration0115 from "./Migrations/115_WorkflowRunTags.ts";
 import Migration0116 from "./Migrations/116_ForkHistoryMembership.ts";
 import Migration0117 from "./Migrations/117_WorkflowMailSender.ts";
 import Migration0118 from "./Migrations/118_WorkflowPools.ts";
-import Migration0122 from "./Migrations/122_UsageLimitHistory.ts";
-import Migration0121 from "./Migrations/121_UsageSubscriptionPayments.ts";
-import Migration0120 from "./Migrations/120_UsageArchive.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
+import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration0121 from "./Migrations/121_UsageArchive.ts";
+import Migration0122 from "./Migrations/122_UsageSubscriptionPayments.ts";
+import Migration0123 from "./Migrations/123_UsageLimitHistory.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -255,9 +256,10 @@ const migrationEntries = [
   [117, "WorkflowMailSender", Migration0117],
   [118, "WorkflowPools", Migration0118],
   [119, "WorkflowRunSubject", Migration0119],
-  [120, "UsageArchive", Migration0120],
-  [121, "UsageSubscriptionPayments", Migration0121],
-  [122, "UsageLimitHistory", Migration0122],
+  [120, "PeerLinkReachabilityErrors", Migration0120],
+  [121, "UsageArchive", Migration0121],
+  [122, "UsageSubscriptionPayments", Migration0122],
+  [123, "UsageLimitHistory", Migration0123],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -290,6 +292,74 @@ export function skippedV2Migrations(
     return recordedName === name ? [] : [`${id}_${name} (recorded: ${recordedName ?? "nothing"})`];
   });
 }
+
+const LEGACY_FORK_USAGE_ID = 120;
+const legacyForkUsageNames = ["UsageArchive", "UsageSubscriptionPayments", "UsageLimitHistory"];
+
+type MigrationRow = { readonly id: number; readonly name: string };
+
+function legacyForkUsageMigrations(history: ReadonlyArray<MigrationRow>) {
+  const tail = history
+    .filter(({ id }) => id >= LEGACY_FORK_USAGE_ID)
+    .toSorted((a, b) => a.id - b.id);
+  return tail.length > 0 &&
+    tail.every(
+      ({ id, name }, index) =>
+        id === LEGACY_FORK_USAGE_ID + index && name === legacyForkUsageNames[index],
+    )
+    ? tail
+    : undefined;
+}
+
+export function reconciledForkUsageHistory(history: ReadonlyArray<MigrationRow>) {
+  const legacy = legacyForkUsageMigrations(history);
+  if (legacy === undefined) return history;
+  return [
+    ...history.filter(({ id }) => id < LEGACY_FORK_USAGE_ID),
+    { id: LEGACY_FORK_USAGE_ID, name: "PeerLinkReachabilityErrors" },
+    ...legacy.map(({ id, name }) => ({ id: id + 1, name })),
+  ];
+}
+
+const reconcileForkUsageMigrations = Effect.fn("reconcileForkUsageMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [table] = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (!table) return [];
+  const [legacyArchive] = yield* sql`
+    SELECT 1 FROM effect_sql_migrations WHERE migration_id = 120 AND name = 'UsageArchive'
+  `;
+  if (!legacyArchive) return [];
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const history =
+        yield* sql<MigrationRow>`SELECT migration_id AS id, name FROM effect_sql_migrations`;
+      const legacy = legacyForkUsageMigrations(history);
+      if (
+        legacy === undefined ||
+        skippedV2Migrations(reconciledForkUsageHistory(history)).length > 0
+      ) {
+        return [];
+      }
+
+      // Older fork builds used upstream's new id for UsageArchive. Keep the usage tables and move
+      // their ledger entries in descending order so upstream 120 can run without an id collision.
+      for (const { id, name } of legacy.toReversed()) {
+        yield* sql`
+          UPDATE effect_sql_migrations SET migration_id = ${id + 1}
+          WHERE migration_id = ${id} AND name = ${name}
+        `;
+      }
+      yield* Migration0120;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (120, 'PeerLinkReachabilityErrors')
+      `;
+      return [[120, "PeerLinkReachabilityErrors"]] as const;
+    }),
+  );
+});
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
 const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
@@ -352,6 +422,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
+  const forkUsageMigrations =
+    hasPending &&
+    (toMigrationInclusive === undefined || toMigrationInclusive >= LEGACY_FORK_USAGE_ID)
+      ? yield* reconcileForkUsageMigrations()
+      : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
@@ -372,7 +447,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   );
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
-  const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
+  const executedMigrations: Array<readonly [id: number, name: string]> = [
+    ...previewMigrations,
+    ...forkUsageMigrations,
+  ];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
       if (Option.isSome(progress)) {

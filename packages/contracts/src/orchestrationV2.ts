@@ -52,6 +52,7 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
+import { ThreadToolOverrides } from "./agentTools.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -552,6 +553,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -622,6 +625,13 @@ export function isProviderNativeSubagentThread(
 }
 
 export const IDLE_COMPACTION_TEXT = "/compact";
+
+/**
+ * Clients send Stop without a reason; server callers acting for an agent always set one, so a
+ * missing reason means a person stopped the run. Clients show these defaults translated.
+ */
+export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
+export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
 interface CompactionMessageFields {
   readonly role: string;
@@ -2217,6 +2227,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.pin-reordered",
       "thread.active-reordered",
       "thread.tags-updated",
+      "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
       "thread.metadata-updated",
@@ -2493,6 +2504,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3187,6 +3200,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.pin-reordered",
       "thread.active-reordered",
       "thread.tags-updated",
+      "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
@@ -3348,6 +3362,7 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    toolOverrides: Schema.optional(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3468,6 +3483,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     tag: ThreadTag,
     tagged: Schema.Boolean,
+  }),
+  Schema.Struct({
+    /** Replaces the thread's tool switches; the next turn starts a session with them. */
+    type: Schema.Literal("thread.tool-overrides.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    toolOverrides: ThreadToolOverrides,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),

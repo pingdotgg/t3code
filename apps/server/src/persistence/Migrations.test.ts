@@ -18,6 +18,9 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import UsageArchive from "./Migrations/121_UsageArchive.ts";
+import UsageSubscriptionPayments from "./Migrations/122_UsageSubscriptionPayments.ts";
+import UsageLimitHistory from "./Migrations/123_UsageLimitHistory.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -39,6 +42,49 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("keeps the fork's saved usage when upstream takes migration id 120", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 119 });
+      yield* UsageArchive;
+      yield* UsageSubscriptionPayments;
+      yield* UsageLimitHistory;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (120, 'UsageArchive'), (121, 'UsageSubscriptionPayments'), (122, 'UsageLimitHistory')
+      `;
+      yield* sql`
+        INSERT INTO usage_subscription_payments (provider_month, cents, updated_at)
+        VALUES ('codex/2026-11', 2000, '2026-11-29')
+      `;
+      yield* sql`
+        INSERT INTO usage_limit_history (account_key, window_id, cycle_end, bucket, observed_at, used_percent)
+        VALUES ('account', 'weekly', 3, 1, 2, 74)
+      `;
+      yield* sql`
+        INSERT INTO peer_environment_links (
+          environment_id, secret_name, label, urls_json, access, linked_at, expires_at, last_error
+        ) VALUES (
+          'peer', 'secret-peer', 'Box', '[]', 'auto',
+          '2026-11-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'Box did not answer.'
+        )
+      `;
+
+      assert.deepStrictEqual(yield* runMigrations(), [[120, "PeerLinkReachabilityErrors"]]);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [
+        { cents: 2000 },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT used_percent FROM usage_limit_history`, [
+        { used_percent: 74 },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT last_error FROM peer_environment_links`, [
+        { last_error: null },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -164,11 +164,15 @@ function isExactQuery(query: string): boolean {
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
-function foldQueryWords(query: string): string {
-  return foldInPlace(unwrapQuery(query).normalize("NFC"))
+function foldWords(text: string): string {
+  return foldInPlace(text.normalize("NFC"))
     .split(/\s+/)
     .filter((token) => token.length > 0)
     .join(" ");
+}
+
+function foldQueryWords(query: string): string {
+  return foldWords(unwrapQuery(query));
 }
 
 /**
@@ -765,12 +769,14 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, tokens.length === 1);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        found = findMessageToken(
-          text,
-          (folded ??= foldInPlace(text)),
-          foldedToken,
-          tokens.length === 1,
-        );
+        // Folding keeps Thai and Indic vowel signs in the text, so the bare token can miss there.
+        found =
+          findMessageToken(
+            text,
+            (folded ??= foldInPlace(text)),
+            foldedToken,
+            tokens.length === 1,
+          ) ?? found;
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;
@@ -872,7 +878,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   const tokens = new Map<string, boolean>();
   for (const token of long) {
     const short = Array.from(token).length < MESSAGE_WORD_START_LENGTH;
-    const word = foldQueryWords(token);
+    const word = foldWords(token);
     for (const key of [word, undotted(word)]) {
       // Some tokens fold to nothing ("´´´"), which would match everywhere.
       if (key.length > 0) tokens.set(key, short && (tokens.get(key) ?? true));

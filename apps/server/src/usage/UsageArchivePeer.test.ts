@@ -9,7 +9,7 @@ import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import migration from "../persistence/Migrations/120_UsageArchive.ts";
+import migration from "../persistence/Migrations/121_UsageArchive.ts";
 import { UsageService } from "./UsageService.ts";
 import { archivePeerRoute } from "./UsageArchivePeer.ts";
 

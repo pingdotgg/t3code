@@ -12,8 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
-import paymentMigration from "../persistence/Migrations/121_UsageSubscriptionPayments.ts";
-import migration from "../persistence/Migrations/120_UsageArchive.ts";
+import paymentMigration from "../persistence/Migrations/122_UsageSubscriptionPayments.ts";
+import migration from "../persistence/Migrations/121_UsageArchive.ts";
 import { makeUsageArchive } from "./UsageArchive.ts";
 
 it.effect("reopens the destination archive without its source and counts a retried page once", () =>
