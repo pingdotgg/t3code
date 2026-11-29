@@ -1,14 +1,19 @@
-import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  type HostPressure,
+  severeHostPressureKinds,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
 
 const studio = EnvironmentId.make("studio");
 const HOUR = 60 * 60 * 1000;
-const machine = (overrides: Partial<HostPressure>) => ({
-  environmentId: studio,
-  pressure: { ...CALM_HOST_PRESSURE, ...overrides },
-});
+const machine = (overrides: Partial<HostPressure>) => {
+  const pressure = { ...CALM_HOST_PRESSURE, ...overrides };
+  return { environmentId: studio, pressure, kinds: severeHostPressureKinds(pressure) };
+};
 
 describe("host pressure dismissals", () => {
   it("hides until the problem clears, then shows its return", () => {
@@ -50,6 +55,20 @@ describe("host pressure dismissals", () => {
     const hidden = hideHostPressure([], [overloaded], "untilClear", 5_000);
     expect(hidden).toEqual([
       { environmentId: studio, kind: "cpu", since: null, until: 5_000 + HOUR },
+    ]);
+  });
+
+  it("hides only the kinds the notice displayed, even if another hide has since expired", () => {
+    const overloaded = machine({ memory: "severe", severeSince: { memory: 1_000 } });
+    const memoryHidden = hideHostPressure([], [overloaded], "hour", 0);
+    const both = machine({
+      memory: "severe",
+      cpu: "severe",
+      severeSince: { memory: 1_000, cpu: 2_000 },
+    });
+    const displayed = { ...both, kinds: shownHostPressureKinds(memoryHidden, both, HOUR - 1) };
+    expect(hideHostPressure(memoryHidden, [displayed], "untilClear", HOUR)).toEqual([
+      { environmentId: studio, kind: "cpu", since: 2_000, until: null },
     ]);
   });
 

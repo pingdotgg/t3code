@@ -68,15 +68,23 @@ function tomorrowMorning(now: number): number {
   return date.getTime();
 }
 
-/** Hides every kind the targets show now, dropping hides that have expired. */
+/** A target with the kinds its notice displayed. */
+export interface ShownHostPressure extends HostPressureTarget {
+  readonly kinds: ReadonlyArray<HostPressureKind>;
+}
+
+/**
+ * Hides the kinds the notice displayed, dropping hides that have expired. Not recomputed here:
+ * a hide expiring between render and press would hide a kind the user never saw.
+ */
 export function hideHostPressure(
   dismissals: HostPressureDismissals,
-  targets: ReadonlyArray<HostPressureTarget>,
+  targets: ReadonlyArray<ShownHostPressure>,
   hide: HostPressureHide,
   now: number,
 ): HostPressureDismissals {
   const added = targets.flatMap((target) =>
-    shownHostPressureKinds(dismissals, target, now).map((kind): HostPressureDismissal => {
+    target.kinds.map((kind): HostPressureDismissal => {
       const since = episodeOf(target.pressure, kind);
       return {
         environmentId: target.environmentId,
