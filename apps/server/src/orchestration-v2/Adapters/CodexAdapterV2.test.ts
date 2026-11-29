@@ -427,7 +427,11 @@ describe("CodexAdapterV2 native protocol logging", () => {
           params: {
             threadId: "native-1",
             id: "evt-1",
-            http_headers: { Authorization: "Bearer secret-codex-token" },
+            http_headers: {
+              Authorization: "Bearer secret-codex-token",
+              "X-Access-Key": "secret-access-key",
+            },
+            env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -454,7 +458,9 @@ describe("CodexAdapterV2 native protocol logging", () => {
             params: {
               threadId: "native-1",
               id: "evt-1",
-              http_headers: { Authorization: "[REDACTED]" },
+              // A user MCP server's variables are hidden whatever they're called.
+              http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
+              env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -3307,6 +3313,90 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
+    Effect.gen(function* () {
+      const scenario = "user-mcp-servers";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-user-tools"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "linear",
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: ["grill-me"],
+          fingerprint: "a",
+        },
+      });
+      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          // The thread's skill switches are owned config, which replay checks.
+          entries: codexReplayPreamble({
+            nativeThreadId: "user-mcp-thread",
+            nativeTurnId: "unused",
+            prompt: "unused",
+          })
+            .slice(0, 5)
+            .map((entry) =>
+              entry.type === "expect_outbound" && entry.label === "thread/start"
+                ? {
+                    ...entry,
+                    frame: {
+                      id: 2,
+                      method: "thread/start",
+                      params: {
+                        config: {
+                          ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                          skills: { config: [{ name: "grill-me", enabled: false }] },
+                        },
+                      },
+                    },
+                  }
+                : entry,
+            ),
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") {
+              requests.push(params as { readonly config: Record<string, unknown> });
+            }
+          }),
+      );
+      const config = requests[0]?.config ?? {};
+      // One key per server, so launch-argument servers survive like with t3-code.
+      assert.deepEqual(config["mcp_servers.linear"], {
+        url: "https://mcp.linear.app/mcp",
+        http_headers: { Authorization: "Bearer lin" },
+      });
+      assert.isUndefined(config.mcp_servers);
+      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #15839 launch-arg MCP servers survive the thread's t3-code server
   it.effect("replays historical and dotted MCP config while enforcing other thread config", () =>
     Effect.gen(function* () {
@@ -4505,6 +4595,106 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("shows a repeated MCP startup failure once per thread until the server recovers", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "mcp-startup-repeat-thread";
+      const prompt = "use the tools";
+      const status = (
+        name: string,
+        value: "ready" | "failed",
+        error = `MCP client for \`${name}\` failed to start: MCP startup failed: No such file or directory (os error 2)`,
+      ) =>
+        ({
+          type: "emit_inbound",
+          label: `mcp-${name}-${value}`,
+          frame: {
+            method: "mcpServer/startupStatus/updated",
+            params: {
+              threadId: nativeThreadId,
+              name,
+              status: value,
+              error: value === "failed" ? error : null,
+              failureReason: null,
+            },
+          },
+        }) satisfies CodexReplay.CodexAppServerReplayEntry;
+      const completed = (nativeTurnId: string): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `${nativeTurnId} completed`,
+        frame: {
+          method: "turn/completed",
+          params: {
+            threadId: nativeThreadId,
+            turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+          },
+        },
+      });
+      const first = codexReplayPreamble({ nativeThreadId, nativeTurnId: "repeat-turn-1", prompt });
+      const second = codexReplayPreamble({ nativeThreadId, nativeTurnId: "repeat-turn-2", prompt });
+      const turnStart = first.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-mcp-startup-repeat",
+          entries: [
+            ...first.slice(0, turnStart),
+            status("computer-use", "failed"),
+            status("flaky", "failed"),
+            ...first.slice(turnStart),
+            completed("repeat-turn-1"),
+            // A resume after an idle unload starts the thread's servers again.
+            status("computer-use", "failed"),
+            status("flaky", "ready"),
+            status("flaky", "failed"),
+            status("other", "failed", "boom"),
+            ...second.slice(5, 7).map((entry) => withReplayRequestId(entry, 4)),
+            completed("repeat-turn-2"),
+          ],
+        }),
+      );
+      const turn = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("mcp-startup-repeat-attempt-1"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turn);
+      yield* harness.awaitTerminal(1);
+      yield* harness.runtime.startTurn({
+        ...turn,
+        runId: RunId.make("mcp-startup-repeat-run-2"),
+        attemptId: RunAttemptId.make("mcp-startup-repeat-attempt-2"),
+        rootNodeId: NodeId.make("mcp-startup-repeat-root-2"),
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+      });
+      yield* harness.awaitTerminal(2);
+      const notices = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+          ? [`${event.turnItem.runId}: ${event.turnItem.title}`]
+          : [],
+      );
+      assert.deepEqual(notices, [
+        `${turn.runId}: MCP server computer-use failed to start`,
+        `${turn.runId}: MCP server flaky failed to start`,
+        "mcp-startup-repeat-run-2: MCP server flaky failed to start",
+        "mcp-startup-repeat-run-2: MCP server other failed to start",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("reports MCP servers starting only until the thread's turn opens", () =>
@@ -6773,6 +6963,92 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         declined.turnItem.type === "command_execution" ? declined.turnItem.output : undefined,
         "Auto-review denied this command: Deletes a directory of unknown contents.",
       );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("marks a file change Auto-review denied as declined", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-auto-review-denied-patch";
+      const nativeThreadId = `native-${scenario}-thread`;
+      const nativeTurnId = `native-${scenario}-turn`;
+      const patchItem = (status: "inProgress" | "declined") => ({
+        type: "fileChange",
+        id: "patch-denied",
+        status,
+        changes: [
+          {
+            path: "/workspace/.env",
+            kind: { type: "update", move_path: null },
+            diff: "-A=1\n+A=2\n",
+          },
+        ],
+      });
+      const frame = (method: string, params: Record<string, unknown>) => ({
+        type: "emit_inbound" as const,
+        label: method,
+        frame: { method, params: { threadId: nativeThreadId, turnId: nativeTurnId, ...params } },
+      });
+      const transcript = makeCodexReplayTranscript({
+        scenario,
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Edit it." }),
+          frame("item/started", { startedAtMs: 1782622445000, item: patchItem("inProgress") }),
+          frame("item/autoApprovalReview/completed", {
+            reviewId: "review-1",
+            targetItemId: "patch-denied",
+            startedAtMs: 1782622445001,
+            completedAtMs: 1782622445002,
+            decisionSource: "agent",
+            action: { type: "applyPatch", cwd: "/workspace", files: ["/workspace/.env"] },
+            review: {
+              status: "denied",
+              riskLevel: "high",
+              userAuthorization: "low",
+              rationale: "Edits a secrets file.",
+            },
+          }),
+          frame("item/completed", { completedAtMs: 1782622445003, item: patchItem("declined") }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`attempt-${scenario}`),
+          text: "Edit it.",
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+
+      const declined = harness.events.findLast(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "file_change",
+      );
+      assert.isTrue(declined?.type === "turn_item.updated");
+      if (declined?.type !== "turn_item.updated") return;
+      assert.strictEqual(declined.turnItem.status, "cancelled");
+      assert.strictEqual(declined.turnItem.toolNonExecutionKind, "declined");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
