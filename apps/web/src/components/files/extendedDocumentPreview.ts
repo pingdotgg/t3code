@@ -181,7 +181,9 @@ async function odfHtml(
       "text:bibliography-source",
       "table:covered-table-cell",
     ].includes(node.name) ||
-    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none")
+    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
+    // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
   )
     return "";
   const childImageAlt =
