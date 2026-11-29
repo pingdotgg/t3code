@@ -3,6 +3,7 @@ import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 
 import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -18,18 +19,24 @@ function missingImageCount(entry: PromptStashEntry): number {
 
 export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
   const trimmed = assistantCitationsToPlainText(
-    replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    composerFileLinksToPlainText(
+      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    ),
   )
     .trim()
     .replace(/\s+/g, " ");
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
+    // Never cut a combining mark off its letter.
+    let end = SNIPPET_MAX_CHARS;
+    while (end > 0 && /\p{M}/u.test(trimmed.charAt(end))) end -= 1;
     // Never end on a lone high surrogate, the first half of an emoji.
-    const last = trimmed.charCodeAt(SNIPPET_MAX_CHARS - 1);
-    const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_MAX_CHARS - 1 : SNIPPET_MAX_CHARS;
-    return `${trimmed.slice(0, end)}…`;
+    const last = trimmed.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+    return `${trimmed.slice(0, end).trimEnd()}…`;
   }
-  const imageCount = entry.attachments.length + entry.droppedImageNames.length;
+  const imageCount =
+    entry.attachments.length + missingImageCount(entry) + (entry.pendingImageCount ?? 0);
   const fileCount = entry.files?.length ?? 0;
   const attachmentCount = imageCount + fileCount;
   if (attachmentCount === 0) {
@@ -86,6 +93,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
@@ -122,8 +130,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      // Let the delete button handle Enter instead of restoring its row.
-      if (event.target instanceof HTMLElement && event.target.closest("button[aria-label]")) {
+      // Let buttons inside the drawer handle Enter natively instead of restoring.
+      if (
+        drawer.contains(target) &&
+        target instanceof Element &&
+        target.closest("button[aria-label]")
+      ) {
         return;
       }
       if (!highlightedEntry) return;
