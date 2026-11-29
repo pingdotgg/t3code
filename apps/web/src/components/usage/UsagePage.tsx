@@ -16,7 +16,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -344,22 +344,22 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
-  const connectedLimitsEnvironmentIds = [...presentations]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" &&
-        presentation.serverConfig !== null &&
-        (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
-    )
-    .map(([environmentId]) => environmentId)
-    .sort();
-  const connectedLimitsEnvironments = JSON.stringify(connectedLimitsEnvironmentIds);
+  const connectedLimitsEnvironments = environmentIdsKey(
+    [...presentations]
+      .filter(
+        ([environmentId, presentation]) =>
+          presentation.connection.phase === "connected" &&
+          presentation.serverConfig !== null &&
+          (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
+      )
+      .map(([environmentId]) => environmentId),
+  );
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
   useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments !== "[]") autoRefreshLimits();
+    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
   }, [showingLimits, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);

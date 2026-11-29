@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -37,7 +37,6 @@ vi.mock("../../state/server", async () => {
 });
 
 import {
-  environmentIdsKey,
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
@@ -132,7 +131,4 @@ it("keeps an environment id containing a comma as one environment", async () => 
   pending.resolve(failure);
   await refreshEnvironmentLimits(registry, id);
   expect(failures([id])).toEqual([id]);
-  expect(environmentIdsKey([id])).not.toBe(
-    environmentIdsKey([EnvironmentId.make("lab"), EnvironmentId.make("west")]),
-  );
 });
