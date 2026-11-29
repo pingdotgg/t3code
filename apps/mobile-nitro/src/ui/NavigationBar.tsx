@@ -25,6 +25,7 @@ interface NativeProps extends SharedViewProps {
   titleMenu?: NavigationFilter[];
   railCompose?: boolean;
   materialBackground?: boolean;
+  minimization?: string;
 }
 
 declare module "react-nitro-renderer" {
@@ -67,6 +68,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   materialBackground: (view, value) => {
     view.materialBackground = value ?? false;
+  },
+  minimization: (view, value) => {
+    view.minimization = value ?? "automatic";
   },
   statusTitle: (view, value) => {
     view.statusTitle = value;
@@ -144,6 +148,8 @@ export function NavigationBar(props: {
   readonly railCompose?: boolean;
   /** UIKit's material bar background in every scroll state, for flipped lists. */
   readonly materialBackground?: boolean;
+  /** How the bar hides on scroll (iOS 27); "automatic" lets iOS decide, as apps/mobile does. */
+  readonly minimization?: "automatic" | "scrollUp" | "never";
 }) {
   const { search, filters, actions, title, menu } = props;
   const onAction = (id: string) => {
@@ -194,6 +200,7 @@ export function NavigationBar(props: {
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
+      minimization={props.minimization ?? "automatic"}
       {...(title?.status === undefined ? {} : { statusTitle: title.status.label })}
       statusProgress={title?.status?.progress ?? false}
       statusColor={theme.muted}

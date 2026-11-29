@@ -54,6 +54,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.materialBackground = materialBackground }
   }
 
+  var minimization: String = "automatic" {
+    didSet { view.minimization = minimization }
+  }
+
   var statusTitle: String? {
     didSet { view.statusTitle = statusTitle }
   }
@@ -107,6 +111,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var leadingSubtitle: String? { didSet { apply() } }
   var railCompose = false { didSet { apply() } }
   var materialBackground = false { didSet { apply() } }
+  var minimization = "automatic" { didSet { apply() } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
   var statusTitle: String? { didSet { apply() } }
   var statusProgress = false { didSet { apply() } }
@@ -140,6 +145,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       removeItems()
     } else {
       apply()
+      // The screen's list is often added after this view; register it once it exists.
+      DispatchQueue.main.async { [weak self] in self?.registerContentScrollView() }
     }
   }
 
@@ -201,6 +208,54 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private var materialAppearance: UINavigationBarAppearance?
 
+  /// UIKit minimizes the bar against the controller's content scroll view, so the screen's main
+  /// list is registered first; Nitro's screens never set one.
+  private func applyMinimization(_ item: UINavigationItem, controller: UIViewController) {
+    #if canImport(UIKit, _version: 9127.0.85)
+    guard #available(iOS 27.0, *) else { return }
+    registerContentScrollView()
+    var configuration = item.navigationBarMinimization
+    switch minimization {
+    case "never": configuration.minimizationBehavior = .never
+    case "scrollUp": configuration.minimizationBehavior = .onScrollUp
+    default: configuration.minimizationBehavior = .automatic
+    }
+    if item.navigationBarMinimization != configuration {
+      item.navigationBarMinimization = configuration
+    }
+    #endif
+  }
+
+  private var registerAttempts = 0
+
+  private func registerContentScrollView() {
+    guard window != nil, let controller = hostViewController() else { return }
+    if controller.contentScrollView(for: .top) != nil { return }
+    if let scrollView = Self.firstVerticalScrollView(in: controller.view) {
+      controller.setContentScrollView(scrollView, for: .top)
+      return
+    }
+    guard registerAttempts < 20 else { return }
+    registerAttempts += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+      self?.registerContentScrollView()
+    }
+  }
+
+  private static func firstVerticalScrollView(in view: UIView) -> UIScrollView? {
+    var queue: [UIView] = [view]
+    while !queue.isEmpty {
+      let next = queue.removeFirst()
+      if let scrollView = next as? UIScrollView, !(scrollView is UITextView),
+        scrollView.bounds.height > scrollView.bounds.width * 0.5
+      {
+        return scrollView
+      }
+      queue.append(contentsOf: next.subviews)
+    }
+    return nil
+  }
+
   private func apply() {
     guard window != nil, let controller = hostViewController() else { return }
     let item = controller.navigationItem
@@ -221,6 +276,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
     applyTitle(item)
     applyBackground(item)
+    applyMinimization(item, controller: controller)
 
     // Action buttons sit right of the filter button, in their given order.
     let others = (item.rightBarButtonItems ?? []).filter { button in

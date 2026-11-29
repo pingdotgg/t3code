@@ -68,6 +68,11 @@ export declare class NavigationBarItems extends View {
    * list is flipped, where the bar's scroll edge effect can't follow the content.
    */
   materialBackground: boolean;
+  /**
+   * How the bar minimizes on scroll (iOS 27): "automatic" (iOS decides; it minimizes on the
+   * iPhone Duo), "scrollUp" for flipped newest-first lists, or "never".
+   */
+  minimization: string;
   /** Replaces the leading title with a tappable connection status, like apps/mobile's headers. */
   statusTitle: string | undefined;
   /** Shows a spinner beside `statusTitle` instead of the offline symbol. */
