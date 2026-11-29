@@ -9,12 +9,12 @@ import { cn } from "~/lib/utils";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   PullRequestActorAvatar,
   PullRequestConflictGlyph,
   PullRequestStateGlyph,
 } from "./pullRequestPresentation";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { definePluginComponent } from "~/plugins/features";
 
 export const PullRequestRowGlyph = definePluginComponent(
@@ -132,17 +132,13 @@ function PluginOriginalPullRequestRowAuthor({
 }) {
   const login = actor?.login ?? "ghost";
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<span className={cn("inline-flex min-w-0 items-center gap-1", className)} />}
-      >
-        <PullRequestActorAvatar actor={actor} className="size-3.5" />
-        <span className={cn("truncate", labelClassName)}>{login}</span>
-      </TooltipTrigger>
-      <TooltipPopup side="top">
-        {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={<span className={cn("inline-flex min-w-0 items-center gap-1", className)} />}
+      label={actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+    >
+      <PullRequestActorAvatar actor={actor} className="size-3.5" />
+      <span className={cn("truncate", labelClassName)}>{login}</span>
+    </SharedTooltipTrigger>
   );
 }
 

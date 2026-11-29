@@ -1,6 +1,5 @@
 import { T } from "gt-react-native";
-import { defineNativePluginFeature } from "../../../../plugins/features";
-import { Platform, ScrollView, type StyleProp, type TextStyle, View } from "react-native";
+import { ScrollView, type StyleProp, type TextStyle, View } from "react-native";
 
 import { AppText as Text } from "../../../../components/ui/AppText";
 import {
@@ -9,12 +8,24 @@ import {
 } from "../../../../lib/appearancePreferences";
 import { getMobileTerminalTheme } from "../../../terminal/terminalTheme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
+import { defineNativePluginFeature } from "../../../../plugins/features";
 
-const CODE_FONT_FAMILY = Platform.select({
-  ios: "ui-monospace",
-  android: "monospace",
-  default: "monospace",
-});
+export const AppearancePreviewSeparator = defineNativePluginFeature(
+  "native.features.settings.appearance.components.appearance-previews.appearance-preview-separator",
+  BuiltinAppearancePreviewSeparator,
+);
+export const TextAppearancePreview = defineNativePluginFeature(
+  "native.features.settings.appearance.components.appearance-previews.text-appearance-preview",
+  BuiltinTextAppearancePreview,
+);
+export const TerminalAppearancePreview = defineNativePluginFeature(
+  "native.features.settings.appearance.components.appearance-previews.terminal-appearance-preview",
+  BuiltinTerminalAppearancePreview,
+);
+export const CodeAppearancePreview = defineNativePluginFeature(
+  "native.features.settings.appearance.components.appearance-previews.code-appearance-preview",
+  BuiltinCodeAppearancePreview,
+);
 
 function BuiltinAppearancePreviewSeparator() {
   return <View className="h-px bg-separator" />;
@@ -42,11 +53,11 @@ function BuiltinTextAppearancePreview(props: { readonly fontSize: number }) {
 }
 
 function BuiltinTerminalAppearancePreview(props: { readonly fontSize: number }) {
-  const { themeAppearance: scheme, themeId } = useAppearancePreferences();
+  const { themeAppearance: scheme, themeId, monoFontFamily } = useAppearancePreferences();
   const theme = getMobileTerminalTheme(themeId, scheme);
   const lineHeight = Math.round(props.fontSize * 1.6);
   const lineStyle = {
-    fontFamily: Platform.OS === "android" ? "monospace" : "Menlo",
+    fontFamily: monoFontFamily,
     fontSize: props.fontSize,
     lineHeight,
   } as const;
@@ -135,13 +146,14 @@ function BuiltinCodeAppearancePreview(props: {
   readonly wordBreak: boolean;
 }) {
   const surface = resolveMobileCodeSurface(props.fontSize);
+  const { monoFontFamily } = useAppearancePreferences();
 
   const lineNumber = (line: CodePreviewLine, index: number) => (
     <Text
       className="text-right text-icon-subtle"
       key={line.id}
       style={{
-        fontFamily: CODE_FONT_FAMILY,
+        fontFamily: monoFontFamily,
         fontSize: surface.lineNumberFontSize,
         lineHeight: surface.rowHeight,
         width: 22,
@@ -157,7 +169,7 @@ function BuiltinCodeAppearancePreview(props: {
       key={line.id}
       numberOfLines={wrap ? undefined : 1}
       style={{
-        fontFamily: CODE_FONT_FAMILY,
+        fontFamily: monoFontFamily,
         fontSize: surface.fontSize,
         lineHeight: surface.rowHeight,
       }}
@@ -167,7 +179,7 @@ function BuiltinCodeAppearancePreview(props: {
           key={token.text}
           className={token.keyword ? "text-md-link" : undefined}
           style={{
-            fontFamily: CODE_FONT_FAMILY,
+            fontFamily: monoFontFamily,
             fontSize: surface.fontSize,
             lineHeight: surface.rowHeight,
           }}
@@ -204,23 +216,3 @@ function BuiltinCodeAppearancePreview(props: {
     </View>
   );
 }
-
-export const AppearancePreviewSeparator = defineNativePluginFeature(
-  "native.features.settings.appearance.components.appearance-previews.appearance-preview-separator",
-  BuiltinAppearancePreviewSeparator,
-);
-
-export const TextAppearancePreview = defineNativePluginFeature(
-  "native.features.settings.appearance.components.appearance-previews.text-appearance-preview",
-  BuiltinTextAppearancePreview,
-);
-
-export const TerminalAppearancePreview = defineNativePluginFeature(
-  "native.features.settings.appearance.components.appearance-previews.terminal-appearance-preview",
-  BuiltinTerminalAppearancePreview,
-);
-
-export const CodeAppearancePreview = defineNativePluginFeature(
-  "native.features.settings.appearance.components.appearance-previews.code-appearance-preview",
-  BuiltinCodeAppearancePreview,
-);

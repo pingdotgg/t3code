@@ -76,7 +76,13 @@ export const PullRequestReviewSheet = defineNativePluginFeature(
 
 function BuiltinPullRequestReviewSheet({
   route,
-}: StaticScreenProps<PullRequestParams & { readonly mode: "review" | "comment" }>) {
+}: StaticScreenProps<
+  PullRequestParams & {
+    readonly mode: "review" | "comment";
+    /** The head the opening screen showed; this sheet's own read can run ahead of it. */
+    readonly reviewedHeadSha?: string | undefined;
+  }
+>) {
   const params = route.params;
   const gt = useGT();
   const m = useMessages();
@@ -103,6 +109,7 @@ function BuiltinPullRequestReviewSheet({
     onChangeValue: setBody,
     support: result.data?.capabilities ?? null,
   });
+  const reviewedHeadSha = params.reviewedHeadSha ?? result.data?.headSha;
   const stale = store.draft.comments.some((comment) => comment.headSha !== result.data?.headSha);
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
   const offered = VERDICTS.filter((option) => permissions.verdicts.includes(option.value));
@@ -136,6 +143,7 @@ function BuiltinPullRequestReviewSheet({
               ...target,
               input: {
                 ...target.input,
+                ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
                 verdict: verdict.value,
                 body,
                 comments: submitted.comments.map(
@@ -156,8 +164,8 @@ function BuiltinPullRequestReviewSheet({
     <SheetContent
       title={reviewing ? gt("Submit review") : gt("Add comment")}
       subtitle={`#${params.number} · ${
-        reviewing && result.data?.headSha
-          ? gt("reviewing {sha}", { sha: result.data.headSha.slice(0, 7) })
+        reviewing && reviewedHeadSha
+          ? gt("reviewing {sha}", { sha: reviewedHeadSha.slice(0, 7) })
           : params.repository
       }`}
       busy={submission.busy}

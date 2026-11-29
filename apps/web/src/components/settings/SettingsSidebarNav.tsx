@@ -52,16 +52,20 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import { scrollToSettingsTarget } from "./settingsLayout";
+import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
   searchSettings,
   revealSettingsSearchTarget,
-  SETTINGS_NAV_GROUPS,
+  settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
   type SettingsSearchItem,
 } from "./settingsSearch";
-import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
+import {
+  useAvailableSettingsSearchItems,
+  useHasSecretProvidersEnvironment,
+} from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { registerBuiltinNavigation, usePluginContributions } from "~/plugins/contributions";
@@ -154,13 +158,15 @@ function scrollResultIntoView(row: HTMLElement | null) {
 // Builtin titles are gt message ids; the nav resolves them with `m`.
 registerBuiltinNavigation(
   "t3.settings",
-  SETTINGS_NAV_GROUPS.flatMap((group) => group.paths).map((to) => ({
-    id: to,
-    title: SETTINGS_NAV_LABELS[to],
-    path: to,
-    icon: SETTINGS_SECTION_ICONS[to],
-    location: "settings",
-  })),
+  settingsNavGroups(true)
+    .flatMap((group) => group.paths)
+    .map((to) => ({
+      id: to,
+      title: SETTINGS_NAV_LABELS[to],
+      path: to,
+      icon: SETTINGS_SECTION_ICONS[to],
+      location: "settings",
+    })),
 );
 
 function isBuiltinSettingsPath(path: string): path is SettingsPath {
@@ -177,6 +183,7 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
   const navigate = useNavigate();
+  const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const environmentId = useContext(PluginEnvironmentContext);
@@ -184,10 +191,12 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
     (item) => item.location === "settings",
   );
   const contributedPaths = new Set(settingsNavigation.map((item) => item.path));
-  const navGroups = SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((to) => contributedPaths.has(to)),
-  })).filter((group) => group.paths.length > 0);
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment())
+    .map((group) => ({
+      ...group,
+      paths: group.paths.filter((to) => contributedPaths.has(to)),
+    }))
+    .filter((group) => group.paths.length > 0);
   const extensionNavItems = settingsNavigation.filter((item) => !isBuiltinSettingsPath(item.path));
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -281,7 +290,7 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && isSearching) {
+    if (event.key === "Escape" && (query || event.repeat)) {
       event.preventDefault();
       event.stopPropagation();
       clearSearch();
@@ -290,12 +299,18 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
     if (results.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveResultIndex((activeResultIndex + 1) % results.length);
+      const next = (activeResultIndex + 1) % results.length;
+      setActiveResultIndex(next);
+      const result = results[next];
+      if (result) preloadSection(result.to);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveResultIndex((activeResultIndex - 1 + results.length) % results.length);
+      const next = (activeResultIndex - 1 + results.length) % results.length;
+      setActiveResultIndex(next);
+      const result = results[next];
+      if (result) preloadSection(result.to);
       return;
     }
     if (event.key === "Enter") {
@@ -400,6 +415,7 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
                       isActive={index === activeResultIndex}
                       className="h-auto min-h-10 items-start"
                       onMouseMove={() => setActiveResultIndex(index)}
+                      onPointerEnter={() => preloadSection(item.to)}
                       onClick={() => handleSearchResultClick(item)}
                     >
                       <SettingsSectionIcon to={item.to} />
@@ -456,6 +472,8 @@ export function BuiltinSettingsSidebarNav({ pathname }: { pathname: string }) {
                                   data-settings-section={to}
                                   aria-current={isActive ? "page" : undefined}
                                   isActive={isActive}
+                                  onPointerEnter={() => preloadSection(to)}
+                                  onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
                                 >
                                   <Icon />

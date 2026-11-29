@@ -21,6 +21,8 @@ export interface ProviderDriverContributionEntry<
 > extends ProviderDriverContribution<R> {
   readonly pluginId: string;
   readonly revision: number;
+  /** Bundled drivers skip the shape check applied to plugin-contributed factories. */
+  readonly trusted: boolean;
 }
 
 export interface ProviderDriverCatalogShape {
@@ -91,6 +93,7 @@ export const ProviderDriverCatalogLive = builtinServiceLayer("t3.server")(
               ...entry,
               pluginId,
               revision: nextRevision,
+              trusted: builtinIds.has(pluginId),
             }),
           ),
         );

@@ -1,4 +1,4 @@
-import { builtinServiceLayer, builtinSucceedLayer } from "../plugins/PluginKernel.ts";
+import { builtinServiceLayer } from "../plugins/PluginKernel.ts";
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
@@ -79,19 +79,6 @@ export interface RuntimePolicyV2Shape {
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
   "t3/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
-
-export const layer: Layer.Layer<RuntimePolicyV2> = builtinSucceedLayer("t3.thread")(
-  RuntimePolicyV2,
-  {
-    resolve: Effect.fn("RuntimePolicyV2.resolve")(function (input) {
-      return Effect.succeed({
-        runtimeMode: input.thread.runtimeMode,
-        interactionMode: input.thread.interactionMode,
-        cwd: input.thread.worktreePath,
-      });
-    }),
-  },
-);
 
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,

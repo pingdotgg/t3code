@@ -3,11 +3,6 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
-const mobileClientUpdatedAtFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
 const NOTIFICATION_PREFERENCES = [
   ["notifyOnApproval", msg("approvals")],
   ["notifyOnInput", msg("input requests")],
@@ -46,10 +41,18 @@ export function mobileClientNotificationDetail(
 
 export function mobileClientUpdatedAtLabel(
   updatedAt: string,
+  locale: string | undefined,
   resolve: MessageResolver = m,
 ): string {
   const date = new Date(updatedAt);
   return Number.isNaN(date.getTime())
     ? resolve(msg("Update time unavailable"))
-    : resolve(msg("Updated {date}", { date: mobileClientUpdatedAtFormatter.format(date) }));
+    : resolve(
+        msg("Updated {date}", {
+          date: new Intl.DateTimeFormat(locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }).format(date),
+        }),
+      );
 }

@@ -1,8 +1,9 @@
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { TerminalIcon } from "lucide-react";
 
 import type { ContextPresentationCapability } from "../contextPresentationRegistry";
 import { ContextChipPopover, ContextChipShell } from "../contextChipParts";
+import { terminalContextDisplayLabel } from "~/lib/terminalContext";
 import { definePluginComponent } from "~/plugins/features";
 
 export const TerminalContextInlineChip = definePluginComponent(
@@ -11,7 +12,6 @@ export const TerminalContextInlineChip = definePluginComponent(
 );
 
 interface TerminalContextInlineChipProps {
-  label: string;
   terminalLabel: string;
   lineStart: number;
   lineEnd: number;
@@ -21,8 +21,10 @@ interface TerminalContextInlineChipProps {
 }
 
 function PluginOriginalTerminalContextInlineChip(props: TerminalContextInlineChipProps) {
-  const { label, terminalLabel, lineStart, lineEnd, text, detailsMode, expired = false } = props;
+  const { terminalLabel, lineStart, lineEnd, text, detailsMode, expired = false } = props;
   const gt = useGT();
+  const resolve = useMessages();
+  const label = terminalContextDisplayLabel(props, resolve);
 
   if (!expired && text.length > 0 && detailsMode === "popover") {
     return (
