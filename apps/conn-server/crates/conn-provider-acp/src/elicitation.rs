@@ -19,12 +19,49 @@ fn choices(schema: &Value) -> Option<Vec<Value>> {
         .collect()
 }
 
+fn required(schema: &Value, id: &str) -> bool {
+    schema["required"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v == id))
+}
+
+fn is_choice(property: &Value) -> bool {
+    property["type"] == "string" && (!property["enum"].is_null() || !property["oneOf"].is_null())
+}
+
+/// An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
+/// single choice `<id>`: one question, with custom text sent to the companion.
+fn companions(schema: &Value) -> Vec<(String, String)> {
+    let Some(fields) = schema["properties"].as_object() else {
+        return Vec::new();
+    };
+    fields
+        .iter()
+        .filter(|(id, property)| is_choice(property) && !required(schema, id))
+        .filter_map(|(id, _)| {
+            [format!("{id}__other"), format!("{id}_other")]
+                .into_iter()
+                .find(|candidate| {
+                    fields
+                        .get(candidate)
+                        .is_some_and(|f| f["type"] == "string" && !is_choice(f))
+                        && !required(schema, candidate)
+                })
+                .map(|companion| (id.clone(), companion))
+        })
+        .collect()
+}
+
 pub(crate) fn form_questions(schema: &Value, message: &str) -> Option<Value> {
     if schema["type"] != "object" {
         return None;
     }
+    let companions = companions(schema);
     let mut questions = Vec::new();
     for (key, property) in schema["properties"].as_object()? {
+        if companions.iter().any(|(_, c)| c == key) {
+            continue;
+        }
         let kind = property["type"].as_str()?;
         let options = match kind {
             "boolean" => vec![
@@ -38,15 +75,13 @@ pub(crate) fn form_questions(schema: &Value, message: &str) -> Option<Value> {
             "string" | "integer" | "number" => Vec::new(),
             _ => return None,
         };
-        let required = schema["required"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == key));
+        let required = required(schema, key);
         let header = property["title"]
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("Question {}", questions.len() + 1));
         let mut q = json!({"id":key,"header":header,"question":property["description"].as_str().unwrap_or(message),"options":options});
-        if !options.is_empty() {
+        if !options.is_empty() && !companions.iter().any(|(id, _)| id == key) {
             q["allowCustomAnswer"] = json!(false);
         }
         if kind == "array" {
@@ -113,14 +148,21 @@ pub(crate) fn form_response(schema: &Value, answers: Option<&Value>) -> J {
     let Some(fields) = schema["properties"].as_object() else {
         return cancel();
     };
+    let companions = companions(schema);
     let mut content = Map::new();
     for (id, field) in fields {
-        if let Some(value) = answers.get(id).and_then(|v| typed(field, v)) {
+        if companions.iter().any(|(_, c)| c == id) {
+            continue;
+        }
+        let answer = answers.get(id);
+        let companion = companions.iter().find(|(choice, _)| choice == id);
+        if let Some(value) = answer.and_then(|v| typed(field, v)) {
             content.insert(id.clone(), value);
-        } else if schema["required"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == id))
+        } else if let (Some((_, companion)), Some(text)) =
+            (companion, answer.and_then(Value::as_str))
         {
+            content.insert(companion.clone(), json!(text));
+        } else if required(schema, id) {
             return cancel();
         }
     }
@@ -216,6 +258,32 @@ mod tests {
             form_response(&schema, Some(&json!({}))).to_line(),
             r#"{"action":"accept","content":{}}"#
         );
+    }
+
+    /// `<id>__other` and `<id>_other` text companions fold into their optional single choice.
+    #[test]
+    fn other_companion_fields_fold_into_their_choice() {
+        for companion in ["q0__other", "q0_other"] {
+            let schema = json!({"type":"object","properties":{
+                "q0":{"type":"string","title":"Database","description":"Use Postgres?","enum":["yes","no"]},
+                companion:{"type":"string","title":"Other"}}});
+            let questions = form_questions(&schema, "Answer 1 question").unwrap();
+            let ids: Vec<_> = questions.as_array().unwrap().iter().map(|q| q["id"].clone()).collect();
+            assert_eq!(ids, [json!("q0")], "{companion}");
+            assert!(questions[0].get("allowCustomAnswer").is_none(), "{companion}");
+            assert_eq!(
+                form_response(&schema, Some(&json!({"q0":"Only on Fridays"}))).to_line(),
+                format!(r#"{{"action":"accept","content":{{"{companion}":"Only on Fridays"}}}}"#)
+            );
+            assert_eq!(
+                form_response(&schema, Some(&json!({"q0":"yes"}))).to_line(),
+                r#"{"action":"accept","content":{"q0":"yes"}}"#
+            );
+        }
+        // A required choice keeps both fields.
+        let schema = json!({"type":"object","required":["q0"],"properties":{
+            "q0":{"type":"string","enum":["yes"]},"q0_other":{"type":"string"}}});
+        assert_eq!(form_questions(&schema, "Ask").unwrap().as_array().unwrap().len(), 2);
     }
 
     #[test]

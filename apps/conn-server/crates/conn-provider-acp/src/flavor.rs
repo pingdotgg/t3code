@@ -45,8 +45,8 @@ pub(crate) type SelectModelFn =
 
 pub(crate) type LaunchFn = fn(&str, Option<&str>, &[(String, String)]) -> Launch;
 
-/// The installed version (`None`: unknown) → the client name and version for `initialize`.
-pub(crate) type ClientInfoFn = fn(Option<&str>) -> (String, String);
+/// The client name and version for `initialize`.
+pub(crate) type ClientInfoFn = fn() -> (String, String);
 
 /// How a flavor's model switch reaches the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub struct Flavor {
     pub(crate) launch: LaunchFn,
     /// `initializeMeta`.
     pub(crate) initialize_meta: Option<fn() -> J>,
-    /// `clientInfo` from the installed version (`None`: unknown); `None`: T3's own name.
+    /// `clientInfo`; `None`: T3's own name.
     pub(crate) client_info: Option<ClientInfoFn>,
     /// `clientCapabilities.fs.readTextFile`: the agent may ask us for files
     /// (`fs/read_text_file`), served from the workspace and the attachments folder.

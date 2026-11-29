@@ -194,7 +194,6 @@ pub(crate) async fn replay(flavor: &'static Flavor, golden: &Value) -> Run {
             .as_str()
             .map(std::path::PathBuf::from),
         auth_method: None,
-        runtime_version: None,
         profile: None,
         skill_cli: None,
         default_model: None,
@@ -880,6 +879,32 @@ async fn an_antigravity_turn_applies_the_chosen_thinking_level() {
         script.failure,
         run.errors
     );
+}
+
+/// The session names itself T3 Code to every `agy` and refuses one below 1.5.1, which serves
+/// only allowlisted editors (`antigravityServesT3Code`).
+#[tokio::test]
+async fn antigravity_identifies_as_t3_code_and_refuses_agy_1_5_0() {
+    for (version, refused) in [("1.5.0", true), ("1.5.11", false)] {
+        let mut fixture = antigravity_turn_with_thinking_level();
+        let script = fixture["transcripts"][0].as_array_mut().unwrap();
+        let client = json!({"name": "t3-code", "version": "<any>"});
+        script[0]["frame"]["params"] = json!({"protocolVersion": 2, "info": client,
+            "capabilities": "<any>", "clientCapabilities": "<any>", "clientInfo": client});
+        script[1]["frame"]["result"]["agentInfo"]["version"] = json!(version);
+        if refused {
+            script.truncate(2);
+        }
+        let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
+        let script = crate::lock(&run.script);
+        assert!(script.complete(), "{version}: {:?} {:?}", script.failure, run.errors);
+        assert_eq!(
+            run.errors.iter().any(|e| e.starts_with("open:") && e.contains("not T3 Code")),
+            refused,
+            "{version}: {:?}",
+            run.errors
+        );
+    }
 }
 
 #[tokio::test]

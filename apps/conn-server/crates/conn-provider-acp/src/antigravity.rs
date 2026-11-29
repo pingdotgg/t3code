@@ -607,6 +607,10 @@ pub fn browser_main(args: &[String]) -> i32 {
 
 pub(crate) fn version_triple(version: Option<&str>) -> Option<[u64; 3]> {
     let version = version?.trim();
+    let version = version
+        .strip_prefix("agy_acp_server_")
+        .or_else(|| version.strip_prefix('v'))
+        .unwrap_or(version);
     let mut parts = version.splitn(3, '.');
     let mut next = |last: bool| {
         let part = parts.next()?;
@@ -627,15 +631,23 @@ pub(crate) fn cli_version(stdout: &str) -> Option<String> {
     version_triple(Some(line)).map(|_| line.to_owned())
 }
 
-/// `antigravityClientInfo`: older releases offer non-Gemini models only to allowlisted
-/// clients such as Zed. The `agy` CLI found on `PATH` has no known version, so it is Zed.
-fn client_info(version: Option<&str>) -> (String, String) {
-    match version_triple(version) {
-        Some(v) if v >= OPEN_MODEL_ACCESS_RELEASE => {
-            ("t3-code".into(), conn_contract::T3_SERVER_VERSION.into())
-        }
-        _ => ("zed".into(), "0.0.0".into()),
-    }
+/// The client name for `initialize`: always T3 Code, as T3's `makeAntigravityAcpRuntime`.
+fn client_info() -> (String, String) {
+    ("t3-code".into(), conn_contract::T3_SERVER_VERSION.into())
+}
+
+/// `antigravityServesT3Code`: a runtime that reports a version below
+/// `OPEN_MODEL_ACCESS_RELEASE` serves only allowlisted editors, so the session is refused.
+/// An unknown version is let through.
+pub(crate) fn refused_runtime(initialize: &Value) -> Option<String> {
+    let version = initialize["agentInfo"]["version"].as_str()?.trim();
+    let triple = version_triple(Some(version))?;
+    (triple < OPEN_MODEL_ACCESS_RELEASE).then(|| {
+        let [major, minor, patch] = OPEN_MODEL_ACCESS_RELEASE;
+        format!(
+            "Antigravity {version} only serves allowlisted editors, not T3 Code. Update the Antigravity executable to {major}.{minor}.{patch} or newer, then retry."
+        )
+    })
 }
 
 /// `antigravityAppendsSystemPrompt`.
@@ -2445,10 +2457,16 @@ mod tests {
     }
 
     #[test]
-    fn client_name_depends_on_the_version() {
-        assert_eq!(client_info(None), ("zed".into(), "0.0.0".into()));
-        assert_eq!(client_info(Some("1.5.0")), ("zed".into(), "0.0.0".into()));
-        assert_eq!(client_info(Some("1.5.4")).0, "t3-code");
+    fn the_client_is_always_t3_code_and_agy_below_1_5_1_is_refused() {
+        assert_eq!(client_info().0, "t3-code");
+        let refused = |version: &str| refused_runtime(&json!({"agentInfo": {"version": version}}));
+        for old in ["1.5.0", "1.4.5", "agy_acp_server_1.5.0", "v1.5.0", "0.0.0"] {
+            assert!(refused(old).is_some_and(|d| d.contains("not T3 Code")), "{old}");
+        }
+        for ok in ["1.5.1", "1.5.14", "agy_acp_server_1.5.12", "unknown"] {
+            assert_eq!(refused(ok), None, "{ok}");
+        }
+        assert_eq!(refused_runtime(&json!({"agentInfo": {}})), None);
     }
 
     #[test]

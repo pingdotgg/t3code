@@ -138,8 +138,6 @@ pub(crate) struct Config {
     pub attachments_dir: Option<std::path::PathBuf>,
     /// `authMethodId`, sent eagerly when the flavor says so.
     pub auth_method: Option<String>,
-    /// The installed agent version when known before `initialize` (`runtimeVersion`).
-    pub runtime_version: Option<String>,
     /// The catalog's default model, used when the selection asks for the default
     /// (`applyAntigravityAcpModelSelection`'s `defaultModel`).
     pub default_model: Option<String>,
@@ -1558,14 +1556,23 @@ impl Inner {
     async fn send_initialize(&self, connection: &Connection) -> Result<Value, OpenError> {
         let flavor = self.config.flavor;
         let (name, version) = match flavor.client_info {
-            Some(info) => info(self.config.runtime_version.as_deref()),
+            Some(info) => info(),
             None => ("t3-code".to_owned(), self.config.client_version.clone()),
         };
         let params = initialize_params(flavor, &name, &version, true);
-        connection
+        let initialize = connection
             .setup_call("initialize", params)
             .await
-            .map_err(|e| call_failed(flavor, "initialize", e))
+            .map_err(|e| call_failed(flavor, "initialize", e))?;
+        if flavor.driver == crate::antigravity::DRIVER
+            && let Some(detail) = crate::antigravity::refused_runtime(&initialize)
+        {
+            return Err(OpenError::Other(ProviderError::Failed {
+                operation: "initialize",
+                detail,
+            }));
+        }
+        Ok(initialize)
     }
 
     /// The eager `authenticate` that T3's `start` sends first, for a flavor that wants it.
@@ -3643,7 +3650,6 @@ mod spawn_tests {
             client_version: "0.0.0".into(),
             attachments_dir: None,
             auth_method: None,
-            runtime_version: None,
             self_command: "/conn-server".into(),
             default_model: None,
             profile: None,

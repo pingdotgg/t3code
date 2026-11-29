@@ -110,7 +110,7 @@ impl Helper {
             let flavor = &crate::ANTIGRAVITY;
             let (name, version) = flavor
                 .client_info
-                .map_or_else(|| ("t3-code".into(), "0.0.0".into()), |info| info(None));
+                .map_or_else(|| ("t3-code".into(), "0.0.0".into()), |info| info());
             (flavor, name, version)
         } else {
             (

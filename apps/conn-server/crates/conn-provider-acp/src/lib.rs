@@ -497,7 +497,6 @@ impl Provider for AcpProvider {
                 client_version: "0.0.0".into(),
                 attachments_dir: self.config.attachments_dir.clone(),
                 auth_method: None,
-                runtime_version: None,
                 default_model: None,
                 profile: None,
                 skill_cli: Some((launch.program.clone(), {

@@ -304,8 +304,6 @@ impl AntigravityProvider {
             client_version: "0.0.0".into(),
             attachments_dir: self.config.attachments_dir.clone(),
             auth_method: Some(self.settings.auth_method.clone()),
-            // The `agy` CLI on `PATH` has no version known before `initialize`.
-            runtime_version: None,
             self_command,
             // A thread applies the configured default; a model refresh starts, as T3's does,
             // from the model the agent has selected.
