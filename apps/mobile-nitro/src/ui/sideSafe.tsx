@@ -1,7 +1,8 @@
 import type { ComponentType } from "react";
-import { useSafeAreaInsets, View } from "react-nitro-renderer";
+import { View } from "react-nitro-renderer";
 
 import { useTheme } from "./theme.ts";
+import { useSafeArea } from "./safeArea.ts";
 
 /**
  * Keeps a screen whose native content cannot pad itself (the review diff) clear of the side safe
@@ -10,7 +11,7 @@ import { useTheme } from "./theme.ts";
  */
 export function sideSafe<Props extends object>(Screen: ComponentType<Props>): ComponentType<Props> {
   function SideSafeScreen(props: Props) {
-    const insets = useSafeAreaInsets();
+    const insets = useSafeArea("left", "right");
     const theme = useTheme();
     return (
       <View

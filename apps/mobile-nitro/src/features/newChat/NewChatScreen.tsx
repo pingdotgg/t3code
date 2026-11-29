@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthFilesystemReadScope } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
@@ -25,6 +25,7 @@ import { chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** A small inline control above the draft, like apps/mobile's ComposerInlineControl. */
 function InlineControl(props: {
@@ -68,7 +69,7 @@ function InlineControl(props: {
 function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right", "top");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const context = useNewChatContext(draft);

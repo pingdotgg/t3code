@@ -12,11 +12,11 @@ import {
   List,
   type ListRenderers,
   type RefreshControl,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
 import { KeyboardInset } from "./KeyboardInset.tsx";
+import { useSafeArea } from "./safeArea.ts";
 
 type Blocks = { block: { readonly node: ReactNode; readonly gap: number; readonly inset: number } };
 
@@ -62,7 +62,7 @@ export function ScrollPage(props: {
   readonly safeArea?: boolean;
   readonly refreshControl?: RefreshControl;
 }) {
-  const safeInsets = useSafeAreaInsets();
+  const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
   const [rows] = useState(() =>
     createListDataSource<Blocks>({

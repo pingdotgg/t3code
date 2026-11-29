@@ -11,7 +11,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
@@ -45,6 +45,7 @@ import {
   type ReviewGitSectionKind,
   resolveReviewSelectedSectionId,
 } from "./reviewModel.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** A git preview of the thread's folder, or nothing while it cannot be read. */
 function useGitPreview(
@@ -66,7 +67,7 @@ function useGitPreview(
  */
 export function ThreadReviewScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReview"];
   const [threadRef] = useState<ScopedThreadRef>(() => ({

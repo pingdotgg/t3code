@@ -14,14 +14,7 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import {
-  createListDataSource,
-  List,
-  type ListRenderers,
-  Text,
-  useSafeAreaInsets,
-  View,
-} from "react-nitro-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -55,6 +48,7 @@ import {
   useIssueConnected,
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
@@ -668,7 +662,7 @@ export function IssueScreen() {
 
 function IssueRoute(props: { readonly params: IssueParams }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);

@@ -17,14 +17,7 @@ import type { PullRequestListResult } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import {
-  createListDataSource,
-  List,
-  type ListRenderers,
-  Text,
-  useSafeAreaInsets,
-  View,
-} from "react-nitro-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -61,6 +54,7 @@ import {
 import { PullRequestListRow, PullRequestListRowSkeleton } from "./PullRequestListRow.tsx";
 import { PullRequestSavedViewsChip } from "./PullRequestSavedViews.tsx";
 import { usePullRequestListControls } from "./usePullRequestListControls.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   filters: { readonly node: ReactNode };
@@ -187,7 +181,7 @@ function readModel(lists: ListReads, environments: ReadonlyArray<ForgeEnvironmen
 
 export function PullRequestsScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);

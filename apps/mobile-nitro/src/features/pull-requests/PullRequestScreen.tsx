@@ -30,7 +30,6 @@ import {
   type ListItem,
   type ListRenderers,
   Text,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
@@ -95,6 +94,7 @@ import {
   useReviewGuide,
   useReviewGuidesEnabled,
 } from "./guide/useReviewGuide.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   loading: Record<string, never>;
@@ -424,7 +424,7 @@ function useMaintainerEdits(
 
 export function PullRequestScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);

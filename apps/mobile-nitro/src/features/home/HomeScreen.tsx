@@ -40,7 +40,6 @@ import {
   List,
   type ListItem,
   type ListRenderers,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
@@ -68,6 +67,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { HomeEmptyState, ListEmptyCard, ShelfHeader, ShowMoreRow } from "./ThreadListParts.tsx";
 import { ThreadListRow, threadRowContextsEqual, type ThreadRowContext } from "./ThreadListRow.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
 
@@ -210,7 +210,7 @@ function useConnectionStatus() {
 
 export function HomeScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const rootNavigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);

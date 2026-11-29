@@ -60,6 +60,15 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  // The header's height changes every frame while it minimizes; the flipped list's far end follows
+  // it here, natively, so no JS re-render runs during the animation.
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
+  }
+
+  private var appliedHeaderInset: CGFloat = 0
+
   override func layoutSubviews() {
     super.layoutSubviews()
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
@@ -128,8 +137,18 @@ final class KeyboardInsetHostView: UIView {
       }
       appliedInset = 0
       appliedIndicatorInset = 0
+      appliedHeaderInset = 0
     }
     guard let scrollView = insetScrollView else { return }
+    if isFlipped(scrollView) {
+      // A flipped list's visual top is its content's bottom edge.
+      let headerDelta = safeAreaInsets.top - appliedHeaderInset
+      if headerDelta != 0 {
+        appliedHeaderInset = safeAreaInsets.top
+        scrollView.contentInset.bottom += headerDelta
+        scrollView.verticalScrollIndicatorInsets.bottom += headerDelta
+      }
+    }
     // iOS 26's scroll edge effect blurs a flipped list end to end. Hiding it here, on every
     // layout, covers lists that reach the window after the screen's mount.
     if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {

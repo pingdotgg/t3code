@@ -13,7 +13,7 @@ import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
-import { renderRoot, Text, useSafeAreaInsets, View, ViewController } from "react-nitro-renderer";
+import { renderRoot, Text, View, ViewController } from "react-nitro-renderer";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -42,6 +42,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type Rail = "favorites" | "all" | string;
@@ -252,7 +253,7 @@ function ModelRow(props: {
 
 function ModelPickerContent() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "top");
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const filters = useAtomValue(filtersAtom);

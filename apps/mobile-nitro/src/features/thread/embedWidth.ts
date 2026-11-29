@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { useRootContext, useSafeAreaInsets } from "react-nitro-renderer";
+import { useRootContext } from "react-nitro-renderer";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** The timeline's side padding for full-width rows. */
 export const TIMELINE_GUTTER = 16;
@@ -30,6 +31,6 @@ export function useScreenSize(): { readonly width: number; readonly height: numb
  */
 export function useTimelineEmbedWidth(): number {
   const { width } = useScreenSize();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   return Math.max(0, Math.floor(width - insets.left - insets.right - 2 * TIMELINE_GUTTER));
 }

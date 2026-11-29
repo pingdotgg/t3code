@@ -1,6 +1,6 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { useRoute } from "react-nitro-navigation";
-import { Image, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { Image, View } from "react-nitro-renderer";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -11,10 +11,11 @@ import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** An image fitted to the screen below the navigation bar. */
 export function FittedImage(props: { readonly url: string | null }) {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right", "top");
   return (
     <View
       layout={{

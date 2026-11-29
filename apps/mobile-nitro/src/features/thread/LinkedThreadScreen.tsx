@@ -14,7 +14,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { useRoute } from "react-nitro-navigation";
-import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -24,6 +24,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
@@ -106,7 +107,7 @@ function FailureCard(props: {
  */
 export function LinkedThreadScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom");
   const params = useRoute().params as DetailRoutes["LinkedThread"];
   const [target] = useState<LinkedThreadTarget>(() => ({
     viaEnvironmentId: EnvironmentId.make(params.viaEnvironmentId),

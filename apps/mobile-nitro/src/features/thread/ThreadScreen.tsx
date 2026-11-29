@@ -28,7 +28,6 @@ import {
   List,
   type ListItem,
   type ListRenderers,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
@@ -64,6 +63,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -149,7 +149,7 @@ function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
 
 export function ThreadScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["Thread"];
   const { environmentId, threadId } = params;
@@ -379,7 +379,8 @@ export function ThreadScreen() {
             right: insets.right,
             // The composer's own height is added natively (KeyboardInset) as the draft grows.
             top: insets.bottom + 24,
-            bottom: insets.top + 8,
+            // The header's height is added natively (KeyboardInset), as it changes while minimizing.
+            bottom: 8,
           }}
           style={{ scaleY: -1 }}
           layout={{ flex: 1 }}

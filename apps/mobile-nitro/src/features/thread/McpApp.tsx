@@ -25,7 +25,7 @@ import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { type EdgeInsets, Text, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { type EdgeInsets, Text, View } from "react-nitro-renderer";
 
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -41,6 +41,7 @@ import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
 const PRODUCT_NAME = "T3 Code";
@@ -165,7 +166,7 @@ export function McpAppFrame(props: {
   }
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right", "top");
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
   const htmlTheme = useHtmlRenderTheme();
@@ -624,7 +625,7 @@ export function McpAppScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["McpApp"];
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "left", "right", "top");
   const screen = useScreenSize();
   const focused = useIsFocused();
   const conversationThreadId =

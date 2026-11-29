@@ -8,7 +8,6 @@ import {
   type ListItem,
   type ListRenderers,
   Text,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
@@ -26,6 +25,7 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   summary: { readonly text: string };
@@ -148,7 +148,7 @@ function Summary(props: { readonly text: string }) {
 /** apps/mobile's PullRequestFiles: the changed files by directory, each opening the diff there. */
 export function PullRequestFilesScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestFiles"];
   const detail = AsyncResult.getOrElse(

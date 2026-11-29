@@ -20,14 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import {
-  createListDataSource,
-  List,
-  type ListRenderers,
-  Text,
-  useSafeAreaInsets,
-  View,
-} from "react-nitro-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -51,6 +44,7 @@ import { relativeTime } from "../home/threadRowStatus.ts";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
@@ -289,7 +283,7 @@ function issueListModel(input: {
 
 export function IssuesScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");

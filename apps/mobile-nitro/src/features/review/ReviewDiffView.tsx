@@ -4,7 +4,6 @@ import {
   registerView,
   type SharedViewProps,
   useColorScheme,
-  useSafeAreaInsets,
   viewPropsSetters,
 } from "react-nitro-renderer";
 
@@ -17,6 +16,7 @@ import {
   type NativeReviewDiffData,
 } from "./nativeReviewDiffAdapter.ts";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 interface NativeProps extends SharedViewProps {
   contentInsetTop?: number;
@@ -125,7 +125,7 @@ export function ReviewDiffView(
 ) {
   const theme = useTheme();
   const dark = useColorScheme() === "dark";
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("bottom", "top");
   const [view, setView] = useState<T3ReviewDiffView | null>(null);
   const events = useRef<ReviewDiffEvents>(props);
   // Native events read the latest handlers.

@@ -10,7 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import { useLayoutEffect, useRef, useState } from "react";
 import { LiquidGlassView } from "react-nitro-glass";
-import { Text, TextInput, type TextInputRef, useSafeAreaInsets, View } from "react-nitro-renderer";
+import { Text, TextInput, type TextInputRef, View } from "react-nitro-renderer";
 
 import { openModelPicker, useModelSummary } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -54,6 +54,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill, plain icons, and only send in a circle.
 const MIN_HEIGHT = 48;
@@ -268,7 +269,7 @@ export function Composer(props: {
   };
 }) {
   const theme = useTheme();
-  const sides = useSafeAreaInsets();
+  const sides = useSafeArea("left", "right");
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState(() => queuedDraft(props.threadRef));
   const draftRef = useRef(draft);

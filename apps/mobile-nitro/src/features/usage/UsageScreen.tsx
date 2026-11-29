@@ -18,14 +18,7 @@ import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "react-nitro-navigation";
-import {
-  createListDataSource,
-  List,
-  type ListRenderers,
-  Text,
-  useSafeAreaInsets,
-  View,
-} from "react-nitro-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import { environmentPresentations } from "../../state/environments.ts";
 import { useUsage } from "../../state/usage.ts";
@@ -43,6 +36,7 @@ import { buildChartBars, type UsageChartMetric } from "./usageChartData.ts";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL } from "./usageProviders.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
@@ -81,7 +75,7 @@ function useIsFocused(): boolean {
 
 export function UsageScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: 30,

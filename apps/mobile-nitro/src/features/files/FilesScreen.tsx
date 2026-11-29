@@ -9,7 +9,6 @@ import {
   type ListItem,
   type ListRenderers,
   Text,
-  useSafeAreaInsets,
   View,
 } from "react-nitro-renderer";
 
@@ -25,6 +24,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
 
 const SEARCH_LIMIT = 200;
 
@@ -113,7 +113,7 @@ const byKindThenName = (left: ProjectEntry, right: ProjectEntry) =>
  */
 export function ThreadFilesScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadFiles"];
   const [threadRef] = useState<ScopedThreadRef>(() => ({
