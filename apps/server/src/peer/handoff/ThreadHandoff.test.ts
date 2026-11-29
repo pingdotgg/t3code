@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  linkOriginIsFenced,
   MessageId,
   type OrchestrationV2ThreadProjection,
   type Project,
@@ -480,6 +481,45 @@ it.live("a thread moves to the box with its conversation and its git work", () =
         })
         .pipe(Effect.flip);
       expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moved over a limited link stays fenced until its user there adopts it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "auto");
+      yield* seedThread(a, laptopRepo);
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const origin = b.orchestrator
+        .getThreadProjection(moved.threadId)
+        .pipe(Effect.map((projection) => projection.thread.linkOrigin));
+      // The box cannot tell that a person accepted the move, so the link's fence holds.
+      const arrived = yield* origin;
+      // The thread ran in full access on the laptop; here it gets the most its link allows.
+      expect((yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.runtimeMode).toBe(
+        "auto",
+      );
+      expect(arrived?.access).toBe("auto");
+      expect(arrived !== undefined && linkOriginIsFenced(arrived)).toBe(true);
+
+      const adopt = b.orchestrator.dispatch({
+        type: "thread.link-origin.adopt",
+        commandId: CommandId.make("command:adopt"),
+        threadId: moved.threadId,
+      });
+      yield* adopt;
+      const adopted = yield* origin;
+      expect(adopted).toMatchObject({ access: "auto", adopted: true });
+      expect(adopted !== undefined && linkOriginIsFenced(adopted)).toBe(false);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

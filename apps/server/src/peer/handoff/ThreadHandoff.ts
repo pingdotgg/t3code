@@ -1,11 +1,13 @@
 import {
   CommandId,
   type EnvironmentId,
+  isMovedThreadId,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
+  type RuntimeMode,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -22,6 +24,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -91,6 +94,12 @@ export class ThreadHandoff extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<void, ThreadHandoffError>;
+    /**
+     * Makes a thread that was moved here an ordinary thread of this environment, for a user
+     * here: it arrived fenced when its link is below full access, since this environment
+     * cannot tell that a person accepted the move there.
+     */
+    readonly adopt: (threadId: ThreadId) => Effect.Effect<void, ThreadHandoffError>;
     /** Runs moves whose turn ended, and settles any a restart cut short. */
     readonly start_: () => Effect.Effect<void, never, Scope.Scope>;
     /** Settles one thread's move now: what the follower does when its turn ends. */
@@ -158,6 +167,23 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
+
+  /**
+   * The thread's mode there: its own, lowered to the most its link allows. The other
+   * environment refuses a broader one outright, which would fail the whole move.
+   */
+  const modeWithinLink = (environmentId: EnvironmentId, mode: RuntimeMode) =>
+    links.get(environmentId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((link) =>
+        link === undefined ||
+        link.access === "read-only" ||
+        runtimeModeRank(mode) <= runtimeModeRank(link.access)
+          ? mode
+          : link.access,
+      ),
+    );
 
   /** The project there with this thread's repository, or the one named. */
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
@@ -350,7 +376,7 @@ const make = Effect.gen(function* () {
           projectId,
           title: thread.title,
           modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
+          runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
           messages: yield* conversation(threadId),
           continuationPrompt: handoff.continuationPrompt ?? DEFAULT_CONTINUATION,
@@ -707,6 +733,32 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const adopt: ThreadHandoff["Service"]["adopt"] = Effect.fn("ThreadHandoff.adopt")(
+    function* (threadId) {
+      const { thread } = yield* threads
+        .getThreadRecords(threadId, [])
+        .pipe(Effect.mapError(notFound));
+      if (!isMovedThreadId(thread.id) || thread.linkOrigin === undefined) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This thread was not moved here from a linked environment.",
+        });
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.link-origin.adopt",
+          commandId: CommandId.make(`command:handoff:${threadId}:adopt`),
+          threadId,
+        })
+        .pipe(
+          Effect.asVoid,
+          Effect.mapError(
+            (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          ),
+        );
+    },
+  );
+
   /** A pending move whose turn ended departs; one a restart cut short is settled. */
   const settle = Effect.fn("ThreadHandoff.settle")(
     function* (threadId: ThreadId) {
@@ -780,7 +832,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ options, propose, start, cancel, start_, settle });
+  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);
