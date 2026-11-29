@@ -100,6 +100,7 @@ describe("embeddedScripts", () => {
     [`sh --rcfile /dev/null -c 'echo SCRIPT'`, "shellscript", "echo SCRIPT"],
     [`zsh -conoclobber 'echo hi'`, "shellscript", "echo hi"],
     [`zsh -Oc 'echo hi'`, "shellscript", "echo hi"],
+    [`zsh -ofunctionargzero -c 'echo hi'`, "shellscript", "echo hi"],
     [`fish -c -e "python3 -c 'print(1)'"`, "fish", "-e"],
     [`fish -lc 'echo hi'`, "fish", "echo hi"],
     [`fish -iNc'echo hi'`, "fish", "echo hi"],
