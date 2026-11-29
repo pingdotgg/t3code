@@ -545,9 +545,8 @@ describe("DesktopBackendManager", () => {
   );
 
   it.effect.each([
-    { scenario: "fresh route", formerRoot: false, late: false },
-    { scenario: "former-name route", formerRoot: true, late: false },
-    { scenario: "late forwarding", formerRoot: false, late: true },
+    { scenario: "fresh route", late: false },
+    { scenario: "late forwarding", late: true },
   ])("publishes the verified WSL backend on Windows Tailscale: $scenario", (test) =>
     Effect.gen(function* () {
       const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
@@ -569,9 +568,7 @@ describe("DesktopBackendManager", () => {
           if (args[0] === "status") {
             stdout = '{"Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[]}}';
           } else if (args[1] === "status") {
-            stdout = test.formerRoot
-              ? '{"Web":{"former.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}'
-              : "{}";
+            stdout = "{}";
           } else {
             assert.isTrue(yield* Ref.get(loopbackProbed));
             assert.deepEqual(args, ["serve", "--https=8443", "http://127.0.0.1:3773"]);

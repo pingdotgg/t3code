@@ -105,12 +105,20 @@ function layerMockSpawner(
 describe("tailscale", () => {
   it.effect.each([
     {
-      scenario: "a manual root on the current name",
+      scenario: "a subpath on the current name",
       status: {
+        TCP: { "8443": { HTTPS: true } },
         Web: {
-          "desktop.tail.ts.net:8443": {
-            Handlers: { "/": { Proxy: "http://localhost:3773/custom" } },
-          },
+          "desktop.tail.ts.net:8443": { Handlers: { "/docs": { Proxy: "http://localhost:4000" } } },
+        },
+      },
+    },
+    {
+      scenario: "a root on a former name",
+      status: {
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "former.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
         },
       },
     },
@@ -119,20 +127,8 @@ describe("tailscale", () => {
       status: { TCP: { "8443": { TCPForward: "127.0.0.1:9229" } } },
     },
     {
-      scenario: "an existing Funnel on the current name",
-      status: { AllowFunnel: { "desktop.tail.ts.net:8443": true } },
-    },
-    {
-      scenario: "a root held by another foreground session",
-      status: {
-        Foreground: {
-          session: {
-            Web: {
-              "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
-            },
-          },
-        },
-      },
+      scenario: "a listener held by another foreground session",
+      status: { Foreground: { session: { TCP: { "8443": { HTTPS: true } } } } },
     },
   ])("preserves $scenario when starting foreground HTTPS", ({ status }) =>
     serveTailscaleInForeground({ localPort: 3773, servePort: 8443 }).pipe(

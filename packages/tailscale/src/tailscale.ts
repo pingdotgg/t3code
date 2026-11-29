@@ -485,31 +485,21 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   return yield* runTailscaleCommand(args, TAILSCALE_SERVE_TIMEOUT);
 });
 
-/** Serves loopback until interrupted, preserving existing roots and TCP forwards. */
+/** Serves loopback until interrupted, leaving any route already on `servePort` alone. */
 export const serveTailscaleInForeground = Effect.fn("tailscale.serveTailscaleInForeground")(
   function* (input: { readonly localPort: number; readonly servePort: number }) {
     const status = yield* readTailscaleStatus;
     if (status.httpsServeEnabled === false) return yield* new TailscaleServeHttpsDisabledError();
-    if (status.magicDnsName === null) {
-      return yield* new TailscaleStatusParseError({ cause: "missing MagicDNS name" });
-    }
     const raw = yield* readTailscaleOutput("serve", ["serve", "status", "--json"]);
     const decoded = decodeTailscaleServeStatusJson(raw);
     if (Option.isNone(decoded)) {
       return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
     }
     const current = decoded.value;
-    const hostPort = `${status.magicDnsName.toLowerCase()}:${input.servePort}`;
-    const configurations = [current, ...Object.values(current?.Foreground ?? {})];
-    const occupied = configurations.some(
-      (config) =>
-        config?.TCP?.[String(input.servePort)]?.TCPForward !== undefined ||
-        Object.entries(config?.AllowFunnel ?? {}).some(
-          ([host, enabled]) => host.toLowerCase() === hostPort && enabled,
-        ) ||
-        Object.entries(config?.Web ?? {}).some(
-          ([host, site]) => host.toLowerCase() === hostPort && site.Handlers?.["/"] !== undefined,
-        ),
+    // Every handler on a port, for any name or mount, holds a TCP listener there, and tailscaled
+    // refuses a new foreground session on a port that already has one.
+    const occupied = [current, ...Object.values(current?.Foreground ?? {})].some(
+      (config) => config?.TCP?.[String(input.servePort)] !== undefined,
     );
     if (occupied) {
       yield* Effect.logWarning("Tailscale HTTPS port already serves another route.", {
@@ -577,7 +567,6 @@ export const disableTailscaleServeTcp = (servePort: number) =>
   runTailscaleCommand(tailscaleServeOffArgs({ servePort })!, TAILSCALE_SERVE_TIMEOUT);
 
 const TailscaleServeConfigJson = Schema.Struct({
-  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   TCP: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
   ),
