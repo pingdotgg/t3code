@@ -34,11 +34,17 @@ export const recordUse = Effect.fn("KinCacheParts.recordUse")(function* (
     readonly startedAt: number;
     readonly lastRequestAt: number;
     readonly freshUsage?: CacheUsage;
+    readonly maintenance?: boolean;
   },
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql.withTransaction(
     Effect.gen(function* () {
+      if (turn.maintenance) {
+        yield* sql`UPDATE kin_cache_parts SET last_request_at = MAX(last_request_at, ${turn.lastRequestAt})
+          WHERE fingerprint = ${part.fingerprint} AND org_id = ${part.orgId} AND agent_id = ${part.agentId}`;
+        return;
+      }
       const usage = turn.freshUsage === undefined ? null : yield* encodeUsage(turn.freshUsage);
       const stamped = yield* sql`UPDATE kin_wakeups SET cache_part = ${part.fingerprint},
         cache_request_started_at = ${turn.startedAt},

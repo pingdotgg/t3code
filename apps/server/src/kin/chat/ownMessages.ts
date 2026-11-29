@@ -18,7 +18,7 @@ import type { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { KinChatHub } from "./KinChatHub.ts";
 import { isContinuation, KinChatRepository, replyGroupKey } from "./KinChatRepository.ts";
 import { encodeNames, nameKeys, nameThreads } from "./messageLinks.ts";
-import { historyFloor } from "./sharing.ts";
+import { historyFloor, visibleToPeople } from "./sharing.ts";
 
 /** Unread messages of its own an agent's turn lists, newest first; older ones are counted. */
 export const OWN_UNREAD_SHOWN = 20;
@@ -62,9 +62,11 @@ export const amendable = (sql: SqlClient.SqlClient) => sql`m.author_kind = 'agen
   AND m.status = 'posted' AND m.silent = 0 AND m.kind = 'text' AND ${wordsOnly(sql)}
   AND ${onlyOwnOpenQuestion(sql)} AND NOT ${everAnswered(sql)}`;
 
-/** In a shared turn, `m` is at or past its chat's history floor (`historyFloor`). */
+/** A shared turn sees only the messages people can see, at or past its history floor. */
 const withinView = (sql: SqlClient.SqlClient, shared: boolean) =>
-  shared ? sql`m.seq >= ${historyFloor(sql, sql`m.org_id`, sql`m.chat_id`)}` : sql`1 = 1`;
+  shared
+    ? sql`m.seq >= ${historyFloor(sql, sql`m.org_id`, sql`m.chat_id`)} AND ${visibleToPeople(sql, "m")}`
+    : sql`1 = 1`;
 
 export interface OwnUnread {
   readonly messageId: KinMessageId;

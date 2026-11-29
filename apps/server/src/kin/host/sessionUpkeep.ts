@@ -17,6 +17,7 @@ import {
   type InstructionPlacement,
 } from "../lead/turn/providers/provider.ts";
 import type { CachePart } from "./cacheParts.ts";
+import { tick as compactIdleSessions } from "./sessionCompaction.ts";
 import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
 import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 
@@ -100,6 +101,7 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
   }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", cache_request_started_at AS "requestAt",
       wakeup_id AS "wakeupId", status
     FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
+      AND COALESCE(json_extract(carry_json, '$.action'), 'ping') = 'ping'
       AND status IN ('completed', 'failed') AND cache_request_started_at BETWEEN ${cutoff} AND ${now}
     ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
   const sample = Option.getOrUndefined(decodeUsage(measured?.tokens));
@@ -249,6 +251,9 @@ export const layer = Layer.effectDiscard(
         if (now < nextAt) return;
         nextAt = now + EVERY_MS;
         cache.prune(yield* clock?.wallMillis ?? Clock.currentTimeMillis);
+        yield* compactIdleSessions(server.getSettings, clock?.wallMillis).pipe(
+          Effect.provideService(KinCacheSessions, cache),
+        );
         const settings = yield* server.getSettings;
         const current = (part: Candidate) => cache.current(part, part.modelsJson, settings);
         yield* check({

@@ -983,11 +983,12 @@ it.effect("an evening whose only news is in Kin's records is summed up, by the c
       assert.deepStrictEqual(JSON.parse(facts ?? "{}").today, {
         finished: ["W-6 Beta release to two pilot clinics (task): marked done by Owner (owner)"],
       });
-      // A failed keep-warm request is not a failed wake-up.
+      // Failed cache maintenance is not a failed wake-up.
       const at = Date.parse("2026-11-09T00:40:00.000Z");
       yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
-          status, event_ids, kind)
-        VALUES ('kin-upkeep:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep')`;
+          status, event_ids, kind, carry_json)
+        VALUES ('kin-upkeep:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep', NULL),
+          ('kin-compaction:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep', '{"action":"compaction"}')`;
       yield* sql`UPDATE kin_wakeups SET tokens_json = '{"read":31000,"written":100,"input":4,"output":1,"cost":0.008}'
         WHERE wakeup_id = 'kin-upkeep:fixture'`;
       yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,

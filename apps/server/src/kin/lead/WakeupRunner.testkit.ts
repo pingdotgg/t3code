@@ -65,6 +65,7 @@ import {
   CARRIED_TURN_NOTE,
   KinLeadPrompt,
   KinLeadPromptError,
+  renderSessionDelta,
   type KinLeadPromptInput,
 } from "./LeadPrompt.ts";
 import { KinTurnContent } from "./turn/content.ts";
@@ -165,7 +166,12 @@ export const toolCall = Effect.fn("test.toolCall")(function* (
     );
 });
 // A human message in the lead's lane, the chat its notices and replies go to.
-export const laneMessage = (id: string, chatId = "owner-chat") =>
+export const laneMessage = (
+  id: string,
+  chatId = "owner-chat",
+  personId = "owner",
+  memberId = "owner-member",
+) =>
   decodeEvent({
     _tag: "chat.message",
     orgId,
@@ -173,7 +179,7 @@ export const laneMessage = (id: string, chatId = "owner-chat") =>
     eventId: id,
     receivedAt: "2026-11-08T00:00:00.000Z",
     dedupeKey: id,
-    provenance: { _tag: "human", personId: "owner", memberId: "owner-member" },
+    provenance: { _tag: "human", personId, memberId },
     chatId,
     messageId: id,
   });
@@ -200,7 +206,7 @@ export const ownerSays = Effect.fn("test.ownerSays")(function* (id: string, chat
     VALUES (${id}, 'org', ${chatId},
       (SELECT COALESCE(MAX(seq), 0) + 1 FROM kin_messages WHERE chat_id = ${chatId}), 'human', 'owner',
       ${`${chatId}-owner`}, 'owner', 'text', 'Invented question', '[]', 'posted', ${at})`;
-  return laneMessage(id, chatId);
+  return laneMessage(id, chatId, "owner", `${chatId}-owner`);
 });
 export const wake = Effect.fn("test.wake")(function* (id: string, chatId = "direct") {
   yield* (yield* KinEventQueue.KinEventQueue).enqueue(yield* ownerSays(id, chatId));
@@ -301,6 +307,10 @@ type HarnessOptions = {
   readonly steering?: Deferred.Deferred<void>;
   /** Every prompt the runner builds, in order. */
   readonly prompts?: Array<KinLeadPromptInput>;
+  readonly standingRules?: () => string;
+  readonly includeRulebook?: boolean;
+  readonly standingParts?: () => ReadonlyArray<string>;
+  readonly memoryIndex?: () => string;
   /** Called on every `readyLeads` pass the runner makes. */
   readonly onReadyLeads?: () => void;
   readonly afterSteerClaim?: Effect.Effect<void>;
@@ -876,7 +886,12 @@ function parts(options: HarnessOptions) {
         const build = Effect.fn("test.buildLeadPrompt")(
           function* (input: KinLeadPromptInput) {
             yield* recordAudience(input, yield* turnAudience(input));
-            input.observePrompt?.(fingerprintPrompt(["invented standing"], "invented index"));
+            input.observePrompt?.(
+              fingerprintPrompt(
+                options.standingParts?.() ?? ["invented standing"],
+                options.memoryIndex?.() ?? "invented index",
+              ),
+            );
             options.prompts?.push(input);
             return "Wake up";
           },
@@ -885,19 +900,36 @@ function parts(options: HarnessOptions) {
         );
         return KinLeadPrompt.of({
           build,
+          inspectStanding: () =>
+            Effect.sync(
+              () =>
+                fingerprintPrompt(options.standingParts?.() ?? ["invented standing"], undefined)
+                  .standing,
+            ),
           buildSession: Effect.fn("test.buildLeadSession")(function* (input) {
             const full = yield* build(input);
+            const index = yield* encodeJson(options.memoryIndex?.() ?? "invented index").pipe(
+              Effect.orDie,
+            );
+            const sections = { header: "Tidewater Freight" };
             return {
-              full,
+              full: options.includeRulebook
+                ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
+                : full,
               message: "Tidewater message",
+              confinedDelta: () => sections.header,
               standing: "Tidewater standing",
+              standingRules: options.standingRules?.() ?? "invented standing",
               standingKey: "tidewater",
-              sections: { header: "Tidewater Freight" },
-              index: "invented index",
+              confinedStandingKey: (options.standingParts?.() ?? ["Tidewater standing"]).join("\n"),
+              sections,
+              index,
               delta:
                 input.previous === undefined
                   ? "Tidewater Freight"
-                  : `${CARRIED_TURN_NOTE}\n\nTidewater Freight`,
+                  : options.memoryIndex === undefined
+                    ? `${CARRIED_TURN_NOTE}\n\nTidewater Freight`
+                    : renderSessionDelta({ sections, index }, input.previous).delta,
               indexChanged: 0,
               compactInstructions: "",
               workChanges: undefined,
@@ -936,6 +968,8 @@ function parts(options: HarnessOptions) {
           })),
       checkoutPaths: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
       ensureCheckouts: () => Effect.succeed({ writer: "/private/tmp", read: "/private/tmp" }),
+      readRules: () => Effect.sync(() => options.standingRules?.() ?? "invented standing"),
+      standingChange: () => Clock.currentTimeMillis.pipe(Effect.map((at) => ({ at }))),
       readPromptSnapshot: () =>
         Effect.succeed({ rules: "rules", index: "index", items: [], bodies: new Map() }),
       readItemQuietly:
