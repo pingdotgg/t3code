@@ -182,13 +182,17 @@ it("returns focus to the editor when picking the default hides the chip", async 
   await expect.element(screen.getByRole("button", { name: "Model" })).not.toHaveFocus();
 });
 
-function ContextPermissions() {
+function ContextPermissions({
+  supportedRuntimeModes = ["approval-required", "full-access"],
+}: {
+  supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+}) {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
   return (
     <ComposerContextPermissions
       environmentId={null}
       runtimeMode={mode}
-      supportedRuntimeModes={["approval-required", "full-access"]}
+      supportedRuntimeModes={supportedRuntimeModes}
       instanceId={undefined}
       cwd={null}
       onRuntimeModeChange={setMode}
@@ -217,4 +221,21 @@ it("opens permissions directly from the context strip and applies a supported mo
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
+});
+
+it("selects Codey Auto in the existing Permissions menu", async () => {
+  await using screen = await render(
+    <ContextPermissions
+      supportedRuntimeModes={["approval-required", "auto-accept-edits", "auto", "full-access"]}
+    />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Permissions: Full access" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Auto", exact: true }));
+  const trigger = screen.getByRole("button", { name: "Permissions: Auto", exact: true });
+  await expect.element(trigger).toBeVisible();
+  await userEvent.click(trigger);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Auto", exact: true }))
+    .toHaveAttribute("aria-checked", "true");
 });
