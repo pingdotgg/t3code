@@ -112,6 +112,15 @@ public final class T3NativeControlsModule: Module {
       self.filePreviewActivity.withLock { self.finishedFilePreview == identifier }
     }
 
+    // The "j" template follows the user's hour cycle. 12-hour patterns contain "h" or "K" as hour fields;
+    // quoted literals ('h' in fr_FR, 'Uhr' in de_DE) are text, so they are dropped before checking.
+    Function("is24HourFormat") { () -> Bool in
+      let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+      let unquoted = pattern.split(separator: "'", omittingEmptySubsequences: false)
+        .enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element).joined()
+      return !unquoted.contains(where: { "hK".contains($0) })
+    }
+
     // A nil URL marks the item as one that could not be resolved.
     AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?) in
       if self.imageViewer?.identifier == identifier { self.imageViewer?.update(index: index, url: url) }
