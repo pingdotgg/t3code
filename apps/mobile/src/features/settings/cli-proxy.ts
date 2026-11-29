@@ -12,23 +12,27 @@ function normalizeAddress(value: string): string | null {
   return url === null || url.username || url.password ? null : url.origin;
 }
 
-/** One comma-separated field, as the contract's address list. */
 export function parseCliProxyAddresses(
   text: string,
   resolve: MessageResolver = m,
 ): { readonly addresses: ReadonlyArray<string> } | { readonly error: string } {
   const typed = text.split(",").flatMap((part) => part.trim() || []);
+  const addresses: string[] = [];
   for (const address of typed) {
-    if (normalizeAddress(address) === null) {
+    const origin = normalizeAddress(address);
+    if (origin === null) {
       return { error: resolve(msg('"{address}" is not an http or https address.', { address })) };
     }
+    addresses.push(origin);
   }
-  if (typed.length > MAX_ADDRESSES) {
+  if (addresses.length > MAX_ADDRESSES) {
     return {
-      error: resolve(msg("Enter at most {count} addresses, in order of preference.", { count: 4 })),
+      error: resolve(
+        msg("Enter at most {count} addresses, in order of preference.", { count: MAX_ADDRESSES }),
+      ),
     };
   }
-  return { addresses: typed.map((address) => normalizeAddress(address)!) };
+  return { addresses };
 }
 
 /**
@@ -68,7 +72,6 @@ function configFields(instance: ProviderInstanceConfig): Readonly<Record<string,
   return config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
 }
 
-/** Whether the instance can send its model requests through the CLI proxy. */
 export function supportsCliProxy(
   instance: ProviderInstanceConfig | undefined,
 ): instance is ProviderInstanceConfig {
@@ -80,7 +83,6 @@ export function usesCliProxy(instance: ProviderInstanceConfig): boolean {
   return configFields(instance).useCliProxy === true;
 }
 
-/** The instance with only the proxy switch changed; every other saved field is kept. */
 export function withCliProxySwitch(
   instance: ProviderInstanceConfig,
   useCliProxy: boolean,

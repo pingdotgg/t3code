@@ -2,6 +2,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { CliProxyConnection } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -25,7 +26,6 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
   return error instanceof Error ? error.message : m(msg("The settings could not be saved."));
 };
 
-/** The machine's CLI proxy connection, reached from the machine that runs the server. */
 export function CliProxyConnectionSection({
   environment,
 }: {
@@ -40,36 +40,43 @@ export function CliProxyConnectionSection({
     reportFailure: false,
     reportDefect: false,
   });
-  const [editing, setEditing] = useState(false);
-  const [addresses, setAddresses] = useState(saved?.addresses.join(", ") ?? "");
-  const [keyDraft, setKeyDraft] = useState("");
+  const [draft, setDraft] = useState<{ addresses: string; key: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const keySaved = Boolean(saved?.apiKey);
+  // The draft is seeded when the form opens, so it never shows an address another device changed.
+  function edit() {
+    if (!canUpdate) return;
+    setFailure(null);
+    setDraft({ addresses: saved?.addresses.join(", ") ?? "", key: "" });
+  }
 
-  async function save(remove: boolean) {
-    const plan = planCliProxyConnectionSave({
-      current: saved,
-      addressesText: remove ? "" : addresses,
-      keyDraft: remove ? "" : keyDraft,
-    });
-    if ("error" in plan) {
-      setFailure(plan.error);
-      return;
-    }
+  async function save(connection: CliProxyConnection | undefined) {
     setSaving(true);
     setFailure(null);
     const result = await updateSettings({
       environmentId,
-      input: { patch: { cliProxy: plan.connection ?? { addresses: [], apiKey: "" } } },
+      input: { patch: { cliProxy: connection ?? { addresses: [], apiKey: "" } } },
     });
     setSaving(false);
     if (result._tag !== "Success") {
       if (!isAtomCommandInterrupted(result)) setFailure(saveFailure(result));
       return;
     }
-    setKeyDraft("");
-    setEditing(false);
+    setDraft(null);
+  }
+  function saveDraft() {
+    if (!draft) return;
+    const plan = planCliProxyConnectionSave({
+      current: saved,
+      addressesText: draft.addresses,
+      keyDraft: draft.key,
+    });
+    if ("error" in plan) {
+      setFailure(plan.error);
+      return;
+    }
+    void save(plan.connection);
   }
 
   return (
@@ -80,7 +87,7 @@ export function CliProxyConnectionSection({
         { environment: environment.label },
       )}
     >
-      {editing ? (
+      {draft ? (
         <View className="gap-3 p-4">
           <ConnectionFormField
             label={gt("Proxy addresses")}
@@ -89,17 +96,17 @@ export function CliProxyConnectionSection({
             keyboardType="url"
             placeholder="http://192.168.0.101:8317, https://nas.example.ts.net:8443"
             editable={!saving}
-            value={addresses}
-            onChangeText={setAddresses}
+            value={draft.addresses}
+            onChangeText={(addresses) => setDraft({ ...draft, addresses })}
           />
           <SecretTextInput
             accessibilityLabel={gt("Client API key")}
             placeholder={
               keySaved ? gt("Saved. Enter a new key to replace it") : gt("Client API key")
             }
-            value={keyDraft}
-            onChangeText={setKeyDraft}
-            onSubmitEditing={() => void save(false)}
+            value={draft.key}
+            onChangeText={(key) => setDraft({ ...draft, key })}
+            onSubmitEditing={saveDraft}
             editable={!saving}
           />
           {failure ? (
@@ -113,7 +120,7 @@ export function CliProxyConnectionSection({
               tone="secondary"
               size="compact"
               disabled={saving}
-              onPress={() => setEditing(false)}
+              onPress={() => setDraft(null)}
             />
             <Button
               label={gt("Save")}
@@ -121,7 +128,7 @@ export function CliProxyConnectionSection({
               size="compact"
               loading={saving}
               disabled={saving}
-              onPress={() => void save(false)}
+              onPress={saveDraft}
             />
           </View>
         </View>
@@ -130,7 +137,8 @@ export function CliProxyConnectionSection({
           icon="globe"
           label={saved.addresses.join(", ")}
           description={keySaved ? gt("Client key saved") : gt("No client key set")}
-          onPress={() => setEditing(true)}
+          disabled={!canUpdate}
+          onPress={edit}
         />
       ) : (
         <ListActionRow
@@ -138,10 +146,10 @@ export function CliProxyConnectionSection({
           label={gt("Add CLI proxy")}
           description={gt("Send Claude and Codex model requests through a proxy you run.")}
           disabled={!canUpdate}
-          onPress={() => setEditing(true)}
+          onPress={edit}
         />
       )}
-      {!editing && saved?.addresses.length ? (
+      {draft === null && saved?.addresses.length ? (
         <ListActionRow
           icon="trash"
           label={gt("Remove CLI proxy")}
@@ -153,7 +161,7 @@ export function CliProxyConnectionSection({
               gt("Instances set to use it cannot run until you turn the switch off for them."),
               [
                 { text: gt("Cancel"), style: "cancel" },
-                { text: gt("Remove"), style: "destructive", onPress: () => void save(true) },
+                { text: gt("Remove"), style: "destructive", onPress: () => void save(undefined) },
               ],
             )
           }
