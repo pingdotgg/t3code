@@ -83,8 +83,8 @@ function makeBridge(
         ...(ensureOptions?.claimTunnel === true ? { tunnelClaim: "claim" } : {}),
       };
     },
-    finishSshTunnelClaim: async (claim: string, retain: boolean) => {
-      calls.push(`finish:${claim}:${retain}`);
+    releaseSshTunnelClaim: async (claim: string) => {
+      calls.push(`release:${claim}`);
     },
     disconnectSshEnvironment: async () => {
       calls.push("disconnect");
@@ -142,7 +142,7 @@ describe("desktop SSH pairing", () => {
         ).pipe(Effect.flip);
 
         expect(error).toMatchObject({ reason: "configuration" });
-        expect(calls).toEqual(["ensure", "descriptor", "finish:claim:false"]);
+        expect(calls).toEqual(["ensure", "descriptor", "release:claim"]);
       }),
   );
 
@@ -151,9 +151,9 @@ describe("desktop SSH pairing", () => {
       const bridge = makeBridge([]);
       const setup = pendingSetup();
       vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-      const finished = Promise.withResolvers<{ claim: string; retain: boolean }>();
-      vi.spyOn(bridge, "finishSshTunnelClaim").mockImplementation(async (claim, retain) => {
-        finished.resolve({ claim, retain });
+      const finished = Promise.withResolvers<string>();
+      vi.spyOn(bridge, "releaseSshTunnelClaim").mockImplementation(async (claim) => {
+        finished.resolve(claim);
       });
 
       const pending = yield* Effect.forkChild(
@@ -163,11 +163,28 @@ describe("desktop SSH pairing", () => {
       yield* Fiber.interrupt(pending);
       setup.resolve({ ...SSH_BOOTSTRAP, tunnelClaim: "late-claim" });
 
-      expect(yield* Effect.promise(() => finished.promise)).toEqual({
-        claim: "late-claim",
-        retain: false,
-      });
+      expect(yield* Effect.promise(() => finished.promise)).toBe("late-claim");
     }),
+  );
+
+  it.effect.each(["fetchSshEnvironmentDescriptor", "bootstrapSshBearerSession"] as const)(
+    "releases the tunnel when interrupted during %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const bridge = makeBridge(calls);
+        const reached = Promise.withResolvers<void>();
+        vi.spyOn(bridge, operation).mockImplementation(() => {
+          reached.resolve();
+          return new Promise<never>(() => {});
+        });
+        const pending = yield* Effect.forkChild(
+          provisionDesktopSshEnvironment(bridge, TARGET, undefined, true),
+        );
+        yield* Effect.promise(() => reached.promise);
+        yield* Fiber.interrupt(pending);
+        expect(calls.at(-1)).toBe("release:claim");
+      }),
   );
 
   it.effect("exchanges one setup credential after repeated interrupted provisions", () =>

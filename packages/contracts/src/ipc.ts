@@ -469,11 +469,6 @@ export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
 export type DesktopSshEnvironmentEnsureOptions =
   typeof DesktopSshEnvironmentEnsureOptionsSchema.Type;
 
-export const DesktopSshTunnelClaimResultSchema = Schema.Struct({
-  claim: Schema.String,
-  retain: Schema.Boolean,
-});
-
 export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
   target: DesktopSshEnvironmentTargetSchema,
   options: Schema.optionalKey(DesktopSshEnvironmentEnsureOptionsSchema),
@@ -1158,7 +1153,7 @@ export interface DesktopBridge {
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
-  setConnectionCatalog: (catalog: string) => Promise<boolean>;
+  setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
@@ -1183,7 +1178,7 @@ export interface DesktopBridge {
     target: DesktopSshEnvironmentTarget,
     options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
-  finishSshTunnelClaim: (claim: string, retain: boolean) => Promise<void>;
+  releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (

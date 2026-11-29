@@ -36,6 +36,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -206,9 +207,9 @@ const pendingSshSetups = new Map<
   { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
 >();
 
-const finishSshTunnelClaim = (bridge: DesktopBridge, claim: string, retain: boolean) =>
+const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
   Effect.tryPromise({
-    try: () => bridge.finishSshTunnelClaim(claim, retain),
+    try: () => bridge.releaseSshTunnelClaim(claim),
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
@@ -242,7 +243,7 @@ const ensureDesktopSshEnvironment = (
       void setup.promise.then((bootstrap) => {
         forget();
         if (setup.signal.aborted && bootstrap.tunnelClaim !== undefined) {
-          return Effect.runPromise(finishSshTunnelClaim(bridge, bootstrap.tunnelClaim, false));
+          return Effect.runPromise(releaseSshTunnelClaim(bridge, bootstrap.tunnelClaim));
         }
       }, forget);
       return setup.promise;
@@ -265,14 +266,17 @@ export const provisionDesktopSshEnvironment = Effect.fn(
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
       ).pipe(
-        Effect.onError(() =>
-          claim === undefined ? Effect.void : finishSshTunnelClaim(bridge, claim, false),
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && claim !== undefined
+            ? releaseSshTunnelClaim(bridge, claim)
+            : Effect.void,
         ),
       );
       if (claim === undefined) return provisioned;
       return {
         ...provisioned,
-        finishTunnelClaim: (retain: boolean) => finishSshTunnelClaim(bridge, claim, retain),
+        finishTunnelClaim: (retain: boolean) =>
+          retain ? Effect.void : releaseSshTunnelClaim(bridge, claim),
       };
     }),
   );

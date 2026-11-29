@@ -361,7 +361,11 @@ const provisionSshRegistration = Effect.fn(
     }),
     credential: new BearerConnectionCredential({ token: provisioned.bearerToken }),
   });
-  return { registration, finishTunnelClaim: provisioned.finishTunnelClaim };
+  return {
+    registration,
+    finishTunnelClaim: provisioned.finishTunnelClaim,
+    sshTunnelClaim: provisioned.bootstrap.tunnelClaim,
+  };
 });
 
 export const prepareSshRegistration = (input: SshConnectionInput) =>
@@ -373,7 +377,9 @@ const registerSshConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const { registration, finishTunnelClaim } = yield* restore(provisionSshRegistration(input));
+      const { registration, finishTunnelClaim, sshTunnelClaim } = yield* restore(
+        provisionSshRegistration(input),
+      );
       const { environmentId, label } = registration.target;
       // Once the write starts, its outcome must decide whether the tunnel is retained.
       yield* Effect.gen(function* () {
@@ -385,6 +391,7 @@ const registerSshConnection = Effect.fn(
         }
         return yield* registry.register(registration, {
           knownAddressOnly: input.expectedEnvironmentId === undefined,
+          ...(sshTunnelClaim === undefined ? {} : { sshTunnelClaim }),
         });
       }).pipe(
         Effect.onExit(
