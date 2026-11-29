@@ -2047,7 +2047,6 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
-  const odf = [".odt", ".ods", ".odp"].includes(extension);
   // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
   const descriptionBoundaryEnd =
     extension === ".epub"
@@ -2155,7 +2154,10 @@ export async function extractDocumentText(path: string, extension: string): Prom
         endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space) &&
         (/^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw) ||
-          (odf && afterImageDescription && !isImageDescription && /^\u00ad*\p{Pi}/u.test(raw)))
+          ([".odt", ".ods", ".odp"].includes(extension) &&
+            afterImageDescription &&
+            !isImageDescription &&
+            /^\u00ad*\p{Pi}/u.test(raw)))
       )
         raw = " " + raw;
       if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
@@ -2180,7 +2182,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       }
       if (rtfNote === undefined) result += value;
       else rtfNote += rtfNote === "" ? value.trimStart() : value;
-      if (odf || extension === ".epub") {
+      if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
