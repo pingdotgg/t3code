@@ -202,8 +202,8 @@ function codexMultiFilePatch(
       if (kind.type === "update" && diff.startsWith("diff --git ")) return diff;
       if (kind.type === "update" && diff.startsWith("--- ")) return `${git}${diff}`;
       let hunks = diff;
-      // Codex records added and deleted files as their raw contents.
-      if (kind.type !== "update") {
+      // Codex records added and deleted files as their raw contents; Git gives an empty one no hunk.
+      if (kind.type !== "update" && diff.length > 0) {
         const lines = diff.split("\n");
         const hasFinalNewline = diff.endsWith("\n");
         if (hasFinalNewline) lines.pop();
