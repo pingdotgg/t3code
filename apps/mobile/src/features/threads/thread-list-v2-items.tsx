@@ -467,6 +467,12 @@ const SHELF_COPY = {
     collapse: msg("Collapses the snoozed threads."),
     expand: msg("Expands the snoozed threads."),
   },
+  scheduled: {
+    label: msg("Scheduled", { $context: "thread list section" }),
+    count: msg("{count, plural, one {{count} scheduled thread} other {{count} scheduled threads}}"),
+    collapse: msg("Collapses the scheduled threads."),
+    expand: msg("Expands the scheduled threads."),
+  },
   settled: {
     label: msg("Settled", { $context: "thread list section" }),
     count: msg("{count, plural, one {{count} settled thread} other {{count} settled threads}}"),
@@ -508,6 +514,12 @@ export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="snoozed" />;
+});
+
+export const ThreadListV2ScheduledShelfHeader = memo(function ThreadListV2ScheduledShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="scheduled" />;
 });
 
 export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledShelfHeader(
@@ -872,6 +884,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly variant: "card" | "slim";
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
+  readonly settled?: boolean;
   readonly pinned?: boolean;
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
@@ -1093,7 +1106,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
 
-  const canUnsettle = variant === "slim";
+  const canUnsettle = props.settled === true;
   // The gate's only time-dependent edge is the queued-turn grace window, so its
   // expiry is known without a clock: evaluate at the message's own timestamp.
   // A gate held by runtime status has no expiry, and no clock tick opens it.
@@ -1104,7 +1117,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozeGateNowMs = useNowAfter(snoozeGateExpiryMs === null ? null : snoozeGateExpiryMs + 1);
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   const swipeActions = resolveThreadListV2SwipeActions({
-    variant,
+    settled: canUnsettle,
     settlementSupported: props.settlementSupported,
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
@@ -1327,7 +1340,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               ]
             : []),
         ],
-        reorder: reorderMenuItems,
+        // Only cards reorder; a slim row here sits on the Scheduled shelf.
+        reorder:
+          variant === "slim"
+            ? reorderMenuItems.filter(
+                (action) => action.id !== "move-up" && action.id !== "move-down",
+              )
+            : reorderMenuItems,
         pin: pinMenuItems,
         secondary: [
           ...titleMenuItems,
@@ -1354,6 +1373,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     swipeActions.secondary,
     thread.branch,
     titleMenuItems,
+    variant,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
@@ -1795,7 +1815,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onSwipeableWillOpen={props.onSwipeableWillOpen}
         primaryAction={primaryAction}
         secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${canUnsettle}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >

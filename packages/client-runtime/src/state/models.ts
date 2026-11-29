@@ -202,6 +202,8 @@ export interface EnvironmentThreadShell {
   readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
   /** The workflow run this thread is an agent step of, if it is one. */
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
+  /** The scheduled task whose run created this thread; the sidebar shelves these apart. */
+  readonly scheduledTaskId: NonNullable<OrchestrationV2ThreadShell["scheduledTaskId"]> | null;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
@@ -356,6 +358,7 @@ export function presentThreadShell(
     delegatedFrom: thread.delegatedFrom ?? null,
     handoff: thread.handoff ?? null,
     workflowRun: thread.workflowRun ?? null,
+    scheduledTaskId: thread.scheduledTaskId ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime,

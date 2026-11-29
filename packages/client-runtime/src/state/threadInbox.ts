@@ -107,6 +107,26 @@ function sortNewestFirst<T extends Pick<EnvironmentThreadShell, "id" | "environm
   );
 }
 
+/**
+ * A scheduled run's thread lives on the Scheduled shelf, except while it waits on the user:
+ * an unattended run blocked on an approval, a question or a proposed plan must stay in sight.
+ */
+export function isScheduledShelfThread(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "hasPendingApprovals" | "hasPendingUserInput" | "interactionMode" | "hasActionableProposedPlan"
+  > &
+    Partial<Pick<EnvironmentThreadShell, "scheduledTaskId" | "pendingSubagentRequest">>,
+): boolean {
+  return (
+    thread.scheduledTaskId != null &&
+    !thread.hasPendingApprovals &&
+    !thread.hasPendingUserInput &&
+    thread.pendingSubagentRequest == null &&
+    !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
+  );
+}
+
 type TrackedInboxThread = WorkingThreadInput &
   InboxThreadInput &
   Partial<
@@ -115,6 +135,7 @@ type TrackedInboxThread = WorkingThreadInput &
       | "archivedAt"
       | "deletedAt"
       | "pinnedAt"
+      | "scheduledTaskId"
       | "settledOverride"
       | "settledAt"
       | "snoozedAt"
@@ -197,7 +218,10 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
-    observe(threads: readonly TrackedInboxThread[] | null): {
+    observe(
+      threads: readonly TrackedInboxThread[] | null,
+      options?: { readonly scheduledShelfEnabled?: boolean },
+    ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
@@ -243,6 +267,7 @@ export function createInboxReturnTracker() {
           thread.archivedAt != null ||
           thread.deletedAt != null ||
           thread.pinnedAt != null ||
+          (options?.scheduledShelfEnabled === true && isScheduledShelfThread(thread)) ||
           thread.settledOverride === "settled" ||
           effectiveSnoozed(thread, { now: observedAt });
         // Only shelf placement is held: execution state and attention requests stay authoritative.

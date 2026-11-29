@@ -188,6 +188,7 @@ import {
 } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { isOnScheduledShelf } from "./Sidebar.logic";
 import {
   cn,
   getLocalFileManagerName,
@@ -930,7 +931,10 @@ function OpenCommandPaletteDialog(props: {
       : null;
     const now = new Date().toISOString();
     const openableThreads = threads.filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) =>
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }) &&
+        !isOnScheduledShelf(thread, clientSettings.sidebarScheduledShelfEnabled),
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(
@@ -2124,7 +2128,11 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       const latestThread = getLatestThreadForProject(
-        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        threads.filter(
+          (thread) =>
+            thread.environmentId === existing.environmentId &&
+            !isOnScheduledShelf(thread, clientSettings.sidebarScheduledShelfEnabled),
+        ),
         existing.id,
         clientSettings.sidebarThreadSortOrder,
       );

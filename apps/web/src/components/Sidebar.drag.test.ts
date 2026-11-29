@@ -474,19 +474,23 @@ describe("sidebar drag projection", () => {
     },
   );
 
-  it("removes the snoozed header when its last row leaves", () => {
+  // Scheduled threads cannot drop into Active, so they leave their shelf by pinning.
+  it.each([
+    { shelf: "snoozed", over: "a" },
+    { shelf: "scheduled", over: "p" },
+  ] as const)("removes the $shelf header when its last row leaves", ({ shelf, over }) => {
     const items = [
       pinnedHeader,
       thread("p", "pinned"),
       divider,
       thread("a", "active"),
-      marker("snoozed-header"),
-      thread("z", "snoozed"),
+      marker(`${shelf}-header`),
+      thread("z", shelf),
       settledHeader,
       thread("s", "settled"),
     ];
-    const result = preview({ items, settledOrder: [], settledExpanded: true }, "z", "a");
-    expect(result.get(sidebarMarkerId("snoozed-header"))?.scaleY).toBe(0);
+    const result = preview({ items, settledOrder: [], settledExpanded: true }, "z", over);
+    expect(result.get(sidebarMarkerId(`${shelf}-header`))?.scaleY).toBe(0);
     expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(13);
     expect(result.get("s")?.y).toBe(13);
   });
@@ -656,30 +660,37 @@ describe("sidebar drag projection", () => {
     expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(-46);
   });
 
-  it("preserves hidden snoozed membership when the only rendered route row leaves", () => {
-    const items = [
-      pinnedHeader,
-      thread("p", "pinned"),
-      divider,
-      thread("a", "active"),
-      marker("snoozed-header"),
-      thread("z", "snoozed"),
-      settledHeader,
-      thread("s", "settled"),
-    ];
-    const result = preview(
-      {
-        items,
-        settledOrder: ["s"],
-        settledExpanded: true,
-        snoozedThreadCount: 2,
-      },
-      "z",
-      "a",
-    );
-    expect(result.get(sidebarMarkerId("snoozed-header"))).toEqual({ ...stationary, y: 83 });
-    expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(46);
-  });
+  it.each([
+    { shelf: "snoozed", over: "a" },
+    { shelf: "scheduled", over: "p" },
+  ] as const)(
+    "preserves hidden $shelf membership when the only rendered route row leaves",
+    ({ shelf, over }) => {
+      const items = [
+        pinnedHeader,
+        thread("p", "pinned"),
+        divider,
+        thread("a", "active"),
+        marker(`${shelf}-header`),
+        thread("z", shelf),
+        settledHeader,
+        thread("s", "settled"),
+      ];
+      const result = preview(
+        {
+          items,
+          settledOrder: ["s"],
+          settledExpanded: true,
+          snoozedThreadCount: 2,
+          scheduledThreadCount: 2,
+        },
+        "z",
+        over,
+      );
+      expect(result.get(sidebarMarkerId(`${shelf}-header`))).toEqual({ ...stationary, y: 83 });
+      expect(result.get(sidebarMarkerId("settled-header"))?.y).toBe(46);
+    },
+  );
 });
 
 describe("lifted card clearance", () => {

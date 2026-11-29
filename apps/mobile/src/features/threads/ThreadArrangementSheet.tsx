@@ -4,7 +4,10 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  isScheduledShelfThread,
+  sortInboxThreadsByReturn,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
@@ -20,7 +23,10 @@ import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom } from "../../state/threads";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  sortSettledThreads,
+  sortThreadsByActivity,
+} from "@t3tools/client-runtime/state/thread-sort";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import {
   pendingThreadOrderAtom,
@@ -45,7 +51,7 @@ import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-pref
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const keyOf = (thread: EnvironmentThreadShell) => scopedThreadKey(thread.environmentId, thread.id);
-type Section = "pinned" | "active" | "snoozed" | "settled";
+type Section = "pinned" | "active" | "snoozed" | "scheduled" | "settled";
 type Destination = Exclude<ThreadMoveDestination, string>;
 type Row = {
   key: string;
@@ -69,6 +75,7 @@ const SECTION_LABELS = {
   pinned: msg("Pinned", { $context: "thread list section" }),
   active: msg("Active", { $context: "thread list section" }),
   snoozed: msg("Snoozed", { $context: "thread list section" }),
+  scheduled: msg("Scheduled", { $context: "thread list section" }),
   settled: msg("Settled", { $context: "thread list section" }),
 } as const;
 
@@ -191,9 +198,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
-  const { workingShelfEnabled } = useThreadListV2ShelfPreferences();
+  const { workingShelfEnabled, scheduledShelfEnabled } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
-  const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
+  const [expanded, setExpanded] = useState({ snoozed: false, scheduled: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
@@ -211,6 +218,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       pendingOrder,
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
+      scheduledShelfEnabled,
     };
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
@@ -218,15 +226,31 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
+    const awake = parked.filter((thread) => !effectiveSnoozed(thread, { now }));
+    // Matches the thread list: a settled thread with queued messages stays out of Settled.
+    const isScheduled = (thread: EnvironmentThreadShell) =>
+      scheduledShelfEnabled &&
+      isScheduledShelfThread(thread) &&
+      (thread.settledOverride !== "settled" ||
+        queuedThreadKeys.has(`${thread.environmentId}:${thread.id}`));
     return {
       pinned,
       active: workingShelfEnabled
         ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
         : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
-      settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+      scheduled: sortThreadsByActivity(awake.filter(isScheduled)),
+      settled: sortSettledThreads(awake.filter((thread) => !isScheduled(thread))),
     };
-  }, [threads, configs, now, queuedThreadKeys, pendingOrder, workingShelfEnabled]);
+  }, [
+    threads,
+    configs,
+    now,
+    queuedThreadKeys,
+    pendingOrder,
+    workingShelfEnabled,
+    scheduledShelfEnabled,
+  ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
@@ -249,11 +273,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
-    for (const section of ["pinned", "active", "snoozed", "settled"] as const) {
-      if (section === "snoozed" && sections[section].length === 0) continue;
+    for (const section of ["pinned", "active", "snoozed", "scheduled", "settled"] as const) {
+      if ((section === "snoozed" || section === "scheduled") && sections[section].length === 0)
+        continue;
       result.push({ key: section, section, offset, height: headerHeight });
       offset += headerHeight;
-      if ((section === "snoozed" || section === "settled") && !expanded[section]) continue;
+      if (section !== "pinned" && section !== "active" && !expanded[section]) continue;
       for (const thread of section === "settled" ? visibleSettled : sections[section]) {
         result.push({ key: keyOf(thread), section, thread, offset, height: rowHeight });
         offset += rowHeight;
@@ -317,6 +342,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       y <= height &&
       (target.section === "pinned" || target.section === "active" || target.section === "settled")
     ) {
+      const scheduledIntoActive =
+        target.section === "active" &&
+        scheduledShelfEnabled &&
+        isScheduledShelfThread(current.thread);
       const candidate: Destination = {
         section: target.section,
         targetId: target.thread ? target.key : null,
@@ -326,7 +355,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       if (target.section === "settled") {
         if (current.sourceSection !== "settled" && configs.has(current.thread.environmentId))
           destination = { section: "settled", targetId: null, placement: "before" };
-      } else if (latest.current.planners[target.section](keyOf(current.thread), candidate) !== null)
+      } else if (
+        !scheduledIntoActive &&
+        latest.current.planners[target.section](keyOf(current.thread), candidate) !== null
+      )
         destination = candidate;
     }
     if (
@@ -463,6 +495,12 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           if (section === "settled")
                             return configLoaded ? [{ name: section, label }] : [];
                           if (
+                            section === "active" &&
+                            scheduledShelfEnabled &&
+                            isScheduledShelfThread(thread)
+                          )
+                            return [];
+                          if (
                             ((section === "pinned" || thread.pinnedAt != null) && !configLoaded) ||
                             (section === "active" && item.section === "settled" && !configLoaded) ||
                             (section === "active" && item.section === "snoozed" && !configLoaded)
@@ -569,7 +607,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                             className="flex-1 justify-center self-stretch"
                             onPress={() => {
                               const section = item.section;
-                              if (section === "snoozed" || section === "settled")
+                              if (section !== "pinned" && section !== "active")
                                 setExpanded((value) => ({ ...value, [section]: !value[section] }));
                             }}
                           >

@@ -471,6 +471,8 @@ it.effect.each(
       assert.equal(result.threadId, thread!.id);
       const projection = yield* threads.getThreadProjection(thread!.id);
       const wire = yield* encodeThreadProjection(projection);
+      // Only a thread the task's run created belongs to the task; a chosen thread stays the user's.
+      assert.equal(projection.thread.scheduledTaskId, target === "existing" ? undefined : task.id);
       assert.equal(wire.messages[0]?.text, task.prompt);
       assert.equal(wire.messages[0]?.scheduledTaskId, task.id);
       assert.equal(wire.messages[0]?.createdBy, createdBy);

@@ -70,6 +70,7 @@ import {
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
+  ThreadListV2ScheduledShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
@@ -259,10 +260,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
+    scheduledShelfEnabled,
+    scheduledShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
     toggleSettledShelf,
     toggleSnoozedShelf,
+    toggleScheduledShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
@@ -305,8 +309,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pendingOrder,
     shelfPreferencesLoaded,
     workingShelfEnabled,
+    scheduledShelfEnabled,
     workingShelfExpanded,
     snoozedShelfExpanded,
+    scheduledShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
   });
@@ -438,6 +444,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             variant={item.item.variant}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
+            settled={item.item.settled}
             pinned={item.item.pinned}
             wokeAt={item.item.wokeAt}
             snoozePresetMinute={item.snoozePresetMinute}
@@ -527,6 +534,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             disabled={item.disabled}
             expanded={item.expanded}
             onToggle={toggleSnoozedShelf}
+            pane="sidebar"
+          />
+        );
+      case "v2-scheduled-shelf":
+        return (
+          <ThreadListV2ScheduledShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleScheduledShelf}
             pane="sidebar"
           />
         );

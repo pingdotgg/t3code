@@ -59,6 +59,27 @@ export function resolveThreadActivityTimestamp(
   return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
 }
 
+/** Newest activity first, as the row's own time label reads; for shelves without a manual order. */
+export function sortThreadsByActivity<
+  T extends Pick<
+    EnvironmentThreadShell,
+    "id" | "createdAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+  >,
+>(threads: readonly T[]): T[] {
+  return threads
+    .map((thread) => ({
+      thread,
+      timestampMs:
+        toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? thread.createdAt) ?? 0,
+    }))
+    .sort(
+      (left, right) =>
+        right.timestampMs - left.timestampMs ||
+        (left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0),
+    )
+    .map(({ thread }) => thread);
+}
+
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
   threads: readonly T[],
 ): T[] {

@@ -547,6 +547,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
+    ...(settings.sidebarScheduledShelfEnabled !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarScheduledShelfEnabled
+      ? [gt("Scheduled section")]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt("Auto-settle inactive threads")]
       : []),
@@ -739,6 +743,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarScheduledShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarScheduledShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -982,6 +987,38 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt("Working section")}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("scheduled-shelf")}
+          description={
+            <T>
+              Collect threads that scheduled tasks start in a Scheduled section instead of Active.
+              Pinned, snoozed, and settled threads stay where they are.
+            </T>
+          }
+          resetAction={
+            settings.sidebarScheduledShelfEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarScheduledShelfEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset scheduled section to default")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarScheduledShelfEnabled:
+                      DEFAULT_UNIFIED_SETTINGS.sidebarScheduledShelfEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarScheduledShelfEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarScheduledShelfEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Scheduled section")}
             />
           }
         />

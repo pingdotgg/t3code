@@ -761,6 +761,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
       deletedThreadId: ThreadId.make("thread-active"),
       deletedThreadIds: new Set([ThreadId.make("thread-active"), ThreadId.make("thread-newest")]),
       sortOrder: "created_at",
+      scheduledShelfEnabled: false,
       now: "2026-03-09T10:10:00.000Z",
       delegatedUnderParent: new Set(),
     });
@@ -818,6 +819,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
       ],
       deletedThreadId: ThreadId.make("thread-active"),
       sortOrder: "created_at",
+      scheduledShelfEnabled: false,
       now: "2026-03-09T10:10:00.000Z",
       delegatedUnderParent: new Set([
         threadKey({
@@ -1239,6 +1241,32 @@ describe("Working shelf (beta)", () => {
       marker("settled-header"),
       row("s1", "settled"),
     ];
+
+    it("never lands a scheduled thread in Active, from its shelf or parked elsewhere", () => {
+      const items: SidebarListItem[] = [
+        marker("pinned-header"),
+        row("p1", "pinned"),
+        marker("pinned-divider"),
+        row("a1", "active"),
+        marker("scheduled-header"),
+        row("c1", "scheduled"),
+      ];
+      const toActive = resolveSidebarDropTarget(items, "c1", "a1")!;
+      for (const activeSection of ["scheduled", "pinned"] as const) {
+        expect(
+          planSidebarThreadDrop({
+            activeKey: "c1",
+            activeSection,
+            activeScheduled: true,
+            target: toActive,
+            pinnedOrder: ["p1"],
+            pinnedKeysById: new Map(),
+            activeOrder: ["a1"],
+            activeKeysById: new Map(),
+          }),
+        ).toEqual({ kind: "none" });
+      }
+    });
 
     it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();

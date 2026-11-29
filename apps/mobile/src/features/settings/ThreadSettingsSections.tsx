@@ -218,6 +218,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const scheduledShelfEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledShelfEnabled === true;
 
   return (
     <View className="gap-3">
@@ -230,12 +232,26 @@ export function WorkingSectionSettings() {
             void savePreferences({ workingShelfEnabled: value });
           }}
         />
+        <SettingsSwitchRow
+          icon="calendar.badge.clock"
+          label={gt("Scheduled section")}
+          value={scheduledShelfEnabled}
+          onValueChange={(value) => {
+            void savePreferences({ scheduledShelfEnabled: value });
+          }}
+        />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Fold working and monitoring threads into a Working section. They return to the top of the
           list when they need you. While this is on, active threads are ordered by time and cannot
           be moved.
+        </T>
+      </Text>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Collect threads that scheduled tasks start in a Scheduled section instead of the active
+          list. Pinned, snoozed, and settled threads stay where they are.
         </T>
       </Text>
     </View>

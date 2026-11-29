@@ -24,6 +24,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -388,7 +389,7 @@ describe("resolveThreadListV2SwipeActions", () => {
     expect(thread.pendingUserInputAt).toBe(NOW);
     expect(
       resolveThreadListV2SwipeActions({
-        variant: "card",
+        settled: false,
         settlementSupported: true,
         snoozeSupported: true,
         snoozable: canSnooze(thread, { now: NOW }),
@@ -435,7 +436,7 @@ describe("search lists ranked matches", () => {
 });
 
 describe("getThreadListV2OrderedSection", () => {
-  it("uses each saved order and excludes settled, snoozed, and archived rows", () => {
+  it("uses each saved order and excludes settled, snoozed, scheduled, and archived rows", () => {
     const threads = [
       makeThread({ id: ThreadId.make("active-later"), title: "Later", activeOrderKey: "t" }),
       makeThread({ id: ThreadId.make("active-first"), title: "First", activeOrderKey: "f" }),
@@ -457,6 +458,11 @@ describe("getThreadListV2OrderedSection", () => {
       makeThread({ id: ThreadId.make("settled"), title: "Settled", settledOverride: "settled" }),
       makeThread({ id: ThreadId.make("archived"), title: "Archived", archivedAt: NOW }),
       makeThread({
+        id: ThreadId.make("scheduled"),
+        title: "Scheduled",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:daily"),
+      }),
+      makeThread({
         id: ThreadId.make("snoozed"),
         title: "Snoozed",
         snoozedUntil: "2026-06-03T10:00:00.000Z",
@@ -471,10 +477,19 @@ describe("getThreadListV2OrderedSection", () => {
       }),
     ];
     expect(
+      getThreadListV2OrderedSection({
+        threads,
+        section: "active",
+        now: NOW,
+        scheduledShelfEnabled: true,
+      }).map((thread) => thread.id),
+    ).toEqual(["active-new", "active-first", "active-later"]);
+    // With the opt-in shelf off, a scheduled run's thread is an ordinary Active thread.
+    expect(
       getThreadListV2OrderedSection({ threads, section: "active", now: NOW }).map(
         (thread) => thread.id,
       ),
-    ).toEqual(["active-new", "active-first", "active-later"]);
+    ).toEqual(["active-new", "scheduled", "active-first", "active-later"]);
     expect(
       getThreadListV2OrderedSection({ threads, section: "pinned", now: NOW }).map(
         (thread) => thread.id,
@@ -597,6 +612,72 @@ describe("buildThreadListV2Items", () => {
     expect(layout.snoozedShelfHeaderIndex).toBe(1);
     expect(layout.snoozedCount).toBe(2);
   });
+
+  it.each([
+    {
+      enabled: true,
+      listed: ["pinned-run", "active", "blocked-run", "plan-run"],
+      shelved: ["run"],
+    },
+    {
+      enabled: false,
+      listed: ["pinned-run", "active", "blocked-run", "plan-run", "run"],
+      shelved: [],
+    },
+  ])(
+    "places scheduled runs' threads with the shelf enabled=$enabled",
+    ({ enabled, listed, shelved }) => {
+      const scheduledTaskId = ScheduledTaskId.make("scheduled-task:daily");
+      const layout = buildThreadListV2Items({
+        threads: [
+          makeThread({ id: ThreadId.make("active"), title: "Active" }),
+          makeThread({ id: ThreadId.make("run"), title: "Daily run", scheduledTaskId }),
+          makeThread({
+            id: ThreadId.make("blocked-run"),
+            title: "Blocked run",
+            scheduledTaskId,
+            hasPendingApprovals: true,
+          }),
+          makeThread({
+            id: ThreadId.make("plan-run"),
+            title: "Plan run",
+            scheduledTaskId,
+            interactionMode: "plan",
+            hasActionableProposedPlan: true,
+          }),
+          makeThread({
+            id: ThreadId.make("pinned-run"),
+            title: "Pinned run",
+            scheduledTaskId,
+            pinnedAt: NOW,
+          }),
+          makeThread({
+            id: ThreadId.make("settled-run"),
+            title: "Settled run",
+            scheduledTaskId,
+            settledOverride: "settled",
+            settledAt: NOW,
+          }),
+        ],
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        scheduledShelfEnabled: enabled,
+        scheduledShelfExpanded: true,
+      });
+
+      const ids: string[] = layout.items.map((item) => item.thread.id);
+      const shelfStart = layout.scheduledShelfHeaderIndex ?? ids.indexOf("settled-run");
+      expect(new Set(ids.slice(0, shelfStart))).toEqual(new Set(listed));
+      expect(ids.slice(shelfStart, shelfStart + shelved.length)).toEqual(shelved);
+      expect(layout.scheduledCount).toBe(shelved.length);
+      expect(ids.at(-1)).toBe("settled-run");
+      // Shelved rows stay unsettled, so their swipes settle and snooze rather than un-settle.
+      expect(layout.items.filter((item) => item.settled).map((item) => item.thread.id)).toEqual([
+        "settled-run",
+      ]);
+    },
+  );
 
   it("keeps the selected thread on a collapsed shelf", () => {
     const layout = buildThreadListV2Items({

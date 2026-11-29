@@ -4,6 +4,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
+import { appAtomRegistry } from "./atom-registry";
 
 interface OptimisticPreferences {
   readonly values: Partial<MobilePreferences.Preferences>;
@@ -123,3 +124,9 @@ const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRun
 
 export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
 export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+
+/** For move handlers outside render; it must match the list the user sees. */
+export function readScheduledShelfEnabled(): boolean {
+  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.scheduledShelfEnabled === true;
+}

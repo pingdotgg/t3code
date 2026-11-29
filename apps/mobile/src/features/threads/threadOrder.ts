@@ -295,14 +295,16 @@ export function threadDropLifecycle(
   };
 }
 
-export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
+export type ThreadDragSection = "pinned" | "active" | "snoozed" | "scheduled" | "settled";
 
 export function threadDragAction(
   source: ThreadDragSection,
   destination: ThreadDragSection,
   resolve: MessageResolver = m,
 ) {
-  if (destination === "snoozed") return null;
+  if (destination === "snoozed" || destination === "scheduled") return null;
+  // A scheduled thread leaves its shelf only by pinning or settling.
+  if (source === "scheduled" && destination === "active") return null;
   if (destination === "settled")
     return source === "settled"
       ? null

@@ -5,6 +5,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { isScheduledShelfThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { isShownUnderParent, movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
@@ -202,7 +203,17 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
 
-export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled";
+export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "scheduled" | "settled";
+
+/** With the opt-in shelf on, unpinned scheduled-run threads not waiting on the user live there, out of the inbox. */
+export function isOnScheduledShelf(
+  thread: Parameters<typeof isScheduledShelfThread>[0] & {
+    readonly pinnedAt?: string | null | undefined;
+  },
+  scheduledShelfEnabled: boolean,
+): boolean {
+  return scheduledShelfEnabled && isScheduledShelfThread(thread) && thread.pinnedAt == null;
+}
 
 export function resolveSidebarThreadSection(input: {
   readonly snoozed: boolean;
@@ -224,6 +235,7 @@ export type SidebarListMarker =
   | "pinned-divider"
   | "working-header"
   | "snoozed-header"
+  | "scheduled-header"
   | "settled-header";
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
@@ -246,6 +258,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
     if (item.marker === "pinned-divider") section = "active";
     else if (item.marker === "working-header") section = "working";
     else if (item.marker === "snoozed-header") section = "snoozed";
+    else if (item.marker === "scheduled-header") section = "scheduled";
     else if (item.marker === "settled-header") section = "settled";
   }
   return section;
@@ -268,7 +281,7 @@ export function resolveSidebarDropTarget(
   const moved = items.filter((_, index) => index !== activeIndex);
   moved.splice(overIndex, 0, items[activeIndex]!);
   const section = sectionAtSidebarSlot(moved, overIndex);
-  if (section === "working" || section === "snoozed") return null;
+  if (section === "working" || section === "snoozed" || section === "scheduled") return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   let currentSection: SidebarSection = "pinned";
@@ -278,6 +291,7 @@ export function resolveSidebarDropTarget(
       else if (
         item.marker === "working-header" ||
         item.marker === "snoozed-header" ||
+        item.marker === "scheduled-header" ||
         item.marker === "settled-header"
       )
         break;
@@ -316,7 +330,10 @@ export function resolveSidebarDropVerb(
   from: SidebarSection,
   to: SidebarSection | null,
 ): SidebarDropVerb | null {
-  if (to === null || to === from || to === "working" || to === "snoozed") return null;
+  if (to === null || to === from || to === "working" || to === "snoozed" || to === "scheduled")
+    return null;
+  // Scheduled threads leave their shelf only by pinning or settling; un-parking one is a menu action.
+  if (from === "scheduled" && to === "active") return null;
   if (to === "pinned") return "pin";
   if (to === "settled") return "settle";
   if (from === "pinned") return "unpin";
@@ -387,6 +404,8 @@ export function planSidebarThreadDrop(input: {
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeReorderableKeys?: ReadonlySet<string>;
   readonly activeTimeOrdered?: boolean;
+  /** The thread belongs on the Scheduled shelf, so Active is never its destination, from any section. */
+  readonly activeScheduled?: boolean;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -442,6 +461,7 @@ export function planSidebarThreadDrop(input: {
   };
   switch (target.section) {
     case "active": {
+      if (activeSection === "scheduled" || input.activeScheduled) return { kind: "none" };
       if (input.activeTimeOrdered) {
         return activeSection === "active"
           ? { kind: "none" }
@@ -1373,7 +1393,18 @@ export function resolveThreadStatusPill(input: {
 export function getFallbackThreadIdAfterDelete<
   T extends Pick<
     Thread,
-    "id" | "projectId" | "createdAt" | "updatedAt" | "settledOverride" | "lineage"
+    | "id"
+    | "projectId"
+    | "createdAt"
+    | "updatedAt"
+    | "settledOverride"
+    | "lineage"
+    | "pinnedAt"
+    | "scheduledTaskId"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "interactionMode"
+    | "hasActionableProposedPlan"
   > &
     ThreadSortInput &
     ThreadSnoozeShell &
@@ -1385,6 +1416,7 @@ export function getFallbackThreadIdAfterDelete<
   now: string;
   deletedThreadIds?: ReadonlySet<T["id"]>;
   delegatedUnderParent: ReadonlySet<string>;
+  scheduledShelfEnabled: boolean;
 }): T["id"] | null {
   const { deletedThreadId, deletedThreadIds, sortOrder, now, threads, delegatedUnderParent } =
     input;
@@ -1402,6 +1434,7 @@ export function getFallbackThreadIdAfterDelete<
           !deletedThreadIds?.has(thread.id) &&
           thread.settledOverride !== "settled" &&
           !effectiveSnoozed(thread, { now }) &&
+          !isOnScheduledShelf(thread, input.scheduledShelfEnabled) &&
           !isShownUnderParent(
             { environmentId: thread.environmentId, threadId: thread.id },
             thread.lineage,

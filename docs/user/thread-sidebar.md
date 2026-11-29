@@ -35,9 +35,13 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
+### Scheduled section
+
+Off by default (**Settings → General → Scheduled section**, per device). When on, threads that a scheduled task's run created collect in a **Scheduled** section above Settled, so recurring runs don't fill Active. Threads created before you updated stay where they are. A thread that waits on your approval or answer stays in Active until you respond, and a running scheduled thread stays in Scheduled rather than Working. Pin a thread to keep it on top, or settle it to move it to Settled. A thread you picked as a task's target stays where it is.
+
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed, Scheduled, and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
 
 ## Settle, snooze, and archive
 
