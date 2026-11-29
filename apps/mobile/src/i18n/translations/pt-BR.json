@@ -5773,5 +5773,9 @@
   "8d712e3b01096e79": "Detalhes",
   "2c53eb892bac43e3": "Até resolver",
   "e8ee3c10be8c2336": "1 hora",
-  "cf52a36d7e3addbc": "Dispensar aviso"
+  "cf52a36d7e3addbc": "Dispensar aviso",
+  "b5d5b2963c028498": "A telemetria está desativada nesta máquina, então este relatório não pode ser enviado para a equipe do T3.",
+  "3c14af8e2e9dce12": "Não é possível enviar o relatório de feedback",
+  "d5028ee02ce433cc": "A telemetria está desativada nesta máquina, então os relatórios ficam locais e não podem ser enviados para a equipe do T3.",
+  "673dbe41bda27953": "Gerenciado por {organization}. A telemetria está desativada nesta máquina, então os relatórios ficam locais e não podem ser enviados para a equipe do T3."
 }

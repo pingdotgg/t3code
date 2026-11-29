@@ -5781,5 +5781,9 @@
   "8d712e3b01096e79": "Szczegóły",
   "2c53eb892bac43e3": "Do ustąpienia problemu",
   "e8ee3c10be8c2336": "1 godzina",
-  "cf52a36d7e3addbc": "Odrzuć powiadomienie"
+  "cf52a36d7e3addbc": "Odrzuć powiadomienie",
+  "b5d5b2963c028498": "Telemetria jest wyłączona na tym komputerze, więc nie można wysłać tego raportu zespołowi T3.",
+  "3c14af8e2e9dce12": "Nie można wysłać raportu z opinią",
+  "d5028ee02ce433cc": "Telemetria jest wyłączona na tym komputerze, więc raporty pozostają lokalne i nie mogą zostać wysłane zespołowi T3.",
+  "673dbe41bda27953": "Zarządzane przez {organization}. Telemetria jest wyłączona na tym komputerze, więc raporty pozostają lokalne i nie mogą zostać wysłane zespołowi T3."
 }

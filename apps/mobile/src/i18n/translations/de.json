@@ -5779,5 +5779,9 @@
   "8d712e3b01096e79": "Details",
   "2c53eb892bac43e3": "Bis es behoben ist",
   "e8ee3c10be8c2336": "1 Stunde",
-  "cf52a36d7e3addbc": "Hinweis ausblenden"
+  "cf52a36d7e3addbc": "Hinweis ausblenden",
+  "b5d5b2963c028498": "Telemetrie ist auf diesem Gerät deaktiviert, daher kann dieser Bericht nicht an das T3-Team gesendet werden.",
+  "3c14af8e2e9dce12": "Feedbackbericht kann nicht gesendet werden",
+  "d5028ee02ce433cc": "Telemetrie ist auf diesem Gerät deaktiviert, daher bleiben Berichte lokal und können nicht an das T3-Team gesendet werden.",
+  "673dbe41bda27953": "Verwaltet von {organization}. Telemetrie ist auf diesem Gerät deaktiviert, daher bleiben Berichte lokal und können nicht an das T3-Team gesendet werden."
 }

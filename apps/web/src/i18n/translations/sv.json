@@ -13176,5 +13176,10 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
-  "c49a17fe2c9e1346": "Avfärda meddelandet"
+  "c49a17fe2c9e1346": "Avfärda meddelandet",
+  "b5d5b2963c028498": "Telemetri är avstängt på den här datorn, så den här rapporten kan inte skickas till T3-teamet.",
+  "3c14af8e2e9dce12": "Återkopplingsrapporten kan inte skickas",
+  "d5028ee02ce433cc": "Telemetri är avstängt på den här datorn, så rapporter stannar lokalt och kan inte skickas till T3-teamet.",
+  "cc23af6a0143e58b": "Telemetri är avstängt på de valda datorerna, så rapporter stannar lokalt och kan inte skickas till T3-teamet.",
+  "5d2f6d94153f5d40": "Telemetri är avstängt på några valda datorer, så rapporter från dessa datorer stannar lokalt och kan inte skickas till T3-teamet."
 }
