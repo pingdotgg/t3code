@@ -124,6 +124,7 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
     const input = {
       threadId: prior!.threadId,
       ownerThread: true,
+      ownerChat: { chatId: "direct", audience: null, authorized: true },
       driver: "claudeAgent",
       model: selection,
       instructionsSha: null,

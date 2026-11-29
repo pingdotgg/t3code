@@ -4,6 +4,7 @@ import {
   kinCacheDayLine,
   kinCacheLabel,
 } from "@t3tools/client-runtime/kin/kinCacheDaily";
+import { useMessages } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -51,6 +52,7 @@ function KinCacheLines(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string | null;
 }) {
+  const messages = useMessages();
   const result = useAtomValue(
     kinClient.cacheDays({ environmentId: props.environmentId, input: {} }),
   );
@@ -62,9 +64,10 @@ function KinCacheLines(props: {
         <Text className="text-sm leading-5 font-medium text-foreground">{props.label}</Text>
       )}
       {days !== null ? (
-        [kinCacheDayLine("today", days.day), kinCacheDayLine("yesterday", days.before)].map(
-          (line) => <DayLine key={line.label} label={line.label} body={line.body} />,
-        )
+        [
+          kinCacheDayLine("today", days.day, messages),
+          kinCacheDayLine("yesterday", days.before, messages),
+        ].map((line) => <DayLine key={line.label} label={line.label} body={line.body} />)
       ) : failed ? (
         <View className="flex-row flex-wrap items-center gap-3">
           <Text className={LINE}>{KIN_CACHE_DAILY_COPY.failed}</Text>

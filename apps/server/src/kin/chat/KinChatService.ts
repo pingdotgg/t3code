@@ -156,7 +156,8 @@ import { hasTurnChanges } from "../lead/turnChanges.ts";
 import * as Repository from "./KinChatRepository.ts";
 import type { WriteAudience } from "./KinChatRepository.ts";
 import { KinAttachmentStore } from "./KinAttachmentStore.ts";
-import type { AgentIdentity, PersonIdentity } from "./KinIdentity.ts";
+import { KinIdentity, type AgentIdentity, type PersonIdentity } from "./KinIdentity.ts";
+import { finishPersonJoin, onPersonJoined } from "../lead/ChatSharing.ts";
 import { roomReadable } from "./memberAccess.ts";
 import * as Reactions from "./reactions.ts";
 import * as LeadAccess from "../lead/LeadAccess.ts";
@@ -837,6 +838,7 @@ const make = Effect.gen(function* () {
   // Absent where no attachments directory exists; a send with files is then refused.
   const attachmentStore = yield* Effect.serviceOption(KinAttachmentStore);
   const stop = yield* Effect.serviceOption(KinStop);
+  const identities = yield* Effect.serviceOption(KinIdentity);
   // A deferral card's [Start now] hands its work to the lead's queue in the tap's transaction.
   const queue = yield* Effect.serviceOption(KinEventQueue);
   /** For a stream event; left out of a chat that was never cleared. */
@@ -3907,6 +3909,23 @@ const make = Effect.gen(function* () {
                 leftAt: null,
                 mutedUntil: null,
               });
+        if (mine.leftAt !== null) {
+          const join = yield* onPersonJoined({
+            orgId: chat.orgId,
+            chatId: chat.chatId,
+            personId: person.personId,
+          }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(toPersistenceSqlError("KinChatService.directRejoin")),
+          );
+          yield* finishPersonJoin(chat, join, {
+            repo,
+            hub,
+            ...(Option.isSome(identities) ? { identity: identities.value } : {}),
+            ...(Option.isSome(stop) ? { stop: stop.value } : {}),
+            ...(Option.isSome(presence) ? { presence: presence.value } : {}),
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        }
         yield* hub.publish({
           type: "member.updated",
           orgId: chat.orgId,

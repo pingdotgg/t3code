@@ -17,6 +17,7 @@ import {
   type KinExecutionOutcome,
   type KinKeyChange,
 } from "../approvals/ExecutionNotices.ts";
+import { isScopedOwnerWakeThread } from "../lead/sessionAudience.ts";
 import { CHIEF_OF_STAFF_DOMAIN } from "../lead/orgLeads.ts";
 import { textLocale, type TextClock } from "../work/companyProfile.ts";
 import { ownerZone } from "../work/recordRows.ts";
@@ -85,6 +86,8 @@ export const layer = Layer.effect(
      * the request came from when that is a co-owner's own, so whoever asked hears the result.
      */
     const post = Effect.fnUntraced(function* (action: KinPendingAction, body: string) {
+      const source = action.requestedBy.threadId;
+      const ownerSource = isScopedOwnerWakeThread(source);
       const [lead] = yield* sql<{
         readonly chatId: string;
         readonly askedIn: string | null;
@@ -92,7 +95,7 @@ export const layer = Layer.effect(
       }>`
         SELECT l.owner_chat_id AS "chatId",
           (SELECT t.chat_id FROM kin_agent_threads t WHERE t.org_id = l.org_id
-            AND t.thread_id = ${action.requestedBy.threadId}) AS "askedIn",
+            AND t.agent_id = l.agent_id AND t.thread_id = ${source} AND NOT ${ownerSource}) AS "askedIn",
           (SELECT p.display_name FROM kin_grants g
             JOIN kin_people p ON p.org_id = g.org_id AND p.person_id = g.approver_human_id
             JOIN kin_agents a ON a.org_id = l.org_id AND a.agent_id = l.agent_id

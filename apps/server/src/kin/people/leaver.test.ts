@@ -9,6 +9,8 @@ import {
   KinChatId,
   KinEventId,
   KinMessageId,
+  KinMemberId,
+  KIN_TEAM_ROOM_TEAM_ID,
   KinPersonId,
   KinWidgetId,
   KIN_LEFT_FIELD,
@@ -31,6 +33,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { SessionStore } from "../../auth/SessionStore.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
+import { KinGroups } from "../chat/KinGroups.ts";
+import { ownerSessionAudience } from "../lead/sessionAudience.ts";
+import { KinEventQueue } from "../lead/KinEventQueue.ts";
+import { KinWakeupId } from "@t3tools/contracts";
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
 import { KinRefreshHub } from "../chat/KinRefreshHub.ts";
 import { KinHostCare } from "../host/KinHostCare.ts";
@@ -287,6 +293,115 @@ const activity = (ctx: Ctx, key: string) =>
       })),
     ),
   );
+
+it.effect(
+  "bringing a co-owner back aborts a running private-group turn and retires its session",
+  () =>
+    run((ctx) =>
+      Effect.gen(function* () {
+        const { orgId, owner, sql } = ctx;
+        const groups = yield* KinGroups;
+        const identity = yield* KinIdentity;
+        const { chatId } = yield* groups.create([owner], {
+          orgId,
+          title: "Ambermill dispatch",
+          agentIds: [chief],
+          personIds: [meeraId],
+        });
+        yield* ctx.people.removeAccess(ownerSession, { orgId, personId: meeraId });
+        const scope = { orgId, agentId: chief };
+        assert.isString((yield* ownerSessionAudience(scope, chatId))?.audience);
+        const threadId = ThreadId.make("kin:owner-chat:ambermill");
+        yield* identity.registerAgentThread({ ...scope, threadId, chatId });
+        const message = yield* ctx.chats.send(owner, {
+          chatId,
+          body: "Invented private dispatch",
+          clientMessageId: "private-dispatch",
+        });
+        const queue = yield* KinEventQueue;
+        if (message.author._tag !== "human") throw new Error("Expected an owner's message");
+        yield* queue.enqueue({
+          _tag: "chat.message",
+          orgId,
+          agentId: chief,
+          eventId: KinEventId.make("private-dispatch"),
+          receivedAt: yield* DateTime.now,
+          dedupeKey: null,
+          chatId,
+          messageId: message.messageId,
+          provenance: message.author,
+        });
+        yield* TestClock.adjust("20 seconds");
+        const wakeupId = KinWakeupId.make("ambermill-running");
+        yield* Effect.scoped(queue.claim({ ...scope, wakeupId, model: "test" }));
+        yield* sql`UPDATE kin_wakeups SET thread_id = ${threadId}, audience = 'owner_only'
+        WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}`;
+        const state = sql<{ ended_at: string | null; aborted_at: number | null }>`
+        SELECT t.ended_at, w.aborted_at FROM kin_wakeups w JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
+        WHERE w.org_id = ${orgId} AND w.wakeup_id = ${wakeupId}`;
+        assert.deepStrictEqual(yield* state, [{ ended_at: null, aborted_at: null }]);
+        yield* bringBack(ctx, "Meera", meeraId);
+        const [after] = yield* state;
+        assert.isString(after?.ended_at);
+        assert.isNumber(after?.aborted_at);
+        assert.isFalse(identity.isLeadThread(threadId));
+        assert.isUndefined(yield* ownerSessionAudience(scope, chatId));
+      }),
+    ),
+);
+
+it.effect("promotion fences the Team room if the member's row never left", () =>
+  run((ctx) =>
+    Effect.gen(function* () {
+      const { orgId, sql } = ctx;
+      const repo = yield* KinChatRepository;
+      const identity = yield* KinIdentity;
+      const { chatId } = yield* repo.createChat({
+        orgId,
+        chatId: KinChatId.make("ambermill-team"),
+        kind: "team_group",
+        title: "Team",
+        directKey: null,
+        teamId: KIN_TEAM_ROOM_TEAM_ID,
+        lastMessageAt: null,
+        createdAt: at,
+        archivedAt: null,
+      });
+      for (const [personId, role] of [
+        [ctx.owner.personId, "owner"],
+        [meeraId, "member"],
+      ] as const)
+        yield* repo.addMember({
+          orgId,
+          chatId,
+          memberId: KinMemberId.make(`team-${personId}`),
+          principal: { _tag: "person", personId },
+          role,
+          joinedAt: at,
+          leftAt: null,
+          mutedUntil: null,
+        });
+      yield* ctx.people.setAccess(ownerSession, { orgId, personId: meeraId, access: "member" });
+      const member = { orgId, personId: meeraId };
+      const [row] = yield* sql`SELECT left_at FROM kin_chat_members WHERE org_id = ${orgId}
+        AND chat_id = ${chatId} AND person_id = ${meeraId}`;
+      assert.deepStrictEqual(row, { left_at: null });
+      const page = { chatId, beforeSeq: 1_000, limit: 100 };
+      assert.strictEqual(
+        (yield* ctx.chats.history(ctx.person(meeraId), page).pipe(Effect.result))._tag,
+        "Failure",
+      );
+      const threadId = ThreadId.make("kin-shared:ambermill-team");
+      yield* identity.registerAgentThread({ orgId, agentId: chief, threadId, chatId });
+      yield* ctx.people.setAccess(ownerSession, { ...member, access: "co_owner" });
+      assert.isFalse(identity.isLeadThread(threadId));
+      assert.strictEqual(
+        (yield* ctx.chats.history(ctx.person(meeraId), page).pipe(Effect.result))._tag,
+        "Success",
+      );
+    }),
+  ),
+);
 
 it.effect(
   "a leaver's card: once per removal for the owner and each co-owner, none for someone who held nothing; a co-owner gives it all and the owner's copy closes; the receiver is told once and keeps it when they come back",

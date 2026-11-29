@@ -11,6 +11,7 @@ import {
   KinInviteId,
   KinMessageId,
   KIN_TEXT_LOCALE,
+  KIN_TEAM_ROOM_TEAM_ID,
   formatKinWhen,
   KinPerson,
   KinPersonId,
@@ -72,7 +73,14 @@ import { abortChatTurns } from "../lead/Audience.ts";
 import { closeUngranted } from "../lead/directClose.ts";
 import { signedInPeople } from "./signedIn.ts";
 import { KinHostCare } from "../host/KinHostCare.ts";
-import { onPersonRemoved } from "../lead/ChatSharing.ts";
+import {
+  finishPersonJoin,
+  freezeMovedCard,
+  onPersonJoined,
+  onPersonRemoved,
+  settleCards,
+} from "../lead/ChatSharing.ts";
+import { recordJoin } from "../chat/sharing.ts";
 import { KinStop } from "../lead/KinStop.ts";
 import { KinPresence, syncQueued } from "../reply/KinPresence.ts";
 import { KinPushSender } from "../push/KinPushSender.ts";
@@ -467,6 +475,52 @@ export const make = Effect.gen(function* () {
       expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAt)),
     };
   });
+  const gainedChat = Effect.fn("KinPeople.gainedChat")(function* (
+    input: {
+      readonly orgId: KinOrgId;
+      readonly chatId: string;
+      readonly memberId: string;
+      readonly personId: KinPersonId;
+    },
+    preserveHistory: boolean,
+  ) {
+    const provideSql = Effect.provideService(SqlClient.SqlClient, sql);
+    const withChat = <A, E>(
+      effect: Effect.Effect<A, E, SqlClient.SqlClient | KinChatRepository | KinChatHub>,
+    ) =>
+      effect.pipe(
+        provideSql,
+        Effect.provideService(KinChatRepository, repo),
+        Effect.provideService(KinChatHub, hub),
+      );
+    yield* recordJoin(sql, {
+      ...input,
+      ...(preserveHistory ? { preserveHistory: true as const } : {}),
+    }).pipe(Effect.mapError(toPersistenceSqlError("KinPeople.gainedChat")));
+    const joined = yield* onPersonJoined(input).pipe(
+      provideSql,
+      Effect.mapError(toPersistenceSqlError("KinPeople.gainedChat")),
+    );
+    yield* withChat(settleCards(input)).pipe(
+      Effect.catchTags({
+        SqlError: (cause) => Effect.fail(toPersistenceSqlError("KinPeople.gainedChatCards")(cause)),
+      }),
+    );
+    for (const task of joined.moved)
+      yield* withChat(freezeMovedCard({ ...input, ...task })).pipe(
+        Effect.catchTags({
+          SqlError: (cause) =>
+            Effect.fail(toPersistenceSqlError("KinPeople.gainedChatTask")(cause)),
+        }),
+      );
+    yield* finishPersonJoin(input, joined, {
+      identity,
+      repo,
+      hub,
+      ...(Option.isSome(stop) ? { stop: stop.value } : {}),
+      ...(Option.isSome(presence) ? { presence: presence.value } : {}),
+    }).pipe(provideSql);
+  });
   /**
    * The same person let back in: the level, places, leads and chats their access was removed
    * from come back as they were, history included, and their tasks note who let them back.
@@ -498,11 +552,15 @@ export const make = Effect.gen(function* () {
     const removedAt = gone?.removedAt ?? null;
     if (removedAt === null) return;
     // Removal stamps each with the same instant, so this undoes that removal and nothing older.
-    yield* sql`UPDATE kin_chat_members SET left_at = NULL
+    const restored = yield* sql<{ chatId: string; memberId: string }>`
+      UPDATE kin_chat_members SET left_at = NULL
       WHERE org_id = ${orgId} AND principal_kind = 'person' AND person_id = ${personId}
-        AND left_at = ${DateTime.formatIso(DateTime.makeUnsafe(removedAt))}`.pipe(
+        AND left_at = ${DateTime.formatIso(DateTime.makeUnsafe(removedAt))}
+      RETURNING chat_id AS "chatId", member_id AS "memberId"`.pipe(
       Effect.mapError(toPersistenceSqlError("KinPeople.backChats")),
     );
+    for (const membership of restored.toSorted((a, b) => a.chatId.localeCompare(b.chatId)))
+      yield* gainedChat({ orgId, personId, ...membership }, true);
     // Made a member while removed: back as one, exactly as `setAccess` would have made them.
     if (gone?.was === "co_owner" && gone.kept === "member")
       yield* closeUngranted({ repo, hub, presence }, orgId, personId).pipe(
@@ -1382,6 +1440,18 @@ export const make = Effect.gen(function* () {
           yield* viewMoved(input.orgId, input.personId);
           if (before === "co_owner" && input.access === "member")
             yield* closeStranded(input.orgId, was);
+          if (input.access === "co_owner") {
+            // A demoted member can retain their Team row, but could not read the room at that level.
+            const rooms = yield* sql<{ chatId: string; memberId: string }>`
+              SELECT c.chat_id AS "chatId", m.member_id AS "memberId"
+              FROM kin_chats c JOIN kin_chat_members m USING (org_id, chat_id)
+              WHERE c.org_id = ${input.orgId} AND c.team_id = ${KIN_TEAM_ROOM_TEAM_ID}
+                AND c.archived_at IS NULL AND m.person_id = ${input.personId}
+                AND m.principal_kind = 'person' AND m.left_at IS NULL ORDER BY c.chat_id`.pipe(
+              Effect.mapError(toPersistenceSqlError("KinPeople.teamAccess")),
+            );
+            for (const room of rooms) yield* gainedChat({ ...input, ...room }, false);
+          }
           // A co-owner talks to every agent in their own chat with it, never in the owner's.
           if (input.access === "co_owner" && Option.isSome(chats)) {
             const leads = yield* sql<{ agentId: KinAgentId }>`SELECT l.agent_id AS "agentId"
