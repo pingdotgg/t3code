@@ -45,6 +45,32 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 
+export function topLevelIndentedCodeLines(source: string): ReadonlySet<number> {
+  const lines = new Set<number>();
+  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+  for (const node of flowParser.parse(source).children) {
+    if (node.type !== "code" || node.position === undefined) continue;
+    const { start, end } = node.position;
+    const first = source[(start.offset ?? 0) + (source.startsWith("\uFEFF") ? 1 : 0)];
+    if (first !== " " && first !== "\t") continue;
+    for (let line = start.line; line <= end.line; line += 1) lines.add(line);
+  }
+  return lines;
+}
+
+export function markdownParagraphLines(source: string): ReadonlySet<number> {
+  const lines = new Set<number>();
+  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+  const nodes = [...flowParser.parse(source).children];
+  for (const node of nodes) {
+    if (node.type === "paragraph" && node.position) {
+      for (let line = node.position.start.line; line <= node.position.end.line; line++)
+        lines.add(line);
+    } else if ("children" in node) nodes.push(...node.children);
+  }
+  return lines;
+}
+
 function indentationColumn(whitespace: string, column = 0): number {
   for (const character of whitespace) {
     column += character === "\t" ? 4 - (column % 4) : 1;
