@@ -49,6 +49,8 @@ describe("commandProgramName", () => {
     ["bash -c 'env X=one\u2028two printf ok'", "printf"],
     ["bash -c 'env X=one\u00a0#two printf ok'", "printf"],
     ["bash -c './my\u00a0tool --flag'", "my\u00a0tool"],
+    ["bash -c 'command my\u00a0tool'", "my\u00a0tool"],
+    ["bash -c 'pwsh -Command env\u00a0X=one printf ok'", "printf"],
     ['powershell -Command "git\u00a0status"', "git"],
     ["pwsh -Command \"& './my\u00a0tool.ps1'\"", "my\u00a0tool.ps1"],
     ["Get-ChildItem\u00a0-Force", "Get-ChildItem"],
