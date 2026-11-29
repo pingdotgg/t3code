@@ -429,6 +429,29 @@ export type TelegramDetectChatsResult = typeof TelegramDetectChatsResult.Type;
 export const TelegramTestResult = Schema.Struct({ ok: Schema.Literal(true) });
 export type TelegramTestResult = typeof TelegramTestResult.Type;
 
+export const TelegramCreatePairingCodeInput = Schema.Struct({});
+export type TelegramCreatePairingCodeInput = typeof TelegramCreatePairingCodeInput.Type;
+
+export const TelegramCreatePairingCodeResult = Schema.Struct({
+  code: Schema.String,
+  expiresAt: Schema.String,
+  botUsername: Schema.NullOr(Schema.String),
+});
+export type TelegramCreatePairingCodeResult = typeof TelegramCreatePairingCodeResult.Type;
+
+export const TelegramRemoteStatusInput = Schema.Struct({});
+export type TelegramRemoteStatusInput = typeof TelegramRemoteStatusInput.Type;
+
+export const TelegramTokenStorage = Schema.Literals(["keychain", "file", "external", "none"]);
+export type TelegramTokenStorage = typeof TelegramTokenStorage.Type;
+
+export const TelegramRemoteStatusResult = Schema.Struct({
+  polling: Schema.Boolean,
+  botUsername: Schema.NullOr(Schema.String),
+  tokenStorage: TelegramTokenStorage,
+});
+export type TelegramRemoteStatusResult = typeof TelegramRemoteStatusResult.Type;
+
 export class TelegramRequestError extends Schema.TaggedError<TelegramRequestError>()(
   "TelegramRequestError",
   { message: Schema.String },

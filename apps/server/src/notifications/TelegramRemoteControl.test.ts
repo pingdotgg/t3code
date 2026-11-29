@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - sync fs in test harness setup only
 import { assert, describe, it } from "@effect/vitest";
 import {
   ProjectId,
@@ -25,6 +26,14 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { TelegramBotApi, type TelegramRemoteUpdate } from "./TelegramBotApi.ts";
 import { make as makeRemoteControl } from "./TelegramRemoteControl.ts";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { BotService } from "../bots/BotService.ts";
+import * as ServerConfig from "../config.ts";
 
 const THREAD_ID = ThreadId.make("rc-thread");
 const PROJECT_ID = ProjectId.make("rc-project");
@@ -156,6 +165,8 @@ const messageUpdate = (
     readonly date?: number;
     readonly replyToMessageId?: number;
     readonly messageId?: number;
+    readonly userId?: number;
+    readonly chatType?: string;
   },
 ): TelegramRemoteUpdate => ({
   update_id: updateId,
@@ -163,8 +174,12 @@ const messageUpdate = (
     message_id: input.messageId ?? 500 + updateId,
     date: input.date ?? Math.floor(DateTime.toEpochMillis(NOW_DT) / 1000) + 100,
     text: input.text,
-    chat: { id: input.chatId ?? Number(CHAT_ID), type: "private", first_name: "Ada" },
-    from: { id: 7, first_name: "Ada" },
+    chat: {
+      id: input.chatId ?? Number(CHAT_ID),
+      type: input.chatType ?? "private",
+      first_name: "Ada",
+    },
+    from: { id: input.userId ?? 7, first_name: "Ada" },
     ...(input.replyToMessageId !== undefined
       ? { reply_to_message: { message_id: input.replyToMessageId } }
       : {}),
@@ -174,12 +189,12 @@ const messageUpdate = (
 const callbackUpdate = (
   updateId: number,
   data: string,
-  input: { readonly chatId?: number; readonly messageId?: number } = {},
+  input: { readonly chatId?: number; readonly messageId?: number; readonly userId?: number } = {},
 ): TelegramRemoteUpdate => ({
   update_id: updateId,
   callback_query: {
     id: `cbq-${updateId}`,
-    from: { id: 7, first_name: "Ada", username: "ada" },
+    from: { id: input.userId ?? 7, first_name: "Ada", username: "ada" },
     data,
     message: {
       message_id: input.messageId ?? 900,
@@ -193,6 +208,8 @@ const makeHarness = Effect.fnUntraced(function* (options: {
   readonly shellThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly remoteControl?: boolean;
   readonly backlog?: ReadonlyArray<TelegramRemoteUpdate>;
+  readonly links?: ReadonlyArray<{ userId: string; chatId: string }>;
+  readonly bots?: ReadonlyArray<Record<string, unknown>>;
 }) {
   const sentMessages: Array<SentMessage> = [];
   const answeredCallbacks: Array<{ id: string; text: string }> = [];
@@ -203,6 +220,7 @@ const makeHarness = Effect.fnUntraced(function* (options: {
   const getUpdatesCalls: Array<{ readonly offset?: number | undefined }> = [];
   let randomCounter = 0;
   const batches = yield* Queue.unbounded<ReadonlyArray<TelegramRemoteUpdate>>();
+  const sentQueue = yield* Queue.unbounded<SentMessage>();
   const pollCalls = yield* Queue.unbounded<unknown>();
   const dispatchQueue = yield* Queue.unbounded<Record<string, unknown>>();
   let messageIdCounter = 100;
@@ -211,12 +229,14 @@ const makeHarness = Effect.fnUntraced(function* (options: {
     sendMessage: (input) =>
       Effect.sync(() => {
         messageIdCounter += 1;
-        sentMessages.push({
+        const entry = {
           chatId: input.chatId,
           text: input.text,
           replyMarkup: input.replyMarkup,
           replyToMessageId: input.replyToMessageId,
-        });
+        };
+        sentMessages.push(entry);
+        Queue.offerUnsafe(sentQueue, entry);
         return { messageId: messageIdCounter };
       }),
     listChats: () => Effect.succeed([]),
@@ -235,6 +255,7 @@ const makeHarness = Effect.fnUntraced(function* (options: {
       Effect.sync(() => {
         editedMarkups.push({ messageId: input.messageId, replyMarkup: input.replyMarkup });
       }),
+    getMe: () => Effect.succeed({ username: "testbot" }),
   });
 
   const threads = ThreadManagementService.ThreadManagementService.of({
@@ -322,8 +343,51 @@ const makeHarness = Effect.fnUntraced(function* (options: {
     deletedAt: null,
   };
 
+  const runNowCalls: Array<Record<string, unknown>> = [];
+  const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rc-state-"));
+  const logsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rc-logs-"));
+  const botFixtures = (options.bots ?? []).map((bot) => ({
+    enabled: true,
+    approvalMode: "auto-safe",
+    projectId: PROJECT_ID,
+    ...bot,
+  }));
+  const settingsContext = yield* Layer.build(
+    ServerSettings.ServerSettingsService.layerTest({
+      telegramNotifications: {
+        enabled: true,
+        botToken: "token-1",
+        chatId: CHAT_ID,
+        notifyOnCompletion: true,
+        notifyOnFailure: true,
+        notifyOnApproval: true,
+        notifyOnInput: true,
+        notifyOnWorkflows: true,
+        remoteControl: options.remoteControl ?? true,
+        remoteControlLinks: (options.links ?? [{ userId: "7", chatId: CHAT_ID }]).map((link) => ({
+          userId: link.userId,
+          chatId: link.chatId,
+          userName: "Ada",
+          chatTitle: "Ada",
+          linkedAt: "2026-09-04T11:00:00.000Z",
+        })),
+      },
+    }),
+  );
+  const settingsService = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+
   const remoteControl = yield* makeRemoteControl.pipe(
+    Effect.provide(NodeServices.layer),
     Effect.provideService(TelegramBotApi, api),
+    Effect.provideService(BotService, {
+      list: () => Effect.succeed({ bots: botFixtures, loadErrors: [] }),
+      runNow: (input: unknown) =>
+        Effect.sync(() => {
+          runNowCalls.push(input as Record<string, unknown>);
+          return { threadId: THREAD_ID };
+        }),
+    } as never),
+    Effect.provideService(ServerConfig.ServerConfig, { stateDir, logsDir } as never),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ProjectService.ProjectService, {
       create: unused,
@@ -351,21 +415,7 @@ const makeHarness = Effect.fnUntraced(function* (options: {
       SecretResolver.SecretResolver,
       SecretResolver.SecretResolver.of({ read: unused, invalidate: unused, label: unused }),
     ),
-    Effect.provide(
-      ServerSettings.ServerSettingsService.layerTest({
-        telegramNotifications: {
-          enabled: true,
-          botToken: "token-1",
-          chatId: CHAT_ID,
-          notifyOnCompletion: true,
-          notifyOnFailure: true,
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnWorkflows: true,
-          remoteControl: options.remoteControl ?? true,
-        },
-      }),
-    ),
+    Effect.provideService(ServerSettings.ServerSettingsService, settingsService),
   );
 
   return {
@@ -380,6 +430,11 @@ const makeHarness = Effect.fnUntraced(function* (options: {
     batches,
     dispatchQueue,
     getUpdatesCalls,
+    runNowCalls,
+    sentQueue,
+    settingsService,
+    stateDir,
+    logsDir,
   } as const;
 });
 
@@ -494,7 +549,7 @@ describe("TelegramRemoteControl", () => {
     }),
   );
 
-  scopedTest("skips the backlog and ignores messages dated before the start", () =>
+  scopedTest("skips the backlog for a fresh bot and expires old commands", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         shellThreads: [shell()],
@@ -505,17 +560,19 @@ describe("TelegramRemoteControl", () => {
       // The backlog read happens once with offset -1.
       yield* Queue.take(harness.pollCalls);
       assert.equal(harness.getUpdatesCalls[0]!.offset, -1);
-      // An old-dated message in a fresh batch is ignored too.
+      // An ancient command in a fresh batch expired: it does not execute, but
+      // the user hears why.
       yield* drainBatch({
         ...harness,
         batch: [messageUpdate(11, { text: "/threads", date: 1 })],
       });
-      assert.lengthOf(harness.sentMessages, 0);
       assert.lengthOf(harness.sends, 0);
+      const expired = harness.sentMessages.find((message) => message.text.includes("expired"));
+      assert.isDefined(expired);
     }),
   );
 
-  scopedTest("ignores updates from any other chat without dispatching or replying", () =>
+  scopedTest("unlinked users are ignored silently, even in a linked chat", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ shellThreads: [shell()] });
       yield* harness.remoteControl.start();
@@ -523,13 +580,46 @@ describe("TelegramRemoteControl", () => {
       yield* drainBatch({
         ...harness,
         batch: [
-          messageUpdate(11, { text: "/threads", chatId: 999 }),
-          callbackUpdate(12, "a:whatever:0", { chatId: 999 }),
+          // A stranger in the linked chat.
+          messageUpdate(11, { text: "/threads", userId: 999 }),
+          // The linked user in a stranger chat.
+          messageUpdate(12, { text: "/threads", chatId: 999 }),
+          // An unlinked callback press gets a denial answer, no chat message.
+          callbackUpdate(13, "a:whatever:0", { chatId: Number(CHAT_ID), userId: 999 }),
         ],
       });
       assert.lengthOf(harness.sentMessages, 0);
       assert.lengthOf(harness.dispatches, 0);
-      assert.lengthOf(harness.answeredCallbacks, 0);
+      assert.deepEqual(harness.answeredCallbacks, [
+        { id: "cbq-13", text: "Your Telegram account isn't linked." },
+      ]);
+    }),
+  );
+
+  scopedTest("an unlinked member of a linked group is ignored", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell()],
+        links: [{ userId: "7", chatId: "-100" }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({
+        ...harness,
+        batch: [
+          messageUpdate(11, { text: "/threads", chatId: -100, userId: 888, chatType: "group" }),
+        ],
+      });
+      assert.lengthOf(harness.sentMessages, 0);
+      assert.lengthOf(harness.sends, 0);
+      // The linked member of the same group is obeyed.
+      yield* drainBatch({
+        ...harness,
+        batch: [
+          messageUpdate(12, { text: "/threads", chatId: -100, userId: 7, chatType: "group" }),
+        ],
+      });
+      assert.isAtLeast(harness.sentMessages.length, 1);
     }),
   );
 
@@ -794,6 +884,392 @@ describe("TelegramRemoteControl", () => {
         batch: [messageUpdate(12, { text: "/threads" })],
       });
       assert.isAtLeast(harness.sentMessages.length, 2);
+    }),
+  );
+
+  scopedTest("pairing links a new user, consumes the code, and audits it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ links: [], shellThreads: [shell()] });
+      const pairing = yield* harness.remoteControl.createPairingCode;
+      assert.match(pairing.code, /^[A-Z2-9]{8}$/);
+      assert.equal(pairing.botUsername, "testbot");
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(11, { text: `/pair ${pairing.code}`, userId: 999 })],
+      });
+      const linked = harness.sentMessages.find((message) => message.text.startsWith("Linked"));
+      assert.isDefined(linked);
+      const settings = yield* harness.settingsService.getSettings;
+      const links = settings.telegramNotifications.remoteControlLinks;
+      assert.lengthOf(links, 1);
+      assert.equal(links[0]!.userId, "999");
+      assert.equal(links[0]!.chatId, CHAT_ID);
+      // Single use: a second redemption of the same code fails.
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(12, { text: `/pair ${pairing.code}`, userId: 888 })],
+      });
+      const invalid = harness.sentMessages.find((message) =>
+        message.text.includes("Invalid or expired code"),
+      );
+      assert.isDefined(invalid);
+      const auditLines = NodeFS.readFileSync(
+        NodePath.join(harness.logsDir, "telegram-remote-control.ndjson"),
+        "utf8",
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.isDefined(auditLines.find((line) => line.event === "paired" && line.userId === "999"));
+    }),
+  );
+
+  scopedTest("wrong codes are rejected and five failures lock the code out", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ links: [], shellThreads: [shell()] });
+      const pairing = yield* harness.remoteControl.createPairingCode;
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      for (const index of [1, 2, 3, 4, 5]) {
+        yield* drainBatch({
+          ...harness,
+          batch: [messageUpdate(20 + index, { text: "/pair WRONGCODE", userId: 900 + index })],
+        });
+      }
+      // The code is dead now: even the right code is rejected.
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(30, { text: `/pair ${pairing.code}`, userId: 999 })],
+      });
+      const rejections = harness.sentMessages.filter((message) =>
+        message.text.includes("Invalid or expired code"),
+      );
+      assert.lengthOf(rejections, 6);
+      const settings = yield* harness.settingsService.getSettings;
+      assert.lengthOf(settings.telegramNotifications.remoteControlLinks, 0);
+    }),
+  );
+
+  scopedTest("an expired pairing code is rejected", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ links: [], shellThreads: [shell()] });
+      const pairing = yield* harness.remoteControl.createPairingCode;
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* TestClock.adjust("11 minutes");
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(11, { text: `/pair ${pairing.code}`, userId: 999 })],
+      });
+      const invalid = harness.sentMessages.find((message) =>
+        message.text.includes("Invalid or expired code"),
+      );
+      assert.isDefined(invalid);
+    }),
+  );
+
+  scopedTest("createPairingCode fails while remote control is off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ remoteControl: false });
+      const result = yield* Effect.result(harness.remoteControl.createPairingCode);
+      assert.isTrue(result._tag === "Failure");
+    }),
+  );
+
+  scopedTest("/status reports counts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell({ activeRunId: RUN_ID })],
+        bots: [{ id: "bot-1", name: "Linter" }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({ ...harness, batch: [messageUpdate(11, { text: "/status" })] });
+      const status = harness.sentMessages.find((message) =>
+        message.text.includes("Remote control is on"),
+      );
+      assert.isDefined(status);
+      assert.include(status!.text, "1 running");
+      assert.include(status!.text, "1 bots enabled");
+    }),
+  );
+
+  scopedTest("/bots lists bots with mode", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell()],
+        bots: [{ id: "bot-1", name: "Linter", approvalMode: "ask", enabled: false }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({ ...harness, batch: [messageUpdate(11, { text: "/bots" })] });
+      const listing = harness.sentMessages.find((message) => message.text.includes("Linter"));
+      assert.isDefined(listing);
+      assert.include(listing!.text, "disabled");
+      assert.include(listing!.text, "ask");
+    }),
+  );
+
+  scopedTest("/run starts a bot by name with a commandId derived from the update", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell()],
+        bots: [{ id: "bot-1", name: "Bug Hunter" }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(11, { text: "/run bug hunter fix the flaky test", messageId: 777 })],
+      });
+      assert.lengthOf(harness.runNowCalls, 1);
+      const call = harness.runNowCalls[0]!;
+      assert.equal(call.id, "bot-1");
+      assert.equal(call.prompt, "fix the flaky test");
+      assert.equal(call.commandId, `telegram-${CHAT_ID}-777`);
+      const started = harness.sentMessages.find((message) => message.text.includes("Started"));
+      assert.isDefined(started);
+    }),
+  );
+
+  scopedTest("/run reports unknown and disabled bots", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell()],
+        bots: [{ id: "bot-1", name: "Linter", enabled: false }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(11, { text: "/run nosuchbot do things" })],
+      });
+      assert.isDefined(
+        harness.sentMessages.find((message) => message.text.includes("Unknown bot")),
+      );
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(12, { text: "/run bot-1 do things" })],
+      });
+      assert.isDefined(harness.sentMessages.find((message) => message.text.includes("disabled")));
+      assert.lengthOf(harness.runNowCalls, 0);
+    }),
+  );
+
+  scopedTest("/runs lists only bot-tagged threads", () =>
+    Effect.gen(function* () {
+      const botThread = shell({
+        activeRunId: RUN_ID,
+        tags: ["bot:bot-1"],
+      } as Partial<OrchestrationV2ThreadShell>);
+      const harness = yield* makeHarness({
+        shellThreads: [botThread],
+        bots: [{ id: "bot-1", name: "Linter" }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      yield* drainBatch({ ...harness, batch: [messageUpdate(11, { text: "/runs" })] });
+      const listing = harness.sentMessages.find((message) => message.text.includes("Linter"));
+      assert.isDefined(listing);
+      // A plain thread never shows: a second shell would render without the bot name.
+      assert.isUndefined(
+        harness.sentMessages.find(
+          (message) => message.text.includes("Fix the bug") && !message.text.includes("Linter"),
+        ),
+      );
+    }),
+  );
+
+  scopedTest("/off turns remote control off in settings", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ shellThreads: [shell()] });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      // No drainBatch here: once remote control is off the poller never polls
+      // again, so there is no next poll to synchronize on. The confirmation
+      // message itself is the end of the handler.
+      yield* Queue.offer(harness.batches, [messageUpdate(11, { text: "/off" })]);
+      const confirmation = yield* Queue.take(harness.sentQueue);
+      assert.include(confirmation.text, "Remote control is off");
+      const settings = yield* harness.settingsService.getSettings;
+      assert.isFalse(settings.telegramNotifications.remoteControl);
+    }),
+  );
+
+  scopedTest("the 21st action in a minute gets a single rate-limit notice", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ shellThreads: [shell()] });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      const batch = Array.from({ length: 23 }, (_, index) =>
+        messageUpdate(100 + index, { text: "/threads" }),
+      );
+      yield* drainBatch({ ...harness, batch });
+      const notices = harness.sentMessages.filter((message) =>
+        message.text.includes("Too many commands"),
+      );
+      assert.lengthOf(notices, 1);
+      // Twenty executed, three dropped.
+      const listings = harness.sentMessages.filter((message) =>
+        message.text.includes("Nothing is running"),
+      );
+      assert.lengthOf(listings, 20);
+    }),
+  );
+
+  scopedTest("audit lines never carry the replied text", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ shellThreads: [shell()] });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      harness.remoteControl.remember(900, { threadId: THREAD_ID, projectId: PROJECT_ID });
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(11, { text: "a secret sentence", replyToMessageId: 900 })],
+      });
+      const raw = NodeFS.readFileSync(
+        NodePath.join(harness.logsDir, "telegram-remote-control.ndjson"),
+        "utf8",
+      );
+      assert.isFalse(raw.includes("a secret sentence"));
+      const lines = raw
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const reply = lines.find((line) => line.event === "thread_reply");
+      assert.isDefined(reply);
+      assert.equal(reply.textLength, "a secret sentence".length);
+    }),
+  );
+
+  scopedTest(
+    "a matching botId resumes from the stored offset, a different one skips the backlog",
+    () =>
+      Effect.gen(function* () {
+        const resumed = yield* makeHarness({ shellThreads: [shell()] });
+        NodeFS.writeFileSync(
+          NodePath.join(resumed.stateDir, "telegram-remote-control.json"),
+          JSON.stringify({ botId: "token-1", offset: 55 }),
+        );
+        yield* resumed.remoteControl.start();
+        yield* Queue.take(resumed.pollCalls);
+        assert.equal(resumed.getUpdatesCalls[0]!.offset, 55);
+      }),
+  );
+
+  scopedTest("a state file for another bot is ignored", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ shellThreads: [shell()] });
+      NodeFS.writeFileSync(
+        NodePath.join(harness.stateDir, "telegram-remote-control.json"),
+        JSON.stringify({ botId: "someone-else", offset: 55 }),
+      );
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      assert.equal(harness.getUpdatesCalls[0]!.offset, -1);
+    }),
+  );
+
+  scopedTest("an ask-mode bot thread omits acceptAlways, a plain thread keeps it", () =>
+    Effect.gen(function* () {
+      const optionsWithAlways = [
+        { decision: "decline", label: "Decline" },
+        { decision: "acceptAlways", label: "Always allow" },
+        { decision: "accept", label: "Approve" },
+      ] as const;
+      const botShell = shell({
+        pendingRuntimeRequest: pendingSummary("command"),
+        tags: ["bot:bot-1"],
+      } as Partial<OrchestrationV2ThreadShell>);
+      const harness = yield* makeHarness({
+        shellThreads: [botShell],
+        bots: [{ id: "bot-1", name: "Linter", approvalMode: "ask" }],
+        projection: projectionFor({
+          requests: [runtimeRequest("pending")],
+          turnItems: [
+            {
+              type: "approval_request",
+              requestId: REQUEST_ID,
+              options: optionsWithAlways,
+            } as unknown as OrchestrationV2TurnItem,
+          ],
+        }),
+      });
+      const botKeyboard = yield* harness.remoteControl.keyboardFor({
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        request: pendingSummary("command"),
+        running: false,
+      });
+      const labels = botKeyboard!.inline_keyboard.map((row) => row[0]!.text);
+      assert.isFalse(labels.includes("Always allow"));
+      assert.isTrue(labels.includes("Approve"));
+
+      const plainHarness = yield* makeHarness({
+        shellThreads: [shell()],
+        projection: projectionFor({
+          requests: [runtimeRequest("pending")],
+          turnItems: [
+            {
+              type: "approval_request",
+              requestId: REQUEST_ID,
+              options: optionsWithAlways,
+            } as unknown as OrchestrationV2TurnItem,
+          ],
+        }),
+      });
+      const plainKeyboard = yield* plainHarness.remoteControl.keyboardFor({
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        request: pendingSummary("command"),
+        running: false,
+      });
+      assert.isTrue(
+        plainKeyboard!.inline_keyboard.map((row) => row[0]!.text).includes("Always allow"),
+      );
+    }),
+  );
+
+  scopedTest("plain group chatter burns no rate-limit budget", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shellThreads: [shell()],
+        links: [{ userId: "7", chatId: "-100" }],
+      });
+      yield* harness.remoteControl.start();
+      yield* Queue.take(harness.pollCalls);
+      // 25 plain group messages: no replies, no rate-limit notice.
+      yield* drainBatch({
+        ...harness,
+        batch: Array.from({ length: 25 }, (_, index) =>
+          messageUpdate(200 + index, {
+            text: `chatter ${index}`,
+            chatId: -100,
+            chatType: "group",
+          }),
+        ),
+      });
+      assert.lengthOf(harness.sentMessages, 0);
+      // The next command still works because none of the chatter counted.
+      yield* drainBatch({
+        ...harness,
+        batch: [messageUpdate(300, { text: "/threads", chatId: -100, chatType: "group" })],
+      });
+      assert.isAtLeast(harness.sentMessages.length, 1);
+      assert.isUndefined(
+        harness.sentMessages.find((message) => message.text.includes("Too many commands")),
+      );
+    }),
+  );
+
+  it.effect("remoteStatus reports token storage none without the overlay", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const status = yield* harness.remoteControl.remoteStatus;
+      assert.equal(status.tokenStorage, "none");
+      assert.isFalse(status.polling);
     }),
   );
 });

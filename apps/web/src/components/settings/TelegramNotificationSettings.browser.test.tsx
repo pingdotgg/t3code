@@ -16,6 +16,14 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<readonly [label: string, input: unknown]>,
   detectResult: { _tag: "Success", value: { chats: [] } } as unknown,
   testResult: { _tag: "Success", value: undefined } as unknown,
+  statusResult: {
+    _tag: "Success",
+    value: { polling: true, botUsername: "simplybot", tokenStorage: "keychain" },
+  } as unknown,
+  pairingResult: {
+    _tag: "Success",
+    value: { code: "ABCD2345", expiresAt: "2030-01-01T00:00:00.000Z", botUsername: "simplybot" },
+  } as unknown,
   updateSettings: vi.fn(),
 }));
 
@@ -61,7 +69,13 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
     (value: { readonly input?: unknown }) => {
       state.calls.push([command.label, value.input]);
       return Promise.resolve(
-        command.label === "telegram-detect-chats" ? state.detectResult : state.testResult,
+        command.label === "telegram-detect-chats"
+          ? state.detectResult
+          : command.label === "environment-data:server:telegram-remote-status"
+            ? state.statusResult
+            : command.label === "environment-data:server:telegram-create-pairing-code"
+              ? state.pairingResult
+              : state.testResult,
       );
     }) as never,
 }));
@@ -119,12 +133,56 @@ describe("TelegramNotificationSettings", () => {
     const toggle = page.getByRole("switch", { name: "Telegram remote control" });
     await expect.element(toggle).toBeVisible();
     await expect
-      .element(page.getByText("Anyone in the configured chat can do this.", { exact: false }))
+      .element(page.getByText("Only linked accounts can control the server", { exact: false }))
       .toBeVisible();
 
     await toggle.click();
     expect(state.updateSettings).toHaveBeenCalledWith({
       telegramNotifications: { remoteControl: true },
+    });
+  });
+
+  it("shows the empty linked-accounts hint and creates a pairing code", async () => {
+    savedTelegram({ botToken: "redacted", remoteControl: true, remoteControlLinks: [] });
+    await using _screen = await render(<TelegramNotificationSettings />, { router: false });
+
+    await expect.element(page.getByText("No linked accounts yet", { exact: false })).toBeVisible();
+
+    await page.getByRole("button", { name: "Link account" }).click();
+
+    await expect.element(page.getByText("ABCD2345")).toBeVisible();
+    await expect
+      .element(page.getByText("Send /pair ABCD2345 to @simplybot", { exact: false }))
+      .toBeVisible();
+    await expect.element(page.getByText("Expires in 10 minutes")).toBeVisible();
+  });
+
+  it("lists linked accounts and unlinks one", async () => {
+    savedTelegram({
+      botToken: "redacted",
+      remoteControl: true,
+      remoteControlLinks: [
+        {
+          userId: "11",
+          chatId: "22",
+          userName: "Ada",
+          chatTitle: "Home",
+          linkedAt: "2030-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    await using screen = await render(<TelegramNotificationSettings />, { router: false });
+    state.updateSettings.mockReset().mockImplementation((patch) => {
+      savedTelegram(patch.telegramNotifications ?? {});
+      void screen.rerender(<TelegramNotificationSettings />);
+    });
+
+    await expect.element(page.getByText("Ada · Home", { exact: false })).toBeVisible();
+
+    await page.getByRole("button", { name: /Unlink/i }).click();
+
+    expect(state.updateSettings).toHaveBeenCalledWith({
+      telegramNotifications: { remoteControlLinks: [] },
     });
   });
 

@@ -3,7 +3,7 @@ import type { TelegramChatSummary } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -68,6 +68,15 @@ function TelegramNotificationForm() {
   const [detected, setDetected] = useState<ReadonlyArray<TelegramChatSummary> | null>(null);
   const [detectState, setDetectState] = useState<CallState>(IDLE);
   const [testState, setTestState] = useState<CallState & { sent?: boolean }>(IDLE);
+  const telegramCreatePairingCode = useAtomCommand(serverEnvironment.telegramCreatePairingCode);
+  const telegramRemoteStatus = useAtomCommand(serverEnvironment.telegramRemoteStatus);
+  const [pairing, setPairing] = useState<{
+    readonly code: string;
+    readonly expiresAt: string;
+    readonly botUsername: string | null;
+  } | null>(null);
+  const [pairingState, setPairingState] = useState<CallState>(IDLE);
+  const [tokenStorage, setTokenStorage] = useState<string | null>(null);
 
   const patch = (patch: Parameters<typeof updateSettings>[0]) => updateSettings(patch);
   const tokenForCall =
@@ -116,6 +125,48 @@ function TelegramNotificationForm() {
         gt("Could not reach the server"),
     });
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tokenStorage is only knowable server-side; fetching on mount and when the token or switch changes is the point of this effect
+  useEffect(() => {
+    if (!environmentId || !saved.remoteControl || !saved.botToken) return;
+    let cancelled = false;
+    void telegramRemoteStatus({ environmentId, input: {} }).then((response) => {
+      if (cancelled) return;
+      if (response._tag === "Success") {
+        setTokenStorage(response.value.tokenStorage);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, saved.remoteControl, saved.botToken, telegramRemoteStatus]);
+
+  const linkAccount = async () => {
+    if (!environmentId || pairingState.status === "running") return;
+    setPairingState({ status: "running" });
+    const response = await telegramCreatePairingCode({ environmentId, input: {} });
+    if (response._tag === "Success") {
+      setPairingState(IDLE);
+      setPairing(response.value);
+      return;
+    }
+    const error = Cause.squash(response.cause);
+    setPairingState({
+      status: "failed",
+      message:
+        (error instanceof Error && (errorDisplayMessage(error, messages) ?? error.message)) ||
+        gt("Could not reach the server"),
+    });
+  };
+
+  const unlink = (userId: string, chatId: string) =>
+    patch({
+      telegramNotifications: {
+        remoteControlLinks: saved.remoteControlLinks.filter(
+          (link) => !(link.userId === userId && link.chatId === chatId),
+        ),
+      },
+    });
 
   return (
     <>
@@ -236,7 +287,7 @@ function TelegramNotificationForm() {
         description={
           <T>
             Approve requests, answer questions, stop threads and message them by replying to the
-            bot. Anyone in the configured chat can do this.
+            bot. Only linked accounts can control the server. Link one below.
           </T>
         }
         control={
@@ -251,6 +302,86 @@ function TelegramNotificationForm() {
           />
         }
       />
+      {saved.remoteControl && (
+        <>
+          {tokenStorage === "file" && (
+            <p className="px-4 text-xs text-muted-foreground sm:px-5">
+              <T>No system keychain found; the bot token is stored in a file on this server.</T>
+            </p>
+          )}
+          <SettingsRow
+            title={<T>Linked accounts</T>}
+            description={
+              saved.remoteControlLinks.length === 0 ? (
+                <T>No linked accounts yet. Link one to control SimplyCode from Telegram.</T>
+              ) : undefined
+            }
+            control={
+              saved.remoteControlLinks.length > 0 ? (
+                <div className="flex w-full flex-col gap-1.5 sm:w-72">
+                  {saved.remoteControlLinks.map((link) => (
+                    <div
+                      key={`${link.userId}:${link.chatId}`}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="truncate">
+                        {link.userName} · {link.chatTitle}
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={!canWrite}
+                        onClick={() => unlink(link.userId, link.chatId)}
+                      >
+                        {gt("Unlink")}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : undefined
+            }
+          />
+          <SettingsRow
+            title={<T>Link account</T>}
+            description={
+              pairingState.status === "failed" ? (
+                pairingState.message
+              ) : pairing !== null ? (
+                <span className="flex flex-col gap-1">
+                  <code className="select-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                    {pairing.code}
+                  </code>
+                  <span>
+                    {pairing.botUsername !== null
+                      ? gt("Send /pair {code} to @{bot}", {
+                          code: pairing.code,
+                          bot: pairing.botUsername,
+                        })
+                      : gt("Send /pair {code} to your bot", { code: pairing.code })}
+                  </span>
+                  <span className="text-muted-foreground">
+                    <T>Expires in 10 minutes</T>
+                  </span>
+                </span>
+              ) : (
+                <T>Create a pairing code, then send it to your bot in Telegram.</T>
+              )
+            }
+            control={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!canWrite || pairingState.status === "running"}
+                onClick={() => void linkAccount()}
+              >
+                {pairingState.status === "running" ? gt("Creating…") : gt("Link account")}
+              </Button>
+            }
+          />
+        </>
+      )}
       <SettingsRow
         title={<T>Test message</T>}
         description={

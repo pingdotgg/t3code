@@ -2114,6 +2114,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:telegram-detect-chats",
       tag: WS_METHODS.notificationsTelegramDetectChats,
     }),
+    telegramCreatePairingCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:telegram-create-pairing-code",
+      tag: WS_METHODS.notificationsTelegramCreatePairingCode,
+    }),
+    telegramRemoteStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:telegram-remote-status",
+      tag: WS_METHODS.notificationsTelegramRemoteStatus,
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

@@ -152,6 +152,9 @@ export class TelegramBotApi extends Context.Service<
       readonly messageId: number;
       readonly replyMarkup: TelegramInlineKeyboard | null;
     }) => Effect.Effect<void, TelegramError>;
+    readonly getMe: (input: {
+      readonly token: Redacted.Redacted;
+    }) => Effect.Effect<{ readonly username: string | null }, TelegramError>;
   }
 >()("simplycode/notifications/TelegramBotApi") {}
 
@@ -187,6 +190,9 @@ const decodeSendMessageResult = Schema.decodeUnknownEffect(
   Schema.Struct({ result: Schema.Struct({ message_id: Schema.Number }) }),
 );
 const decodeRemoteUpdates = Schema.decodeUnknownEffect(GetRemoteUpdatesResult);
+const decodeGetMeResult = Schema.decodeUnknownEffect(
+  Schema.Struct({ result: Schema.Struct({ username: Schema.optional(Schema.String) }) }),
+);
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
@@ -370,12 +376,25 @@ const make = Effect.gen(function* () {
     yield* call(request, () => Effect.void);
   });
 
+  const getMe: TelegramBotApi["Service"]["getMe"] = Effect.fn("TelegramBotApi.getMe")(
+    function* (input) {
+      const request = HttpClientRequest.get(`${API_BASE}${Redacted.value(input.token)}/getMe`);
+      return yield* call(request, (body) =>
+        decodeGetMeResult(body).pipe(
+          Effect.map((decoded) => ({ username: decoded.result.username ?? null })),
+          Effect.mapError(() => UNREADABLE),
+        ),
+      );
+    },
+  );
+
   return TelegramBotApi.of({
     sendMessage,
     listChats,
     getUpdates,
     answerCallbackQuery,
     editMessageReplyMarkup,
+    getMe,
   });
 });
 

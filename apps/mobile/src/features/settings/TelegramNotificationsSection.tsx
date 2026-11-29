@@ -3,7 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope, type TelegramChatSummary } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -75,8 +75,57 @@ function TelegramEnvironmentSection({
     label: "telegram test message",
     reportFailure: false,
   });
+  const telegramCreatePairingCode = useAtomCommand(serverEnvironment.telegramCreatePairingCode, {
+    label: "telegram pairing code",
+    reportFailure: false,
+  });
+  const telegramRemoteStatus = useAtomCommand(serverEnvironment.telegramRemoteStatus, {
+    label: "telegram remote status",
+    reportFailure: false,
+  });
   const [sheet, setSheet] = useState<"token" | "chat" | null>(null);
   const [sending, setSending] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [pairing, setPairing] = useState<{
+    readonly code: string;
+    readonly expiresAt: string;
+    readonly botUsername: string | null;
+  } | null>(null);
+  const [tokenStorage, setTokenStorage] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tokenStorage is only knowable server-side; fetching on mount and when the token or switch changes is the point of this effect
+  useEffect(() => {
+    if (!settings.remoteControl || !settings.botToken) return;
+    let cancelled = false;
+    void telegramRemoteStatus({ environmentId, input: {} }).then((result) => {
+      if (cancelled) return;
+      if (result._tag === "Success") {
+        setTokenStorage(result.value.tokenStorage);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [environmentId, settings.remoteControl, settings.botToken, telegramRemoteStatus]);
+
+  const linkAccount = async () => {
+    if (linking) return;
+    setLinking(true);
+    const result = await telegramCreatePairingCode({ environmentId, input: {} });
+    setLinking(false);
+    if (result._tag === "Success") {
+      setPairing(result.value);
+    } else {
+      Dialog.alert(gt("Telegram"), failureMessage(result));
+    }
+  };
+
+  const unlink = (userId: string, chatId: string) =>
+    patch({
+      remoteControlLinks: settings.remoteControlLinks.filter(
+        (link) => !(link.userId === userId && link.chatId === chatId),
+      ),
+    });
   const configured = settings.botToken !== "";
 
   const patch = (patch: Record<string, unknown>) =>
@@ -142,13 +191,77 @@ function TelegramEnvironmentSection({
         <SettingsSwitchRow
           label={gt("Remote control")}
           subtitle={gt(
-            "Approve requests, answer questions, stop threads and message them by replying to the bot. Anyone in the configured chat can do this.",
+            "Approve requests, answer questions, stop threads and message them by replying to the bot. Only linked accounts can control the server.",
           )}
           value={settings.remoteControl}
           disabled={!canWrite || !settings.enabled}
           onValueChange={(value) => patch({ remoteControl: value })}
         />
       </Separated>
+      {settings.remoteControl && (
+        <>
+          {tokenStorage === "file" && (
+            <View className="px-4 py-2">
+              <Text className="text-xs text-foreground-muted">
+                <T>No system keychain found; the bot token is stored in a file on this server.</T>
+              </Text>
+            </View>
+          )}
+          {settings.remoteControlLinks.map((link) => (
+            <Separated key={`${link.userId}:${link.chatId}`}>
+              <ListActionRow
+                label={`${link.userName} · ${link.chatTitle}`}
+                description={gt("Tap to unlink")}
+                disabled={!canWrite}
+                onPress={() =>
+                  Dialog.confirm({
+                    title: gt("Unlink {name}?", { name: link.userName }),
+                    message: gt(
+                      "This account will no longer be able to control SimplyCode from Telegram.",
+                    ),
+                    confirmText: gt("Unlink"),
+                    destructive: true,
+                    onConfirm: () => unlink(link.userId, link.chatId),
+                  })
+                }
+              />
+            </Separated>
+          ))}
+          {settings.remoteControlLinks.length === 0 && (
+            <View className="px-4 py-2">
+              <Text className="text-xs text-foreground-muted">
+                <T>No linked accounts yet. Link one to control SimplyCode from Telegram.</T>
+              </Text>
+            </View>
+          )}
+          <Separated>
+            <ListActionRow
+              label={linking ? gt("Creating…") : gt("Link account")}
+              loading={linking}
+              disabled={!canWrite}
+              onPress={() => void linkAccount()}
+            />
+          </Separated>
+          {pairing !== null && (
+            <View className="gap-1 px-4 py-3">
+              <Text className="font-mono text-base text-foreground" selectable>
+                {pairing.code}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                {pairing.botUsername !== null
+                  ? gt("Send /pair {code} to @{bot}", {
+                      code: pairing.code,
+                      bot: pairing.botUsername,
+                    })
+                  : gt("Send /pair {code} to your bot", { code: pairing.code })}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                <T>Expires in 10 minutes</T>
+              </Text>
+            </View>
+          )}
+        </>
+      )}
       <Separated>
         <ListActionRow
           label={sending ? gt("Sending…") : gt("Send test message")}

@@ -766,7 +766,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     targetId: "telegram-notifications",
     scope: "environment",
-    searchTerms: [msg("telegram bot phone message alert notify chat token remote control approve")],
+    searchTerms: [
+      msg(
+        "telegram bot phone message alert notify chat token remote control approve link linked accounts pairing",
+      ),
+    ],
   },
   {
     id: "language",

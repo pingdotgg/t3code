@@ -1380,6 +1380,15 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+export const TelegramRemoteLink = Schema.Struct({
+  userId: Schema.String,
+  chatId: Schema.String,
+  userName: Schema.String,
+  chatTitle: Schema.String,
+  linkedAt: Schema.String,
+});
+export type TelegramRemoteLink = typeof TelegramRemoteLink.Type;
+
 export const TelegramNotificationSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botToken: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -1390,6 +1399,9 @@ export const TelegramNotificationSettings = Schema.Struct({
   notifyOnInput: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   notifyOnWorkflows: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   remoteControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  remoteControlLinks: Schema.Array(TelegramRemoteLink).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 export type TelegramNotificationSettings = typeof TelegramNotificationSettings.Type;
 
@@ -1914,6 +1926,7 @@ export const ServerSettingsPatch = Schema.Struct({
       notifyOnInput: Schema.optionalKey(Schema.Boolean),
       notifyOnWorkflows: Schema.optionalKey(Schema.Boolean),
       remoteControl: Schema.optionalKey(Schema.Boolean),
+      remoteControlLinks: Schema.optionalKey(Schema.Array(TelegramRemoteLink)),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),

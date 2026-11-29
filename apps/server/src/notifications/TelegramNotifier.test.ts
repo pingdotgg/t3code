@@ -481,6 +481,7 @@ const makeTestNotifier = Effect.fnUntraced(function* (options: {
       }),
     listChats: () => Effect.succeed(options.chats ?? []),
     getUpdates: unusedBotApi,
+    getMe: unusedBotApi,
     answerCallbackQuery: unusedBotApi,
     editMessageReplyMarkup: unusedBotApi,
   });
@@ -563,6 +564,8 @@ const makeTestNotifier = Effect.fnUntraced(function* (options: {
     },
     start: () => Effect.void,
     detectedChats: Effect.succeed(options.remoteControl?.detected ?? { active: false, chats: [] }),
+    createPairingCode: Effect.die("unused in notifier tests"),
+    remoteStatus: Effect.die("unused in notifier tests"),
   });
   return yield* makeTelegramNotifier.pipe(
     Effect.provideService(TelegramBotApi, api),

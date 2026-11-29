@@ -122,6 +122,7 @@ import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as TelegramBotApi from "./notifications/TelegramBotApi.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
 import * as TelegramRemoteControl from "./notifications/TelegramRemoteControl.ts";
+import * as TelegramTokenStore from "./notifications/TelegramTokenStore.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -171,6 +172,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as OsKeychain from "./auth/OsKeychain.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
@@ -290,8 +292,16 @@ const layerProviderEventLoggers = Layer.effect(
 
 const layerPtyAdapter = NodePtyAdapter.layer;
 
-const layerServerSettings = ServerSettings.layer.pipe(
+// The Telegram bot token prefers the OS keychain; everything else stays in the
+// file store. One shared instance: separate constructions would each own their
+// own migration state.
+const layerServerSecretStore = TelegramTokenStore.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
+  Layer.provide(OsKeychain.layer),
+);
+
+const layerServerSettings = ServerSettings.layer.pipe(
+  Layer.provide(layerServerSecretStore),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
@@ -329,7 +339,7 @@ const layerUsage = UsageService.layer.pipe(
       MuseUsageHome.layer,
       CodexUsageHistory.layer,
       CursorUsageAccounts.layer.pipe(Layer.provide(CursorAccountReader.layer)),
-    ).pipe(Layer.provide(ProviderHostLive.layer.pipe(Layer.provide(ServerSecretStore.layer)))),
+    ).pipe(Layer.provide(ProviderHostLive.layer.pipe(Layer.provide(layerServerSecretStore)))),
   ),
   Layer.provide(layerServerSettings),
 );
@@ -580,18 +590,18 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(T3ProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
+const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(layerServerSecretStore));
 
 const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
-  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerServerSecretStore),
 );
 
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
   CloudManagedEndpointRuntime.layer.pipe(
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerServerSecretStore),
     Layer.provide(layerRelayClient),
     Layer.provide(
       Layer.unwrap(
@@ -857,11 +867,11 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(layerServerSecretStore),
   Layer.provideMerge(
     Layer.mergeAll(
       CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(layerServerSecretStore),
         Layer.provide(ExternalLauncher.layer),
       ),
       layerCloudManagedEndpointRuntime,
@@ -1425,7 +1435,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(layerServerSecretStore))),
         ),
       ),
       Layer.provide(layerActivation),

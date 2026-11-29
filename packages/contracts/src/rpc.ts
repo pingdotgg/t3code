@@ -369,8 +369,12 @@ import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
+  TelegramCreatePairingCodeInput,
+  TelegramCreatePairingCodeResult,
   TelegramDetectChatsInput,
   TelegramDetectChatsResult,
+  TelegramRemoteStatusInput,
+  TelegramRemoteStatusResult,
   TelegramRequestError,
   TelegramTestInput,
   TelegramTestResult,
@@ -675,6 +679,8 @@ export const WS_METHODS = {
 
   notificationsTelegramTest: "notifications.telegramTest",
   notificationsTelegramDetectChats: "notifications.telegramDetectChats",
+  notificationsTelegramCreatePairingCode: "notifications.telegramCreatePairingCode",
+  notificationsTelegramRemoteStatus: "notifications.telegramRemoteStatus",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1254,6 +1260,24 @@ const WsNotificationsTelegramDetectChatsRpc = Rpc.make(
   {
     payload: TelegramDetectChatsInput,
     success: TelegramDetectChatsResult,
+    error: NotificationsRpcError,
+  },
+);
+
+const WsNotificationsTelegramCreatePairingCodeRpc = Rpc.make(
+  WS_METHODS.notificationsTelegramCreatePairingCode,
+  {
+    payload: TelegramCreatePairingCodeInput,
+    success: TelegramCreatePairingCodeResult,
+    error: NotificationsRpcError,
+  },
+);
+
+const WsNotificationsTelegramRemoteStatusRpc = Rpc.make(
+  WS_METHODS.notificationsTelegramRemoteStatus,
+  {
+    payload: TelegramRemoteStatusInput,
+    success: TelegramRemoteStatusResult,
     error: NotificationsRpcError,
   },
 );
@@ -2722,6 +2746,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshUsageRatesRpc,
   WsNotificationsTelegramTestRpc,
   WsNotificationsTelegramDetectChatsRpc,
+  WsNotificationsTelegramCreatePairingCodeRpc,
+  WsNotificationsTelegramRemoteStatusRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,

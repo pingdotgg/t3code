@@ -133,6 +133,7 @@ import * as PipelineService from "./bots/PipelineService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
+import * as TelegramRemoteControl from "./notifications/TelegramRemoteControl.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -1406,6 +1407,7 @@ export const layerWsRpc = (
       const pipelines = yield* PipelineService.PipelineService;
       const workflows = yield* Workflows.Workflows;
       const telegramNotifier = yield* TelegramNotifier.TelegramNotifier;
+      const telegramRemoteControl = yield* TelegramRemoteControl.TelegramRemoteControl;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2768,6 +2770,10 @@ export const layerWsRpc = (
           telegramNotifier.sendTest(input).pipe(Effect.as({ ok: true as const })),
         [WS_METHODS.notificationsTelegramDetectChats]: (input) =>
           telegramNotifier.detectChats(input),
+        [WS_METHODS.notificationsTelegramCreatePairingCode]: (_input) =>
+          telegramRemoteControl.createPairingCode,
+        [WS_METHODS.notificationsTelegramRemoteStatus]: (_input) =>
+          telegramRemoteControl.remoteStatus,
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),

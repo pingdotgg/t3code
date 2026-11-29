@@ -108,6 +108,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverReportClientActivity]: "server",
   [WS_METHODS.notificationsTelegramTest]: "notifications",
   [WS_METHODS.notificationsTelegramDetectChats]: "notifications",
+  [WS_METHODS.notificationsTelegramCreatePairingCode]: "notifications",
+  [WS_METHODS.notificationsTelegramRemoteStatus]: "notifications",
   [WS_METHODS.workflowsSubscribe]: "workflows",
   [WS_METHODS.workflowsCounts]: "workflows",
   [WS_METHODS.workflowsGet]: "workflows",

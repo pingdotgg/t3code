@@ -31,6 +31,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("bot token", { $context: "settings search keyword" }),
     msg("chat id", { $context: "settings search keyword" }),
     msg("remote control", { $context: "settings search keyword" }),
+    msg("linked accounts", { $context: "settings search keyword" }),
+    msg("link account pairing", { $context: "settings search keyword" }),
   ],
   SettingsAppearance: [
     msg("theme", { $context: "settings search keyword" }),
