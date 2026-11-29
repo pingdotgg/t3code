@@ -46,6 +46,11 @@ import {
 // Share freshness across search and pagination keys, but keep it local to this registry.
 const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
 
+type VcsRefsTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: { readonly cwd: string };
+};
+
 const OFFLINE_BRANCH_LIST_LIMIT = 100;
 const VCS_REFS_IDLE_TTL_MS = 30_000;
 const VCS_STATUS_IDLE_TTL_MS = 10_000;
@@ -287,29 +292,33 @@ export function createVcsEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: VcsListRefsInput;
   }) => listRefsFamily(JSON.stringify([target.environmentId, target.input]));
-  const invalidateRefs = (
-    target: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } },
-    registry: AtomRegistry.AtomRegistry,
-  ) =>
+  const invalidateRefs = (target: VcsRefsTarget, registry: AtomRegistry.AtomRegistry) =>
     invalidateCachedVcsRefs(registry, {
       environmentId: target.environmentId,
       cwd: target.input.cwd,
     });
 
-  const invalidateRefsIfChanged = (
-    target: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } },
-    registry: AtomRegistry.AtomRegistry,
-    result: VcsRefreshStatusResult | Exit.Exit<VcsRefreshStatusResult, unknown>,
-    startedAtRevision?: number,
-  ) =>
-    Exit.isExit(result) && Exit.isSuccess(result)
-      ? Effect.void
-      : invalidateCachedVcsRefsIfChanged(
-          registry,
-          { environmentId: target.environmentId, cwd: target.input.cwd },
-          Exit.isExit(result) ? undefined : result.refsDigest,
-          startedAtRevision,
-        );
+  const refreshStatusInvalidation = {
+    onStart: (target: VcsRefsTarget, registry: AtomRegistry.AtomRegistry) =>
+      registry.get(vcsRefsCacheStateAtom(target)).revision,
+    onSuccess: (
+      target: VcsRefsTarget,
+      registry: AtomRegistry.AtomRegistry,
+      result: VcsRefreshStatusResult,
+      startedAtRevision: number | undefined,
+    ) =>
+      invalidateCachedVcsRefsIfChanged(
+        registry,
+        { environmentId: target.environmentId, cwd: target.input.cwd },
+        result.refsDigest,
+        startedAtRevision,
+      ),
+    onSettled: (
+      target: VcsRefsTarget,
+      registry: AtomRegistry.AtomRegistry,
+      exit: Exit.Exit<VcsRefreshStatusResult, unknown>,
+    ) => (Exit.isSuccess(exit) ? Effect.void : invalidateRefs(target, registry)),
+  };
 
   return {
     listRefs,
@@ -358,9 +367,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
-      onStart: (target, registry) => registry.get(vcsRefsCacheStateAtom(target)).revision,
-      onSuccess: invalidateRefsIfChanged,
-      onSettled: invalidateRefsIfChanged,
+      ...refreshStatusInvalidation,
     }),
     // Outside the serial queue: it only reads status, and a checkout picked right after opening
     // the picker must not wait behind that read.
@@ -369,9 +376,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       execute: (input: { readonly cwd: string }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
-      onStart: (target, registry) => registry.get(vcsRefsCacheStateAtom(target)).revision,
-      onSuccess: invalidateRefsIfChanged,
-      onSettled: invalidateRefsIfChanged,
+      ...refreshStatusInvalidation,
     }),
     createWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:create-worktree",
