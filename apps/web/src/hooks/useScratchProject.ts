@@ -73,10 +73,10 @@ export function createScratchProjectActions(input: {
       automatic(entry.environmentId),
     );
     if (automaticOffering.length === 0) return pick(offers);
-    // A scratch-capable Manual-only primary keeps No project available via an automatic machine.
+    // Where a Manual-only primary or fallback would have been picked, an automatic machine takes over.
+    const manualOnlyWouldWin = offers(input.primaryEnvironmentId()) || offers(fallback);
     return (
-      pick(automatic) ??
-      (offers(input.primaryEnvironmentId()) ? (automaticOffering[0]?.environmentId ?? null) : null)
+      pick(automatic) ?? (manualOnlyWouldWin ? (automaticOffering[0]?.environmentId ?? null) : null)
     );
   };
 
