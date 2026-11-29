@@ -317,8 +317,8 @@ describe("pull request body segmentation", () => {
       { id: "attachment:1", kind: "attachment", url: "https://example.com/b.mp4", media: "video" },
     ]);
     const twoVideos =
-      '<video src="https://example.org/first.mp4"></video> and <video src="https://example.org/second.mp4"></video>';
-    expect(splitPullRequestBody(twoVideos, () => [])).toEqual([
+      '<video src="https://example.com/a.mp4"></video> and <video src="https://example.com/b.mp4"></video>';
+    expect(split(twoVideos)).toEqual([
       { id: "markdown:0", kind: "markdown", text: twoVideos, sourceOffset: 0 },
     ]);
   });
