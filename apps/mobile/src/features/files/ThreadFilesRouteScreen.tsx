@@ -504,8 +504,9 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const { fileInspector } = useWorkspacePaneState();
   const [searchQuery, setSearchQuery] = useState("");
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
+  // A bare `new/draft/files` link opens this screen with no params.
   const { cwd, environmentId, projectName, selectedThread, threadId } = useThreadFilesWorkspace(
-    props.route.params,
+    props.route.params ?? {},
   );
   const hasFileInspector = fileInspector.supported && threadId !== null;
   const messages = useMessages();
