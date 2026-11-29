@@ -4,11 +4,8 @@ import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextPaint
 import com.facebook.react.common.assets.ReactFontManager
@@ -630,30 +627,6 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     canvas.drawRect(left, top, right, baseline + metrics.descent, backgroundPaint)
   }
 
-  fun drawFileHeaderPathScrollFades(
-    canvas: Canvas,
-    pathRect: RectF,
-    horizontalOffset: Int,
-    maxOffset: Int
-  ) {
-    if (maxOffset <= 0 || pathRect.width() <= 0f) return
-    val fadeWidth = min(28f * density, pathRect.width() / 3f)
-    if (horizontalOffset > 0) {
-      drawHorizontalFade(
-        canvas,
-        RectF(pathRect.left, pathRect.top, pathRect.left + fadeWidth, pathRect.bottom),
-        fadesToRight = false,
-      )
-    }
-    if (horizontalOffset < maxOffset) {
-      drawHorizontalFade(
-        canvas,
-        RectF(pathRect.right - fadeWidth, pathRect.top, pathRect.right, pathRect.bottom),
-        fadesToRight = true,
-      )
-    }
-  }
-
   private fun configureTextPaint(paint: Paint, color: Int, size: Float) {
     paint.textSize = size
     paint.color = color
@@ -662,22 +635,6 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     paint.isUnderlineText = false
     paint.isFakeBoldText = false
     paint.clearShadowLayer()
-  }
-
-  private fun drawHorizontalFade(canvas: Canvas, rect: RectF, fadesToRight: Boolean) {
-    val opaque = theme.headerBackground
-    val transparent = Color.argb(0, Color.red(opaque), Color.green(opaque), Color.blue(opaque))
-    backgroundPaint.shader = LinearGradient(
-      rect.left,
-      rect.centerY(),
-      rect.right,
-      rect.centerY(),
-      if (fadesToRight) transparent else opaque,
-      if (fadesToRight) opaque else transparent,
-      Shader.TileMode.CLAMP,
-    )
-    canvas.drawRect(rect, backgroundPaint)
-    backgroundPaint.shader = null
   }
 
   private fun isBoldFontWeight(weight: String): Boolean = when (weight.lowercase()) {
