@@ -1026,15 +1026,20 @@ describe("settle and snooze while the environment is offline", () => {
       const asks = yield* Queue.unbounded<void>();
       const ref: { h?: Harness } = {};
       let call = 0;
+      // Signals once the read has settled, so a failed read is handled before the next reconnect.
       const family = () =>
-        Queue.offer(asks, undefined).pipe(Effect.andThen(reads[call++]!(ref.h!)));
+        Effect.suspend(() => reads[call++]!(ref.h!)).pipe(
+          Effect.ensuring(Queue.offer(asks, undefined)),
+        );
       const h = (ref.h = yield* makeHarness({ connected: false, family }));
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(1, rows.slice(0, 25), 0));
       yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
       const [entry] = yield* queued(h);
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(2));
       // A failed read keeps the snooze until the next time the shell is live.
-      for (const _ of [0, ...reads.filter((read) => read === unreachable)]) {
+      for (const attempt of [0, ...reads.filter((read) => read === unreachable)]) {
+        if (attempt !== 0)
+          expect((yield* queued(h)).map((stored) => stored.commandId)).toContain(entry!.commandId);
         yield* h.reconnect("synchronizing");
         yield* h.reconnect();
         yield* Effect.raceFirst(Queue.take(asks), nothingPending(h));

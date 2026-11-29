@@ -146,6 +146,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       // A shell past the host's read may have changed or removed the row: replay with a new read.
       if (family && (shell()?.snapshotSequence ?? 0) > family.value.snapshotSequence)
         return void registry.refresh(syncAtom(environmentId));
+      // The shell may have trimmed the row while storage was read; the host may still have it.
+      if (!family && find(shell()) === undefined && shell()?.olderSettled !== undefined)
+        return void registry.refresh(syncAtom(environmentId));
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
