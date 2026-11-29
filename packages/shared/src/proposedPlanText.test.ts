@@ -104,3 +104,15 @@ it("keeps headings inside list items and uses only the top-level heading as the 
   expect(proposedPlanTitle(markdown)).toBe("Release plan");
   expect(stripDisplayedPlanMarkdown(markdown)).toBe(list);
 });
+
+it("reads an underlined heading as the plan title", () => {
+  for (const [markdown, title, body] of [
+    ["Rollout\r\n=======\r\n\r\n# Deploy\r\n\r\nRun", "Rollout", "# Deploy\n\nRun"],
+    ["Release\nplan\n---\n\n## Summary\n\nBody", "Release plan", "Body"],
+  ] as const) {
+    expect(proposedPlanTitle(markdown)).toBe(title);
+    expect(stripDisplayedPlanMarkdown(markdown)).toBe(body);
+  }
+  expect(proposedPlanTitle("\u00a0\n\u00a0\n---\n\n# Real")).toBe("Real");
+  expect(proposedPlanTitle("Run the checks.\n---\u00a0\n")).toBeNull();
+});
