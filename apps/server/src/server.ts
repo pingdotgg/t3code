@@ -253,9 +253,8 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   disableTailscaleServe,
   ensureTailscaleServe,
+  ownsTailscaleServeRoot,
   readTailscaleServeRootHolder,
-  readTailscaleServeRoutesTo,
-  readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
@@ -1105,28 +1104,11 @@ const layerMakeServer = Layer.unwrap(
             }),
             (configured) =>
               configured
-                ? Effect.all(
-                    [
-                      readTailscaleServeRoutesTo({
-                        host: configured.localHost,
-                        port: configured.localPort,
-                      }),
-                      readTailscaleStatus,
-                    ],
-                    { concurrency: 2 },
-                  ).pipe(
-                    // Another service may hold the root route by now, or it may sit under a
-                    // former name, where `off` would act on the current one; only ours goes.
-                    Effect.map(([routes, status]) =>
-                      routes.some(
-                        (route) =>
-                          route.servePort === configured.servePort &&
-                          route.mount === "/" &&
-                          route.owner === undefined &&
-                          route.ambiguous === undefined &&
-                          route.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-                      ),
-                    ),
+                ? ownsTailscaleServeRoot(configured.servePort, {
+                    host: configured.localHost,
+                    port: configured.localPort,
+                  }).pipe(
+                    // Another service may hold the root route by now; only ours goes.
                     Effect.orElseSucceed(() => false),
                     Effect.flatMap((ours) =>
                       ours

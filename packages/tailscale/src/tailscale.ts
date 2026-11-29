@@ -686,6 +686,27 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
+/**
+ * Whether the root of `servePort` under the current MagicDNS name still forwards to `target`. A
+ * root under a former name does not count, since `off` acts on the current one.
+ */
+export const ownsTailscaleServeRoot = (
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+) =>
+  Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], { concurrency: 2 }).pipe(
+    Effect.map(([routes, { magicDnsName }]) =>
+      routes.some(
+        (route) =>
+          route.servePort === servePort &&
+          route.mount === "/" &&
+          route.owner === undefined &&
+          route.ambiguous === undefined &&
+          route.host?.toLowerCase() === magicDnsName?.toLowerCase(),
+      ),
+    ),
+  );
+
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }
