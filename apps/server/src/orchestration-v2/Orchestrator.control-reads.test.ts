@@ -2672,6 +2672,51 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("snoozing a settled thread brings it back to Active when it wakes", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:snooze-settled");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-snooze-settled"),
+      threadId,
+      projectId: ProjectId.make("project:snooze-settled"),
+      title: "Reminder work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle-before-snooze"),
+      threadId,
+    });
+    yield* TestClock.adjust("1 second");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-settled"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+    });
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "thread.unsnooze",
+      commandId: CommandId.make("wake-settled"),
+      threadId,
+    });
+    const woken = yield* projections.getThreadShell(threadId);
+    assert.notEqual(woken.settledOverride, "settled");
+    assert.isNull(woken.settledAt);
+    assert.deepEqual(woken.lastSnoozeWakeAt, yield* DateTime.now);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps a snooze when a live question is cancelled or an approval is answered", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
