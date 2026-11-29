@@ -6,15 +6,18 @@ import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
+  SshConnectionProfile,
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
+  SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionCatalogDisplayUrl,
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
@@ -230,5 +233,30 @@ describe("connection presentation", () => {
       error: null,
       traceId: null,
     });
+  });
+});
+
+describe("connectionCatalogDisplayUrl", () => {
+  it("shows an SSH alias that leaves the user to its ssh config without a user", () => {
+    const target = new SshConnectionTarget({
+      environmentId: EnvironmentId.make("environment-ssh"),
+      label: "devbox",
+      connectionId: "ssh-connection",
+    });
+    const sshTarget = { alias: "devbox", hostname: "devbox.example.test", port: null };
+    const entry = (username: string | null): ConnectionCatalogEntry => ({
+      target,
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: target.connectionId,
+          environmentId: target.environmentId,
+          label: target.label,
+          target: { ...sshTarget, username },
+        }),
+      ),
+      enabled: true,
+    });
+    expect(connectionCatalogDisplayUrl(entry(null))).toBe("devbox.example.test");
+    expect(connectionCatalogDisplayUrl(entry("deploy"))).toBe("deploy@devbox.example.test");
   });
 });
