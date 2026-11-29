@@ -826,6 +826,27 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("removes a deleted thread's expired provider event log and keeps a live one", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, config, addThread, enableFiles } = yield* checkpointCleanupFixture();
+        yield* addThread("deleted", { deleted: true });
+        yield* addThread("active");
+        enableFiles();
+        yield* fs.makeDirectory(config.providerLogsDir, { recursive: true });
+        const deletedLog = `${config.providerLogsDir}/events.deleted.log`;
+        const activeLog = `${config.providerLogsDir}/events.active.log`;
+        for (const file of [deletedLog, activeLog]) {
+          yield* fs.writeFileString(file, "[2026-01-01T00:00:00.000Z] NTIVE: {}\n");
+          yield* fs.utimes(file, 1, 1);
+        }
+        yield* service.runNow;
+        expect(yield* fs.exists(deletedLog)).toBe(false);
+        expect(yield* fs.exists(activeLog)).toBe(true);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("waits for a deleted thread's pending checkpoint effects", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -1996,6 +2017,33 @@ describe("deleted thread worktrees", () => {
       const fixture = yield* cleanupFixture();
       const reads = yield* stopSessionAfterStartupSweep(fixture, ThreadId.make("thread-1"));
       expect(reads, "a live thread's stopped session re-read every thread").toBe(0);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("removes a deleted No project thread's scratch folder", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+        worktreeKeepWhen: "tracked-changes",
+      });
+      const scratchRoot = `${fixture.config.baseDir}/scratch`;
+      const folder = `${scratchRoot}/quiet-otter`;
+      yield* fixture.fs.makeDirectory(folder, { recursive: true });
+      yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+      fixture.setProjectRoots([scratchRoot]);
+      fixture.setStoredWorktreePaths([]);
+      fixture.setThreads([]);
+      fixture.setDeletedThreads([
+        shell({ worktreePath: folder, branch: null, deletedAt: at(-DAY_MS) }),
+      ]);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toEqual([
+        expect.objectContaining({ path: folder, outcome: "removed" }),
+      ]);
+      expect(yield* fixture.fs.exists(folder)).toBe(false);
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
