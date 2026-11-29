@@ -196,8 +196,6 @@ describe("command permissions", () => {
       method: WS_METHODS.serverCheckSecretSource,
       scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
     },
-    { method: WS_METHODS.sidequestConnect, scopes: [AuthSettingsWriteScope] },
-    { method: WS_METHODS.sidequestDisconnect, scopes: [AuthSettingsWriteScope] },
   ])("requires every destination grant in $scopes for $method", ({ method, scopes }) =>
     Effect.gen(function* () {
       const registry = yield* setup;

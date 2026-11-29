@@ -4321,7 +4321,6 @@
   "23fefe40b683dceb": "접근성 데이터",
   "6bf2a0fd092728b2": "구조화된 접근성 요소가 포함되었지만 읽을 수 있는 이름이나 값이 없습니다.",
   "2b3277dfb1df94a4": "앱 또는 캡처 백엔드에서 확인된 접근성 데이터를 제공하지 않았습니다.",
-  "b871dfe79ff4b940": "Sponsored",
   "bddd5bc556080b3d": "유휴",
   "70008e4082e95e84": "대기 중",
   "af5b5767f15e256e": "실행 중",
@@ -10876,38 +10875,6 @@
   "fed2d32de2b0c566": "설정 검색어 지우기",
   "833639e235c97484": "설정 검색 결과",
   "be82bbfef472ab44": "일치하는 설정이 없습니다",
-  "499b52f2c18b825e": "Not connected. No sponsored line shows until you connect a Sidequest account.",
-  "75d4520b1067c4a5": "This Sidequest device is suspended.",
-  "5a472cbd51519158": "Sidequest is unreachable or not available in your region right now.",
-  "9ea41ef1aacffdb3": "Clipboard API is unavailable while copying Sidequest code.",
-  "c7631f8c36fe5fee": "Failed to copy Sidequest code to the clipboard.",
-  "34bd89e48ee83b5a": "Show one dim sponsored line under the latest reply you typed a prompt for. It appears only while this machine is connected to a Sidequest account.",
-  "91fddad34fc5f9d2": "Sponsored line under replies",
-  "e081d6b68deacaea": "Restart connect",
-  "17abd22db5a6d7c8": "Connect",
-  "f88a9c42d188a292": [
-    "Connected as ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "487c9a10030801cb": [
-    "Open the link, sign in to Sidequest, and enter the code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    ". This page updates when it connects."
-  ],
   "4e811ba442250819": "Simlock 호스트 추가",
   "0c9fe2452393d9d1": "Simlock 호스트 편집",
   "184e65faa37982d1": "선택한 각 환경의 서버는 자체 에이전트 토큰으로 Simlock 게이트웨이에서 기기를 임대하고, 기기가 닫히면 반환합니다.",
@@ -12309,7 +12276,6 @@
   "6826fa9579c22035": "베타 공유 게스트 초대 링크 팀원 지켜보기 T3 Connect 터널",
   "f10c06cba0cdf7fe": "베타 다른 머신 연결 vps 피어 에이전트 원격 작업 위임",
   "bc0b409d89ce086e": "베타 워크플로 workflow 지속 실행 자동화 단계 일정 webhook 폴더",
-  "21cbd546cf6ffb3a": "sidequest ad sponsored advertisement connect account device",
   "4b2669dcdb7d3776": "워크플로 기록 보관 삭제 오래된 건너뛴 실행 webhook workflow history retention skipped runs",
   "4a21cf825a2045b0": "베타 탭 자동 완성 다음 메시지 예측 Claude Codex 고스트 텍스트",
   "fea2dc36585c4a20": "Simlock 기기 호스트(알파)",

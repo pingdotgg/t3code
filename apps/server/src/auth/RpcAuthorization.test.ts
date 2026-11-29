@@ -90,19 +90,6 @@ describe("RPC authorization scopes", () => {
     }
   });
 
-  it("lets readers see and report sponsored lines but only settings writers connect a device", () => {
-    for (const method of [
-      WS_METHODS.sidequestGetConnection,
-      WS_METHODS.sidequestFetchAd,
-      WS_METHODS.sidequestReportImpression,
-    ]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
-    }
-    for (const method of [WS_METHODS.sidequestConnect, WS_METHODS.sidequestDisconnect]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
-    }
-  });
-
   it("lets file readers see a task folder and takes source control to add a repository to it", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceTaskFolder)).toBe(AuthFilesystemReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceAddTaskFolderRepository)).toBe(

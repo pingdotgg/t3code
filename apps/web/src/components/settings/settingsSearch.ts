@@ -627,13 +627,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
-    id: "sidequest-sponsored",
-    title: msg("Sponsored line under replies"),
-    to: "/settings/labs",
-    scope: "environment",
-    searchTerms: [msg("sidequest ad sponsored advertisement connect account device")],
-  },
-  {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "/settings/labs",

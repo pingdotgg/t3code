@@ -4323,7 +4323,6 @@
   "23fefe40b683dceb": "アクセシビリティデータ",
   "6bf2a0fd092728b2": "構造化されたアクセシビリティ要素は含まれていますが、読み取り可能な名前や値がありません。",
   "2b3277dfb1df94a4": "アプリまたはキャプチャのバックエンドから、検証済みのアクセシビリティデータが提供されませんでした。",
-  "b871dfe79ff4b940": "Sponsored",
   "bddd5bc556080b3d": "アイドル",
   "70008e4082e95e84": "保留中",
   "af5b5767f15e256e": "実行中",
@@ -10874,38 +10873,6 @@
   "fed2d32de2b0c566": "設定の検索をクリア",
   "833639e235c97484": "設定の検索結果",
   "be82bbfef472ab44": "一致する設定はありません",
-  "499b52f2c18b825e": "Not connected. No sponsored line shows until you connect a Sidequest account.",
-  "75d4520b1067c4a5": "This Sidequest device is suspended.",
-  "5a472cbd51519158": "Sidequest is unreachable or not available in your region right now.",
-  "9ea41ef1aacffdb3": "Clipboard API is unavailable while copying Sidequest code.",
-  "c7631f8c36fe5fee": "Failed to copy Sidequest code to the clipboard.",
-  "34bd89e48ee83b5a": "Show one dim sponsored line under the latest reply you typed a prompt for. It appears only while this machine is connected to a Sidequest account.",
-  "91fddad34fc5f9d2": "Sponsored line under replies",
-  "e081d6b68deacaea": "Restart connect",
-  "17abd22db5a6d7c8": "Connect",
-  "f88a9c42d188a292": [
-    "Connected as ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "487c9a10030801cb": [
-    "Open the link, sign in to Sidequest, and enter the code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    ". This page updates when it connects."
-  ],
   "4e811ba442250819": "Simlock ホストを追加",
   "0c9fe2452393d9d1": "Simlock ホストを編集",
   "184e65faa37982d1": "選択した各環境のサーバーが、それぞれのエージェントトークンで Simlock ゲートウェイからデバイスを借り、閉じるときに返却します。",
@@ -12313,7 +12280,6 @@
   "6826fa9579c22035": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 T3 Connect トンネル beta share guest",
   "f10c06cba0cdf7fe": "ベータ リンク 別のマシン VPS ピア エージェント そこで作業 委任 beta link machine",
   "bc0b409d89ce086e": "ベータ ワークフロー 永続 実行 自動化 ステップ スケジュール webhook フォルダー beta workflow",
-  "21cbd546cf6ffb3a": "sidequest ad sponsored advertisement connect account device",
   "4b2669dcdb7d3776": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
   "4a21cf825a2045b0": "ベータ Tab 補完 次のメッセージを予測 Claude Codex ゴーストテキスト autocomplete",
   "fea2dc36585c4a20": "Simlock デバイスホスト (アルファ版)",

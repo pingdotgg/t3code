@@ -17,7 +17,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
-import { SidequestRow } from "./SidequestSettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -49,7 +48,6 @@ export function LabsSettingsPanel() {
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
-        <SidequestRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
