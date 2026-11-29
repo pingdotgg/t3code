@@ -1,3 +1,4 @@
+import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
@@ -49,6 +50,7 @@ import {
   readPullRequestListPreferences,
   writePullRequestListPreferences,
 } from "./pullRequestListPreferences";
+import { mergePullRequestListFilters } from "./usePullRequestListView";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
@@ -222,6 +224,43 @@ describe("matchesPullRequestFilters", () => {
     expect(
       rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
     ).toEqual(kept);
+  });
+});
+
+describe("mergePullRequestListFilters", () => {
+  it("combines typed and menu labels", () => {
+    expect(
+      mergePullRequestListFilters(
+        { labels: [["vouch:trusted"]], draft: "hide", review: "none", checks: "failing" },
+        parsePullRequestQuery(
+          "size:XS label:VOUCH:TRUSTED draft:true review:approved checks:passing",
+        ).filters,
+      ),
+    ).toEqual({
+      labels: [["size:XS"], ["VOUCH:TRUSTED"]],
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+    });
+
+    expect(
+      mergePullRequestListFilters(
+        { labels: [["vouch:trusted"]] },
+        parsePullRequestQuery("size:XS").filters,
+      ).labels,
+    ).toEqual([["vouch:trusted"], ["size:XS"]]);
+    expect(
+      mergePullRequestListFilters(
+        { labels: [["size:XS"]] },
+        parsePullRequestQuery("label:vouch:trusted").filters,
+      ).labels,
+    ).toEqual([["size:XS"], ["vouch:trusted"]]);
+
+    const menuEight = Array.from({ length: 8 }, (_, index) => [`m${index}`]);
+    const typedFour = Array.from({ length: 4 }, (_, index) => [`t${index}`]);
+    expect(
+      mergePullRequestListFilters({ labels: menuEight }, { labels: typedFour }).labels,
+    ).toEqual([...menuEight.slice(0, 6), ...typedFour]);
   });
 });
 

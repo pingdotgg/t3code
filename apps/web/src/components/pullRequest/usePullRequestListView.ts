@@ -203,6 +203,28 @@ export function usePullRequestScope(
   };
 }
 
+const MAX_LABEL_GROUPS = 10;
+
+export function mergePullRequestListFilters(
+  menuFilters: PullRequestListFilters,
+  parsedFilters: PullRequestListFilters,
+): PullRequestListFilters {
+  if (!menuFilters.labels?.length || !parsedFilters.labels?.length) {
+    return { ...menuFilters, ...parsedFilters };
+  }
+  const seen = new Set<string>();
+  const unique = (groups: ReadonlyArray<ReadonlyArray<string>>) =>
+    groups.filter((group) => {
+      const key = [...new Set(group.map((l) => l.trim().toLowerCase()))].toSorted().join("\u0000");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  const typed = unique(parsedFilters.labels).slice(0, MAX_LABEL_GROUPS);
+  const menu = unique(menuFilters.labels).slice(0, MAX_LABEL_GROUPS - typed.length);
+  return { ...menuFilters, ...parsedFilters, labels: [...menu, ...typed] };
+}
+
 export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuery: string) {
   const [sentQuery, setSentQuery] = useState(typedQuery);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that sends the typed query after SEARCH_DEBOUNCE_MS
@@ -221,9 +243,9 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
     ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
   };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-  const filters = { ...menuFilters, ...sentParsed.filters };
+  const filters = mergePullRequestListFilters(menuFilters, sentParsed.filters);
   const hasFilters = Object.keys(filters).length > 0;
-  const localFilters = { ...menuFilters, ...typedParsed.filters };
+  const localFilters = mergePullRequestListFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
