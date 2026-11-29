@@ -175,6 +175,8 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   localAgentRuns: Config.Boolean("T3CODE_LOCAL_AGENT_RUNS").pipe(Config.withDefault(true)),
+  // Not T3CODE_HOME: that is the T3 home directory path.
+  home: Config.Boolean("T3CODE_HOME_ENABLED").pipe(Config.withDefault(false)),
   lan: Config.Boolean("T3CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
 });
 
@@ -544,6 +546,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled,
     tailscaleServePort,
     localAgentRuns: env.localAgentRuns,
+    homeEnabled: env.home,
   };
 
   return config;

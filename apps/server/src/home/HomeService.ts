@@ -1,7 +1,7 @@
 /**
- * HomeService - owns Home, the fleet-wide agent thread, on a desktop-hosted server. Its state lives
- * in server settings so every client sees it. The grant is "this thread is `home.threadId`", read
- * on every call: turning Home off or starting fresh takes the old thread's reach away at once.
+ * HomeService - owns Home, the fleet-wide agent thread, on the desktop's server or one started with
+ * `T3CODE_HOME_ENABLED`. State lives in server settings; the grant is "this thread is
+ * `home.threadId`", read on every call, so turning Home off revokes the old thread's reach at once.
  *
  * @module HomeService
  */
@@ -37,7 +37,7 @@ import * as ServerSettings from "../serverSettings.ts";
 export class HomeService extends Context.Service<
   HomeService,
   {
-    /** Only a server the desktop app hosts can run Home. */
+    /** Whether this server runs Home: the desktop app's own server, or one started with `T3CODE_HOME_ENABLED`. */
     readonly available: boolean;
     /** Starts Home, or returns the running one. */
     readonly enable: (
@@ -118,12 +118,16 @@ const make = Effect.gen(function* () {
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const crypto = yield* SecureRandom.SecureRandom;
   const lock = yield* Semaphore.make(1);
-  const available = config.mode === "desktop";
+  const available = config.mode === "desktop" || config.homeEnabled === true;
 
   const fail = (message: string) => new HomeUnavailableError({ message });
   const requireAvailable = available
     ? Effect.void
-    : Effect.fail(fail("Home runs only on a server the T3 Code desktop app hosts."));
+    : Effect.fail(
+        fail(
+          "Home runs only on a server the T3 Code desktop app hosts, or one started with T3CODE_HOME_ENABLED=true.",
+        ),
+      );
 
   const readHome = settings.getSettings.pipe(
     Effect.map((current) => current.home),
