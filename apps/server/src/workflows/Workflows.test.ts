@@ -2448,6 +2448,36 @@ it("a workflow refuses two daily schedules that fire at the same times", () => {
   checkTriggers("standup", [daily("09:00", { weekdays: [1] }), daily("09:00")]);
 });
 
+it.effect("a daily workflow summary lists weekdays only when restricted", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definitions = [
+      ["empty", daily("09:00", { weekdays: [] })],
+      ["omitted", daily("09:00")],
+      ["restricted", daily("09:00", { weekdays: [1, 3] })],
+    ] as const;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const summaries = Object.fromEntries(
+          snapshot.workflows.map(({ name, triggers }) => [name, triggers]),
+        );
+        assert.deepStrictEqual(summaries, {
+          empty: ["daily at 09:00"],
+          omitted: ["daily at 09:00"],
+          restricted: ["daily at 09:00 on Mon, Wed"],
+        });
+      }),
+      definitions.map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();
