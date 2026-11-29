@@ -76,7 +76,7 @@ import {
   sidebarRowItemForms,
   storedSidebarRowLayout,
 } from "../sidebar/sidebarRowLayout";
-import { Button } from "../ui/button";
+import { Button, ContentButton } from "../ui/button";
 import {
   Menu,
   MenuGroup,
@@ -87,7 +87,6 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
-import { Radio, RadioGroup } from "../ui/radio-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -136,7 +135,9 @@ export function SidebarRowLayoutRow() {
       control={
         <Dialog>
           <DialogTrigger
-            render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
+            render={
+              <Button type="button" variant="secondary" size="sm" className="w-full sm:w-40" />
+            }
           >
             <T>Customize</T>
           </DialogTrigger>
@@ -349,7 +350,7 @@ function SidebarRowLayoutEditor() {
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
+            <span className="text-meta text-muted-foreground">
               <T>Layout · drag items to move them</T>
             </span>
             <Button
@@ -382,7 +383,7 @@ function SidebarRowLayoutEditor() {
             ))}
           </div>
         </section>
-        <p className="-mt-3 text-muted-foreground text-xs">
+        <p className="-mt-3 text-meta text-muted-foreground">
           <T>
             A thread's status, such as Working or Done, shows in place of its time. With the time
             hidden, the status stays at the end of the top line.
@@ -440,17 +441,20 @@ function Lane(props: {
       role="group"
       aria-label={props.label}
       className={cn(
-        "flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5",
-        hidden ? "border border-dashed border-border" : "bg-muted/50",
-        props.insertAt !== null && "bg-accent/50 ring-1 ring-ring/50 ring-inset",
+        "flex min-h-11 items-center gap-3 rounded-card px-3 py-1.5",
+        props.insertAt !== null
+          ? "surface-selected-soft ring-1 ring-ring/50 ring-inset"
+          : hidden
+            ? "border border-dashed border-divider"
+            : "surface-well",
         props.refusesDrag && "opacity-50",
       )}
     >
-      <span className="w-14 shrink-0 text-xs text-muted-foreground">{props.label}</span>
+      <span className="w-14 shrink-0 text-meta text-muted-foreground">{props.label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {nodes}
         {hidden && props.tokens.length === 0 && props.insertAt === null ? (
-          <span className="text-xs text-muted-foreground/70">
+          <span className="text-meta text-dim-foreground">
             <T>Drop an item here to hide it.</T>
           </span>
         ) : null}
@@ -480,7 +484,7 @@ function DraggableChip(props: {
       data-layout-item-line={props.line}
       aria-label={gt("Move {item}", { item: name })}
       className={cn(
-        "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+        "cursor-grab touch-none rounded-item outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
         props.token.id === "spacer" && "min-w-16 flex-1",
         props.dragging && props.token.form === null && "opacity-40",
       )}
@@ -499,7 +503,7 @@ function DraggableChip(props: {
   return (
     <span
       className={cn(
-        "inline-flex h-7 items-center rounded-md border border-border bg-background pe-0.5",
+        "inline-flex h-7 items-center rounded-item surface-raised pe-0.5",
         props.dragging && "opacity-40",
       )}
     >
@@ -570,7 +574,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
 function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: boolean }) {
   if (props.token.id === "spacer") {
     return (
-      <span className="flex h-7 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/35 text-xs text-muted-foreground/60">
+      <span className="flex h-7 w-full items-center justify-center rounded-item border border-dashed border-divider text-meta text-dim-foreground">
         <T context="flexible empty space in a layout">space</T>
       </span>
     );
@@ -578,12 +582,11 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
   return (
     <span
       className={cn(
-        "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md border border-border bg-background ps-1 pe-2 text-xs",
-        props.lifted && "shadow-md",
-        props.joined && "h-6 border-0 bg-transparent pe-0.5",
+        "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-item ps-1 pe-2 text-meta text-foreground",
+        props.joined ? "h-6 pe-0.5" : props.lifted ? "surface-popover" : "surface-raised",
       )}
     >
-      <GripVerticalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/50" />
+      <GripVerticalIcon aria-hidden className="size-3 shrink-0 text-dim-foreground" />
       <ItemFace token={props.token} />
       {props.lifted && props.token.form ? (
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -640,7 +643,7 @@ function PreviewWidthHandle(props: {
       aria-label={gt("Preview width")}
       aria-valuenow={props.width}
       tabIndex={0}
-      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary"
+      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-divider hover:after:bg-primary/60 focus-visible:after:bg-primary"
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
         dragRef.current = { x: event.clientX, width: props.width };
@@ -697,7 +700,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
         <span>
           <T>Preview</T>
         </span>
@@ -726,9 +729,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
         </span>
       </div>
       {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
-      <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/60 px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-card surface-well px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div
-          className="relative h-fit max-w-full shrink-0 rounded-md bg-sidebar text-sidebar-foreground"
+          className="relative h-fit max-w-full shrink-0 rounded-control bg-sidebar text-sidebar-foreground"
           style={{ width }}
         >
           {/* Rows hover like the sidebar's, but a click only selects one: caught here before
@@ -842,7 +845,7 @@ function ItemFace(props: { token: SidebarRowToken }) {
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate">{label(props.token.id)}</span>
       {props.token.form ? (
-        <span className="shrink-0 text-muted-foreground/70">{formLabel(props.token.form)}</span>
+        <span className="shrink-0 text-dim-foreground">{formLabel(props.token.form)}</span>
       ) : null}
     </span>
   );
@@ -858,29 +861,29 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
     );
   return (
     <section className="flex flex-col gap-2">
-      <span id="sidebar-row-height-label" className="text-xs text-muted-foreground">
+      <span id="sidebar-row-height-label" className="text-meta text-muted-foreground">
         <T>Row height</T>
       </span>
-      <RadioGroup
+      {/* The same picture cards as the surface style picker on this page. */}
+      <div
+        role="group"
         aria-labelledby="sidebar-row-height-label"
-        value={fixed ? "same" : "fit"}
-        onValueChange={(value) => setFixed(value === "same")}
-        className="grid grid-cols-1 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
       >
         {(["fit", "same"] as const).map((choice) => (
-          <label
+          <ContentButton
             key={choice}
-            className={cn(
-              "flex cursor-pointer items-center gap-3 rounded-lg border p-2.5 text-sm",
-              (choice === "same") === fixed ? "border-ring/60 bg-accent/40" : "border-border",
-            )}
+            type="button"
+            variant="selection-card"
+            aria-pressed={(choice === "same") === fixed}
+            onClick={() => setFixed(choice === "same")}
+            className="flex items-center gap-3 p-2.5 text-label text-foreground"
           >
             <HeightSketch same={choice === "same"} />
-            <Radio value={choice} />
             {choice === "same" ? gt("Same height") : gt("Fit each thread")}
-          </label>
+          </ContentButton>
         ))}
-      </RadioGroup>
+      </div>
     </section>
   );
 }
@@ -899,13 +902,10 @@ function HeightSketch(props: { same: boolean }) {
   return (
     <span
       aria-hidden
-      className="flex w-24 shrink-0 flex-col gap-1 rounded-md bg-muted p-1.5 ring-1 ring-border ring-inset"
+      className="flex w-24 shrink-0 flex-col gap-1 rounded-control surface-well p-1.5"
     >
       {SKETCH_ROWS.map(({ key, lines }) => (
-        <span
-          key={key}
-          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border/70"
-        >
+        <span key={key} className="flex flex-col gap-1 rounded-badge surface-raised px-2 py-1.5">
           {SKETCH_LINES.map((name, line) =>
             lines[line] || props.same ? (
               <span
