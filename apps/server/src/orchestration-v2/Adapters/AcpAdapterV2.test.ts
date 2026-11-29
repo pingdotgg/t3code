@@ -1048,6 +1048,7 @@ const makeAdvertisedCompactionHarness = Effect.fnUntraced(function* (
 const runFormElicitation = (input: {
   readonly name: string;
   readonly requestedSchema: unknown;
+  readonly message?: string;
   readonly answer: (
     questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
   ) => ProviderUserInputAnswers | undefined;
@@ -1074,6 +1075,7 @@ const runFormElicitation = (input: {
             T3_ACP_EMIT_ELICITATION: "1",
             T3_ACP_ELICITATION_SCHEMA: JSON.stringify(input.requestedSchema),
             T3_ACP_ELICITATION_RESPONSE_LOG_PATH: responseLog,
+            ...(input.message === undefined ? {} : { T3_ACP_ELICITATION_MESSAGE: input.message }),
           },
         }),
       },
@@ -9967,6 +9969,23 @@ describe("AcpAdapterV2", () => {
       });
       assert.isUndefined(questions);
       assert.deepStrictEqual(response, { action: "decline" });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("asks a titled field by its title when the message is blank", () =>
+    Effect.gen(function* () {
+      const { questions, response } = yield* runFormElicitation({
+        name: "blank-message",
+        message: "   ",
+        requestedSchema: {
+          type: "object",
+          properties: { name: { type: "string", title: "Name" } },
+          required: ["name"],
+        },
+        answer: () => ({ name: "Ada" }),
+      });
+      assert.strictEqual(questions?.[0]?.question, "Name");
+      assert.deepStrictEqual(response, { action: "accept", content: { name: "Ada" } });
     }).pipe(Effect.provide(layerTest)),
   );
 

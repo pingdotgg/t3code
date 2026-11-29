@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
+import { Schema } from "effect";
 
 import { parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
+
+const encodeQuestion = Schema.encodeSync(OrchestrationV2UserInputQuestion);
 
 describe("parseElicitationForm", () => {
   for (const type of ["string", "array"] as const) {
@@ -218,6 +222,20 @@ describe("parseElicitationForm", () => {
       { extras: false, mode: "", confirm: true, tier: "pro" },
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
+  });
+
+  it("asks a valid question when the message is blank", () => {
+    for (const message of ["", "   "]) {
+      const form = parseElicitationForm(
+        { type: "object", properties: { name: { type: "string", title: "Name" } } },
+        message,
+      );
+      assert(form !== undefined);
+      const [question] = form.questions;
+      assert(question !== undefined);
+      assert.strictEqual(question.question, "Name");
+      encodeQuestion(question);
+    }
   });
 });
 
