@@ -1423,6 +1423,10 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
 
     const ide = (command: string) => ({ command: path.join(home, command), baseArgs: [] });
     assert.deepEqual(yield* resolve("linux", `${home}/usr/bin`), ide(link));
+    yield* fs.makeDirectory(path.join(home, ".local/bin"), { recursive: true });
+    yield* fs.makeDirectory(path.join(home, "empty"));
+    yield* fs.symlink(path.join(home, linux), path.join(home, ".local/bin/kiro"));
+    assert.deepEqual(yield* resolve("linux", `${home}/empty`), ide(".local/bin/kiro"));
     assert.deepEqual(yield* resolve("win32", `${home}/Kiro/bin`), ide(win32));
     assert.deepEqual(yield* resolve("linux", `${home}/r`), { command: router, baseArgs: ["ide"] });
     assert.deepEqual(yield* resolve("win32", `${home}/r`), {
