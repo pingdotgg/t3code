@@ -97,6 +97,32 @@ describe("kin branch checks", () => {
     );
   });
 
+  it("moves the version when the rendering order changes", () => {
+    const listed = (version: number, firstGuarding: boolean) =>
+      [
+        `export const instructionVersion = ${version};`,
+        "",
+        "const instructionSections: ReadonlyArray<InstructionSection> = [",
+        `  { tag: "${firstGuarding ? "guarding" : "ordinary"}", text: \`# One\n\nFirst.\` },`,
+        `  { tag: "${firstGuarding ? "ordinary" : "guarding"}", text: \`# Two\n\nSecond.\` },`,
+        "];",
+        "",
+        'export const instructions = renderInstructions("system");',
+        "",
+      ].join("\n");
+    const legacy = instructions(43, "\n# One\n\nFirst.\n\n# Two\n\nSecond.\n\n");
+    const was = listed(43, true);
+    assert.deepStrictEqual(checkInstructions({ mergeBase: legacy, tip: legacy, head: was }), []);
+    assert.include(
+      checkInstructions({ mergeBase: was, tip: was, head: listed(43, false) })[0],
+      "44",
+    );
+    assert.deepStrictEqual(
+      checkInstructions({ mergeBase: was, tip: was, head: listed(44, false) }),
+      [],
+    );
+  });
+
   it("refuses a branch that drops most of a merged PR's lines unless it says it supersedes it", () => {
     const added = Array.from({ length: 12 }, (_, n) => line(n));
     const diff = ["+++ b/app/one.ts", ...added.map((text) => `+${text}`), "+short"].join("\n");

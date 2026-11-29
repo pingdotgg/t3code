@@ -34,7 +34,7 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinServer } from "../KinServer.ts";
 import { approvalOf } from "../questions/approval.ts";
 import { aborted, effectiveAudience, SESSION_REFUSAL, SHARED_THREAD_PREFIX } from "./Audience.ts";
-import { markOutside, outsideRead } from "./OutsideContent.ts";
+import { markFileRead, markOutside, outsideRead } from "./OutsideContent.ts";
 import { KinAgentSessionPolicy } from "./sessionPolicy.ts";
 import { listedOnSharedThread, SHARED_TOOLS } from "./SharedTools.ts";
 import { BILLS_THREAD_PREFIX, BILLS_TOOLS } from "./billsOnly.ts";
@@ -357,6 +357,20 @@ export const sessionPolicyLayer = Layer.effect(
       ),
       webSearch: Effect.fn("KinAgentSessionPolicy.webSearch")((threadId: ThreadId, host?: string) =>
         webSearchRefusal(threadId, host).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      ),
+      fileRead: Effect.fn("KinAgentSessionPolicy.fileRead")(
+        function* (threadId: ThreadId) {
+          const { turn } = yield* governingTurn(threadId);
+          if (turn === undefined) return SESSION_REFUSAL.none;
+          yield* markFileRead(turn, "file");
+          return undefined;
+        },
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Kin file-read check failed; refusing", { cause }).pipe(
+            Effect.as<string | undefined>(SESSION_REFUSAL.none),
+          ),
+        ),
       ),
       delegated: Effect.fn("KinAgentSessionPolicy.delegated")((threadId: ThreadId) =>
         delegatedFromLead(threadId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),

@@ -18,6 +18,8 @@ export const KIN_SESSION_CACHE = { type: "ephemeral", ttl: "1h" } as const;
 
 const MAX_HOOK_CHANGE_CHARS = 9_000;
 const kinPromptSubmitText = (delta: string) => `UserPromptSubmit hook additional context: ${delta}`;
+const kinSessionStartText = (instructions: string) =>
+  `SessionStart hook additional context: ${instructions}`;
 
 const kinCompactionSummary = (summary: string) =>
   `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n${summary}`;
@@ -99,7 +101,9 @@ export const kinSessionWireMessages = (messages: ReadonlyArray<ApiMessage>) =>
         ),
       };
     const only = message.content.length === 1 ? message.content[0] : undefined;
-    return only?.type === "text" && typeof only.text === "string"
+    return only?.type === "text" &&
+      typeof only.text === "string" &&
+      only.cache_control === undefined
       ? { ...message, content: only.text }
       : message;
   });
@@ -192,10 +196,15 @@ export const kinSessionReplay = (
   layout: KinLayout,
   codex: boolean,
   reminders: ApiMessage["content"],
+  leadingInstructions: string | undefined,
 ) => {
   checkCarry(testCase);
   if (!sessionLayout(testCase, layout, codex)) return undefined;
   const { carry, world } = testCase.setup;
+  const summary =
+    carry?.compactedBefore !== undefined && carry.summary !== undefined
+      ? kinCompactionSummary(carry.summary)
+      : undefined;
   const first = carry?.compactedBefore ?? 0;
   const earlier = carry?.earlier.slice(first) ?? [];
   const date = reminders.find(
@@ -243,9 +252,10 @@ export const kinSessionReplay = (
     reminders: reminders.filter((block) => block !== date),
     earlier: turns.slice(0, -1).map((turn, i) => ({ ...earlier[i], ...turn })),
     last,
-    summary:
-      carry?.compactedBefore !== undefined && carry.summary !== undefined
-        ? kinCompactionSummary(carry.summary)
-        : undefined,
+    summary,
+    restoration:
+      summary === undefined || leadingInstructions === undefined
+        ? undefined
+        : kinSessionStartText(leadingInstructions),
   };
 };

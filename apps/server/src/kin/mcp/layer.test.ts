@@ -71,7 +71,8 @@ import {
 } from "../questions/approval.ts";
 import { KinLeadToolkit } from "../lead/mcp/tools.ts";
 import { kinInstructions } from "../lead/turn/session.ts";
-import { instructions } from "../lead/instructions.ts";
+import { renderInstructions } from "../lead/instructions.ts";
+import { instructionPlacement } from "../lead/turn/providers/provider.ts";
 import { KIN_CLAUDE_ALWAYS_LOADED } from "../lead/deferredTools.ts";
 import * as FileSystem from "effect/FileSystem";
 import { KinChatToolkit, handlers } from "./KinChatToolkit.ts";
@@ -2559,7 +2560,10 @@ it.effect("measures the combined agent tool list separately from ordinary thread
     const mcp = yield* McpServer.McpServer;
     const instructionsHash = Buffer.from(
       yield* Effect.promise(() =>
-        crypto.subtle.digest("SHA-256", new TextEncoder().encode(instructions)),
+        crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(renderInstructions(instructionPlacement("claudeAgent"))),
+        ),
       ),
     ).toString("hex");
     const tools = mcp.tools.map(({ tool }) => ({
@@ -2573,10 +2577,10 @@ it.effect("measures the combined agent tool list separately from ordinary thread
       {
         mcpToolListJsonBytes: Buffer.byteLength(JSON.stringify(tools), "utf8"),
         kinToolListJsonBytes: Buffer.byteLength(JSON.stringify(kinTools), "utf8"),
-        // The system prompt every lead turn sends, by seat.
+        // The stable instruction text, by seat and independent of its role.
         kinInstructionsBytes: {
-          owner: Buffer.byteLength(kinInstructions("owner", "claudeAgent"), "utf8"),
-          confined: Buffer.byteLength(kinInstructions("confined", "claudeAgent"), "utf8"),
+          owner: Buffer.byteLength(kinInstructions("owner", "claudeAgent").text, "utf8"),
+          confined: Buffer.byteLength(kinInstructions("confined", "claudeAgent").text, "utf8"),
         },
         // Every agent's cached prefix holds these: any edit is a cache reset a reviewer sees here.
         kinSharedInstructionsHash: instructionsHash,

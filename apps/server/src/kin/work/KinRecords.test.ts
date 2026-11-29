@@ -76,7 +76,9 @@ import { countryChosenLine, newCompanyProfileJson } from "./companyProfile.ts";
 import {
   followsOutsideRead,
   inheritOutside,
+  markFileRead,
   markOutside,
+  outsideRead,
   renderSource,
 } from "../lead/OutsideContent.ts";
 import * as KinRecords from "./KinRecords.ts";
@@ -3089,6 +3091,57 @@ it.effect("an explicitly suggested milestone starts kept without keeping its pro
       confirmed: false,
     });
     assert.strictEqual(milestone.confirmed, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  ["file", "expenses", true],
+  ["photo", "expenses", true],
+  [undefined, "expenses", false],
+  ["file", "work", false],
+] as const)("record_create after %s targets %s (refused: %s)", ([read, list, refused]) =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* turn();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+      created_at, definition_json)
+      VALUES (${orgId}, 'expenses', 'Expenses', 'EXP', 0, 0, ${JSON.stringify(presetDefinition("expenses", "INR"))})`;
+    if (read !== undefined) {
+      const wake = { orgId, wakeupId: KinWakeupId.make("wake") };
+      yield* markFileRead(wake, read);
+      assert.isFalse(yield* KinEventQueue.didVisibleWork(wake));
+      assert.isFalse(yield* outsideRead(wake));
+    }
+    if (read === undefined) {
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model,
+        started_at, status, event_ids, audience)
+        VALUES ('another-wake', ${orgId}, ${lead}, 'lead-thread', 'test', 0, 'completed', '[]', 'owner_only')`;
+      yield* markFileRead({ orgId, wakeupId: "another-wake" }, "file");
+    }
+    const result = yield* Effect.result(
+      LeadWork.create(scopeOf(lead), {
+        sourceEventId: "ask-event",
+        records:
+          list === "expenses"
+            ? [
+                { title: "Check the harbor ledger" },
+                { list, title: "Tidewater Freight", amount: "4500" },
+              ]
+            : [{ list, title: "Check the harbor ledger" }],
+      }),
+    );
+    if (refused) {
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") assert.include(result.failure.message, "bills_add");
+      assert.lengthOf(yield* sql`SELECT 1 FROM kin_records WHERE org_id = ${orgId}`, 0);
+    } else {
+      assert.strictEqual(result._tag, "Success");
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM kin_records WHERE org_id = ${orgId} AND register_id = ${list}`,
+        1,
+      );
+    }
   }).pipe(Effect.provide(layer)),
 );
 
