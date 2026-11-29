@@ -8,8 +8,15 @@ export function truncate(text: string, maxLength = 50): string {
   return `${characters.slice(0, maxLength).join("")}...`;
 }
 
-const utf8Encoder = new TextEncoder();
+export function utf8CodePointByteLength(codePoint: number): number {
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  if (codePoint <= 0xffff) return 3;
+  return 4;
+}
 
 export function utf8ByteLength(value: string): number {
-  return utf8Encoder.encode(value).byteLength;
+  let bytes = 0;
+  for (const char of value) bytes += utf8CodePointByteLength(char.codePointAt(0)!);
+  return bytes;
 }

@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
-import { utf8ByteLength } from "./String.ts";
+import { utf8ByteLength, utf8CodePointByteLength } from "./String.ts";
 import { formatAgentSummaryTitle, getAgentShortCode } from "./worklogLayout.core.ts";
 import type {
   WorklogCoreEntryStatus,
@@ -61,7 +61,7 @@ export function foldIcalLine(line: string, maxOctets: number = ICAL_MAX_LINE_OCT
   let currentOctets = 0;
 
   for (const char of line) {
-    const charOctets = utf8ByteLength(char);
+    const charOctets = utf8CodePointByteLength(char.codePointAt(0)!);
 
     if (currentLine.length > 0 && currentOctets + charOctets > effectiveMax) {
       physicalLines.push(currentLine);
