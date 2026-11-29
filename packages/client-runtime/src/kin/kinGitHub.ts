@@ -289,7 +289,8 @@ export const KIN_GITHUB_WATCH_COPY = {
   asYou: "As you",
 } as const;
 
-const ago = (at: number, now: number) => {
+/** "just now", "4 min ago", "3 h ago", "2 d ago": how Kin says when it last checked something. */
+export const kinAgo = (at: number, now: number) => {
   const seconds = Math.max(0, Math.round((now - at) / 1000));
   if (seconds < 60) return "just now";
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
@@ -301,7 +302,7 @@ const ago = (at: number, now: number) => {
 export function kinGitHubWatchLine(watch: KinGitHubWatch, now: number): string {
   return [
     `Watching: ${kinCount(watch.repos, "repo")}`,
-    watch.checkedAt === null ? "not checked yet" : `last checked ${ago(watch.checkedAt, now)}`,
+    watch.checkedAt === null ? "not checked yet" : `last checked ${kinAgo(watch.checkedAt, now)}`,
     `${kinCount(watch.handledToday, "thing")} handled today`,
   ].join(" · ");
 }
@@ -734,8 +735,8 @@ export function kinGitHubInstantRow(
       const heard = Number.isNaN(at)
         ? ""
         : last?.ok === true
-          ? ` Last heard ${ago(at, now)}.`
-          : ` GitHub's last message, ${ago(at, now)}, didn't get through.`;
+          ? ` Last heard ${kinAgo(at, now)}.`
+          : ` GitHub's last message, ${kinAgo(at, now)}, didn't get through.`;
       return {
         title,
         tone: last?.ok === false ? "attention" : "ok",
@@ -825,7 +826,7 @@ export function kinGitHubAgentsView(
   const you = ownerLogin === null ? "you" : `you (${ownerLogin})`;
   const uses = agents.ownerUses.map((use, index) => ({
     key: `${use.at}-${index}`,
-    line: `${use.agent ?? "An agent"}${use.repo === null ? "" : ` on ${use.repo}`}, ${ago(use.at, now)}`,
+    line: `${use.agent ?? "An agent"}${use.repo === null ? "" : ` on ${use.repo}`}, ${kinAgo(use.at, now)}`,
     command: use.command,
   }));
   const app = agents.appName ?? "Kin's GitHub App";

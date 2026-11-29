@@ -286,6 +286,18 @@ describe("kinSettingsGroups", () => {
     expect(kinSettingsPageOf("host", groups("member"))).toBe("profile");
     // What Kin suggested is the owner's alone: a co-owner's Company has no Recommendations.
     expect(groups("owner")[1]?.pages.at(-1)).toBe("recommendations");
+    // The standing rules are the owner's alone, beside Memory; anyone else's address for them
+    // lands on their profile.
+    const owner = kinSettingsGroups({
+      ...ROLES.owner,
+      notifications: false,
+      recommendations: true,
+      rules: true,
+    });
+    expect(owner[1]?.pages.slice(7, 9)).toEqual(["memory", "rules"]);
+    expect(kinSettingsPageOf("rules", owner)).toBe("rules");
+    expect(kinSettingsPageOf("rules", groups("coOwner"))).toBe("profile");
+    expect(kinSettingsPageOf("rules", groups("member"))).toBe("profile");
     // A teammate with Clients on reads the deal stages, and nothing else of the company's.
     const member = kinSettingsGroups({
       ...ROLES.member,
@@ -320,6 +332,11 @@ describe("kinSettingsGroups", () => {
       company: owner,
     });
     expect(kinPhoneSettingsRows(ROLES.coOwner).company).toEqual(owner);
+    // The standing rules row is the owner's alone, under Agents.
+    expect(kinPhoneSettingsRows({ ...ROLES.owner, rules: true }).company.slice(1, 3)).toEqual([
+      "agents",
+      "rules",
+    ]);
     // Clients on or off, a teammate's Company is What Kin checked alone: no read-only Deals.
     expect(kinPhoneSettingsRows(ROLES.member).company).toEqual(["watches"]);
     expect(kinPhoneSettingsRows(ROLES.lead).company).toEqual(["watches"]);

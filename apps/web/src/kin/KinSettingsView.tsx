@@ -26,6 +26,7 @@ import {
   PlugIcon,
   TrendingUpIcon,
   BrainIcon,
+  ScrollTextIcon,
   SettingsIcon,
   BotIcon,
   UsersIcon,
@@ -75,6 +76,7 @@ import { KinDealsPage } from "./settings/KinDealsPage";
 import { KinSectionsPage } from "./settings/KinSectionsPage";
 import { KinHostPage } from "./settings/KinHostPage";
 import { KinMemoryPage } from "./settings/KinMemoryPage";
+import { KinRulesPage } from "./settings/KinRulesPage";
 import { KinProfilePage } from "./settings/KinProfilePage";
 import { KinWatchLogPage } from "./settings/KinWatchLogPage";
 import { KinSettingsTrail } from "./settings/KinSettingsSubpage";
@@ -94,6 +96,7 @@ const PAGE_ICON: Record<KinSettingsPage, LucideIcon> = {
   sections: LayoutListIcon,
   deals: TrendingUpIcon,
   memory: BrainIcon,
+  rules: ScrollTextIcon,
   company: Building2Icon,
   approvals: FingerprintIcon,
   host: HardDriveIcon,
@@ -126,12 +129,15 @@ function useKinSettingsGroups(environmentId: EnvironmentId): ReadonlyArray<KinSe
   const recommendations = useAtomValue(
     kinClient.recommendationAskAgain.permissionAtom(environmentId),
   );
+  // The owner alone, as the host gates `kin.memory.saveRules`: a co-owner never sees the page.
+  const rules = useAtomValue(kinClient.memorySaveRules.permissionAtom(environmentId));
   return kinSettingsGroups({
     ownerLevel,
     computer: !isChatOnlySession(),
     notifications: true,
     recommendations,
     deals,
+    rules,
   });
 }
 
@@ -370,6 +376,8 @@ function KinSettingsPageBody(props: {
       return <KinDealsPage />;
     case "memory":
       return <KinMemoryPage {...target} />;
+    case "rules":
+      return <KinRulesPage key={target.orgId} {...target} />;
     case "company":
       return <KinCompanyPage />;
     case "approvals":
