@@ -1,7 +1,7 @@
 <h1 align="center">mncode</h1>
 
 <p align="center">
-  <strong>mncode</strong> (<code>v0.1.14-pr.16076.35</code>) is an unofficial fork of the MIT-licensed
+  <strong>mncode</strong> (<code>v0.1.13-pr.16076.35</code>) is an unofficial fork of the MIT-licensed
   <a href="https://github.com/pingdotgg/t3code">T3 Code</a> source code that adds
   <strong>Bots</strong>, a local-first inference gateway (including Apple Silicon MLX),
   in-app MLX fine-tuning, and multi-account rotation.<br />
@@ -45,7 +45,7 @@ Persistent, workspace-aware agents integrated into mncode's server, web, desktop
 
 - **Multi-account rotation &amp; SSH resilience:** client-scoped account rotation for new threads (`Settings → Providers → Account rotation`, model-scoped quota windows, duplicate-login deduplication, and fallback model routing) and SSH server runtime upload (`scripts/mvn-build-remote-runtime.sh`) with fallback to already-installed runtimes.
 - **Web, Desktop &amp; Mobile `mncode` apps:** consistent `mncode` branding across web, Electron desktop, and React Native mobile (accepting `mncode://` alongside `t3code://` pairing links), Two-Tone Dark + OLED themes, and title-first sidebar cards with collapsible `Settled`.
-- **Security audit &amp; formal verification (`v0.1.14-pr.16076.35`):** 25/25 full-layer security findings resolved across server, Bots MCP/WS, Web, Desktop, Mobile, and CI (SSRF/IMDS IP pinning, least-privilege bot factory lattice, read-only Hatch healthchecks, symlink-jailed memory, secret redaction across transcripts/inbox/datasets, tightened Electron CSP &amp; mobile WebView confinement), backed by explicit finite state machines and BFS/property-based formal verification suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
+- **Security audit &amp; formal verification (`v0.1.13-pr.16076.35`):** 25/25 full-layer security findings resolved across server, Bots MCP/WS, Web, Desktop, Mobile, and CI (SSRF/IMDS IP pinning, least-privilege bot factory lattice, read-only Hatch healthchecks, symlink-jailed memory, secret redaction across transcripts/inbox/datasets, tightened Electron CSP &amp; mobile WebView confinement), backed by explicit finite state machines and BFS/property-based formal verification suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
 
 ## Building and running from source
 
