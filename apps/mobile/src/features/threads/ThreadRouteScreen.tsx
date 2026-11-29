@@ -1028,10 +1028,11 @@ function ThreadRouteContent(
     );
   }
 
-  const preparingWorktree =
+  const requiresWorktreePath =
+    selectedThreadDetail === null ||
     selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
-    selectedThread.runtime?.status === "preparing" ||
-    awaitingBootstrapTurn;
+    selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
+      ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
@@ -1060,7 +1061,7 @@ function ThreadRouteContent(
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
-              cwd={preparingWorktree ? selectedThreadWorktreePath : selectedThreadCwd}
+              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
