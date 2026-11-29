@@ -185,7 +185,7 @@ describe("diff comment drafts", () => {
       "additions:3",
     );
     await typeComment("Check lines 1-3");
-    await click("Comment");
+    await click("Done");
     expect(container.querySelector("[data-annotation]")?.getAttribute("data-annotation")).toBe(
       "additions:3",
     );
