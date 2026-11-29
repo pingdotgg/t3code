@@ -15,6 +15,7 @@ const builtinRpcPlugins = new Map<string, string>(
     if (key.startsWith("plugins") || hostOwned.has(method)) return [];
     if (key.startsWith("canvas")) return [[method, "t3.canvas"]];
     if (key.startsWith("pullRequests")) return [[method, "t3.pull-requests"]];
+    if (key.startsWith("workflows")) return [[method, "t3.thread"]];
     if (
       key.startsWith("preview") ||
       key === "subscribePreviewEvents" ||

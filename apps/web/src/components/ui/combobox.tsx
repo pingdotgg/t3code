@@ -5,6 +5,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { definePluginComponent, createPluginContext } from "~/plugins/features";
 
 const Combobox = definePluginComponent(
@@ -64,10 +65,13 @@ function PluginOriginalCombobox<Value, Multiple extends boolean | undefined = fa
   props: ComboboxPrimitive.Root.Props<Value, Multiple>,
 ) {
   const chipsRef = React.useRef<Element | null>(null);
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   const value = { chipsRef, multiple: !!props.multiple };
   return (
     <ComboboxContext value={value}>
-      <ComboboxPrimitive.Root {...props} />
+      <PopupActionsProvider value={actionsRef}>
+        <ComboboxPrimitive.Root {...props} actionsRef={actionsRef} />
+      </PopupActionsProvider>
     </ComboboxContext>
   );
 }
@@ -205,6 +209,7 @@ function PluginOriginalComboboxPopup({
 
   return (
     <ComboboxPrimitive.Portal>
+      <OpenPopupRegistration />
       <ComboboxPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
@@ -279,9 +284,16 @@ function PluginOriginalComboboxEmpty({ className, ...props }: ComboboxPrimitive.
   );
 }
 
-function PluginOriginalComboboxList({ className, ...props }: ComboboxPrimitive.List.Props) {
+function PluginOriginalComboboxList({
+  className,
+  scrollAreaClassName,
+  ...props
+}: ComboboxPrimitive.List.Props & {
+  /** Put height caps here, not on `className`: a capped list never resizes, so the scrollbar goes stale. */
+  scrollAreaClassName?: string;
+}) {
   return (
-    <ScrollArea scrollbarGutter scrollFade>
+    <ScrollArea className={scrollAreaClassName} observeContent scrollbarGutter scrollFade>
       <ComboboxPrimitive.List
         className={cn("not-empty:scroll-py-1 not-empty:px-1 not-empty:py-1", className)}
         data-slot="combobox-list"

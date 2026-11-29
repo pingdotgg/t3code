@@ -235,7 +235,7 @@ function BuiltinHomeRouteScreen() {
           threads={threads}
           visible={visible}
         />
-        <ThreadUndoNotice visible={visible} />
+        <ThreadUndoNotice visible={visible} onOpenThread={selectThreadRoute} />
       </>
     </AndroidHomeFabLayout>
   );

@@ -142,7 +142,14 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("/srv/git/repo.git")).toBe("repo");
     expect(getCloneDirectoryName("C:\\src\\repo.git")).toBe("repo");
     expect(getCloneDirectoryName("git@github.com:repo.git")).toBe("repo");
+    expect(getCloneDirectoryName("git@forge.example:team/spec#2026.git")).toBe("spec#2026");
+    expect(getCloneDirectoryName("forge.example:team#1/spec.git")).toBe("spec");
     expect(getCloneDirectoryName("  https://github.com/owner/repo.git  ")).toBe("repo");
+    expect(getCloneDirectoryName("/srv/git/firmware#2.git")).toBe("firmware#2");
+    expect(getCloneDirectoryName("~/git/what?.git")).toBe("what?");
+    expect(getCloneDirectoryName("../firmware#2.git")).toBe("firmware#2");
+    expect(getCloneDirectoryName("C:\\src\\firmware#2.git")).toBe("firmware#2");
+    expect(getCloneDirectoryName("github.com:owner/repo.git?ref=main")).toBe("repo");
   });
 
   it("lays clone folders out like ghq only when asked, and only when the URL is safe", () => {
@@ -175,6 +182,25 @@ describe("add project shared logic", () => {
         getCloneDirectoryPath("git@github.com:owner/repo.git", true),
       ),
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
+  });
+
+  it("keeps a literal ? in an SCP parent folder when naming the clone folder", () => {
+    for (const url of [
+      "git@forge.example:team?lab/repo.git",
+      "forge.example:team?lab/repo.git",
+      "DOMAIN\\user@forge.example:team?lab/repo.git",
+    ]) {
+      expect(getCloneDirectoryPath(url, false)).toBe("repo");
+      expect(getCloneDirectoryPath(url, true)).toBe("repo");
+    }
+    for (const [url, path] of [
+      ["git@forge.example:team/what?.git", "forge.example/team/what"],
+      ["git@forge.example:team/what?.git/", "forge.example/team/what"],
+      ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
+    ] as const) {
+      expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
+      expect(getCloneDirectoryPath(url, true)).toBe(path);
+    }
   });
 
   it("keeps a numeric repository name that sits on a path", () => {

@@ -31,19 +31,24 @@ export const Route = createFileRoute("/welcome")({
 function PluginOriginalWelcomeRouteView(): ReactElement | null {
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
-  // A ChatGPT sign-in returns here with the computer it set up.
-  const resumeEnvironmentId = hash.startsWith("agents:")
-    ? Option.getOrUndefined(decodeEnvironmentId(hash.slice("agents:".length)))
-    : undefined;
+  const reviewProjects = hash.startsWith("projects:");
+  // Sign-in and project import shortcuts carry the computer they were opened for.
+  const resumeEnvironmentId =
+    hash.startsWith("agents:") || reviewProjects
+      ? Option.getOrUndefined(decodeEnvironmentId(hash.slice(hash.indexOf(":") + 1)))
+      : undefined;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments, isReady } = useEnvironments();
-  // Trust the id only once the catalog has it; an unknown computer falls back to this one.
+  // Trust the id only once the catalog has it.
   const waitingForCatalog =
     !isReady && (resumeEnvironmentId !== undefined || primaryEnvironmentId === null);
   const resumeKnown =
     resumeEnvironmentId !== undefined &&
     environments.some((environment) => environment.environmentId === resumeEnvironmentId);
-  const environmentId = (resumeKnown ? resumeEnvironmentId : undefined) ?? primaryEnvironmentId;
+  // An import shortcut must never silently switch to a different computer.
+  const environmentId =
+    (resumeKnown ? resumeEnvironmentId : undefined) ??
+    (reviewProjects ? null : primaryEnvironmentId);
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute: boolean = useLocation({
     select: (location) => location.pathname === "/welcome",
@@ -56,6 +61,7 @@ function PluginOriginalWelcomeRouteView(): ReactElement | null {
     <WelcomePage
       key={environmentId}
       environmentId={environmentId}
+      reviewProjects={reviewProjects}
       onDone={async (projectRef) => {
         setDismissed(true);
         if (projectRef !== undefined) {

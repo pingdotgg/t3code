@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { definePluginComponent } from "~/plugins/features";
 
 export const PanelTabCloseButton = definePluginComponent(
@@ -37,10 +37,5 @@ function PluginOriginalPanelTabCloseButton({
 
   if (!tooltip) return button;
 
-  return (
-    <Tooltip>
-      <TooltipTrigger render={button} />
-      <TooltipPopup>{tooltip}</TooltipPopup>
-    </Tooltip>
-  );
+  return <SharedTooltipTrigger render={button} label={tooltip} />;
 }

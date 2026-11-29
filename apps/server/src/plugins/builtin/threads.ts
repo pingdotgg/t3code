@@ -30,6 +30,14 @@ import * as ProjectionStoreV2 from "../../orchestration-v2/ProjectionStore.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as LayoutCommandApprovals from "../../workspace/LayoutCommandApprovals.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as WorkflowForge from "../../workflows/WorkflowForge.ts";
+import * as PendingSettleScripts from "../../orchestration-v2/PendingSettleScripts.ts";
+import * as IssueService from "../../issue/IssueService.ts";
+import * as IssueTrackerConnections from "../../issue/IssueTrackerConnections.ts";
+import * as IssueTrackerBindings from "../../persistence/IssueTrackerBindings.ts";
+import * as IssueTrackerRegistry from "../../issue/IssueTrackerRegistry.ts";
 import {
   layerPullRequestService,
   layerGitWorkflow,
@@ -66,6 +74,8 @@ export const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       TaskFolderStore.layer,
+      LayoutCommandApprovals.layer,
+      ManagedPolicy.layer,
       ProjectStore.layer,
       ProjectionStoreV2.layer,
       VcsProcess.layer,
@@ -74,7 +84,21 @@ export const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+// Both read the one registry, so a standalone tracker connected in Settings is the same
+// instance the listing reads through.
+export const layerIssueService = Layer.merge(
+  IssueService.layer,
+  IssueTrackerConnections.layer,
+).pipe(Layer.provide(Layer.merge(IssueTrackerRegistry.layer, IssueTrackerBindings.layer)));
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(
+    WorkflowForge.layer.pipe(
+      Layer.provide(layerIssueService),
+      Layer.provide(layerPullRequestService),
+      Layer.provide(RuntimeLayer.layerProjectService),
+    ),
+  ),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
@@ -178,4 +202,9 @@ export const layerProjectSettingsOverrideSweep = builtinLifecycleLayer(
 
 export const layerEventInfrastructure = RuntimeLayer.layerEventInfrastructure;
 
-export const layerProjectStoreAndSearch = Layer.merge(ProjectStore.layer, ThreadSearch.layer);
+// Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
+export const layerProjectStoreAndSearch = Layer.mergeAll(
+  ProjectStore.layer,
+  ThreadSearch.layer,
+  PendingSettleScripts.layer,
+);

@@ -104,10 +104,13 @@ export const PluginAuthoringTopic = Schema.Literals([
   "feature",
   "service",
   "provider",
+  "catalog",
 ]);
 export const PluginAuthoringGuideInput = Schema.Struct({
   topic: Schema.optionalKey(PluginAuthoringTopic),
   id: Schema.optionalKey(PluginId),
+  /** Words to find in the catalog topic: component slots, props, app modules and their exports. */
+  query: Schema.optionalKey(Schema.String),
 });
 export type PluginAuthoringGuideInput = typeof PluginAuthoringGuideInput.Type;
 
@@ -135,6 +138,21 @@ export const PluginAuthoringGuide = Schema.Struct({
       enabled: Schema.Boolean,
       lifecycle: Schema.Boolean,
       scopes: Schema.Array(Schema.String),
+    }),
+  ),
+  catalog: Schema.optionalKey(
+    Schema.Struct({
+      components: Schema.Array(
+        Schema.Struct({
+          slot: Schema.String,
+          module: Schema.String,
+          props: Schema.String,
+          usage: Schema.optionalKey(Schema.String),
+        }),
+      ),
+      modules: Schema.Array(
+        Schema.Struct({ id: Schema.String, export: Schema.String, signature: Schema.String }),
+      ),
     }),
   ),
 });

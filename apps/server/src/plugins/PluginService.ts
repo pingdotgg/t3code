@@ -47,7 +47,11 @@ import {
   type ProviderDriverContribution,
 } from "../provider/ProviderDriverCatalog.ts";
 import { PluginCatalog, fingerprintPluginFiles } from "./PluginCatalog.ts";
-import { createPluginAuthoringGuide } from "./PluginAuthoring.ts";
+import {
+  createPluginAuthoringGuide,
+  loadAuthoringCatalog,
+  searchAuthoringCatalog,
+} from "./PluginAuthoring.ts";
 import { EventSinkV2, type EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
 import { startPluginEventSubscriptions, type PluginEventSubscription } from "./PluginEvents.ts";
 import { compilePluginEntries } from "@t3tools/shared/pluginCompiler";
@@ -1322,7 +1326,18 @@ const make = Effect.gen(function* () {
     list,
     authoringGuide: Effect.fn("PluginService.authoringGuide")(
       (input: PluginAuthoringGuideInput = {}) =>
-        Effect.sync(() => createPluginAuthoringGuide(input, root, kernel.list())),
+        input.topic === "catalog"
+          ? Effect.promise(loadAuthoringCatalog).pipe(
+              Effect.map((file) =>
+                createPluginAuthoringGuide(
+                  input,
+                  root,
+                  kernel.list(),
+                  searchAuthoringCatalog(file, input.query ?? ""),
+                ),
+              ),
+            )
+          : Effect.sync(() => createPluginAuthoringGuide(input, root, kernel.list())),
     ),
     registryList: Effect.fn("PluginService.registryList")((input?: PluginRegistryListInput) =>
       catalog.list(input),
