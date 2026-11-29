@@ -107,6 +107,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
+  ["Agent configuration directory", msg("Agent configuration directory")],
+  ["Session directory", msg("Session directory")],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
@@ -216,6 +218,19 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   ["Stored separately on the host.", msg("Stored separately on the host.")],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],
+  ["Path to the Codey coding agent binary.", msg("Path to the Codey coding agent binary.")],
+  [
+    "Directory on the server for Codey settings, credentials, and extensions.",
+    msg("Directory on the server for Codey settings, credentials, and extensions."),
+  ],
+  [
+    "Directory on the server for Codey session history.",
+    msg("Directory on the server for Codey session history."),
+  ],
+  [
+    "Additional CLI arguments passed to codey --mode rpc on session start.",
+    msg("Additional CLI arguments passed to codey --mode rpc on session start."),
+  ],
   [
     "Additional CLI arguments passed to pi --mode rpc on session start.",
     msg("Additional CLI arguments passed to pi --mode rpc on session start."),

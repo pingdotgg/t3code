@@ -1,6 +1,7 @@
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { PI_FAMILY, type PiFamily } from "./family.ts";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import {
@@ -100,31 +101,52 @@ function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): Readonl
   });
 }
 
-export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
+const CODEY_RESERVED_ARGS = new Set([
+  "--codey-version",
+  "--pi-version",
+  "--agent-dir",
+  "--session-dir",
+]);
+
+export function resolvePiLaunchArgs(
+  launchArgs: string,
+  family: PiFamily = "pi",
+): PiLaunchArgsResolution {
+  const { label } = PI_FAMILY[family];
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
   const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(launchArgs));
+  // The Codey wrapper scans the entire argv for this flag before Pi parses values.
+  if (
+    family === "codey" &&
+    args.some((arg) => arg === "--sandbox" || arg.startsWith("--sandbox="))
+  ) {
+    return { ok: false, message: "Codey's terminal sandbox is not supported by this provider." };
+  }
   let hasProvider = false;
   let hasModel = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === undefined) continue;
-    const reserved = reservedPiArgument(arg);
+    const option = arg.split("=", 1)[0]!;
+    const reserved =
+      reservedPiArgument(arg) ??
+      (family === "codey" && CODEY_RESERVED_ARGS.has(option) ? option : undefined);
     if (reserved !== undefined) {
       return {
         ok: false,
-        message: `Pi launch argument '${reserved}' is controlled by T3 Code and cannot be overridden.`,
+        message: `${label} launch argument '${reserved}' is controlled by T3 Code and cannot be overridden.`,
       };
     }
     if (arg === "--") {
       return {
         ok: false,
-        message: "Pi launch arguments cannot include positional prompts.",
+        message: `${label} launch arguments cannot include positional prompts.`,
       };
     }
     if (PI_ARGUMENTS_WITH_VALUES.has(arg)) {
       const value = args[index + 1];
       if (value === undefined) {
-        return { ok: false, message: `Pi launch argument '${arg}' requires a value.` };
+        return { ok: false, message: `${label} launch argument '${arg}' requires a value.` };
       }
       if (arg === "--provider") hasProvider = true;
       if (arg === "--model") hasModel = true;
@@ -146,15 +168,18 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
       continue;
     }
     if (arg.startsWith("-")) {
-      return { ok: false, message: `Pi launch argument '${arg}' is not supported by T3 Code.` };
+      return {
+        ok: false,
+        message: `${label} launch argument '${arg}' is not supported by T3 Code.`,
+      };
     }
     return {
       ok: false,
-      message: `Pi launch arguments cannot include positional prompt '${arg}'.`,
+      message: `${label} launch arguments cannot include positional prompt '${arg}'.`,
     };
   }
   if (hasProvider && !hasModel) {
-    return { ok: false, message: "Pi launch argument '--provider' requires '--model'." };
+    return { ok: false, message: `${label} launch argument '--provider' requires '--model'.` };
   }
   return { ok: true, args };
 }
@@ -258,6 +283,7 @@ export function buildPiRpcLaunch(input: {
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
+  readonly family?: PiFamily;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 }): {
   readonly args: ReadonlyArray<string>;
@@ -284,6 +310,7 @@ export function buildPiRpcLaunch(input: {
     // Restrictions must follow launch args so user flags cannot re-enable unattended tools/extensions.
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
     ...(input.disableTools === true ? ["--no-tools"] : []),
+    ...(input.family === "codey" && input.shortLived === true ? ["--no-mcp"] : []),
   ];
   if (
     hasT3Extension &&

@@ -210,6 +210,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("saves Codey directory overrides to the selected environment without a sign-in step", async () => {
+    setup();
+    await using screen = await render(dialog());
+    await screen.getByText("Codey", { exact: true }).click();
+    await click("Next");
+    await click("Next");
+    await type("#add-provider-codey-homePath", "~/codey-work");
+    await type("#add-provider-codey-sessionDir", "~/codey-work-sessions");
+    await click("Add instance");
+
+    expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "codey",
+      instance: {
+        driver: "codey",
+        enabled: true,
+        displayName: "Codey",
+        config: { homePath: "~/codey-work", sessionDir: "~/codey-work-sessions" },
+      },
+    });
+    expect(signInStep()).toBeNull();
+  });
+
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
     setup();
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();

@@ -141,7 +141,7 @@ function holdProjectFile() {
   return (contents: string) => appAtomRegistry.set(pending, projectFileResult(contents));
 }
 
-function setup() {
+function setup(cleanup: DisposableStack) {
   resources.refreshSelection.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
@@ -156,6 +156,7 @@ function setup() {
   const projectId = ProjectId.make("project");
   const store = useComposerDraftStore.getState();
   store.clearDraftThread(draftId);
+  cleanup.defer(() => store.clearDraftThread(draftId));
   store.setProjectDraftThreadId(scopeProjectRef(a, projectId), draftId, {
     environmentSelection: "auto",
     loadBalancedEnvironmentId: a,
@@ -276,7 +277,8 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
 }
 
 it("refreshes a stored automatic choice before sending an unsent draft", async () => {
-  const { a, b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { a, b, draftId, input, store } = fanoutSetup(cleanup);
   resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
   const selections = ["model-a", "model-b"].map((model) =>
     createModelSelection(ProviderInstanceId.make("codex"), model),
@@ -316,7 +318,8 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
 it.each(["manual", "attachments", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
-    const { a, draftId, input, store } = setup();
+    using cleanup = new DisposableStack();
+    const { a, draftId, input, store } = setup(cleanup);
     if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
     const guardedInput = {
       ...input,
@@ -338,7 +341,8 @@ it.each(["manual", "attachments", "promoted"] as const)(
 );
 
 it("does not reuse a stored choice when refreshed resources have no winner", async () => {
-  const { a, input } = setup();
+  using cleanup = new DisposableStack();
+  const { a, input } = setup(cleanup);
   resources.refreshSelection.mockResolvedValue(null);
   const onPrepared = vi.fn();
   await using screen = await render(<Harness input={input} onPrepared={onPrepared} />);
@@ -348,7 +352,8 @@ it("does not reuse a stored choice when refreshed resources have no winner", asy
 });
 
 it("abandons a refresh when the draft changes while resources are in flight", async () => {
-  const { a, b, draftId, input, store } = setup();
+  using cleanup = new DisposableStack();
+  const { a, b, draftId, input, store } = setup(cleanup);
   let resolve!: (environmentId: EnvironmentId) => void;
   resources.refreshSelection.mockReturnValue(
     new Promise<EnvironmentId>((done) => {
@@ -365,8 +370,8 @@ it("abandons a refresh when the draft changes while resources are in flight", as
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Edited while checking");
 });
 
-function fanoutSetup() {
-  const routing = setup();
+function fanoutSetup(cleanup: DisposableStack) {
+  const routing = setup(cleanup);
   const { a, b, draftId, input, store } = routing;
   resources.projects = [a, b].map((environmentId) => ({
     environmentId,
@@ -397,7 +402,8 @@ function fanoutSetup() {
 it.each([false, true])(
   "settles a cold destination workspace default after an automatic pick (explicit=%s)",
   async (explicit) => {
-    const { b, draftId, input, store } = fanoutSetup();
+    using cleanup = new DisposableStack();
+    const { b, draftId, input, store } = fanoutSetup(cleanup);
     store.setDraftThreadContext(draftId, { envMode: "local", environmentSelection: "auto" });
     resources.pickedEnvironmentId = b;
     const resolveFile = holdProjectFile();
@@ -422,7 +428,8 @@ it.each([
   { branch: "shared", expected: "shared" },
   { branch: "origin/release", expected: "origin/release" },
 ])("sends on a usable destination worktree base from $branch", async ({ branch, expected }) => {
-  const { a, b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { a, b, draftId, input, store } = fanoutSetup(cleanup);
   store.setDraftThreadContext(draftId, {
     envMode: "local",
     branch,
@@ -468,7 +475,8 @@ it.each([
 ] as const)(
   "handles a $selection branch pick during the base lookup",
   async ({ selection, ready }) => {
-    const { a, draftId, input, store } = fanoutSetup();
+    using cleanup = new DisposableStack();
+    const { a, draftId, input, store } = fanoutSetup(cleanup);
     const branch = selection === "auto" ? "main" : "feature";
     store.setDraftThreadContext(draftId, {
       branch: null,
@@ -500,7 +508,8 @@ it.each([
 );
 
 it("abandons Send when the draft closes during the destination workspace read", async () => {
-  const { a, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { a, draftId, input, store } = fanoutSetup(cleanup);
   store.setDraftThreadContext(draftId, {
     environmentSelection: "auto",
     loadBalancedEnvironmentId: a,
@@ -522,7 +531,8 @@ it("abandons Send when the draft closes during the destination workspace read", 
 });
 
 it("drops the source branch when Send moves to a current checkout", async () => {
-  const { a, b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { a, b, draftId, input, store } = fanoutSetup(cleanup);
   store.setDraftThreadContext(draftId, {
     envMode: "worktree",
     branch: "source-only",
@@ -549,7 +559,8 @@ it("drops the source branch when Send moves to a current checkout", async () => 
 });
 
 it("keeps the selected models when the draft switches machine by hand", async () => {
-  const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup(cleanup);
   await using screen = await render(
     <Harness
       input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
@@ -569,7 +580,8 @@ it("keeps the selected models when the draft switches machine by hand", async ()
 });
 
 it("keeps the selected models when automatic routing picks another machine", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { b, draftId, input, store } = fanoutSetup(cleanup);
   store.setDraftThreadContext(draftId, { environmentSelection: "auto" });
   resources.pickedEnvironmentId = b;
   await using screen = await render(
@@ -589,7 +601,8 @@ it.each([
     model: "sol",
   },
 ])("$name when the draft switches machine by hand", async ({ explicit, remoteDefault, model }) => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { b, draftId, input, store } = fanoutSetup(cleanup);
   const codex = ProviderInstanceId.make("codex");
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b && remoteDefault
@@ -612,7 +625,8 @@ it.each([
 });
 
 it("takes the destination's default workspace when the draft switches machine by hand", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { b, draftId, input, store } = fanoutSetup(cleanup);
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b
       ? { ...project, defaultThreadEnvMode: "worktree" as const }
@@ -631,7 +645,8 @@ it("takes the destination's default workspace when the draft switches machine by
 });
 
 it("keeps a workspace the user picked when the draft switches machine by hand", async () => {
-  const { b, draftId, input, store } = fanoutSetup();
+  using cleanup = new DisposableStack();
+  const { b, draftId, input, store } = fanoutSetup(cleanup);
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b
       ? { ...project, defaultThreadEnvMode: "worktree" as const }
@@ -656,7 +671,8 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
 it.each(["deleted", "moved"] as const)(
   "checks the destination again when the project was %s during the default read",
   async (change) => {
-    const { a, b, draftId, input, store } = fanoutSetup();
+    using cleanup = new DisposableStack();
+    const { a, b, draftId, input, store } = fanoutSetup(cleanup);
     const pending = Atom.make(AsyncResult.initial<ProjectReadFileResult, never>());
     const moved = projectFileAtom('{"defaultThreadEnvMode":"worktree"}');
     resources.getProjectFileQueryAtom.mockImplementation((_environmentId, root) =>
@@ -689,7 +705,8 @@ it.each(["deleted", "moved"] as const)(
 it.each(["leave the draft", "choose automatic routing", "switch to another machine"] as const)(
   "stops watching the destination when users %s before the default loads",
   async (action) => {
-    const { a, b, input } = fanoutSetup();
+    using cleanup = new DisposableStack();
+    const { a, b, input } = fanoutSetup(cleanup);
     const pending = Atom.make(AsyncResult.initial<ProjectReadFileResult, never>());
     const settled = projectFileAtom("{}");
     resources.getProjectFileQueryAtom.mockImplementation((environmentId) =>

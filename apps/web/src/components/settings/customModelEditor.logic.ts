@@ -39,6 +39,23 @@ export interface DescriptorPreset {
   readonly choices?: ReadonlyArray<{ id: string; label: string; isDefault?: boolean }>;
 }
 
+const PI_MODEL_OPTIONS = [
+  {
+    id: "thinking",
+    label: msg("Thinking", { $context: "model option name" }),
+    type: "select",
+    choices: [
+      { id: "off", label: msg("Off", { $context: "reasoning level" }) },
+      { id: "minimal", label: msg("Minimal", { $context: "reasoning level" }) },
+      { id: "low", label: msg("Low", { $context: "reasoning level" }) },
+      { id: "medium", label: msg("Medium", { $context: "reasoning level" }), isDefault: true },
+      { id: "high", label: msg("High", { $context: "reasoning level" }) },
+      { id: "xhigh", label: msg("Extra High", { $context: "reasoning level" }) },
+      { id: "max", label: msg("Max", { $context: "reasoning level" }) },
+    ],
+  },
+] satisfies ReadonlyArray<DescriptorPreset>;
+
 const EFFORT_CHOICES = [
   { id: "low", label: msg("Low", { $context: "reasoning level" }) },
   { id: "medium", label: msg("Medium", { $context: "reasoning level" }), isDefault: true },
@@ -100,22 +117,8 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
       choices: EFFORT_CHOICES,
     },
   ],
-  [ProviderDriverKind.make("pi")]: [
-    {
-      id: "thinking",
-      label: msg("Thinking", { $context: "model option name" }),
-      type: "select",
-      choices: [
-        { id: "off", label: msg("Off", { $context: "reasoning level" }) },
-        { id: "minimal", label: msg("Minimal", { $context: "reasoning level" }) },
-        { id: "low", label: msg("Low", { $context: "reasoning level" }) },
-        { id: "medium", label: msg("Medium", { $context: "reasoning level" }), isDefault: true },
-        { id: "high", label: msg("High", { $context: "reasoning level" }) },
-        { id: "xhigh", label: msg("Extra High", { $context: "reasoning level" }) },
-        { id: "max", label: msg("Max", { $context: "reasoning level" }) },
-      ],
-    },
-  ],
+  [ProviderDriverKind.make("pi")]: PI_MODEL_OPTIONS,
+  [ProviderDriverKind.make("codey")]: PI_MODEL_OPTIONS,
   [ProviderDriverKind.make("opencode")]: [
     {
       id: "variant",

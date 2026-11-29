@@ -195,6 +195,32 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("stops Codey discovery when its underlying Pi runtime is incompatible", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
+        if (command.args.includes("--version")) {
+          return Effect.succeed(processHandle({ stdout: "1.0.0\n" }));
+        }
+        if (command.args.includes("--pi-version")) {
+          return Effect.succeed(processHandle({ stdout: "0.84.2\n" }));
+        }
+        return Effect.die("Incompatible Codey runtime must not start RPC");
+      });
+      const snapshot = yield* checkPiProviderStatus(
+        { ...settings, binaryPath: "codey" },
+        {},
+        undefined,
+        (driver, version) =>
+          Effect.succeed(driver === "pi" && version === "0.84.2" ? BROKEN_ADVISORY : undefined),
+        "codey",
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.equal(snapshot.status, "error");
+      assert.equal(snapshot.version, "1.0.0");
+      assert.include(snapshot.message ?? "", "Codey's Pi runtime 0.84.2 does not work");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("keeps compatible Pi selectable when optional discovery fails", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings).pipe(

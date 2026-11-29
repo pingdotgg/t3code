@@ -4,7 +4,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import {
   brokenVersionDetail,
@@ -13,6 +13,7 @@ import {
 } from "@t3tools/provider-core/server/compatibility";
 import { parseGenericCliVersion } from "@t3tools/provider-core/server/snapshotProbe";
 import type { PiSettings } from "../settings.ts";
+import { PI_FAMILY, type PiFamily } from "./family.ts";
 
 import { makePiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug } from "./rpc.ts";
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
@@ -26,18 +27,20 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 
 // Pi's `errorMessage` is the provider's raw response text and can echo
 // credentials, so only a leading HTTP status reaches the error detail.
-const piTurnErrorDetail = (errorMessage: string | undefined) => {
+const piTurnErrorDetail = (label: string, errorMessage: string | undefined) => {
   const status = errorMessage?.match(/^([45]\d\d)\b/)?.[1];
   return status === undefined
-    ? "Pi could not generate text: the model provider reported an error."
-    : `Pi could not generate text: the model provider returned HTTP ${status}.`;
+    ? `${label} could not generate text: the model provider reported an error.`
+    : `${label} could not generate text: the model provider returned HTTP ${status}.`;
 };
 
 export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv = process.env,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  family: PiFamily = "pi",
 ) {
+  const { label } = PI_FAMILY[family];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
@@ -45,7 +48,13 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       const { operation, cwd, prompt, modelSelection } = request;
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
-        const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
+        const output = yield* runPiVersionCommand(
+          piSettings,
+          environment,
+          cwd,
+          family,
+          family === "codey" ? "--pi-version" : "--version",
+        ).pipe(
           Effect.timeoutOption(4_000),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
@@ -55,18 +64,18 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
             : null;
         const broken =
           version === null
-            ? "T3 Code could not determine the Pi version. Update Pi and try again."
+            ? `T3 Code could not determine the ${family === "pi" ? label : "Codey Pi runtime"} version. Update ${label} and try again.`
             : brokenVersionDetail({
-                name: "Pi",
+                name: family === "pi" ? label : "Codey's Pi runtime",
                 version,
-                advisory: yield* compatibility(ProviderDriverKind.make("pi"), version),
+                advisory: yield* compatibility(PI_FAMILY.pi.driver, version),
               });
         if (broken !== undefined) {
           return yield* new TextGenerationError({ operation, detail: broken });
         }
       }
 
-      const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+      const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs, family);
       if (!resolvedLaunchArgs.ok) {
         return yield* new TextGenerationError({
           operation,
@@ -80,12 +89,13 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         extensionPath: undefined,
         ephemeral: true,
         shortLived: true,
+        family,
         disableExtensions: true,
         // Background naming/content helpers must never mutate the workspace.
         disableTools: true,
       });
       const connection = yield* makePiRpcConnection({
-        command: piSettings.binaryPath || "pi",
+        command: piSettings.binaryPath || family,
         args: launch.args,
         cwd,
         env: launch.env,
@@ -100,7 +110,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         if (parsed === null) {
           return yield* new TextGenerationError({
             operation,
-            detail: `Pi model '${modelSelection.model}' must use provider/model format.`,
+            detail: `${label} model '${modelSelection.model}' must use provider/model format.`,
           });
         }
         yield* connection
@@ -112,10 +122,10 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
                 ? new TextGenerationError({
                     operation,
                     detail:
-                      `Pi rejected model '${modelSelection.model}': ${error.detail ?? "unknown error"}. ` +
-                      "If the model comes from a Pi extension or package, text generation cannot use it " +
-                      "because it runs Pi with --no-extensions. Pick a built-in Pi model or one defined " +
-                      "in Pi's models.json.",
+                      `${label} rejected model '${modelSelection.model}': ${error.detail ?? "unknown error"}. ` +
+                      `If the model comes from a ${label} extension or package, text generation cannot use it ` +
+                      `because it runs ${label} with --no-extensions. Pick a built-in ${label} model or one defined ` +
+                      `in ${label}'s models.json.`,
                     cause: error,
                   })
                 : error,
@@ -143,7 +153,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
             turnError =
               piRecordString(message, "stopReason") === "error"
-                ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
+                ? piTurnErrorDetail(label, piRecordString(message, "errorMessage"))
                 : undefined;
           }
         }
@@ -161,10 +171,10 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       if (!text) {
         return yield* new TextGenerationError({
           operation,
-          detail: "Pi returned empty output.",
+          detail: `${label} returned empty output.`,
         });
       }
-      return yield* TextGenerationOperations.decodeJsonReply(request, "Pi", text);
+      return yield* TextGenerationOperations.decodeJsonReply(request, label, text);
     },
     (effect, request) => {
       const { operation } = request;
@@ -173,7 +183,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         Effect.flatMap(
           Option.match({
             onNone: () =>
-              Effect.fail(new TextGenerationError({ operation, detail: "Pi request timed out." })),
+              Effect.fail(
+                new TextGenerationError({ operation, detail: `${label} request timed out.` }),
+              ),
             onSome: (value) => Effect.succeed(value),
           }),
         ),
@@ -182,7 +194,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
             ? cause
             : new TextGenerationError({
                 operation,
-                detail: "Pi text generation failed.",
+                detail: `${label} text generation failed.`,
                 cause,
               }),
         ),
@@ -193,6 +205,6 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
 
   return TextGenerationOperations.fromRunner(
     "PiTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
+    TextGenerationOperations.withoutInvestigation(label, runPiJson),
   );
 });

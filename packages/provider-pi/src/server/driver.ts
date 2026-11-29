@@ -1,6 +1,6 @@
-// User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
-import { PiSettings } from "../settings.ts";
+import type { ServerProvider } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CodeySettings, PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -10,9 +10,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { codeyEnvironment, PI_FAMILY, type PiFamily } from "./family.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -30,6 +33,7 @@ import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshot
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   makeCachedProviderMaintenanceResolution,
+  makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -39,11 +43,8 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 
-const decodePiSettings = Schema.decodeSync(PiSettings);
-
-const DRIVER_KIND = ProviderDriverKind.make("pi");
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
+const UPDATE_PI = makePackageManagedProviderMaintenanceResolver({
+  provider: PI_FAMILY.pi.driver,
   npmPackageName: "@earendil-works/pi-coding-agent",
   mise: { tool: "pi" },
   nativeUpdate: { args: ["update", "--self"] },
@@ -58,174 +59,184 @@ export type PiDriverEnv =
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path;
 
-const withInstanceIdentity =
-  (input: {
-    readonly instanceId: ProviderInstance["instanceId"];
-    readonly displayName: string | undefined;
-    readonly accentColor: string | undefined;
-    readonly continuationGroupKey: string;
-  }) =>
-  (snapshot: ServerProviderDraft): ServerProvider => ({
-    ...snapshot,
-    instanceId: input.instanceId,
-    driver: DRIVER_KIND,
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    continuation: { groupKey: input.continuationGroupKey },
-  });
-
-export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
-  driverKind: DRIVER_KIND,
-  metadata: {
-    displayName: "Pi",
-    supportsMultipleInstances: true,
-  },
-  usage: piUsageReader,
-  configSchema: PiSettings,
-  defaultConfig: (): PiSettings => decodePiSettings({}),
-  create: Effect.fn("PiDriver.create")(function* ({
-    instanceId,
-    displayName,
-    accentColor,
-    environment,
-    enabled,
-    config,
-  }) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const pathService = yield* Path.Path;
-    const httpClient = yield* HttpClient.HttpClient;
-    const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const host = yield* ProviderHost.ProviderHost;
-    // Pi runs extensions' session_start in its cwd; the server's cwd is $HOME on packaged desktop.
-    const probeCwd = pathService.join(host.paths.providerStatusCacheDir, "pi-status-probe");
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
-    const continuationIdentity = defaultProviderContinuationIdentity({
-      driverKind: DRIVER_KIND,
-      instanceId,
-    });
-    const stampIdentity = withInstanceIdentity({
-      instanceId,
-      displayName,
-      accentColor,
-      continuationGroupKey: continuationIdentity.continuationKey,
-    });
-    const effectiveConfig = { ...config, enabled } satisfies PiSettings;
-    const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-      resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        binaryPath: effectiveConfig.binaryPath,
-        env: processEnv,
-        npmCacheDir: pathService.join(host.paths.providerStatusCacheDir, "npm"),
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, pathService),
-      ),
-    );
-
-    const orchestrationAdapter = yield* PiAdapterV2Driver.create({
+function makePiFamilyDriver<Config extends CodeySettings>(
+  family: PiFamily,
+  schema: Schema.Codec<Config, unknown>,
+  usage?: ProviderDriver<Config, PiDriverEnv, Path.Path>["usage"],
+): ProviderDriver<Config, PiDriverEnv, Path.Path> {
+  const { driver, label } = PI_FAMILY[family];
+  return {
+    driverKind: driver,
+    metadata: {
+      displayName: label,
+      supportsMultipleInstances: true,
+    },
+    ...(usage === undefined ? {} : { usage }),
+    configSchema: schema,
+    defaultConfig: () => Schema.decodeSync(schema)({}),
+    create: Effect.fn("PiFamilyDriver.create")(function* ({
       instanceId,
       displayName,
       accentColor,
       environment,
       enabled,
       config,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Pi orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
-    const textGeneration = yield* makePiTextGeneration(
-      effectiveConfig,
-      processEnv,
-      host.compatibility,
-    );
-
-    const checkProvider = fileSystem
-      .makeDirectory(probeCwd, { recursive: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(
-          checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility),
-        ),
-        Effect.map(stampIdentity),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    }) {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const httpClient = yield* HttpClient.HttpClient;
+      const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+      const host = yield* ProviderHost.ProviderHost;
+      const hostEnv = yield* HostProcess.Environment;
+      const home = yield* HostProcess.HomeDirectory;
+      const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const probeCwd = path.join(host.paths.providerStatusCacheDir, `${family}-status-probe`);
+      // A server launched from Pi may carry its directory overrides. Only honor explicit instance overrides.
+      const baseEnv = family === "pi" ? hostEnv : { ...hostEnv };
+      if (family === "codey") {
+        delete baseEnv.PI_CODING_AGENT_DIR;
+        delete baseEnv.PI_CODING_AGENT_SESSION_DIR;
+      }
+      const mergedEnv = yield* mergeProviderInstanceEnvironment(environment, baseEnv);
+      const processEnv = family === "codey" ? codeyEnvironment(config, mergedEnv, home) : mergedEnv;
+      const continuationIdentity = defaultProviderContinuationIdentity({
+        driverKind: driver,
+        instanceId,
+      });
+      const stampIdentity = (snapshot: ServerProviderDraft): ServerProvider => ({
+        ...snapshot,
+        instanceId,
+        driver,
+        ...(displayName ? { displayName } : {}),
+        ...(accentColor ? { accentColor } : {}),
+        continuation: { groupKey: continuationIdentity.continuationKey },
+      });
+      const effectiveConfig = {
+        ...config,
+        enabled,
+        ...(family === "codey" ? { binaryPath: expandHomePath(config.binaryPath, home) } : {}),
+      };
+      const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
+        family === "codey"
+          ? Effect.succeed(
+              makeManualOnlyProviderMaintenanceCapabilities({
+                provider: driver,
+                packageName: null,
+              }),
+            )
+          : resolveProviderMaintenanceCapabilitiesEffect(UPDATE_PI, {
+              binaryPath: effectiveConfig.binaryPath,
+              env: processEnv,
+              npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+            }).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
       );
 
-    const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
-      resolveMaintenance,
-      getSettings: snapshotSettings.getSettings,
-      streamSettings: snapshotSettings.streamSettings,
-      haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-      initialSnapshot: (settings) =>
-        buildInitialPiProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider,
-      enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
-        resolveMaintenance().pipe(
-          Effect.flatMap((maintenanceCapabilities) =>
-            enrichPiSnapshot({
-              snapshot: currentSnapshot,
-              maintenanceCapabilities,
-              enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
-              publishSnapshot,
-            }),
-          ),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
-        ),
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Pi snapshot.",
-            cause,
-          }),
-      ),
-    );
-
-    return {
-      instanceId,
-      driverKind: DRIVER_KIND,
-      continuationIdentity,
-      displayName,
-      accentColor,
-      enabled,
-      snapshot,
-      snapshotForCwd: (workspaceCwd) =>
-        !effectiveConfig.enabled
-          ? snapshot.getSnapshot
-          : Effect.all([
-              snapshot.getSnapshot,
-              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderDriverError({
-                      driver: DRIVER_KIND,
-                      instanceId,
-                      detail: "Failed to discover Pi workspace commands.",
-                      cause,
-                    }),
-                ),
-              ),
-            ]).pipe(
-              Effect.map(([machineSnapshot, commands]) => ({
-                ...machineSnapshot,
-                ...commands,
-                slashCommandsPending: false,
-              })),
+      const orchestrationAdapter = yield* makePiAdapterV2({
+        instanceId,
+        settings: effectiveConfig,
+        environment: processEnv,
+        family,
+        continuationRequests,
+      });
+      const textGeneration = yield* makePiTextGeneration(
+        effectiveConfig,
+        processEnv,
+        host.compatibility,
+        family,
+      );
+      const checkProvider = fileSystem
+        .makeDirectory(probeCwd, { recursive: true })
+        .pipe(
+          Effect.ignore,
+          Effect.andThen(
+            checkPiProviderStatus(
+              effectiveConfig,
+              processEnv,
+              probeCwd,
+              host.compatibility,
+              family,
             ),
-      orchestrationAdapter,
-      textGeneration,
-    } satisfies ProviderInstance;
-  }),
-};
+          ),
+          Effect.map(stampIdentity),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+      const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+      const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodeySettings>>({
+        resolveMaintenance,
+        getSettings: snapshotSettings.getSettings,
+        streamSettings: snapshotSettings.streamSettings,
+        haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+        initialSnapshot: (settings) =>
+          buildInitialPiProviderSnapshot(settings.provider, family).pipe(Effect.map(stampIdentity)),
+        checkProvider,
+        enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
+          resolveMaintenance().pipe(
+            Effect.flatMap((maintenanceCapabilities) =>
+              enrichPiSnapshot({
+                snapshot: currentSnapshot,
+                maintenanceCapabilities,
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+                publishSnapshot,
+              }),
+            ),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+          ),
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver,
+              instanceId,
+              detail: `Failed to build ${label} snapshot.`,
+              cause,
+            }),
+        ),
+      );
+
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity,
+        displayName,
+        accentColor,
+        enabled,
+        snapshot,
+        snapshotForCwd: (workspaceCwd) =>
+          !effectiveConfig.enabled
+            ? snapshot.getSnapshot
+            : Effect.all([
+                snapshot.getSnapshot,
+                discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd, family).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderDriverError({
+                        driver,
+                        instanceId,
+                        detail: `Failed to discover ${label} workspace commands.`,
+                        cause,
+                      }),
+                  ),
+                ),
+              ]).pipe(
+                Effect.map(([machineSnapshot, commands]) => ({
+                  ...machineSnapshot,
+                  ...commands,
+                  slashCommandsPending: false,
+                })),
+              ),
+        orchestrationAdapter,
+        textGeneration,
+      } satisfies ProviderInstance;
+    }),
+  };
+}
+
+export const PiDriver = makePiFamilyDriver("pi", PiSettings, piUsageReader);
+export const CodeyDriver = makePiFamilyDriver("codey", CodeySettings);

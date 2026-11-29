@@ -22,7 +22,7 @@ import { grokClient } from "@t3tools/provider-grok/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
+import { codeyClient, piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 interface KnownDriver {
@@ -50,6 +50,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
+  codeyClient,
   acpRegistryClient,
 ];
 
@@ -94,6 +95,7 @@ const LAUNCH_CONFIG_FIELDS = [
   "launchArgs",
   "homePath",
   "shadowHomePath",
+  "sessionDir",
   "commandPath",
   "commandArgs",
   "serverUrl",
@@ -188,15 +190,16 @@ export const providerHostEnvironment = (
   return next;
 };
 
-/** Each driver's home variable, and the settings that rewrite it at launch. */
-const HOME_VARIABLES: ReadonlyMap<
+/** Variables controlling provider state, and the settings that rewrite them at launch. */
+const PROVIDER_PATH_VARIABLES: ReadonlyMap<
   ProviderDriverKind,
-  { readonly variable: string; readonly fields: ReadonlyArray<string> }
+  Readonly<Record<string, ReadonlyArray<string>>>
 > = new Map([
-  [ProviderDriverKind.make("claudeAgent"), { variable: "CLAUDE_CONFIG_DIR", fields: ["homePath"] }],
+  [ProviderDriverKind.make("claudeAgent"), { CLAUDE_CONFIG_DIR: ["homePath"] }],
+  [ProviderDriverKind.make("codex"), { CODEX_HOME: ["homePath", "shadowHomePath"] }],
   [
-    ProviderDriverKind.make("codex"),
-    { variable: "CODEX_HOME", fields: ["homePath", "shadowHomePath"] },
+    ProviderDriverKind.make("codey"),
+    { CODEY_CODING_AGENT_DIR: ["homePath"], CODEY_CODING_AGENT_SESSION_DIR: ["sessionDir"] },
   ],
 ]);
 
@@ -351,19 +354,16 @@ export function makeManagedProviders(
         environment: "all",
       });
     } else if (pin !== undefined) {
-      // A home path setting rewrites the provider's home variable at launch, so a lock on that
-      // variable owns the setting too.
-      const home = HOME_VARIABLES.get(driver);
-      const homeLocked =
-        home !== undefined &&
-        (pin.environment ?? []).some(
-          (variable) => variableKey(variable.name) === variableKey(home.variable),
-        );
+      // A path setting can rewrite a pinned variable at launch, so the lock owns that setting too.
+      const paths = Object.entries(PROVIDER_PATH_VARIABLES.get(driver) ?? {});
+      const lockedPaths = paths.flatMap(([name, fields]) =>
+        (pin.environment ?? []).some((variable) => variableKey(variable.name) === variableKey(name))
+          ? fields
+          : [],
+      );
       rules.set(driver, {
         pin,
-        config: pin.locked
-          ? [...pinnedFields(pin), ...bypasses, ...(homeLocked ? home.fields : [])]
-          : [],
+        config: pin.locked ? [...pinnedFields(pin), ...bypasses, ...lockedPaths] : [],
         fill: pin.locked ? [] : pinnedFields(pin),
         environment: pin.locked ? "locked" : "fill",
       });
