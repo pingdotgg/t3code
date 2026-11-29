@@ -122,7 +122,7 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
     );
     const code = error?.code;
-    // Other errors are left for env to report through its exit code.
+    // Any other errno is left for `env` to report through its exit code.
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
   }
