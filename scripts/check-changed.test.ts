@@ -61,6 +61,25 @@ describe("check:changed", () => {
     assert.include(packageReaderTests(affected), "scripts/architecture-boundaries.test.ts");
   });
 
+  // The release smoke runs the preflights from each workflow's pre-install checkout.
+  it.each([
+    "scripts/release/fork-release-preflight.ts",
+    "packages/shared/src/productConfig.ts",
+    ".github/scripts/fork-release-web.cjs",
+    ".github/workflows/fork-release.yml",
+    ".github/workflows/fork-hosted-web.yml",
+    ".github/workflows/deploy-relay.yml",
+  ])("runs the scripts tests and the release smoke for %s", (file) => {
+    const { outputs } = decide([file], readWorkspace(), false);
+    assert.isTrue(outputs.release_smoke);
+    // Empty means every package.
+    const tested = outputs.test_packages.split(" ");
+    assert.isTrue(
+      outputs.test_packages === "" || tested.includes("@t3tools/scripts"),
+      tested.join(),
+    );
+  });
+
   it("runs the desktop tests that drive the compile cache afterPack hook", () => {
     assert.include(
       decide(["scripts/prepare-server-compile-cache.cjs"], readWorkspace(), false).affected,

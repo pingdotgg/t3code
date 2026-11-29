@@ -1,9 +1,25 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Tests exercise the real native loopback listener without an OpenAI account.
 import * as NodeHttp from "node:http";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
+
+// An unbuilt tree has no hosted Web; a fork-owned one is what trusts a hosted return route.
+vi.mock("@t3tools/shared/hostedApp", async () => {
+  const { resolveProductConfig } = await import("@t3tools/shared/productConfig");
+  const { hostedWeb, links } = resolveProductConfig({
+    T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
+    T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
+    T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
+  });
+  return {
+    hostedWeb,
+    hostedAppGenerateOrigin: links.generate,
+    hostedAppLinkOrigins: links.accept,
+    hostedAppAuthOrigins: links.authReturn,
+  };
+});
 
 // Holds every probe socket until all ports are read, so one call never returns the same port twice.
 async function freePorts(count: number) {
@@ -77,7 +93,8 @@ describe("desktop Codex callback helper", () => {
     const expected = callback(authorizationUrl);
     const input = {
       authorizationUrl,
-      returnUrl: "https://app.t3.codes/settings/providers?environmentId=remote-one&instanceId=work",
+      returnUrl:
+        "https://app.fork.example.test/settings/providers?environmentId=remote-one&instanceId=work",
       environmentId: EnvironmentId.make("remote-one"),
       instanceId: ProviderInstanceId.make("work"),
       flowId: "flow-one",

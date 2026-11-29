@@ -36,6 +36,22 @@ vi.mock("@clerk/electron", () => ({
 vi.mock("@clerk/electron/storage", () => ({
   storage: storageMock,
 }));
+
+// An unbuilt tree has no hosted Web; a fork-owned one is what trusts a hosted return route.
+vi.mock("@t3tools/shared/hostedApp", async () => {
+  const { resolveProductConfig } = await import("@t3tools/shared/productConfig");
+  const { hostedWeb, links } = resolveProductConfig({
+    T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
+    T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
+    T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
+  });
+  return {
+    hostedWeb,
+    hostedAppGenerateOrigin: links.generate,
+    hostedAppLinkOrigins: links.accept,
+    hostedAppAuthOrigins: links.authReturn,
+  };
+});
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -366,7 +382,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       }).toString();
       const request = {
         authorizationUrl: authorize.toString(),
-        returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
+        returnUrl: "https://app.fork.example.test/welcome#agents:remote-one",
         environmentId: EnvironmentId.make("remote-one"),
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",

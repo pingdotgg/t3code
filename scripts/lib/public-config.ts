@@ -4,11 +4,9 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-export interface T3CodePublicConfig {
-  readonly clerkPublishableKey: string | undefined;
-  readonly clerkJwtTemplate: string | undefined;
-  readonly clerkCliOAuthClientId: string | undefined;
-  readonly relayUrl: string | undefined;
+import { resolveProductConfig } from "@t3tools/shared/productConfig";
+
+interface T3CodePublicConfig {
   readonly mobileOtlpTracesUrl: string | undefined;
   readonly mobileOtlpTracesDataset: string | undefined;
   readonly mobileOtlpTracesToken: string | undefined;
@@ -30,38 +28,27 @@ export function loadRepoEnv({
 } = {}): Record<string, string | undefined> {
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
+  const env = { ...rootEnv, ...localEnv, ...baseEnv };
+  const { connect } = resolveProductConfig(env);
+  // Aliases always mirror the resolved Connect settings, so a stale alias never re-enables it.
+  const resolved =
+    connect.kind === "enabled"
+      ? connect
+      : { clerkPublishableKey: "", clerkJwtTemplate: "", clerkCliOAuthClientId: "", relayUrl: "" };
   const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
 
   return {
-    ...rootEnv,
-    ...localEnv,
-    ...baseEnv,
-    ...(config.clerkPublishableKey
-      ? {
-          T3CODE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-          VITE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-          EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-        }
-      : {}),
-    ...(config.clerkJwtTemplate
-      ? {
-          T3CODE_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-          VITE_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-          EXPO_PUBLIC_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-        }
-      : {}),
-    ...(config.clerkCliOAuthClientId
-      ? {
-          T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: config.clerkCliOAuthClientId,
-          VITE_CLERK_CLI_OAUTH_CLIENT_ID: config.clerkCliOAuthClientId,
-        }
-      : {}),
-    ...(config.relayUrl
-      ? {
-          T3CODE_RELAY_URL: config.relayUrl,
-          VITE_T3CODE_RELAY_URL: config.relayUrl,
-        }
-      : {}),
+    ...env,
+    T3CODE_CLERK_PUBLISHABLE_KEY: resolved.clerkPublishableKey,
+    VITE_CLERK_PUBLISHABLE_KEY: resolved.clerkPublishableKey,
+    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: resolved.clerkPublishableKey,
+    T3CODE_CLERK_JWT_TEMPLATE: resolved.clerkJwtTemplate,
+    VITE_CLERK_JWT_TEMPLATE: resolved.clerkJwtTemplate,
+    EXPO_PUBLIC_CLERK_JWT_TEMPLATE: resolved.clerkJwtTemplate,
+    T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: resolved.clerkCliOAuthClientId,
+    VITE_CLERK_CLI_OAUTH_CLIENT_ID: resolved.clerkCliOAuthClientId,
+    T3CODE_RELAY_URL: resolved.relayUrl,
+    VITE_T3CODE_RELAY_URL: resolved.relayUrl,
     ...(config.mobileOtlpTracesUrl
       ? {
           T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
@@ -103,24 +90,6 @@ export function loadRepoEnv({
 
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
   return {
-    clerkPublishableKey: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_PUBLISHABLE_KEY",
-      "VITE_CLERK_PUBLISHABLE_KEY",
-      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
-    ),
-    clerkJwtTemplate: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_JWT_TEMPLATE",
-      "VITE_CLERK_JWT_TEMPLATE",
-      "EXPO_PUBLIC_CLERK_JWT_TEMPLATE",
-    ),
-    clerkCliOAuthClientId: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
-      "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
-    ),
-    relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,
       "T3CODE_MOBILE_OTLP_TRACES_URL",

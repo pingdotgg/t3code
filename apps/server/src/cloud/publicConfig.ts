@@ -1,10 +1,8 @@
-import {
-  connectLoopbackRedirectUri,
-  CONNECT_OAUTH_SCOPES,
-  DEFAULT_HOSTED_APP_URL,
-} from "@t3tools/shared/connectAuth";
+import { connectLoopbackRedirectUri, CONNECT_OAUTH_SCOPES } from "@t3tools/shared/connectAuth";
+import { hostedAppGenerateOrigin, hostedWeb } from "@t3tools/shared/hostedApp";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { parseForkClerkHostname, parseForkOwnedOrigin } from "@t3tools/shared/productConfig";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -23,19 +21,36 @@ declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefine
 const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
 const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
 
-function validateRelayUrl(value: string) {
-  const relayUrl = normalizeSecureRelayUrl(value);
-  return relayUrl === null
-    ? Effect.fail(
-        new Config.ConfigError(
-          new Schema.SchemaError(
-            new SchemaIssue.InvalidValue({
-              message: "Relay URL must be a secure absolute HTTPS origin.",
-            }),
-          ),
-        ),
-      )
-    : Effect.succeed(relayUrl);
+// Runtime overrides cross the same fork-isolation boundary as build-time settings
+// (docs/internals/product-configuration.md), so they reuse its upstream checks.
+function invalidValue(message: string) {
+  return new Config.ConfigError(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })));
+}
+
+function validateForkOrigin(name: string, value: string) {
+  try {
+    return Effect.succeed(parseForkOwnedOrigin(name, value));
+  } catch (cause) {
+    return Effect.fail(invalidValue(cause instanceof Error ? cause.message : String(cause)));
+  }
+}
+
+function isForkRelayUrl(value: string): boolean {
+  try {
+    parseForkOwnedOrigin("T3CODE_RELAY_URL", value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isForkClerkPublishableKey(key: string): boolean {
+  try {
+    parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", key);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readBuildTimeValue(value: string | undefined): string {
@@ -104,7 +119,7 @@ export function resolveRelayClientTracingConfig(
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
-    Config.mapEffect(validateRelayUrl),
+    Config.mapEffect((value) => validateForkOrigin("T3CODE_RELAY_URL", value.trim())),
   );
 }
 
@@ -112,48 +127,37 @@ export const relayUrlConfig = makeRelayUrlConfig();
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
-  DEFAULT_HOSTED_APP_URL,
+  hostedAppGenerateOrigin ?? "",
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
+export const defaultAgentApprovalAppUrl: string | null =
+  hostedWeb.kind === "disabled"
+    ? null
+    : typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
+      ? hostedWeb.nightly
+      : hostedWeb.router;
 
-/**
- * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the
- * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
- */
 export const agentApprovalAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
-  typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
-    ? NIGHTLY_HOSTED_APP_URL
-    : DEFAULT_HOSTED_APP_URL,
+  defaultAgentApprovalAppUrl ?? "",
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Build-time hosted Web origins are already fork-owned. A runtime override must be too, except
+ * that local development may point it at a loopback HTTP dev server (any port, bare origin).
+ */
 function validateHostedAppUrl(value: string) {
-  try {
-    const url = new URL(value);
-    const isLoopbackHttp =
-      url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
-    if (
-      (url.protocol !== "https:" && !isLoopbackHttp) ||
-      url.pathname !== "/" ||
-      url.search !== "" ||
-      url.hash !== ""
-    ) {
-      throw new Error("invalid hosted app origin");
-    }
+  const url = URL.parse(value);
+  if (
+    url?.protocol === "http:" &&
+    LOOPBACK_HOSTS.has(url.hostname) &&
+    url.href === `${url.origin}/`
+  ) {
     return Effect.succeed(url.origin);
-  } catch {
-    return Effect.fail(
-      new Config.ConfigError(
-        new Schema.SchemaError(
-          new SchemaIssue.InvalidValue({
-            message: "Hosted app URL must be an absolute HTTPS origin (or HTTP loopback origin).",
-          }),
-        ),
-      ),
-    );
   }
+  return validateForkOrigin("T3CODE_HOSTED_APP_URL", value);
 }
 
 function makePublicValueConfig(name: string, fallback: string) {
@@ -191,11 +195,17 @@ export function makeCloudCliOAuthConfig({
   }).pipe(
     Config.mapEffect(({ clerkPublishableKey, clientId }) =>
       Effect.try({
-        try: () => clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey),
+        try: () => {
+          parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", clerkPublishableKey);
+          return clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey);
+        },
         catch: (cause) =>
           new Config.ConfigError(
             new ConfigProvider.SourceError({
-              message: "Failed to derive Clerk Frontend API URL from the publishable key.",
+              message:
+                cause instanceof Error
+                  ? cause.message
+                  : "Failed to derive Clerk Frontend API URL from the publishable key.",
               cause,
             }),
           ),
@@ -218,8 +228,11 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
+// Mirrors the configs above: a runtime value replaces the built-in one and must pass the same checks.
 export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
+  isForkRelayUrl(process.env.T3CODE_RELAY_URL?.trim() || buildTimeRelayUrl) &&
+  isForkClerkPublishableKey(
+    process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey,
+  ) &&
   (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
 );

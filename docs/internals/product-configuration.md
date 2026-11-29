@@ -13,6 +13,21 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 3. **Runtime configuration** — Client, environment, and project settings resolved at runtime.
 4. **Secrets** — Credentials injected at CI or runtime boundaries.
 
+## Resolution owner
+
+[productConfig.ts](../../packages/shared/src/productConfig.ts) resolves the raw inputs into one validated `ProductConfig` per build or release: hosted Web, Connect, mobile release identity, and link policy. Web, Desktop, CLI, Mobile, and release workflows derive from that result and never re-validate it.
+
+- T3CodeJP builds only its own distribution. `T3CODE_DISTRIBUTION` may be unset or `fork`; any other value, `upstream` included, fails the build.
+- An unconfigured optional service is `disabled`, never an upstream default. Partial, malformed, or upstream-owned values fail the build, including a `T3CODE_MOBILE_UPDATES_ENABLED` other than unset, `0`, or `1`.
+- Connect and hosted Web are independent. Only an operation that needs hosted Web requires it at its own boundary: a release that deploys hosted Web, the hosted Web deployment, and CLI sign-in.
+- Links separate generation from acceptance: `links.generate` is null without a hosted Web, and `links.accept` is the only place the upstream compatibility origins appear, so pasted upstream links still open. Provider-auth return targets use `links.authReturn`, which excludes them.
+- An unbuilt source tree resolves the empty configuration: no hosted Web, no Connect, upstream links accepted only.
+- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. `scripts/release-smoke.ts` runs them from each workflow's sparse checkout.
+
+### Runtime overrides
+
+The server also accepts `T3CODE_RELAY_URL`, `T3CODE_HOSTED_APP_URL`, and `T3CODE_CLERK_PUBLISHABLE_KEY` at runtime ([publicConfig.ts](../../apps/server/src/cloud/publicConfig.ts)). They cross the same isolation boundary as build-time values, so they reuse the shared checks and reject upstream hosts and upstream or malformed Clerk keys. `T3CODE_HOSTED_APP_URL` must be a fork-owned HTTPS origin, with one exception for local development: a bare `http:` origin on `localhost`, `127.0.0.1`, or `[::1]`, on any port. The exception never applies to the relay URL or to build-time hosted Web settings.
+
 ## Product identity
 
 - Shared product identity (product name, slug, desktop app ID, default home directory, and URL schemes) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
