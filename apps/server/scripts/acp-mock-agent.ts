@@ -100,6 +100,8 @@ const newSessionErrorData =
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
+// Context size prompt n (1-based) reports in a usage_update; an empty entry sends none.
+const usageUsedTokensByPrompt = (process.env.T3_ACP_USAGE_USED_TOKENS ?? "").split(",");
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
@@ -1613,6 +1615,14 @@ const program = Effect.gen(function* () {
 
       if (Number.isFinite(promptDelayMs) && promptDelayMs > 0) {
         yield* Effect.sleep(`${promptDelayMs} millis`);
+      }
+
+      const usedTokens = usageUsedTokensByPrompt[promptCount - 1]?.trim();
+      if (usedTokens) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: { sessionUpdate: "usage_update", used: Number(usedTokens), size: 1_048_576 },
+        });
       }
 
       if (openCompactionPromptOrdinals.has(promptCount)) {
