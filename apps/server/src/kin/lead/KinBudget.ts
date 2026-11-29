@@ -327,7 +327,9 @@ const make = Effect.gen(function* () {
             COALESCE(SUM(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens')), 0)
               AS "cachedInputTokens"
           FROM kin_budget_charges c, json_each(c.tokens_json) u
-          WHERE c.org_id = ${orgId} AND c.day = ${day}`
+          WHERE c.org_id = ${orgId} AND c.day = ${day}
+            AND NOT EXISTS (SELECT 1 FROM kin_wakeups w
+              WHERE w.org_id = c.org_id AND w.wakeup_id = c.wakeup_id AND w.kind = 'upkeep')`
       : [];
     return {
       orgId,

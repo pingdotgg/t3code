@@ -990,15 +990,20 @@ it.effect("an evening whose only news is in Kin's records is summed up, by the c
         VALUES ('kin-upkeep:fixture', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'failed', '[]', 'upkeep')`;
       yield* sql`UPDATE kin_wakeups SET tokens_json = '{"read":31000,"written":100,"input":4,"output":1,"cost":0.008}'
         WHERE wakeup_id = 'kin-upkeep:fixture'`;
-      yield* sql`INSERT INTO kin_budget (org_id, day, lead_units) VALUES (${orgId}, '2026-11-09', 3208)`;
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+          status, event_ids)
+        VALUES ('evening-turn', ${orgId}, ${agentId}, 'model', ${at}, ${at}, 'completed', '[]')`;
+      yield* sql`INSERT INTO kin_budget (org_id, day, lead_units) VALUES (${orgId}, '2026-11-09', 3286)`;
       yield* sql`INSERT INTO kin_budget_charges (org_id, wakeup_id, day, units, tokens_json)
         VALUES (${orgId}, 'kin-upkeep:fixture', '2026-11-09', 3208,
-          '[{"turnTokenUsage":{"inputTokens":31104,"cachedInputTokens":31000,"outputTokens":1}}]')`;
+          '[{"turnTokenUsage":{"inputTokens":31104,"cachedInputTokens":31000,"outputTokens":1}}]'),
+          (${orgId}, 'evening-turn', '2026-11-09', 78,
+          '[{"turnTokenUsage":{"inputTokens":100,"cachedInputTokens":25,"outputTokens":0}}]')`;
       const after = yield* content.eveningFacts(orgId, agentId);
       assert.include(JSON.parse(after ?? "{}"), {
         failedWakeups: 0,
-        units: 3208,
-        cacheHitRate: 31_000 / 31_104,
+        units: 3286,
+        cacheHitRate: 0.25,
       });
     }).pipe(Effect.orDie),
   ),

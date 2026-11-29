@@ -688,6 +688,43 @@ it.effect.each([true, false])(
           assert.isDefined(scope);
           const sha = kinSessions.lastToolList(thread);
           assert.isString(sha);
+          if (thread === threadId)
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const lease = yield* cache.lease({ scope: scope!, sha: sha! });
+                const credential = `Bearer ${lease.token}`;
+                const call = {
+                  ...params,
+                  name: "kin_chat_read",
+                  arguments: { chatId: chat.chatId },
+                };
+                const headers = {
+                  "mcp-method": "tools/call",
+                  "mcp-name": call.name,
+                  "mcp-protocol-version": "2026-07-28",
+                };
+                assert.equal(
+                  (yield* request("/kin/mcp", credential, "tools/call", call, undefined, headers))
+                    .status,
+                  403,
+                );
+                const batch = [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: call }];
+                assert.equal(
+                  (yield* request("/kin/mcp", credential, batch, {}, undefined, headers)).status,
+                  403,
+                );
+                const real = yield* request(
+                  "/kin/mcp",
+                  bearer,
+                  "tools/call",
+                  call,
+                  undefined,
+                  headers,
+                );
+                assert.equal(real.status, 200);
+                assert.include(yield* bodyOf(real), '"isError":false');
+              }),
+            );
           yield* endAgentWakeups({
             orgId: person.orgId,
             threadId: thread,

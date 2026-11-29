@@ -509,8 +509,11 @@ const make = Effect.gen(function* () {
       SELECT COUNT(*) AS n FROM kin_dream_runs
       WHERE org_id = ${orgId} AND owner_date = ${day} AND status = 'failed' ORDER BY n`;
     const charges = yield* sql<{ tokens: string }>`
-      SELECT tokens_json AS tokens FROM kin_budget_charges
-      WHERE org_id = ${orgId} AND day = ${day} ORDER BY wakeup_id`;
+      SELECT c.tokens_json AS tokens FROM kin_budget_charges c
+      WHERE c.org_id = ${orgId} AND c.day = ${day}
+        AND NOT EXISTS (SELECT 1 FROM kin_wakeups w
+          WHERE w.org_id = c.org_id AND w.wakeup_id = c.wakeup_id AND w.kind = 'upkeep')
+      ORDER BY c.wakeup_id`;
     let input = 0;
     let cached = 0;
     for (const charge of charges)

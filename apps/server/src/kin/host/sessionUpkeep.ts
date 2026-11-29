@@ -94,18 +94,35 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
   const [measured] = yield* sql<{
     tokens: string | null;
     endedAt: number;
+    requestAt: number;
+    wakeupId: KinWakeupId;
     status: "failed" | "completed";
-  }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", status
+  }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", cache_request_started_at AS "requestAt",
+      wakeup_id AS "wakeupId", status
     FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
-      AND status IN ('completed', 'failed') AND started_at >= ${cutoff}
+      AND status IN ('completed', 'failed') AND cache_request_started_at BETWEEN ${cutoff} AND ${now}
     ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
-  // A warm ordinary opening bounds the ping's shorter input until the ping has its own measurement.
-  // A ping that missed and rewrote the block prices the next one, so a prefix that never matches stops.
   const sample = Option.getOrUndefined(decodeUsage(measured?.tokens));
-  // An unfinished request can cost a full rewrite; even certainty cannot justify repeating it.
-  const priced = sample !== undefined && (sample.cost !== null || measured?.status === "completed");
-  if (!priced && measured !== undefined && measured.endedAt >= part.lastTurnAt) return undefined;
-  const ping = priced ? costUnits(sample) : gaps.warmCost + 5;
+  let price =
+    sample !== undefined && (sample.cost !== null || measured?.status === "completed")
+      ? costUnits(sample)
+      : undefined;
+  if (measured?.status === "completed" && price !== undefined && price > rewrite) {
+    const [previous] = yield* sql<{ kind: string; status: string; tokens: string | null }>`
+      SELECT kind, status, tokens_json AS tokens FROM kin_wakeups
+      WHERE cache_part = ${part.fingerprint} AND cache_request_started_at >= ${cutoff}
+        AND (cache_request_started_at, wakeup_id) < (${measured.requestAt}, ${measured.wakeupId})
+      ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
+    const prior =
+      previous?.kind === "upkeep" && previous.status === "completed"
+        ? Option.getOrUndefined(decodeUsage(previous.tokens))
+        : undefined;
+    if (prior === undefined || costUnits(prior) <= rewrite) price = undefined;
+  }
+  // A lone miss or unpriced failure waits for a newer turn before using the warm-opening estimate.
+  if (price === undefined && measured !== undefined && measured.endedAt >= part.lastTurnAt)
+    return undefined;
+  const ping = price ?? gaps.warmCost + 5;
   const share = gaps.ended / gaps.atRisk;
   return share >= ping / rewrite ? { share, coldRead: gaps.coldRead } : undefined;
 });
@@ -144,7 +161,7 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
       return (
         active !== undefined &&
         input.current(part) === part.fingerprint &&
-        !(yield* budget.admit(part.orgId, "P1")).atLimit
+        (yield* budget.admit(part.orgId, "P4")).allowed
       );
     });
     if (!(yield* stillDue)) continue;
@@ -188,7 +205,8 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
                 providerTurnId: wakeupId,
                 turnTokenUsage: {
                   usageScope: "main_agent",
-                  usageStatus: "complete",
+                  usageStatus:
+                    sent.status === "failed" && sent.usage.cost === null ? "partial" : "complete",
                   hasSubagents: false,
                   inputTokens: input + read + written,
                   cachedInputTokens: read,

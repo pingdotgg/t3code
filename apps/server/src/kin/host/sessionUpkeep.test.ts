@@ -74,6 +74,7 @@ const seed = Effect.fn("UpkeepTest.seed")(function* (gaps: ReadonlyArray<number>
 });
 
 const usage = { read: 31_000, written: 100, input: 4, output: 1, cost: 0.008 };
+const miss = { read: 16_000, written: 19_000, input: 4, output: 1, cost: 0.16 };
 const run = (
   overrides: {
     fingerprint?: string;
@@ -187,23 +188,31 @@ it.effect("accepts a measured cost exactly equal to the chance-weighted rewrite"
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("a ping that rewrote the block prices the next one", () =>
+it.effect.each([
+  ["one miss, then a newer real turn", [miss], -2 * 24 * 60, true],
+  ["one miss, no newer real turn", [miss], -25, false],
+  ["two misses in a row despite newer real turns", [miss, miss], -2 * 24 * 60, false],
+  ["two misses outside of fourteen days", [miss, miss], -15 * 24 * 60, true],
+  ["a miss, a hit, and a miss, then a newer turn", [miss, usage, miss], -2 * 24 * 60, true],
+  ["a miss, a real turn, and a miss, then a newer turn", [miss, miss], null, true],
+] as const)("prices recent keep-warm history: %s", ([, pings, minutesAgo, due]) =>
   Effect.gen(function* () {
     yield* seed([10, ...Array<number>(20).fill(65)]);
     const sql = yield* SqlClient.SqlClient;
-    const missed = JSON.stringify({
-      read: 16_000,
-      written: 19_000,
-      input: 4,
-      output: 1,
-      cost: 0.16,
-    });
-    yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+    const [turn] = yield* sql<{ at: number }>`SELECT cache_request_started_at AS at FROM kin_wakeups
+      WHERE wakeup_id = 'turn-10'`;
+    for (const [index, ping] of pings.entries()) {
+      const at =
+        minutesAgo === null
+          ? turn!.at + (index === 0 ? -1 : 1)
+          : now + (minutesAgo + index) * minute;
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
         status, event_ids, kind, tokens_json, last_request_at, cache_part, cache_request_started_at)
-      VALUES ('kin-upkeep:missed', ${orgId}, ${agentId}, ${model}, ${now - 2 * 60 * minute},
-        ${now - 2 * 60 * minute}, 'completed', '[]', 'upkeep', ${missed}, ${now - 2 * 60 * minute},
-        ${part.fingerprint}, ${now - 2 * 60 * minute})`;
-    assert.deepEqual(yield* run(), []);
+        VALUES (${`historical-request-${index}`}, ${orgId}, ${agentId}, ${model}, ${at}, ${at},
+          'completed', '[]', 'upkeep', ${JSON.stringify(ping)}, ${at},
+          ${part.fingerprint}, ${at})`;
+    }
+    assert.deepEqual(yield* run(), due ? [part.fingerprint] : []);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -225,8 +234,8 @@ it.effect("a ping's cost reaches the day's spend exactly once", () =>
       leadUnits: 3208,
       ownerUnits: 3208,
       teammateUnits: 0,
-      inputTokens: 31104,
-      cachedInputTokens: 31000,
+      inputTokens: 0,
+      cachedInputTokens: 0,
     });
     assert.deepEqual((yield* budget.get(orgId)).leads, [
       { agentId, name: "Zoya", leadUnits: 3208 },
@@ -235,22 +244,65 @@ it.effect("a ping's cost reaches the day's spend exactly once", () =>
     yield* run();
     assert.deepEqual(yield* sql`SELECT units FROM kin_budget_charges`, [{ units: 3208 }]);
     assert.equal((yield* budget.get(orgId)).leadUnits, 3208);
+    yield* budget.charge({
+      orgId,
+      wakeupId: KinWakeupId.make("turn-21"),
+      usage: [
+        {
+          providerTurnId: "turn-21",
+          turnTokenUsage: {
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 100,
+            cachedInputTokens: 25,
+            outputTokens: 0,
+          },
+        },
+      ],
+    });
+    assert.include(yield* budget.get(orgId), {
+      inputTokens: 100,
+      cachedInputTokens: 25,
+      leadUnits: 3285.5,
+    });
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("does not send while the owner's lead limit is reached", () =>
+it.effect("leaves the last sliver for a real turn when lowest priority is refused", () =>
   Effect.gen(function* () {
     yield* seed([10, ...Array<number>(20).fill(65)]);
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":100,"workerUnits":null}')`;
+    yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":4000,"workerUnits":null}')`;
     const budget = yield* Budget.KinBudget;
     const { day } = yield* budget.get(orgId);
-    yield* sql`UPDATE kin_budget SET lead_units = 100 WHERE org_id = ${orgId} AND day = ${day}`;
+    yield* sql`UPDATE kin_budget SET lead_units = 3999 WHERE org_id = ${orgId} AND day = ${day}`;
+    assert.isTrue((yield* budget.admit(orgId, "P1")).allowed, "a real turn could already run");
     assert.deepEqual(yield* run(), []);
+    assert.isTrue((yield* budget.admit(orgId, "P1")).allowed, "the ping must not hold the turn");
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("rechecks spend if the budget fills while the ping is preparing", () =>
+it.effect(
+  "with budget to spare, a full rewrite leaves real turns and scheduled tasks admitted",
+  () =>
+    Effect.gen(function* () {
+      yield* seed([10, ...Array<number>(20).fill(65)]);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_budget_limits (org_id, limits_json) VALUES (${orgId}, '{"leadUnits":100000,"workerUnits":null}')`;
+      const budget = yield* Budget.KinBudget;
+      const { day } = yield* budget.get(orgId);
+      yield* sql`UPDATE kin_budget SET lead_units = 50000 WHERE org_id = ${orgId} AND day = ${day}`;
+      assert.deepEqual(yield* run({ outcome: { status: "completed", usage: miss } }), [
+        part.fingerprint,
+      ]);
+      assert.equal((yield* budget.get(orgId)).leadUnits, 70608);
+      assert.isTrue((yield* budget.admit(orgId, "P1")).allowed);
+      assert.isTrue((yield* budget.admit(orgId, "P2")).allowed);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rechecks lowest priority at exactly 30% left after preparing a ping", () =>
   Effect.gen(function* () {
     yield* seed([10, ...Array<number>(20).fill(65)]);
     const sql = yield* SqlClient.SqlClient;
@@ -262,9 +314,9 @@ it.effect("rechecks spend if the budget fills while the ping is preparing", () =
       enabled: true,
       placement: "leadingBlock",
       current: () => part.fingerprint,
-      ping: Effect.fn("UpkeepTest.prepareAtLimit")(function* (_, stillDue) {
+      ping: Effect.fn("UpkeepTest.prepareAtThreshold")(function* (_, stillDue) {
         prepared = true;
-        yield* sql`UPDATE kin_budget SET lead_units = 100 WHERE org_id = ${orgId} AND day = ${day}`.pipe(
+        yield* sql`UPDATE kin_budget SET lead_units = 70 WHERE org_id = ${orgId} AND day = ${day}`.pipe(
           Effect.orDie,
         );
         assert.isFalse(yield* stillDue);
@@ -354,8 +406,9 @@ it.effect.each([false, true])("keeps exactly the recorded usage at timeout (know
     ]);
     const sql = yield* SqlClient.SqlClient;
     assert.deepEqual(
-      yield* sql`SELECT units FROM kin_budget_charges`,
-      known ? [{ units: 3208 }] : [],
+      yield* sql`SELECT units, json_extract(tokens_json, '$[0].turnTokenUsage.usageStatus') AS status
+        FROM kin_budget_charges`,
+      known ? [{ units: 3208, status: "partial" }] : [],
     );
     yield* TestClock.adjust("5 minutes");
     assert.deepEqual(yield* run(), []);
