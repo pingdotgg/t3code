@@ -487,8 +487,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       // Older servers decode the missing setting as false, so true also proves the method exists.
       props.serverConfig?.settings.promptSuggestionsEnabled === true,
   );
-  // After /clear the next message starts a session that cannot see what the suggestion refers to.
+  // The editor shows its placeholder only while the draft is empty, whitespace included. After
+  // /clear the next message starts a session that cannot see what the suggestion refers to.
   const offeredPromptSuggestion =
+    draftMessage.length === 0 &&
     !hasContent &&
     !props.activeThreadBusy &&
     !showStopAction &&
@@ -501,10 +503,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const acceptPromptSuggestion = async () => {
     const suggestion = offeredPromptSuggestion;
     if (suggestion === null) return;
-    // The tap can commit a pending autocorrection; text it leaves in the draft wins.
+    // The tap can commit a pending autocorrection; text it leaves in the draft wins. Write the
+    // draft checked here: a queued edit can become the active draft during the flush.
     await inputRef.current?.flushPendingInput();
-    if (getComposerDraftSnapshot(composerDraftKey).text.trim() !== "") return;
-    onChangeDraftMessage(suggestion);
+    if (getComposerDraftSnapshot(composerDraftKey).text !== "") return;
+    setComposerDraftText(composerDraftKey, suggestion);
     composerMenu.onSelectionChange({ start: suggestion.length, end: suggestion.length });
   };
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
