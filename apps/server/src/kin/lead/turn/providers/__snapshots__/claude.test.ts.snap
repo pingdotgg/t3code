@@ -1,27 +1,27 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`no seat sends snapshot: false and every seat's other options match > bills 1`] = `"f6e2b26deaaca95a1ed3dfd7fd31efbd280a37b9edb45cd3531e6b95c975bd59"`;
+exports[`every seat's options match Kin byte for byte > bills 1`] = `"f6e2b26deaaca95a1ed3dfd7fd31efbd280a37b9edb45cd3531e6b95c975bd59"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > bills without lookup 1`] = `"dea120a0339e00badd830c015ee3ffd4123b8fb418c4638def66242b706b1326"`;
+exports[`every seat's options match Kin byte for byte > bills without lookup 1`] = `"dea120a0339e00badd830c015ee3ffd4123b8fb418c4638def66242b706b1326"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > delegated 1`] = `"bedb0c0da98aea45f5f50134e988ae1cb0ce4d632d04fc107b0f4a95171ce0a1"`;
+exports[`every seat's options match Kin byte for byte > delegated 1`] = `"bedb0c0da98aea45f5f50134e988ae1cb0ce4d632d04fc107b0f4a95171ce0a1"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > delegated without lookup 1`] = `"36bafc5e1ea26776fd299fd6366093b49d6f59922a4b7d57b5d5205789c0e0b1"`;
+exports[`every seat's options match Kin byte for byte > delegated without lookup 1`] = `"36bafc5e1ea26776fd299fd6366093b49d6f59922a4b7d57b5d5205789c0e0b1"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > dream 1`] = `"7a15b18823863542dfbb28ceb5fbb88fde6a2f57d15b70d911ac1f4d0e5854e6"`;
+exports[`every seat's options match Kin byte for byte > dream 1`] = `"7a15b18823863542dfbb28ceb5fbb88fde6a2f57d15b70d911ac1f4d0e5854e6"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > owner with lookup 1`] = `"1312ed75cc2e2c7adccc7a975d770d7e9caa8b7a372b91bd729160852385edc2"`;
+exports[`every seat's options match Kin byte for byte > owner with lookup 1`] = `"1312ed75cc2e2c7adccc7a975d770d7e9caa8b7a372b91bd729160852385edc2"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > owner without lookup 1`] = `"442949d6aa1cd8216ed9695a101421b4e355f08757f84bd6ebcdaca057cc9cc3"`;
+exports[`every seat's options match Kin byte for byte > owner without lookup 1`] = `"442949d6aa1cd8216ed9695a101421b4e355f08757f84bd6ebcdaca057cc9cc3"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > review 1`] = `"90995326033ef19b4912f51363a352e11386aa50de29cd713321a53bb8468270"`;
+exports[`every seat's options match Kin byte for byte > review 1`] = `"90995326033ef19b4912f51363a352e11386aa50de29cd713321a53bb8468270"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > review without lookup 1`] = `"c7de967d5f40ad980280b01458f9fb59f20f7e083b40713482403373bd11e555"`;
+exports[`every seat's options match Kin byte for byte > review without lookup 1`] = `"c7de967d5f40ad980280b01458f9fb59f20f7e083b40713482403373bd11e555"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > shared 1`] = `"3219a5dd7128ec91a9efe6d169114195f2ac39828519e0881d9395194c1723fa"`;
+exports[`every seat's options match Kin byte for byte > shared 1`] = `"c1a5bfe850c86c499896d32107962516b6501883211fcf35ab81f7fb14351c9c"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > shared without lookup 1`] = `"e9290b472c303741e264a451c0d130f9bb06ecb79d674bd6cde21cb468bf3bfe"`;
+exports[`every seat's options match Kin byte for byte > shared without lookup 1`] = `"c779b0f46672c3e6216ccc35897acf10cc72b77286c9b8ea4c8a307c060f87fd"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > triage 1`] = `"03d7ea3a6d179fd4d4cfa28feb034a7d2f44c6419e923888cdddcb3bacabb6d0"`;
+exports[`every seat's options match Kin byte for byte > triage 1`] = `"03d7ea3a6d179fd4d4cfa28feb034a7d2f44c6419e923888cdddcb3bacabb6d0"`;
 
-exports[`no seat sends snapshot: false and every seat's other options match > triage without lookup 1`] = `"b6a09f0aa1544a0510123e30be041227ede006e0eec6d2f49e7dee230b737989"`;
+exports[`every seat's options match Kin byte for byte > triage without lookup 1`] = `"b6a09f0aa1544a0510123e30be041227ede006e0eec6d2f49e7dee230b737989"`;
