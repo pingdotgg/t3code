@@ -8,3 +8,15 @@ it("keeps a model download below 100 percent while preparing", () => {
     "Downloading model 99%",
   );
 });
+
+it("says a pressed Send goes out once the words are in", () => {
+  const transcribing = { phase: "transcribing", error: null, errorAction: null } as const;
+  const cleaning = { phase: "post-processing", error: null, errorAction: null } as const;
+  expect(resolveSpeechPresentation(transcribing, null).status).toBe("Transcribing…");
+  expect(resolveSpeechPresentation(transcribing, null, undefined, true).status).toBe(
+    "Transcribing, then sending…",
+  );
+  expect(resolveSpeechPresentation(cleaning, null, undefined, true).status).toBe(
+    "Cleaning up, then sending…",
+  );
+});

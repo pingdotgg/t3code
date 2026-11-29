@@ -3,7 +3,12 @@ import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { isInFlight, needsPhone, type VoiceOutboxItem } from "./voiceOutbox";
+import {
+  isInFlight,
+  needsPhone,
+  type VoiceItemProgress,
+  type VoiceOutboxItem,
+} from "./voiceOutbox";
 
 export const VOICE_MESSAGE_LABEL = "Voice message";
 
@@ -73,11 +78,64 @@ function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): st
     : resolve(msg("Uploaded, waiting to transcribe"));
 }
 
+/** The service reports its failures in English and in its own terms; these two are common. */
+function voiceFailureLabel(error: string | null, resolve: MessageResolver): string {
+  if (error === null) return resolve(msg("Transcription failed"));
+  if (error.startsWith("Too quiet or noisy")) {
+    return resolve(msg("Too quiet or noisy to understand. Retry to transcribe it anyway."));
+  }
+  if (error.startsWith("every engine failed")) {
+    return resolve(msg("Your computer could not transcribe it. The audio is kept, retry later."));
+  }
+  return error;
+}
+
 export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver = m): string {
   if (item.phase === "no-speech") return resolve(msg("No speech found in the recording"));
-  if (item.phase === "failed") return item.error ?? resolve(msg("Transcription failed"));
+  if (item.phase === "failed") return voiceFailureLabel(item.error, resolve);
   if (item.remoteStatus === "sending") return resolve(msg("Sending message"));
   return voiceProgressLabel(item, resolve);
+}
+
+export type VoiceProgressDisplay = {
+  /** Null while nothing can be measured: the view shows a spinner instead of a bar. */
+  readonly fraction: number | null;
+  readonly detail: string | null;
+};
+
+const NO_PROGRESS: VoiceProgressDisplay = { fraction: null, detail: null };
+
+/**
+ * The bar belongs to the phase it measures: an upload's bytes, or the transcription estimate.
+ * A report from another phase (the poll lags a step behind) shows nothing rather than a wrong bar.
+ */
+export function voiceProgressDisplay(
+  item: VoiceOutboxItem,
+  progress: VoiceItemProgress | null,
+  resolve: MessageResolver = m,
+): VoiceProgressDisplay {
+  if (!progress || !isInFlight(item)) return NO_PROGRESS;
+  // The recording is safe either way; this only says why nothing moves.
+  if (progress.stage === "unreachable") {
+    return { fraction: null, detail: resolve(msg("No connection, trying again")) };
+  }
+  const percent = Math.floor(progress.fraction * 100);
+  if (progress.stage === "uploading") {
+    return item.phase === "uploading"
+      ? { fraction: progress.fraction, detail: resolve(msg("{percent}%", { percent })) }
+      : NO_PROGRESS;
+  }
+  if (item.phase !== "processing" || item.remoteStatus !== "transcribing") return NO_PROGRESS;
+  const seconds = progress.remainingSeconds;
+  const detail =
+    seconds <= 0
+      ? resolve(msg("{percent}%", { percent }))
+      : seconds < 60
+        ? resolve(msg("{percent}% · {seconds} s left", { percent, seconds }))
+        : resolve(
+            msg("{percent}% · {minutes} min left", { percent, minutes: Math.ceil(seconds / 60) }),
+          );
+  return { fraction: progress.fraction, detail };
 }
 
 export type ThreadVoiceStatus = "uploading" | "transcribing" | "failed";

@@ -21,6 +21,8 @@ export function resolveSpeechPresentation(
   state: VoiceInputState,
   progress: DownloadProgress,
   resolve: MessageResolver = m,
+  /** Send was pressed while dictating: say that the message goes out by itself. */
+  submissionQueued = false,
 ): { status: string | null; active: boolean } {
   switch (state.phase) {
     case "idle":
@@ -47,9 +49,19 @@ export function resolveSpeechPresentation(
         active: true,
       };
     case "transcribing":
-      return { status: resolve(msg("Transcribing…")), active: true };
+      return {
+        status: submissionQueued
+          ? resolve(msg("Transcribing, then sending…"))
+          : resolve(msg("Transcribing…")),
+        active: true,
+      };
     case "post-processing":
-      return { status: resolve(msg("Cleaning up…")), active: true };
+      return {
+        status: submissionQueued
+          ? resolve(msg("Cleaning up, then sending…"))
+          : resolve(msg("Cleaning up…")),
+        active: true,
+      };
   }
 }
 
@@ -166,6 +178,10 @@ export function ComposerSpeechRecordingPill(props: {
   onStop(): void;
   onCancel(): void;
   onSkipPostProcessing(): void;
+  /** True while a pressed Send waits for the transcript. */
+  submissionQueued?: boolean;
+  /** Keeps the words in the draft instead of sending them. */
+  onKeepAsDraft?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -185,12 +201,19 @@ export function ComposerSpeechRecordingPill(props: {
       />
     );
   }
-  const presentation = resolveSpeechPresentation(props.state, props.progress, m);
+  const presentation = resolveSpeechPresentation(
+    props.state,
+    props.progress,
+    m,
+    props.submissionQueued ?? false,
+  );
   if (!presentation.active) return null;
   const recording = phase === "recording";
   const starting = phase === "preparing" && props.progress === null;
   const showRecordingLayout = starting || recording;
-  const trailing = showRecordingLayout || phase === "post-processing";
+  const canKeepAsDraft =
+    props.submissionQueued === true && props.onKeepAsDraft !== undefined && !showRecordingLayout;
+  const trailing = showRecordingLayout || phase === "post-processing" || canKeepAsDraft;
 
   return (
     <VoiceInputPill size={props.size}>
@@ -235,6 +258,20 @@ export function ComposerSpeechRecordingPill(props: {
           </>
         )}
       </div>
+      {canKeepAsDraft ? (
+        <Button
+          type="button"
+          size={compact ? "xs" : "sm-pill"}
+          variant="ghost"
+          onPointerDown={keepFocus}
+          onClick={props.onKeepAsDraft}
+          className="shrink-0"
+        >
+          {gt("Don't send", {
+            $context: "keeps a dictated message in the draft instead of sending it",
+          })}
+        </Button>
+      ) : null}
       {phase === "post-processing" ? (
         <Button
           type="button"

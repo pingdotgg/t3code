@@ -5,7 +5,7 @@ import { writeFileAtomically } from "../../lib/atomic-file";
 import { enqueueVoiceUpload } from "../../native/voiceUpload";
 import type { VoiceServers } from "./voiceAccess";
 import type { VoiceLiveClient } from "./voiceLivePreview";
-import type { VoiceJob, VoiceServerClient } from "./voiceOutbox";
+import type { VoiceJob, VoiceProgress, VoiceServerClient } from "./voiceOutbox";
 import { voiceOutboxAudioFile, voiceOutboxMetaFile } from "./voiceOutboxStore";
 
 /** The one service of app versions before every host had its own; read once to migrate. */
@@ -101,7 +101,15 @@ export function createVoiceServerClient(
       }),
     fetchJob: async (id) => {
       const response = await fetch(`${config.url}/v1/jobs/${id}`);
-      if (response.status === 404) return null;
+      if (response.status === 404) {
+        // A service still receiving the upload says how much arrived; older ones say nothing.
+        const body = (await response.json().catch(() => null)) as {
+          readonly progress?: VoiceProgress;
+        } | null;
+        return body?.progress?.stage === "uploading"
+          ? { status: "receiving", progress: body.progress }
+          : null;
+      }
       if (!response.ok) throw new Error(`Voice server status failed: ${response.status}`);
       return (await response.json()) as VoiceJob;
     },

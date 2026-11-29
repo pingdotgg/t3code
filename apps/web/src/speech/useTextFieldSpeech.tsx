@@ -94,6 +94,8 @@ export function TextFieldSpeechControls({
         onStop={() => void speech.stop()}
         onCancel={speech.cancel}
         onSkipPostProcessing={speech.skipPostProcessing}
+        submissionQueued={speech.submissionQueued}
+        onKeepAsDraft={speech.keepAsDraft}
       />
       {speech.available ? (
         <ComposerSpeechButton

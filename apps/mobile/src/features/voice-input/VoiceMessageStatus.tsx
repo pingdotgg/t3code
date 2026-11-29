@@ -1,5 +1,6 @@
 import { T, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
+import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -7,8 +8,28 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import type { VoiceOutboxItem } from "./voiceOutbox";
-import { useVoiceOutboxItems, voiceOutbox } from "./voiceOutboxRuntime";
-import { voiceItemLabel } from "./voiceThreadMessages";
+import { useVoiceOutboxItems, useVoiceProgress, voiceOutbox } from "./voiceOutboxRuntime";
+import { voiceItemLabel, voiceProgressDisplay } from "./voiceThreadMessages";
+
+/** Eases to each new report; nothing repaints between polls. */
+function VoiceProgressMeter(props: { readonly fraction: number; readonly compact: boolean }) {
+  const fill = useAnimatedStyle(() => ({
+    width: withTiming(`${Math.round(Math.max(0.03, props.fraction) * 100)}%`, {
+      duration: 450,
+      reduceMotion: ReduceMotion.System,
+    }),
+  }));
+  return (
+    <View
+      className={cn("h-1 overflow-hidden rounded-full bg-subtle", compact(props.compact))}
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Reanimated.View className="h-full rounded-full bg-primary" style={fill} />
+    </View>
+  );
+}
+
+const compact = (isCompact: boolean) => (isCompact ? "w-10" : "w-16");
 
 /** Where a recording stands, with the ways out once it stopped by itself or while it uploads. */
 export function VoiceItemStatus(props: {
@@ -18,7 +39,9 @@ export function VoiceItemStatus(props: {
   const gt = useGT();
   const messages = useMessages();
   const { item, compact = false } = props;
+  const progress = voiceProgressDisplay(item, useVoiceProgress(item.id), messages);
   const settled = item.phase === "no-speech" || item.phase === "failed";
+  const label = voiceItemLabel(item, messages);
   const dismiss = () => {
     if (item.phase !== "uploading") {
       void voiceOutbox.dismiss(item.id);
@@ -36,8 +59,13 @@ export function VoiceItemStatus(props: {
   const textSize = compact ? "text-xs" : "text-sm";
   return (
     <View className={cn("min-w-0 shrink flex-row items-center", compact ? "gap-1.5" : "gap-2")}>
-      {settled ? null : <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />}
+      {settled ? null : progress.fraction === null ? (
+        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+      ) : (
+        <VoiceProgressMeter compact={compact} fraction={progress.fraction} />
+      )}
       <Text
+        accessibilityLabel={progress.detail ? `${label}, ${progress.detail}` : undefined}
         accessibilityLiveRegion="polite"
         className={cn(
           "min-w-0 shrink font-t3-medium",
@@ -46,7 +74,10 @@ export function VoiceItemStatus(props: {
         )}
         numberOfLines={2}
       >
-        {voiceItemLabel(item, messages)}
+        {label}
+        {progress.detail ? (
+          <Text className="tabular-nums text-foreground-secondary">{` · ${progress.detail}`}</Text>
+        ) : null}
       </Text>
       {item.phase === "failed" ? (
         <Pressable
