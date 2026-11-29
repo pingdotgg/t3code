@@ -2865,7 +2865,7 @@
   "357744d0008a479d": "Désactiver la fusion automatique",
   "86522c53dd8e09d1": "En cours…",
   "f33696668b3a710f": "Reconnectez-vous pour fusionner",
-  "856d33dd50059360": "{count, plural, one {{label}, {count} couche de pile jusqu’à '#'{number}} other {{label}, {count} couches de pile jusqu’à '#'{number}}}",
+  "d686b4f94fa6c0cd": "{count, plural, one {{label}, {count} couche de pile jusqu’à '#'{number}} other {{label}, {count} couches de pile jusqu’à '#'{number}}}",
   "824af344a2f36c1b": "Options de fusion",
   "e1c256405d49078b": "Relancer la recherche de la pile",
   "8a764f8701428728": "Chargement des détails de la pull request",
