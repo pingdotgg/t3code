@@ -431,7 +431,7 @@ export async function openDocument(
           }
         }
         return {
-          name: table.attrs["table:name"] || undefined,
+          name: table.attrs["table:name"]?.trim() ? table.attrs["table:name"] : undefined,
           rows,
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
@@ -474,7 +474,7 @@ export async function openDocument(
   for (const page of pages) {
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
-      title: page.attrs["draw:name"] || undefined,
+      title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
       html: odfNotes.length
         ? `${html}${boundedMarkup("<hr>")}${odfNotes.splice(0).join("")}`
         : html,
