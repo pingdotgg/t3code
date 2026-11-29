@@ -22,16 +22,21 @@ vi.mock("./VoiceInputProvider", () => ({
 import { useVoiceInputController } from "./useVoiceInputController";
 import { VoiceInputSession } from "./voiceInputSession";
 
-function Composer(props: { readonly hidden: boolean }) {
-  useVoiceInputController({
+function Composer(props: {
+  readonly hidden: boolean;
+  readonly onStart?: (start: () => void) => void;
+}) {
+  const voice = useVoiceInputController({
     ownerKey: "thread-1",
     label: "Thread",
+    href: "/threads/env/thread-1",
     readDraftMessage: () => "",
     selection: { start: 0, end: 0 },
     hidden: props.hidden,
     onChangeDraftMessage: () => {},
     onChangeSelection: () => {},
   });
+  props.onStart?.(voice.start);
   return null;
 }
 
@@ -58,7 +63,9 @@ function setup() {
   const root = createRoot(document.createElement("div"));
   return {
     isFocused: () => session.getSnapshot().focusedOwners.has("thread-1"),
-    render: (hidden: boolean) => act(() => root.render(<Composer hidden={hidden} />)),
+    session,
+    render: (hidden: boolean, onStart?: (start: () => void) => void) =>
+      act(() => root.render(<Composer hidden={hidden} onStart={onStart} />)),
     [Symbol.dispose]: () => {
       act(() => root.unmount());
       session.dispose();
@@ -79,4 +86,16 @@ it("unfocuses a hidden composer so the global dictation controls can show", () =
 
   voice.render(false);
   expect(voice.isFocused()).toBe(true);
+});
+
+// The pill outside the chat links back to it, and offers Send only where the voice service sends.
+it("gives a dictation the way back to its chat, and no send without a voice service", async () => {
+  using voice = setup();
+  let start = () => {};
+  voice.render(false, (next) => {
+    start = next;
+  });
+  await act(async () => start());
+  expect(voice.session.href).toBe("/threads/env/thread-1");
+  expect(voice.session.canSend()).toBe(false);
 });

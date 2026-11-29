@@ -22,6 +22,10 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly handoff?: VoiceRecordingHandoff | null;
+  /** App link to the screen this dictation belongs to, for returning to it from elsewhere. */
+  readonly href?: string;
+  /** Whether finishing with "send" sends the message instead of filling the draft. */
+  readonly canSend?: () => boolean;
 };
 
 export type VoiceInputSnapshot = {
@@ -108,6 +112,14 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  get href(): string | null {
+    return this.target?.href ?? null;
+  }
+
+  canSend(): boolean {
+    return this.target?.canSend?.() ?? false;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {

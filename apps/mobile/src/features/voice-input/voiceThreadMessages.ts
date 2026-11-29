@@ -100,10 +100,20 @@ export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver =
 export type VoiceProgressDisplay = {
   /** Null while nothing can be measured: the view shows a spinner instead of a bar. */
   readonly fraction: number | null;
-  readonly detail: string | null;
+  /** "42%", in a column of its own so the label beside it never moves. */
+  readonly percent: string | null;
+  /** "8 s left", likewise in its own column. */
+  readonly remaining: string | null;
+  /** Why nothing moves, in place of the numbers. */
+  readonly notice: string | null;
 };
 
-const NO_PROGRESS: VoiceProgressDisplay = { fraction: null, detail: null };
+const NO_PROGRESS: VoiceProgressDisplay = {
+  fraction: null,
+  percent: null,
+  remaining: null,
+  notice: null,
+};
 
 /**
  * The bar belongs to the phase it measures: an upload's bytes, or the transcription estimate.
@@ -117,25 +127,23 @@ export function voiceProgressDisplay(
   if (!progress || !isInFlight(item)) return NO_PROGRESS;
   // The recording is safe either way; this only says why nothing moves.
   if (progress.stage === "unreachable") {
-    return { fraction: null, detail: resolve(msg("No connection, trying again")) };
+    return { ...NO_PROGRESS, notice: resolve(msg("No connection, trying again")) };
   }
-  const percent = Math.floor(progress.fraction * 100);
+  const percent = resolve(msg("{percent}%", { percent: Math.floor(progress.fraction * 100) }));
   if (progress.stage === "uploading") {
     return item.phase === "uploading"
-      ? { fraction: progress.fraction, detail: resolve(msg("{percent}%", { percent })) }
+      ? { ...NO_PROGRESS, fraction: progress.fraction, percent }
       : NO_PROGRESS;
   }
   if (item.phase !== "processing" || item.remoteStatus !== "transcribing") return NO_PROGRESS;
   const seconds = progress.remainingSeconds;
-  const detail =
+  const remaining =
     seconds <= 0
-      ? resolve(msg("{percent}%", { percent }))
+      ? null
       : seconds < 60
-        ? resolve(msg("{percent}% · {seconds} s left", { percent, seconds }))
-        : resolve(
-            msg("{percent}% · {minutes} min left", { percent, minutes: Math.ceil(seconds / 60) }),
-          );
-  return { fraction: progress.fraction, detail };
+        ? resolve(msg("{seconds} s left", { seconds }))
+        : resolve(msg("{minutes} min left", { minutes: Math.ceil(seconds / 60) }));
+  return { ...NO_PROGRESS, fraction: progress.fraction, percent, remaining };
 }
 
 export type ThreadVoiceStatus = "uploading" | "transcribing" | "failed";
@@ -177,7 +185,10 @@ export const voiceItemSteers = (item: VoiceOutboxItem) =>
 export const canToggleVoiceSteering = (item: VoiceOutboxItem, agentAcceptsSteering: boolean) =>
   item.remoteStatus !== "sending" && (agentAcceptsSteering || voiceItemSteers(item));
 
-/** While the agent works these would queue behind it, so they show there and not in the chat. */
+/**
+ * While the agent works, a recording that will queue behind it shows in the queue. One that steers
+ * the agent stays in the chat as a pending message: it goes in as soon as its words are there.
+ */
 export function voiceQueueItems(
   items: ReadonlyArray<VoiceOutboxItem>,
   threadKey: string,
@@ -185,7 +196,11 @@ export function voiceQueueItems(
 ): ReadonlyArray<VoiceOutboxItem> {
   if (!agentBusy) return [];
   return items.filter(
-    (item) => item.ownerKey === threadKey && isSentVoiceItem(item) && isInFlight(item),
+    (item) =>
+      item.ownerKey === threadKey &&
+      isSentVoiceItem(item) &&
+      isInFlight(item) &&
+      !voiceItemSteers(item),
   );
 }
 

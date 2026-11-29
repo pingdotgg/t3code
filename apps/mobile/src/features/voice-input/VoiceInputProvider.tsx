@@ -239,6 +239,8 @@ export function useGlobalVoiceInput() {
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
+    href: session.href,
+    canSend: session.canSend(),
     stop: () => session.controller.stop(),
     send: () => session.controller.stop("send"),
     cancel: () => session.controller.cancel(),

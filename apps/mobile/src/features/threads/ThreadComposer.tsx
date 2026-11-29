@@ -452,6 +452,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt("Untitled thread"),
+    ...(props.isDraft
+      ? {}
+      : {
+          href: `/threads/${encodeURIComponent(props.environmentId)}/${encodeURIComponent(props.selectedThread.id)}`,
+        }),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,
     serverTarget: {
