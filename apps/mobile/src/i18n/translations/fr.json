@@ -5818,5 +5818,10 @@
   "7385ca17ce898a69": "Sous-agents en cours",
   "f1fe5ff1f4c8bef4": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage.",
   "0d42104c6921fb4a": "Une ligne",
-  "c799f2ecb8c6429a": "Sur deux lignes"
+  "c799f2ecb8c6429a": "Sur deux lignes",
+  "8c6a3ffe43dae6da": "Économie de batterie",
+  "d03fe37bf2f2eeb3": "Économiser la batterie en arrière-plan",
+  "424a9796c9f38ac8": "Ferme les connexions de ce téléphone aux serveurs après 30 secondes en arrière-plan et indique à vos machines quand l’économiseur de batterie est activé pour qu’elles mettent en pause le travail en arrière-plan. Rouvrir l’app rétablit la connexion. Les notifications arrivent toujours.",
+  "ba0963c7d1a8335b": "économie de batterie",
+  "20bfe4d123b19bf0": "connexions en arrière-plan"
 }

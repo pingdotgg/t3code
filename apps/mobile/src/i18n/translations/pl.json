@@ -5826,5 +5826,10 @@
   "7385ca17ce898a69": "Działające podagenty",
   "f1fe5ff1f4c8bef4": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
   "0d42104c6921fb4a": "Jedna linia",
-  "c799f2ecb8c6429a": "Zawijaj do dwóch linii"
+  "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
+  "8c6a3ffe43dae6da": "Oszczędzanie baterii",
+  "d03fe37bf2f2eeb3": "Oszczędzaj baterię w tle",
+  "424a9796c9f38ac8": "Zamyka połączenia tego telefonu z serwerami po 30 sekundach w tle i informuje Twoje maszyny, gdy Oszczędzanie baterii jest włączone, aby mogły wstrzymać pracę w tle. Ponowne otwarcie aplikacji przywraca połączenie. Powiadomienia nadal docierają.",
+  "ba0963c7d1a8335b": "oszczędzanie baterii",
+  "20bfe4d123b19bf0": "połączenia w tle"
 }
