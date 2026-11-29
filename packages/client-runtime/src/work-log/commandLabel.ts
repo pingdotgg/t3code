@@ -347,6 +347,20 @@ type ShellQuote = '"' | "'" | "$'";
 
 const REDIRECTION_TOKEN_PREFIX = /^(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>]*|&>?)$/u;
 
+// Unlike PowerShell and fish, POSIX shells keep Unicode spaces such as U+00A0 in words.
+let posixWordRules = false;
+const isWordSeparator = (c: string) => (posixWordRules ? /[\t\n\v\f\r ]/u : /\s/u).test(c);
+
+function shellPayloadProgram(posix: boolean, script: string, depth: number, segments: number) {
+  const previous = posixWordRules;
+  posixWordRules = posix;
+  try {
+    return commandProgramNameInternal(script, depth + 1, "shell", segments);
+  } finally {
+    posixWordRules = previous;
+  }
+}
+
 function tokenizeShellCommand(command: string): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -493,7 +507,7 @@ function tokenizeShellCommand(command: string): string[] | null {
       current = "";
       tokenHasQuotes = false;
     }
-    if (/\s/u.test(character)) {
+    if (isWordSeparator(character)) {
       if (substitutionDepth > 0 || parameterExpansionDepth > 0) {
         current += character;
         tokenStarted = true;
@@ -697,7 +711,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (
       character === "#" &&
-      (index === 0 || /\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
+      (index === 0 || isWordSeparator(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
     ) {
       inComment = true;
       commentStart = index;
@@ -1053,7 +1067,7 @@ function windowsShellPayloadProgramName(
         : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
-    return commandProgramNameInternal(command, depth + 1, "shell", segmentsRemaining);
+    return shellPayloadProgram(false, command, depth, segmentsRemaining);
   };
 
   if (shell === "cmd" || shell === "cmd.exe") {
@@ -1504,7 +1518,7 @@ function parseCommandProgramName(
       if (scriptIndex !== null) {
         const script = tokens[scriptIndex];
         return script
-          ? commandProgramNameInternal(script, depth + 1, "shell", segmentsRemaining)
+          ? shellPayloadProgram(shellProgram !== "fish", script, depth, segmentsRemaining)
           : null;
       }
     }
