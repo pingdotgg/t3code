@@ -173,7 +173,8 @@ export declare class T3UIKit extends HybridObject {
   /**
    * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
    * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
-   * time, so showing another replaces it without calling the old `onDismiss`.
+   * time, so showing another replaces it without calling the old `onDismiss`. An empty
+   * `actionTitle` leaves out the button.
    */
   showToast(
     message: string,

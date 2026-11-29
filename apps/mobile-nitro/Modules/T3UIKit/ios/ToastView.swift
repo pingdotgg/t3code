@@ -84,6 +84,8 @@ final class ToastView: UIVisualEffectView {
       })
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
+    // An empty title is a notice without an action.
+    button.isHidden = actionTitle.isEmpty
 
     let row = UIStackView(arrangedSubviews: [icon, label, button])
     row.axis = .horizontal
