@@ -1340,10 +1340,11 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
   }).pipe(
-    // The desktop's CLI refuses to migrate a database an older running server owns.
+    // The desktop's CLI refuses to migrate a database an older running server owns; the CLI prints it on stdout.
     Effect.catchIf(
       (error): error is SshCommandError =>
-        error._tag === "SshCommandError" && error.stderr.includes("ServerOwnsDatabaseError"),
+        error._tag === "SshCommandError" &&
+        `${error.stdout ?? ""}\n${error.stderr}`.includes("ServerOwnsDatabaseError"),
       (cause) =>
         Effect.fail(
           new SshPairingError({

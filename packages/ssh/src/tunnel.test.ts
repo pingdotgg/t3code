@@ -661,14 +661,12 @@ describe("ssh tunnel scripts", () => {
   });
 
   it.effect("reports a CLI refused by an older running server as a version-skewed pairing", () => {
-    const stderr = new TextEncoder().encode(
-      "ServerOwnsDatabaseError: Another T3 Code process, usually a running server, owns /home/julius/.t3/userdata\n",
-    );
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed({
-        ...makeSuccessfulProcess(""),
+        ...makeSuccessfulProcess(
+          "ServerOwnsDatabaseError: Another T3 Code process, usually a running server, owns /home/julius/.t3/userdata\n",
+        ),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-        stderr: Stream.make(stderr),
       }),
     );
     return Effect.gen(function* () {
