@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp";
+import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp.ts";
 
 describe("formatMessageTimestamp", () => {
   const now = new Date(2026, 10, 8, 20, 0).getTime();

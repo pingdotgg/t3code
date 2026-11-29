@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
@@ -96,11 +97,9 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
   return shortDateTime;
 }
 
+/** apps/mobile's message timestamp: time for today, with the day and month before that. */
 export function formatMessageTime(iso: string): string {
-  const date = new Date(iso);
-  const hours = date.getHours();
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours % 12 === 0 ? 12 : hours % 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+  return formatMessageTimestamp(iso);
 }
 
 // apps/mobile's workRowSymbolName.

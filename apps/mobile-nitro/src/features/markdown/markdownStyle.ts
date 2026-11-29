@@ -114,11 +114,13 @@ export function markdownStyleJson(theme: Theme): string {
       CheckedTextColor: theme.foreground,
       CheckedStrikethrough: false,
     },
+    // The box takes the image's own aspect ratio up to MaxHeight, like apps/mobile's message
+    // images, instead of a fixed-height crop.
     image: {
       Height: 200,
-      MaxHeight: 0,
+      MaxHeight: 480,
       AspectRatio: 0,
-      ResizeMode: "",
+      ResizeMode: "contain",
       BorderRadius: 8,
       MarginTop: 0,
       MarginBottom: 12,

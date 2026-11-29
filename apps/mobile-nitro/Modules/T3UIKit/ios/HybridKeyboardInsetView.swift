@@ -113,7 +113,6 @@ final class KeyboardInsetHostView: UIView {
     // layout, covers lists that reach the window after the screen's mount.
     if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {
       scrollView.topEdgeEffect.isHidden = true
-      scrollView.bottomEdgeEffect.isHidden = true
     }
     let delta = total - appliedInset
     let indicatorDelta = indicator - appliedIndicatorInset

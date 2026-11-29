@@ -7,6 +7,10 @@
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"
     },
+    "./messageTimestamp": {
+      "types": "./src/messageTimestamp.ts",
+      "import": "./src/messageTimestamp.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
