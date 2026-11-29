@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  legacyThreadDetailsOrder,
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
@@ -79,6 +80,27 @@ describe("thread details items", () => {
       "openIn",
       "environment",
     ]);
+  });
+
+  it("carries the card order saved under the old local key into the block order", () => {
+    const english = (message: string) => message;
+    expect(
+      legacyThreadDetailsOrder(["Lineage", "Servers", "Automations", "Side chats"], english)?.slice(
+        -4,
+      ),
+    ).toEqual(["relationships", "servers", "automations", "tasks"]);
+    const german = (message: string) => (message === "Automations" ? "Automationen" : message);
+    expect(legacyThreadDetailsOrder(["Automationen", "Servers"], german)?.slice(-4)).toEqual([
+      "automations",
+      "servers",
+      "relationships",
+      "tasks",
+    ]);
+    expect(
+      legacyThreadDetailsOrder(["Servers", "Automations", "Lineage", "Side chats"], english),
+    ).toEqual([]);
+    expect(legacyThreadDetailsOrder(["Retired", 3], english)).toBeNull();
+    expect(legacyThreadDetailsOrder({ Servers: 1 }, english)).toBeNull();
   });
 });
 

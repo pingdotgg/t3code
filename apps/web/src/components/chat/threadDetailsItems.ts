@@ -134,6 +134,53 @@ export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBl
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
+/** Where the redesign kept its card order before the order became a client setting. */
+export const LEGACY_THREAD_DETAILS_ORDER_KEY = "thread-details:card-order";
+
+// That order named cards by their titles, in the language the user had then.
+const LEGACY_CARD_TITLES = [
+  {
+    block: "servers",
+    english: "Servers",
+    title: msg("Servers", { $context: "thread details section: running dev servers" }),
+  },
+  { block: "automations", english: "Automations", title: msg("Automations") },
+  {
+    block: "relationships",
+    english: "Lineage",
+    title: msg("Lineage", { $context: "thread details section: parent and child agents" }),
+  },
+  { block: "relationships", english: "Side chats", title: msg("Side chats") },
+] as const;
+
+/**
+ * The legacy order as a block order: the cards it names take the places cards hold today, in its
+ * sequence. Null when it names no card it knows.
+ */
+export function legacyThreadDetailsOrder(
+  saved: unknown,
+  translate: (message: string) => string,
+): ClientSettings["threadDetailsOrder"] | null {
+  if (!Array.isArray(saved)) return null;
+  const named = [
+    ...new Set(
+      saved.flatMap((entry): ThreadDetailsBlockId[] => {
+        const card = LEGACY_CARD_TITLES.find(
+          (candidate) => entry === candidate.english || entry === translate(candidate.title),
+        );
+        return card ? [card.block] : [];
+      }),
+    ),
+  ];
+  if (named.length === 0) return null;
+  const order: ThreadDetailsBlockId[] = [...DEFAULT_BLOCK_ORDER];
+  const slots = order.flatMap((id, index) => (named.includes(id) ? [index] : []));
+  slots.forEach((slot, index) => {
+    order[slot] = named[index]!;
+  });
+  return isDefaultThreadDetailsOrder(order) ? [] : order;
+}
+
 /** Restore the canvas defaults and clear the retired Labs flag. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},

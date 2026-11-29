@@ -71,6 +71,10 @@ import {
 } from "~/state/session";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  LEGACY_THREAD_DETAILS_ORDER_KEY,
+  legacyThreadDetailsOrder,
+} from "~/components/chat/threadDetailsItems";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
 
@@ -463,6 +467,52 @@ export function startLegacyLayoutSettingsMigration(): () => void {
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
+}
+
+/**
+ * Carries the details card order the redesign kept in this browser into `threadDetailsOrder` once,
+ * while that setting is still empty, then drops the old key.
+ */
+export function startLegacyThreadDetailsOrderMigration(i18n: {
+  readonly whenLocaleReady: () => Promise<void>;
+  readonly translate: (message: string) => string;
+}): () => void {
+  let started = false;
+  const removeLegacyKey = () => {
+    try {
+      localStorage.removeItem(LEGACY_THREAD_DETAILS_ORDER_KEY);
+    } catch {}
+  };
+  const migrate = async () => {
+    if (started || clientSettingsHydrationStatus !== "ready") return;
+    started = true;
+    let saved: unknown = null;
+    try {
+      const raw = localStorage.getItem(LEGACY_THREAD_DETAILS_ORDER_KEY);
+      if (raw === null) return;
+      saved = JSON.parse(raw);
+    } catch {}
+    // The old order named cards by their translated titles.
+    await i18n.whenLocaleReady();
+    const order = legacyThreadDetailsOrder(saved, i18n.translate);
+    if (order !== null && order.length > 0) {
+      await persistClientSettingsUpdate((current) =>
+        current.threadDetailsOrder.length === 0 ? { ...current, threadDetailsOrder: order } : null,
+      );
+    }
+    removeLegacyKey();
+  };
+  const run = () => {
+    void migrate().catch((error) => {
+      console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} details order migration failed`, {
+        operation: "migrate-thread-details-order",
+        ...safeErrorLogAttributes(error),
+      });
+    });
+  };
+  const unsubscribe = subscribeClientSettingsHydration(run);
+  run();
+  return unsubscribe;
 }
 
 /** The device-local layout; legacy values come only from the primary environment. */
