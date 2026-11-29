@@ -42,6 +42,7 @@ it("shows the titled preview inside and outside search results from a collapsed 
     ...DEFAULT_CLIENT_SETTINGS,
     boringSidebarEnabled: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),

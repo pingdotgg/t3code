@@ -844,9 +844,7 @@ export const make = Effect.gen(function* () {
               : { ...recognized, kind: identity.provider },
           remoteName,
           remoteUrl,
-          ...(filter.host !== undefined && isSshRemoteUrl(remoteUrl)
-            ? { requestedHost: filter.host }
-            : {}),
+          ...(filter.host !== undefined ? { requestedHost: filter.host } : {}),
         },
       };
       const key = remoteHostKey(recognized, remoteUrl);

@@ -220,7 +220,8 @@ const layerProtocol = GraphQLProtocol.layerHttp({
     const target = Context.getUnsafe(context, GitHubGraphQlTarget);
     const host = normalizeHost(target.host);
     const pinned = Context.get(context, GitHubRequestPolicy.PinnedGitHubCredential);
-    return pinned?.host === host && pinned.apiBaseUrl !== undefined
+    return GitHubRequestPolicy.matchesPinnedGitHubHost(host, pinned) &&
+      pinned?.apiBaseUrl !== undefined
       ? `${pinned.apiBaseUrl.replace(/\/api\/v3\/?$/, "/api").replace(/\/+$/, "")}/graphql`
       : GitHubRequestPolicy.gitHubApiUrls(host).graphql;
   },

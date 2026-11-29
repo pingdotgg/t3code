@@ -252,7 +252,7 @@ function runAgent(): void {
       turnKey: NodeCrypto.randomUUID(),
       promptEcho: session.model === "echo-tool" ? echoToolPrompt(prompt) : "",
     };
-    const configuredDelay = Number(process.env.T3_DEV_ECHO_TOOL_DELAY_MS ?? 30_000);
+    const configuredDelay = Number(process.env.T3_DEV_ECHO_TOOL_DELAY_MS?.trim() || 30_000);
     const toolDelay =
       session.model === "echo-tool" && Number.isFinite(configuredDelay)
         ? Math.max(0, Math.min(configuredDelay, 300_000))

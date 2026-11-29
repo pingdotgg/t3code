@@ -90,12 +90,30 @@ it.live(
         args: ["push", "origin", "HEAD"],
         pushes: true,
       });
-      const refused = yield* push.pipe(
+      for (const unsafe of [
+        remote.replace("http://", "http://hostuser:HOST_TOKEN@"),
+        `https::${remote}`,
+        `ext::echo ignored`,
+        remote.replace("http://", "ftps://hostuser:HOST_TOKEN@"),
+      ]) {
+        git("remote", "set-url", "origin", unsafe);
+        const refused = yield* push.pipe(
+          Effect.provideService(McpGitEnvironment, env),
+          Effect.result,
+        );
+        expect(refused._tag).toBe("Failure");
+        expect(authorizations).toEqual([]);
+      }
+      git("remote", "set-url", "origin", remote);
+      const rewrite = `url.https::${origin}/.pushInsteadOf`;
+      git("config", rewrite, `${origin}/`);
+      const refusedRewrite = yield* push.pipe(
         Effect.provideService(McpGitEnvironment, env),
         Effect.result,
       );
-      expect(refused._tag).toBe("Failure");
+      expect(refusedRewrite._tag).toBe("Failure");
       expect(authorizations).toEqual([]);
+      git("config", "--unset-all", rewrite);
       git("remote", "set-url", "origin", remote);
       git("config", `http.${remote}.extraHeader`, "Authorization: Bearer HOST_TOKEN");
       git(

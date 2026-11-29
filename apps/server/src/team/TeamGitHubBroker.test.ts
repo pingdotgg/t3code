@@ -26,7 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { pinTeamGitHubTool } from "./mcpGitHubAccess.ts";
+import { pinTeamGitHubTool, withTeamTurnGitHubCredential } from "./mcpGitHubAccess.ts";
 import { McpGitEnvironment } from "./mcpGitEnvironment.ts";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -641,6 +641,46 @@ describe("TeamGitHubBroker", () => {
           );
         for (const tool of pinnedTools)
           expect(yield* callPinned(tool, aliceId, aliceSessionId)).toBe("PAT_ALICE");
+
+        const aliceMcpScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("mcp-test-env"),
+          requestNamespace: "alice-git-push",
+          issuedAt: 1,
+          capabilities: new Set(["pull-requests"]),
+          client: undefined,
+          thread: {
+            threadId,
+            actingMemberId: aliceId,
+            providerSessionId: "mcp-alice",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        };
+        const toolError = new GitHubRequestPolicy.GitHubApiResponseError({
+          host: "github.com",
+          operation: "createPullRequest",
+          status: 422,
+        });
+        const preserved = yield* Effect.flip(
+          withTeamTurnGitHubCredential(Effect.fail(toolError), true).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+          ),
+        );
+        expect(preserved).toBe(toolError);
+        const preparationFailure = yield* Effect.flip(
+          withTeamTurnGitHubCredential(Effect.succeed("must not run"), true).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+            Effect.provideService(TeamGitHubBroker.TeamGitHubBroker, {
+              ...broker,
+              prepareMcpGitEnvironment: () =>
+                Effect.fail(
+                  new TeamGitHubBroker.TeamGitHubBrokerStartError({
+                    cause: new Error("Preparation fixture"),
+                  }),
+                ),
+            }),
+          ),
+        );
+        expect(preparationFailure._tag).toBe("OrchestratorMcpFailure");
 
         const askpassUser = yield* runHelper(
           aliceChildEnv.GIT_ASKPASS!,

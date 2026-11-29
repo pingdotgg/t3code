@@ -86,12 +86,15 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
 );
 
 export function githubHost(apiBaseUrl: string) {
-  const host = new URL(apiBaseUrl).hostname.toLowerCase();
-  return host === "api.github.com"
-    ? "github.com"
-    : host.startsWith("api.") && host.endsWith(".ghe.com")
-      ? host.slice(4)
-      : host;
+  const api = new URL(apiBaseUrl);
+  const hostname = api.hostname.toLowerCase();
+  const host =
+    hostname === "api.github.com"
+      ? "github.com"
+      : hostname.startsWith("api.") && hostname.endsWith(".ghe.com")
+        ? hostname.slice(4)
+        : hostname;
+  return api.port === "" ? host : `${host}:${api.port}`;
 }
 
 export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withCredential")(
@@ -120,79 +123,92 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
     if (!gitPush) return yield* run;
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const fsOption = yield* Effect.serviceOption(FileSystem.FileSystem);
-        if (Option.isNone(fsOption))
-          return yield* new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: "Team GitHub git environment is unavailable.",
+        const env = yield* Effect.gen(function* () {
+          const fsOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+          if (Option.isNone(fsOption))
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Team GitHub git environment is unavailable.",
+            });
+          const fs = fsOption.value;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-team-mcp-git-" });
+          const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+          if (Option.isNone(broker) || resolved.threadId === null)
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Team GitHub pushes require an active team turn.",
+            });
+          const brokerEnv = yield* broker.value.prepareMcpGitEnvironment({
+            threadId: resolved.threadId,
+            authorKind: resolved.authorKind,
+            authorMemberId: resolved.authorMemberId,
           });
-        const fs = fsOption.value;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-team-mcp-git-" });
-        const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
-        if (Option.isNone(broker) || resolved.threadId === null)
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "Team GitHub pushes require an active team turn.",
+          const askpass = brokerEnv.GIT_ASKPASS;
+          const emptyConfig = `${directory}/gitconfig`;
+          const emptyNetrc = `${directory}/.netrc`;
+          yield* fs.writeFileString(emptyConfig, "");
+          yield* fs.writeFileString(emptyNetrc, "");
+          const allowedOrigin = TeamGitHubBroker.deriveAllowedGitOrigin(cred.apiBaseUrl)?.origin;
+          if (allowedOrigin === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "The configured team GitHub server does not support Git authentication.",
+            });
+          const host = yield* HostProcess.Environment;
+          const env: NodeJS.ProcessEnv = Object.fromEntries(
+            Object.keys(host)
+              .filter((key) =>
+                /^(GH_|GITHUB_|GIT_|T3_TEAM_.*TOKEN)|^(NETRC|CURL_NETRC)$/i.test(key),
+              )
+              .map((key) => [key, undefined]),
+          );
+          Object.assign(env, {
+            ...brokerEnv,
+            NETRC: emptyNetrc,
+            CURL_NETRC: emptyNetrc,
+            HOME: directory,
+            USERPROFILE: directory,
+            XDG_CONFIG_HOME: directory,
+            CURL_HOME: directory,
+            GIT_ASKPASS: askpass,
+            GIT_TERMINAL_PROMPT: "0",
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: emptyConfig,
+            GIT_CONFIG_COUNT: "7",
+            GIT_ALLOW_PROTOCOL: "http:https",
+            GIT_CONFIG_KEY_0: "credential.helper",
+            GIT_CONFIG_VALUE_0: "",
+            GIT_CONFIG_KEY_1: "http.extraHeader",
+            GIT_CONFIG_VALUE_1: "",
+            GIT_CONFIG_KEY_2: `url.${allowedOrigin}/.insteadOf`,
+            GIT_CONFIG_VALUE_2: `git@${pinned.host}:`,
+            GIT_CONFIG_KEY_3: `url.${allowedOrigin}/.insteadOf`,
+            GIT_CONFIG_VALUE_3: `ssh://git@${pinned.host}/`,
+            GIT_CONFIG_KEY_4: `http.${allowedOrigin}/.extraHeader`,
+            GIT_CONFIG_VALUE_4: "",
+            GIT_CONFIG_KEY_5: "core.askPass",
+            GIT_CONFIG_VALUE_5: askpass,
+            GIT_CONFIG_KEY_6: "protocol.ext.allow",
+            GIT_CONFIG_VALUE_6: "never",
+            GIT_SSH_COMMAND: "false",
+            GIT_AUTHOR_NAME: cred.githubName || cred.githubLogin,
+            GIT_COMMITTER_NAME: cred.githubName || cred.githubLogin,
+            GIT_AUTHOR_EMAIL: cred.githubEmail || `${cred.githubLogin}@users.noreply.github.com`,
+            GIT_COMMITTER_EMAIL: cred.githubEmail || `${cred.githubLogin}@users.noreply.github.com`,
           });
-        const brokerEnv = yield* broker.value.prepareMcpGitEnvironment({
-          threadId: resolved.threadId,
-          authorKind: resolved.authorKind,
-          authorMemberId: resolved.authorMemberId,
-        });
-        const askpass = brokerEnv.GIT_ASKPASS;
-        const emptyConfig = `${directory}/gitconfig`;
-        const emptyNetrc = `${directory}/.netrc`;
-        yield* fs.writeFileString(emptyConfig, "");
-        yield* fs.writeFileString(emptyNetrc, "");
-        const allowedOrigin = TeamGitHubBroker.deriveAllowedGitOrigin(cred.apiBaseUrl)?.origin;
-        const host = yield* HostProcess.Environment;
-        const env: NodeJS.ProcessEnv = Object.fromEntries(
-          Object.keys(host)
-            .filter((key) => /^(GH_|GITHUB_|GIT_|T3_TEAM_.*TOKEN)|^(NETRC|CURL_NETRC)$/i.test(key))
-            .map((key) => [key, undefined]),
+          return env;
+        }).pipe(
+          Effect.mapError((cause) =>
+            isMcpFailure(cause)
+              ? cause
+              : new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Could not prepare isolated team GitHub authentication.",
+                }),
+          ),
         );
-        Object.assign(env, {
-          ...brokerEnv,
-          NETRC: emptyNetrc,
-          CURL_NETRC: emptyNetrc,
-          HOME: directory,
-          USERPROFILE: directory,
-          XDG_CONFIG_HOME: directory,
-          CURL_HOME: directory,
-          GIT_ASKPASS: askpass,
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: emptyConfig,
-          GIT_CONFIG_COUNT: "6",
-          GIT_CONFIG_KEY_0: "credential.helper",
-          GIT_CONFIG_VALUE_0: "",
-          GIT_CONFIG_KEY_1: "http.extraHeader",
-          GIT_CONFIG_VALUE_1: "",
-          GIT_CONFIG_KEY_2: `url.${allowedOrigin}/.insteadOf`,
-          GIT_CONFIG_VALUE_2: `git@${pinned.host}:`,
-          GIT_CONFIG_KEY_3: `url.${allowedOrigin}/.insteadOf`,
-          GIT_CONFIG_VALUE_3: `ssh://git@${pinned.host}/`,
-          GIT_CONFIG_KEY_4: `http.${allowedOrigin}/.extraHeader`,
-          GIT_CONFIG_VALUE_4: "",
-          GIT_CONFIG_KEY_5: "core.askPass",
-          GIT_CONFIG_VALUE_5: askpass,
-          GIT_SSH_COMMAND: "false",
-          GIT_AUTHOR_NAME: cred.githubName || cred.githubLogin,
-          GIT_COMMITTER_NAME: cred.githubName || cred.githubLogin,
-          GIT_AUTHOR_EMAIL: cred.githubEmail || `${cred.githubLogin}@users.noreply.github.com`,
-          GIT_COMMITTER_EMAIL: cred.githubEmail || `${cred.githubLogin}@users.noreply.github.com`,
-        });
         return yield* run.pipe(Effect.provideService(McpGitEnvironment, env));
       }),
-    ).pipe(
-      Effect.mapError((cause) =>
-        isMcpFailure(cause)
-          ? cause
-          : new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Could not prepare isolated team GitHub authentication.",
-            }),
-      ),
     );
   },
 );
@@ -233,4 +249,18 @@ export const pinTeamGitHubTool = Effect.fn("TeamMcpGitHubAccess.pinTool")(functi
   return yield* PINNED_TOOLS.has(name)
     ? withTeamTurnGitHubCredential(effect, name === "pull_request_create")
     : effect;
+});
+
+export const assertTeamGitHubForwardingAllowed = Effect.fn(
+  "TeamMcpGitHubAccess.assertForwardingAllowed",
+)(function* (name: string) {
+  if (
+    (PINNED_TOOLS.has(name) || DETACHED_GITHUB_TOOLS.has(name)) &&
+    (yield* resolveTeamTurnGitHubCredential()) !== null
+  )
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "Team GitHub tools cannot be forwarded over a peer link without the active turn's member credentials. Run the tool in the thread's own environment.",
+    });
 });

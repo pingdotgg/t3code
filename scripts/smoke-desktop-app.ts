@@ -36,6 +36,14 @@ const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launc
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+NodeFS.writeFileSync(
+  NodePath.join(t3Home, "userdata/client-settings.json"),
+  JSON.stringify({
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    personalWorkspaceEnabled: true,
+  }),
+);
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.

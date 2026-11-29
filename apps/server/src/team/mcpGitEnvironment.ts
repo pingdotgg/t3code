@@ -31,8 +31,9 @@ export const isolateTeamMcpPush = Effect.fn("TeamMcpGit.isolatePush")(function* 
       detail:
         "Team GitHub push refused repository authentication that could bypass your member account. Remove credentials from remote URLs and retry.",
     });
-  const hasCredentials = (value: string) => {
-    if (!/^https?:\/\//i.test(value)) return false;
+  const hasUnsafeAuthentication = (value: string) => {
+    if (/^[a-z0-9+._-]+::/i.test(value)) return true;
+    if (!/^(?:https?|ftps?):\/\//i.test(value)) return false;
     try {
       const url = new URL(value);
       return url.username !== "" || url.password !== "";
@@ -40,7 +41,7 @@ export const isolateTeamMcpPush = Effect.fn("TeamMcpGit.isolatePush")(function* 
       return true;
     }
   };
-  if (input.args.some(hasCredentials)) return yield* refused();
+  if (input.args.some(hasUnsafeAuthentication)) return yield* refused();
   const text = yield* Effect.scoped(
     Effect.gen(function* () {
       const child = yield* spawner.spawn(
@@ -76,8 +77,9 @@ export const isolateTeamMcpPush = Effect.fn("TeamMcpGit.isolatePush")(function* 
     const value = entry.slice(split + 1);
     const rewrite = /^url\.(.*)\.(?:insteadof|pushinsteadof)$/i.exec(key)?.[1];
     if (
-      (/^remote\..*\.(?:url|pushurl)$/i.test(key) && hasCredentials(value)) ||
-      (rewrite !== undefined && (hasCredentials(rewrite) || hasCredentials(value)))
+      (/^remote\..*\.(?:url|pushurl)$/i.test(key) && hasUnsafeAuthentication(value)) ||
+      (rewrite !== undefined &&
+        (hasUnsafeAuthentication(rewrite) || hasUnsafeAuthentication(value)))
     )
       return yield* refused();
     if (

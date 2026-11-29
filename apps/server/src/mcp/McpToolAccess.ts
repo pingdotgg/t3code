@@ -23,7 +23,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import { pinTeamGitHubTool } from "../team/mcpGitHubAccess.ts";
+import { pinTeamGitHubTool, assertTeamGitHubForwardingAllowed } from "../team/mcpGitHubAccess.ts";
 import * as TeamMcpAccess from "../team/mcpAccess.ts";
 import {
   assertFullAccessNamingLink,
@@ -516,6 +516,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         // Enforce per-environment team ACLs before forwarding across environments.
         yield* TeamMcpAccess.assertCanAccessEnvironment(target);
+        yield* assertTeamGitHubForwardingAllowed(name);
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {

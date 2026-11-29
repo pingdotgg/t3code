@@ -99,7 +99,7 @@ describe("team GitHub MCP tools", () => {
                       githubLogin: String(input.authorMemberId),
                       githubName: null,
                       githubEmail: null,
-                      apiBaseUrl: "https://ghe.example/api/v3",
+                      apiBaseUrl: "https://ghe.example:8443/api/v3",
                     }
                   : null,
               ),
@@ -108,7 +108,7 @@ describe("team GitHub MCP tools", () => {
             rest: (input) =>
               Effect.gen(function* () {
                 const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-                expect(pinned?.host).toBe("ghe.example");
+                expect(pinned?.host).toBe("ghe.example:8443");
                 hits.push({ path: input.path, token: Redacted.value(pinned!.token) });
                 return {
                   status: 200,
@@ -123,7 +123,7 @@ describe("team GitHub MCP tools", () => {
                         title: "Fix it",
                         state: "open",
                         html_url: "https://ghe.example/acme/app/pull/7",
-                        repository_url: "https://ghe.example/api/v3/repos/acme/app",
+                        repository_url: "https://ghe.example:8443/api/v3/repos/acme/app",
                         user: { login: "author" },
                         labels: [{ name: "bug" }],
                         updated_at: "2026-01-01",
@@ -153,7 +153,7 @@ describe("team GitHub MCP tools", () => {
             connected: true,
             login: name,
             authMethod: "pat",
-            host: "ghe.example",
+            host: "ghe.example:8443",
           });
           const search = yield* toolkit
             .handle("github_search", {

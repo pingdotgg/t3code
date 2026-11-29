@@ -99,8 +99,8 @@ describe("GitHubGraphQlAuth", () => {
       json({ data: { _0_repository: { pullRequest: stats } } }),
     );
     return Effect.gen(function* () {
-      for (const token of ["alice", "bob"]) {
-        yield* readStats("GITHUB.LOCALHOST:12345").pipe(
+      for (const [index, token] of ["alice", "bob"].entries()) {
+        yield* readStats(index === 0 ? "GITHUB.LOCALHOST" : "github.localhost:12345").pipe(
           Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
             host: "github.localhost:12345",
             token: Redacted.make(token),

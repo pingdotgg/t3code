@@ -191,7 +191,7 @@ export const make = Effect.gen(function* () {
 
   const rest: GitHubRest["Service"]["rest"] = Effect.fn("GitHubRest.rest")(function* (input) {
     const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-    const url = `${pinned?.host === normalizeHost(input.host) && pinned.apiBaseUrl !== undefined ? pinned.apiBaseUrl.replace(/\/+$/, "") : gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
+    const url = `${GitHubRequestPolicy.matchesPinnedGitHubHost(input.host, pinned) && pinned?.apiBaseUrl !== undefined ? pinned.apiBaseUrl.replace(/\/+$/, "") : gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );

@@ -612,6 +612,50 @@ describe("GitHubRest", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps a trusted GHES API port for canonical aliases and rejects foreign ports", () => {
+    const { layer, requests, credentialReads } = harness(() => json({ login: "alice" }));
+    return Effect.gen(function* () {
+      const api = yield* GitHubRest.GitHubRest;
+      const pin = {
+        host: "github.enterprise.test:8443",
+        token: Redacted.make("member"),
+        credentialFingerprint: "member",
+        apiBaseUrl: "https://github.enterprise.test:8443/api/v3",
+      };
+      for (const host of ["github.enterprise.test", "github.enterprise.test:8443"]) {
+        yield* api
+          .rest({ host, operation: "user", path: "user" })
+          .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pin));
+      }
+      for (const host of [
+        "github.enterprise.test:443",
+        "github.enterprise.test:9443",
+        "github.other.test:8443",
+      ]) {
+        const error = yield* Effect.flip(
+          api
+            .rest({ host, operation: "user", path: "user" })
+            .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pin)),
+        );
+        expect(error._tag).toBe("GitHubApiAuthenticationError");
+      }
+      expect(requests.map((request) => request.url)).toEqual([
+        "https://github.enterprise.test:8443/api/v3/user",
+        "https://github.enterprise.test:8443/api/v3/user",
+      ]);
+      expect(requests.map((request) => request.headers.authorization)).toEqual([
+        "Bearer member",
+        "Bearer member",
+      ]);
+      expect(credentialReads()).toBe(0);
+      expect(
+        GitHubRequestPolicy.matchesPinnedGitHubHost("github.enterprise.test", {
+          host: "github.enterprise.test:8443",
+        }),
+      ).toBe(false);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("refuses to send a pinned credential to another host", () => {
     const { layer, requests } = harness(() => json({}));
     return Effect.gen(function* () {
