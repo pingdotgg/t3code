@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   query: {
     data: null as { run: { _tag: "Running" | "Completed" | "Failed" } | null } | null,
     isPending: false,
+    error: null as string | null,
     refresh: vi.fn<() => void>(),
   },
   otherQuery: {
@@ -84,7 +85,7 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.enabled = true;
   mocks.generate = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
-  mocks.query = { data: null, isPending: false, refresh: vi.fn() };
+  mocks.query = { data: null, isPending: false, error: null, refresh: vi.fn() };
   mocks.otherQuery = { data: null, isPending: false, refresh: vi.fn() };
   const root = createRoot(document.createElement("div"));
   const navigation = createNavigation();
@@ -298,5 +299,21 @@ it("leaves generation running when hidden and accepts its completion without a r
   expect(mocks.query.refresh).toHaveBeenCalledTimes(beforeHidden);
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(beforeHidden + 1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stops treating a cached running guide as running once its read fails", () => {
+  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  using screen = setup();
+  mocks.query.data = { run: { _tag: "Running" } };
+  screen.render();
+  expect(screen.current.running).toBe(true);
+  mocks.query = { ...mocks.query, error: "GitLab CLI command failed." };
+  screen.render();
+  expect(screen.current.running).toBe(false);
+  const calls = mocks.query.refresh.mock.calls.length;
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(calls);
   expect(vi.getTimerCount()).toBe(0);
 });
