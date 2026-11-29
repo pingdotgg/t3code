@@ -13231,5 +13231,12 @@
   "9a0d4e2bbb72187d": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
-  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz."
+  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
+  "183d486d5fba770f": "Automatisch",
+  "4aef635c4f6c5f5a": "Nicht verfügbarer Rechner",
+  "53863725ac6f4a89": "Chats ohne Projekt",
+  "0d7a85d261160537": "Rechner für Chats ohne Projekt auf Standard zurücksetzen",
+  "70b48075cff16ebd": "Neue Chats ohne Projekt starten auf diesem Rechner, solange er verfügbar ist. Automatisch bevorzugt den eigenen Rechner dieses Geräts. Gilt nur für dieses Gerät.",
+  "59d1f371fc0bb63d": "Rechner für Chats ohne Projekt",
+  "8e4ee93526837a10": "kein projekt scratch chat standard rechner umgebung remote verknüpft host no project default machine"
 }

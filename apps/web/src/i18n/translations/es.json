@@ -13226,5 +13226,12 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "183d486d5fba770f": "Automático",
+  "4aef635c4f6c5f5a": "Máquina no disponible",
+  "53863725ac6f4a89": "Chats sin proyecto",
+  "0d7a85d261160537": "Restablecer la máquina para chats sin proyecto",
+  "70b48075cff16ebd": "Los chats nuevos sin proyecto empiezan en esta máquina mientras esté disponible. Automático prefiere la máquina propia de este dispositivo. Solo se aplica a este dispositivo.",
+  "59d1f371fc0bb63d": "Máquina para chats sin proyecto",
+  "8e4ee93526837a10": "sin proyecto chat predeterminado máquina entorno remoto vinculado host no project default machine"
 }

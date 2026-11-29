@@ -13238,5 +13238,12 @@
   "9a0d4e2bbb72187d": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
-  "f8dbc1bf18416476": "{item} är tillbaka på sin plats."
+  "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
+  "183d486d5fba770f": "Automatiskt",
+  "4aef635c4f6c5f5a": "Otillgänglig dator",
+  "53863725ac6f4a89": "Chattar utan projekt",
+  "0d7a85d261160537": "Återställ dator för chattar utan projekt till standard",
+  "70b48075cff16ebd": "Nya chattar utan projekt startar på den här datorn så länge den är tillgänglig. Automatiskt föredrar den här enhetens egen dator. Gäller bara den här enheten.",
+  "59d1f371fc0bb63d": "Dator för chattar utan projekt",
+  "8e4ee93526837a10": "inget projekt chatt standard dator miljö fjärr länkad värd no project default machine"
 }

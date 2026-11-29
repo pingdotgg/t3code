@@ -13231,5 +13231,12 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "183d486d5fba770f": "Automatique",
+  "4aef635c4f6c5f5a": "Machine indisponible",
+  "53863725ac6f4a89": "Chats sans projet",
+  "0d7a85d261160537": "Réinitialiser la machine des chats sans projet",
+  "70b48075cff16ebd": "Les nouveaux chats sans projet démarrent sur cette machine tant qu’elle est disponible. Automatique privilégie la machine de cet appareil. S’applique uniquement à cet appareil.",
+  "59d1f371fc0bb63d": "Machine pour les chats sans projet",
+  "8e4ee93526837a10": "sans projet chat par défaut machine environnement distant lié hôte no project default machine"
 }

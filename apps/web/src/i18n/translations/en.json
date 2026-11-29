@@ -13239,5 +13239,12 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "183d486d5fba770f": "Automatic",
+  "4aef635c4f6c5f5a": "Unavailable machine",
+  "53863725ac6f4a89": "Chats without a project",
+  "0d7a85d261160537": "Reset machine for chats without a project to default",
+  "70b48075cff16ebd": "New chats without a project start on this machine while it is available. Automatic prefers this device's own machine. This applies only to this device.",
+  "59d1f371fc0bb63d": "Machine for chats without a project",
+  "8e4ee93526837a10": "no project scratch chat default machine environment remote linked host"
 }

@@ -13231,5 +13231,12 @@
   "9a0d4e2bbb72187d": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} solto em {target}.",
-  "f8dbc1bf18416476": "{item} voltou ao seu lugar."
+  "f8dbc1bf18416476": "{item} voltou ao seu lugar.",
+  "183d486d5fba770f": "Automático",
+  "4aef635c4f6c5f5a": "Máquina indisponível",
+  "53863725ac6f4a89": "Chats sem projeto",
+  "0d7a85d261160537": "Redefinir a máquina para chats sem projeto",
+  "70b48075cff16ebd": "Novos chats sem projeto começam nesta máquina enquanto ela estiver disponível. Automático prefere a máquina do próprio dispositivo. Vale apenas para este dispositivo.",
+  "59d1f371fc0bb63d": "Máquina para chats sem projeto",
+  "8e4ee93526837a10": "sem projeto chat padrão máquina ambiente remoto vinculado host no project default machine"
 }
