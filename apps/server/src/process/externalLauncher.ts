@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -215,11 +216,8 @@ function resolvePowerShellPath(env: NodeJS.ProcessEnv = {}): string {
   return `${resolveWindowsRoot(env)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 }
 
-function resolveWslPowerShellPath(): string {
-  return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
-}
-
-// WSL automount roots vary; resolve PowerShell via PATH to match launchEditor's availability check.
+// Keep the default mount usable when WSL omits Windows directories from PATH.
+const WSL_DEFAULT_POWERSHELL_PATH = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 const WSL_POWERSHELL_COMMAND = "powershell.exe";
 
 function shouldUseWindowsHostFromWsl(
@@ -448,7 +446,7 @@ function buildBrowserLaunch(
   }
 
   if (shouldUseWindowsHostFromWsl(platform, env)) {
-    return resolveWindowsBrowserLaunch(target, resolveWslPowerShellPath(), true);
+    return resolveWindowsBrowserLaunch(target, WSL_DEFAULT_POWERSHELL_PATH, true);
   }
 
   return {
@@ -923,15 +921,27 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
   const launch = yield* resolveBrowserLaunch(target);
-  return yield* launchProcess(
-    launch,
-    (cause) =>
-      new ExternalLauncherBrowserSpawnError({
-        target,
-        command: launch.command,
-        args: launch.args,
-        cause,
-      }),
+  const spawnBrowser = (browser: ProcessLaunch) =>
+    launchProcess(
+      browser,
+      (cause) =>
+        new ExternalLauncherBrowserSpawnError({
+          target,
+          command: browser.command,
+          args: browser.args,
+          cause,
+        }),
+    );
+  return yield* spawnBrowser(launch).pipe(
+    Effect.catchTags({
+      ExternalLauncherBrowserSpawnError: (error) =>
+        launch.command === WSL_DEFAULT_POWERSHELL_PATH &&
+        PlatformError.isPlatformError(error.cause) &&
+        error.cause.reason._tag === "NotFound" &&
+        error.cause.reason.method === "spawn"
+          ? spawnBrowser({ ...launch, command: WSL_POWERSHELL_COMMAND })
+          : Effect.fail(error),
+    }),
   );
 });
 
