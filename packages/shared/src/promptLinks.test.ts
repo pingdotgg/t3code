@@ -53,6 +53,18 @@ describe("parseNewThreadLink", () => {
         model: "gpt-5",
       },
     });
+    for (const repo of [
+      "https://github.com/octocat/Hello-World",
+      "https://github.com/octocat/Hello-World?tab=readme-ov-file",
+      "https://github.com/octocat/Hello-World/?tab=readme-ov-file#readme",
+      "https://github.com/octocat/Hello-World#readme",
+    ]) {
+      const link = parseNewThreadLink(new URLSearchParams({ prompt: "x", repo }).toString());
+      expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual({
+        owner: "octocat",
+        name: "Hello-World",
+      });
+    }
   });
 
   it("reads a pull request link, whose prompt is optional", () => {
@@ -77,6 +89,14 @@ describe("parseNewThreadLink", () => {
     expect(parseNewThreadLink("?prompt=%E2%80%8B").ok).toBe(false);
     expect(parseThreadLinkPrompt("?prompt=%E2%80%8B").ok).toBe(false);
     expect(parseNewThreadLink("?prompt=x&repo=../etc").ok).toBe(false);
+    for (const repo of [
+      "https://github.com/octocat/Hello-World/tree/main?tab=readme-ov-file",
+      "https://gitlab.com/octocat/Hello-World#readme",
+    ]) {
+      expect(parseNewThreadLink(new URLSearchParams({ prompt: "x", repo }).toString()).ok).toBe(
+        false,
+      );
+    }
     expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`).ok).toBe(false);
   });
 });
