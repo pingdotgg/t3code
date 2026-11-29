@@ -42,7 +42,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { type ForkExecRequest, portableEnvironment } from "./forkExecProtocol.ts";
 import { makeE2bForkSandboxes } from "./e2bForkSandboxes.ts";
-import { makeLocalAdmission, type ReadPressure, readLinuxPressure } from "./localFirst.ts";
+import { makeLocalAdmission, readPressureFor, type ReadPressure } from "./localFirst.ts";
 import { makeModalForkSandboxes } from "./modalForkSandboxes.ts";
 import { type Bases, type ForkBase, makeBases } from "./worktreeForkBases.ts";
 import {
@@ -495,16 +495,13 @@ const disabled = WorktreeForks.of({
 export const make = Effect.fn("WorktreeForks.make")(function* (
   host: WorktreeForksHost,
   sandboxesOf: (platform: ForkPlatform) => ForkSandboxes,
-  readPressure: ReadPressure = readLinuxPressure,
+  readPressure?: ReadPressure,
 ) {
   const { stateDir, baseDir: t3Home } = yield* ServerConfig;
   const hostTag = (yield* (yield* ServerEnvironment.ServerEnvironment).getDescriptor).environmentId;
   const hostHome = yield* HostProcess.HomeDirectory;
-  const memoryRoot = memoryScratchRoot(
-    yield* HostProcess.Platform,
-    yield* HostProcess.UserId,
-    stateDir,
-  );
+  const hostPlatform = yield* HostProcess.Platform;
+  const memoryRoot = memoryScratchRoot(hostPlatform, yield* HostProcess.UserId, stateDir);
   const serverEnvironment = yield* HostProcess.Environment;
   const runner = yield* ProcessRunner.ProcessRunner;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -554,7 +551,9 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
   }
   const defaultLane = lanes.get(host.platforms[0].kind)!;
   const localAdmission =
-    host.localFirst === null ? null : makeLocalAdmission(host.localFirst, readPressure);
+    host.localFirst === null
+      ? null
+      : makeLocalAdmission(host.localFirst, readPressure ?? readPressureFor(hostPlatform));
   /**
    * Runs `effect` once the lane's copy fits: at once where copies share no limit, else in its turn
    * for an E2B slot. The wait is bounded, so a local-first caller, which can run its command here,
