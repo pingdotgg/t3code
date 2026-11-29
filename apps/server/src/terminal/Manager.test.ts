@@ -1063,8 +1063,7 @@ it.layer(
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
-      // Opening another terminal completes eviction before the next resumed attach.
-      yield* manager.open(openInput({ threadId: "thread-2" }));
+      yield* manager.open(openInput({ threadId: "thread-2" })).pipe(Effect.tap(manager.close));
       const unsubscribeEvicted = yield* manager.attachStream(
         { ...openInput(), restartIfNotRunning: true, resume: true },
         (event) => Ref.update(attachEvents, (events) => [...events, event]),
@@ -3280,6 +3279,56 @@ it.layer(
       }
     }),
   );
+  it.effect.each(["retained", "closed", "evicted"])("ignores stale exits (%s)", (mode) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { maxRetainedInactiveSessions: 1 });
+      const input = openInput();
+      const exitPublishing = yield* Deferred.make<void>();
+      const releaseExit = yield* Deferred.make<void>();
+      const replacementOutput = yield* Deferred.make<void>();
+      const stopEvents = yield* manager.subscribe((event) =>
+        event.type === "exited"
+          ? Deferred.succeed(exitPublishing, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseExit)),
+            )
+          : Effect.void,
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(stopEvents).pipe(Effect.andThen(Deferred.succeed(releaseExit, undefined))),
+      );
+      const events: string[] = [];
+      const stopAttach = yield* manager.attachStream(input, (event) =>
+        Effect.sync(() => {
+          events.push(event.type);
+          if (event.type === "output" && event.data === "replacement output\n") {
+            Deferred.doneUnsafe(replacementOutput, Effect.void);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopAttach));
+
+      const exitPublished = yield* Deferred.make<void>();
+      const stopAfterAttach = yield* manager.subscribe((event) => {
+        if (event.type === "exited") Deferred.doneUnsafe(exitPublished, Effect.void);
+        return Effect.void;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(stopAfterAttach));
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+      yield* Deferred.await(exitPublishing);
+      if (mode === "closed") yield* manager.close(input);
+      if (mode === "evicted") {
+        yield* manager.open(openInput({ threadId: "thread-2" })).pipe(Effect.tap(manager.close));
+      }
+      expect((yield* manager.open(input)).status).toBe("running");
+      yield* Deferred.succeed(releaseExit, undefined);
+      yield* Deferred.await(exitPublished);
+      ptyAdapter.processes.at(-1)!.emitData("replacement output\n");
+      yield* Deferred.await(replacementOutput);
+
+      expect(events.slice(events.lastIndexOf("snapshot") + 1)).toEqual(["output"]);
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
