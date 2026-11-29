@@ -1650,6 +1650,306 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "retries resumable outcome failures with backoff until recovery, exhaustion, stop, or steer",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-resume-backoff");
+        const threadId = ThreadId.make("thread-acp-prompt-resume-backoff");
+        const networkFailure = {
+          class: "provider_error",
+          message: "There was a network issue connecting to the server.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        } as const;
+        const promptTexts: Array<string> = [];
+        let emitNotice:
+          | ((text: string) => Effect.Effect<void, EffectAcpErrors.AcpError>)
+          | undefined;
+        type CheckMode = "recover-on-3" | "exhaust" | "wait-for-cancel" | "complete";
+        let mode: CheckMode = "recover-on-3";
+        let turnAttempt = 0;
+
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime) => ({
+            ...runtime,
+            handleSessionUpdate: (handler) => {
+              emitNotice = (text) =>
+                handler({
+                  sessionId: "mock-session-1",
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text },
+                  },
+                });
+              return runtime.handleSessionUpdate(handler);
+            },
+            prompt: (payload, promptOptions) =>
+              Effect.gen(function* () {
+                if (promptOptions?.dispatched !== undefined) {
+                  yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                }
+                const text = payload.prompt
+                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                  .join("\n");
+                promptTexts.push(text);
+                if (mode === "recover-on-3") {
+                  if (turnAttempt < 3) {
+                    yield* emitNotice!(
+                      "⚠️ There was a network issue connecting to the server, please try again.",
+                    );
+                  } else {
+                    yield* emitNotice!("Back online!");
+                  }
+                } else if (mode === "wait-for-cancel" && text === "user steer") {
+                  mode = "complete";
+                  yield* emitNotice!("Handled steer");
+                }
+                return { stopReason: "end_turn" as const };
+              }),
+          }),
+        });
+
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            preserveRuntimeOnSettledInterrupt: true,
+            steersWithPrompt: () => true,
+            isRetryErrorNotice: (notification) =>
+              notification.update.sessionUpdate === "agent_message_chunk" &&
+              notification.update.content.type === "text" &&
+              notification.update.content.text.trim() ===
+                "⚠️ There was a network issue connecting to the server, please try again.",
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                const attempt = ++turnAttempt;
+                return () => {
+                  if (mode === "complete" || (mode === "recover-on-3" && attempt === 3)) {
+                    return Effect.undefined;
+                  }
+                  const resumeRetry =
+                    mode === "wait-for-cancel"
+                      ? { maxAttempts: 3, initialDelayMs: 60_000, maxDelayMs: 60_000 }
+                      : { maxAttempts: 2, initialDelayMs: 5, maxDelayMs: 10 };
+                  return Effect.succeed({
+                    failure: networkFailure,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    resumeRetry,
+                  });
+                };
+              }),
+            makeRuntime: baseMakeRuntime,
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-resume-backoff"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const collectUntilTerminal = () =>
+          runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.map((events) => Array.from(events)),
+          );
+        const retryEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+              ? [{ title: event.turnItem.title, retry: event.turnItem.retry }]
+              : [],
+          );
+
+        // Turn 1: fails twice (emitting the retry error notice), recovers on attempt 3.
+        mode = "recover-on-3";
+        turnAttempt = 0;
+        const recoveredTurn = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        });
+        yield* runtime.startTurn(recoveredTurn);
+        const recoveredEvents = yield* collectUntilTerminal();
+        const recoveredTerminal = recoveredEvents.at(-1);
+        assert.equal(
+          recoveredTerminal?.type === "turn.terminal" ? recoveredTerminal.status : null,
+          "completed",
+        );
+        assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+        assert.deepEqual(retryEvents(recoveredEvents), [
+          { title: "Provider retry", retry: { attempt: 1, maxAttempts: 2, retryDelayMs: 5 } },
+          { title: "Provider retry", retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 10 } },
+          { title: "Provider recovered", retry: { attempt: 2, maxAttempts: 2, retryDelayMs: 10 } },
+        ]);
+        const assistantTexts = recoveredEvents.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(assistantTexts, [
+          "⚠️ There was a network issue connecting to the server, please try again.",
+          "Back online!",
+        ]);
+
+        // Turn 2: exhausts maxAttempts and fails with retry metadata intact.
+        mode = "exhaust";
+        turnAttempt = 0;
+        promptTexts.length = 0;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const exhaustedEvents = yield* collectUntilTerminal();
+        const exhaustedTerminal = exhaustedEvents.at(-1);
+        if (exhaustedTerminal?.type !== "turn.terminal" || exhaustedTerminal.status !== "failed") {
+          return assert.fail("expected a failed terminal after exhausting retries");
+        }
+        assert.deepEqual(exhaustedTerminal.failure, networkFailure);
+        assert.deepEqual(exhaustedTerminal.retry, {
+          attempt: 2,
+          maxAttempts: 2,
+          retryDelayMs: 10,
+        });
+        assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+
+        // Turn 3: Stop during the 60s backoff sleep interrupts immediately without sending another prompt.
+        mode = "wait-for-cancel";
+        turnAttempt = 0;
+        promptTexts.length = 0;
+        const stoppedTurn = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 3,
+        });
+        const retryArmed =
+          yield* Deferred.make<
+            NonNullable<
+              Extract<
+                ProviderAdapter.ProviderAdapterV2Event,
+                { readonly type: "turn_item.updated" }
+              >["turnItem"]["providerTurnId"]
+            >
+          >();
+        const stoppedCollector = yield* runtime.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined &&
+            event.turnItem.status === "running" &&
+            event.turnItem.providerTurnId !== null
+              ? Deferred.succeed(retryArmed, event.turnItem.providerTurnId).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.map((events) => Array.from(events)),
+          Effect.forkChild,
+        );
+        yield* runtime.startTurn(stoppedTurn);
+        const stoppedProviderTurnId = yield* Deferred.await(retryArmed);
+        yield* runtime.interruptTurn({
+          providerThread,
+          providerTurnId: stoppedProviderTurnId,
+          requestRuntimeRestart: true,
+        });
+        const stoppedEvents = yield* Fiber.join(stoppedCollector);
+        const stoppedTerminal = stoppedEvents.at(-1);
+        assert.equal(
+          stoppedTerminal?.type === "turn.terminal" ? stoppedTerminal.status : null,
+          "interrupted",
+        );
+        assert.equal(retryEvents(stoppedEvents).at(-1)?.title, "Provider retry stopped");
+        assert.equal(promptTexts.length, 1);
+
+        // Turn 4: manual steer during the 60s backoff sleep cancels backoff and runs the steer.
+        mode = "wait-for-cancel";
+        turnAttempt = 0;
+        promptTexts.length = 0;
+        const steeredTurn = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 4,
+        });
+        const steerRetryArmed =
+          yield* Deferred.make<
+            NonNullable<
+              Extract<
+                ProviderAdapter.ProviderAdapterV2Event,
+                { readonly type: "turn_item.updated" }
+              >["turnItem"]["providerTurnId"]
+            >
+          >();
+        const steeredCollector = yield* runtime.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined &&
+            event.turnItem.status === "running" &&
+            event.turnItem.providerTurnId !== null
+              ? Deferred.succeed(steerRetryArmed, event.turnItem.providerTurnId).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.map((events) => Array.from(events)),
+          Effect.forkChild,
+        );
+        yield* runtime.startTurn(steeredTurn);
+        const steeredProviderTurnId = yield* Deferred.await(steerRetryArmed);
+        yield* runtime.steerTurn({
+          threadId,
+          runId: steeredTurn.runId,
+          providerThread,
+          providerTurnId: steeredProviderTurnId,
+          message: { ...steeredTurn.message, text: "user steer", attachments: [] },
+        });
+        const steeredEvents = yield* Fiber.join(steeredCollector);
+        const steeredTerminal = steeredEvents.at(-1);
+        assert.equal(
+          steeredTerminal?.type === "turn.terminal" ? steeredTerminal.status : null,
+          "completed",
+        );
+        assert.deepEqual(promptTexts.slice(1), ["user steer"]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("pairs responses to concurrent same-method requests in request order", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

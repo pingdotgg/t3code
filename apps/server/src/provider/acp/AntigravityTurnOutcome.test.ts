@@ -8,7 +8,10 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  isAntigravityNetworkErrorNotice,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -93,6 +96,34 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+// Offline errors have no HTTP status: pre-invocation hooks wrap Go net/transport errors,
+// and direct API calls log attempt failures with Go socket/DNS details.
+const PRE_INVOCATION_NETWORK_ERROR = Buffer.concat([
+  Buffer.from([0x0a, 0x45]),
+  Buffer.from(
+    'There was a network issue connecting to the server, please try again.\u0012agent executor error: pre-invocation hook: context summarization: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host\nError types: (6) *transports.TransportError (9) *net.OpError (10) *net.DNSError',
+  ),
+]);
+const API_ATTEMPT_NETWORK_ERRORS = [
+  Buffer.from(
+    'API error (attempt 8): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host',
+  ),
+  Buffer.from(
+    "API error (attempt 1): stream reading error: read tcp 192.168.1.109:53248->172.217.119.4:443: read: operation timed out",
+  ),
+  Buffer.from(
+    'API error (attempt 1): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": read tcp 192.168.0.166:64885->172.217.119.4:443: read: connection reset by peer',
+  ),
+  Buffer.from(
+    'API error (attempt 1): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": write tcp 192.168.0.125:55110->172.217.116.4:443: write: broken pipe',
+  ),
+  Buffer.from(
+    "API error (attempt 1): request failed: stream idle timeout (10m0s): context deadline exceeded",
+  ),
+] as const;
+const GENERIC_NON_NETWORK_ERROR = errorPayload(
+  "model output error: Model produced invalid output.",
+);
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
   "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour.",
@@ -263,6 +294,57 @@ describe("watchAntigravityPromptOutcome", () => {
           [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
         ]))?.failure.retryable,
         false,
+      );
+      // Network drops (DNS, TCP timeout/reset/pipe, pre-invocation hooks) resume with backoff.
+      for (const error of [PRE_INVOCATION_NETWORK_ERROR, ...API_ATTEMPT_NETWORK_ERRORS]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, error],
+          ]),
+          {
+            ...reusable({
+              class: "provider_error",
+              message: "There was a network issue connecting to the server.",
+              code: "NETWORK_ERROR",
+              retryable: true,
+            }),
+            resumeWith: "continue",
+            resumeRetry: {
+              maxAttempts: 8,
+              initialDelayMs: 2_000,
+              maxDelayMs: 30_000,
+            },
+          },
+        );
+      }
+      // Non-network errors without an HTTP status still fail immediately without auto-resuming.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, GENERIC_NON_NETWORK_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "Antigravity stopped this turn because of an error.",
+          code: null,
+          retryable: null,
+        }),
+      );
+      assert.isTrue(
+        isAntigravityNetworkErrorNotice(
+          "⚠️ There was a network issue connecting to the server, please try again.",
+        ),
+      );
+      assert.isTrue(
+        isAntigravityNetworkErrorNotice(
+          "There was a network issue connecting to the server, please try again.\n",
+        ),
+      );
+      assert.isFalse(
+        isAntigravityNetworkErrorNotice(
+          'Antigravity showed "There was a network issue connecting to the server, please try again." earlier.',
+        ),
       );
       // Google account verification errors surface the verified continuation link on both
       // pretty-printed and compact HTTP bodies, while rejecting untrusted or malformed URLs.
