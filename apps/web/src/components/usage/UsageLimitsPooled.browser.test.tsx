@@ -103,3 +103,88 @@ describe("UsageLimitsPooled next refill", () => {
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
 });
+
+describe("UsageLimitsPooled merged account identity", () => {
+  it("uses the primary environment's name and accent color over an earlier remote entry", async () => {
+    const shared = (
+      displayName: string,
+      accentColor: string,
+      usedPercent: number,
+      reportCheckedAt: string,
+    ): ServerProvider => ({
+      ...managedChatGpt("claudeAgent", displayName),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      accentColor,
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: reportCheckedAt,
+        windows: [{ id: "five_hour", label: "Session", kind: "session", usedPercent }],
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac"),
+        {
+          entry: { target: { _tag: "RelayConnectionTarget", label: "MacBook Air" } },
+          serverConfig: {
+            providers: [shared("Claude - Mac", "#ef4444", 55, "2026-10-25T16:30:00.000Z")],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("main-pc"),
+        {
+          entry: { target: { _tag: "PrimaryConnectionTarget", label: "Main PC" } },
+          serverConfig: {
+            providers: [shared("Claude - Main PC", "#16a34a", 40, checkedAt)],
+          },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={Date.parse("2026-10-25T16:30:00.000Z")}
+      />,
+    );
+
+    const segment = screen.getByRole("button", { name: /^Claude - Main PC: 45% left/ });
+    await expect.element(segment).toBeVisible();
+    const fill = segment.element().querySelector("[style*='width: 45%']");
+    expect(fill).not.toBeNull();
+    expect(getComputedStyle(fill!).backgroundColor).toBe("rgb(22, 163, 74)");
+
+    const bearerPresentations = new Map([
+      [
+        EnvironmentId.make("mac"),
+        {
+          entry: { target: { _tag: "RelayConnectionTarget", label: "MacBook Air" } },
+          serverConfig: {
+            providers: [shared("Claude - Mac", "#ef4444", 55, "2026-10-25T16:30:00.000Z")],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("main-pc"),
+        {
+          entry: { target: { _tag: "BearerConnectionTarget", label: "Main PC" } },
+          serverConfig: {
+            providers: [shared("Claude - Main PC", "#16a34a", 40, checkedAt)],
+          },
+        },
+      ],
+    ]);
+    await screen.rerender(
+      <UsageLimitsPooled
+        presentations={bearerPresentations}
+        preferredEnvironmentId={EnvironmentId.make("main-pc")}
+        now={Date.parse("2026-10-25T16:30:00.000Z")}
+      />,
+    );
+    const bearerSegment = screen.getByRole("button", { name: /^Claude - Main PC: 45% left/ });
+    await expect.element(bearerSegment).toBeVisible();
+    const bearerFill = bearerSegment.element().querySelector("[style*='width: 45%']");
+    expect(bearerFill).not.toBeNull();
+    expect(getComputedStyle(bearerFill!).backgroundColor).toBe("rgb(22, 163, 74)");
+  });
+});
