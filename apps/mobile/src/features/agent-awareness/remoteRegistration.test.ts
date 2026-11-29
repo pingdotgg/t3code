@@ -385,7 +385,7 @@ function snapshotRelayLayer(
       getAgentActivitySnapshot,
       resetTokenCache: Effect.void,
     }),
-  );
+  ).pipe(Layer.merge(layerPersistenceTest));
 }
 
 const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pipe(

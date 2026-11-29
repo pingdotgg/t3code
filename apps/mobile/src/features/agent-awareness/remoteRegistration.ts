@@ -585,7 +585,7 @@ function widgetPropsFromAggregate(
 function idleWidgetProps(): AgentActivityProps {
   return {
     title: "T3 Code",
-    subtitle: "No active agents",
+    subtitle: m(msg("No active agents")),
     activeCount: 0,
     updatedAt: new Date().toISOString(),
     activities: [],
@@ -628,10 +628,10 @@ function publishReconciledWidget(): void {
     title: "T3 Code",
     subtitle:
       result.activeCount === null
-        ? "Activity count unavailable"
+        ? m(msg("Activity count unavailable"))
         : result.activeCount > 0
-          ? "Agent work in progress"
-          : "No active agents",
+          ? m(msg("Agent work in progress"))
+          : m(msg("No active agents")),
     activeCount: result.activeCount,
     workingCount: result.workingCount,
     attentionCount: result.attentionCount,

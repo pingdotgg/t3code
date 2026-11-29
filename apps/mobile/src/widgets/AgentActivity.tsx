@@ -102,7 +102,7 @@ export function AgentActivity(
 export function AgentActivity(
   props: AgentActivityProps = {
     title: "T3 Code",
-    subtitle: "No active agents",
+    subtitle: "",
     activeCount: 0,
     updatedAt: "",
     activities: [],
@@ -451,7 +451,7 @@ export function AgentActivity(
                 foregroundStyle(secondaryForeground),
               ]}
             >
-              Code
+              {productName}
             </Text>
             <Spacer minLength={4} />
             {renderGlyph("arrow.up.right", 10, secondaryForeground)}
@@ -548,7 +548,7 @@ export function AgentActivity(
           <Text
             modifiers={[font({ weight: "medium", size: 13 }), foregroundStyle(secondaryForeground)]}
           >
-            Code
+            {productName}
           </Text>
           <Spacer minLength={8} />
           <Text
@@ -693,9 +693,9 @@ export function AgentActivity(
       <HStack spacing={5} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
         {renderLogo(15, tint)}
         <Text modifiers={[font({ weight: "bold", size: 13 }), foregroundStyle(tint)]}>
-          {allDone
-            ? doneLabel
-            : workingCount === null || isSystemStale || props.isExpired
+          {allDone || isSystemStale || props.isExpired
+            ? activeLabel
+            : workingCount === null
               ? "?"
               : `${workingCount}`}
         </Text>
