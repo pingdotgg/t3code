@@ -65,9 +65,9 @@ export function toMachineRow(sample: MachineSample, now: number): MachineRow {
         : { fraction: resources.cpuUtilization, cores: resources.cpuCount },
     memory: meter(resources.totalMemoryBytes, resources.availableMemoryBytes),
     disk:
-      resources.diskTotalBytes === undefined || resources.diskAvailableBytes === undefined
+      resources.diskTotalBytes == null || resources.diskFreeBytes == null
         ? null
-        : meter(resources.diskTotalBytes, resources.diskAvailableBytes),
+        : meter(resources.diskTotalBytes, resources.diskFreeBytes),
   };
 }
 

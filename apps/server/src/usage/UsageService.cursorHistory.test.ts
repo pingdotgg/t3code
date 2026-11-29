@@ -113,7 +113,7 @@ const readSummary = (
             providerInstances: Object.fromEntries(
               Object.entries(providerInstances).map(([id, instance]) => [
                 ProviderInstanceId.make(id),
-                instance,
+                { enabled: true, usageAccess: "allowed" as const, ...instance },
               ]),
             ),
           }),

@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -153,6 +154,7 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [117, "WorkflowMailSender"],
   [118, "WorkflowPools"],
   [119, "WorkflowRunSubject"],
+  [120, "PeerLinkReachabilityErrors"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);
@@ -291,7 +293,7 @@ const upgradedLayer = (dbPath: string) => {
 
 const memory = NodeSqliteClient.layer({ filename: ":memory:" });
 
-it.layer(NodeServices.layer)("fork migrations", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))("fork migrations", (it) => {
   it.effect("a fresh database gets upstream's ledger, the fork ledger, and the fork tables", () =>
     Effect.gen(function* () {
       yield* runMigrations();

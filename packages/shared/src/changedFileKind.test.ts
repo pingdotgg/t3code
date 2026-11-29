@@ -13,6 +13,8 @@ describe("classifyChangedFile", () => {
     ["src/Stubborn.ts", "code"],
     ["pnpm-lock.yaml", "generated"],
     ["convex/_generated/api.d.ts", "generated"],
+    ["src/Client.Generated.cs", "generated"],
+    ["dist/app.MIN.JS", "generated"],
     ["src/agent.eval.ts", "tests"],
     ["evals/title-generation.ts", "tests"],
     ["src/Button.stories.tsx", "tests"],
@@ -28,6 +30,8 @@ describe("classifyChangedFile", () => {
     ["src/stories.ts", "code"],
     ["src/stories/Button.tsx", "code"],
     [".storybook/main.ts", "code"],
+    ["src/transport_tests.rs", "tests"],
+    ["src/latest_tests_helper.rs", "code"],
     ["README.md", "docs"],
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
