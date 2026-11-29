@@ -2408,6 +2408,21 @@ it("a workflow refuses two daily schedules that fire at the same times", () => {
   checkTriggers("standup", [daily("09:00", { weekdays: [1] }), daily("09:00")]);
 });
 
+it("a workflow refuses two issue triggers whose labels differ only by repetition", () => {
+  assert.throws(
+    () =>
+      checkTriggers("triage", [
+        issues.opened({ project: "p", labels: ["bug"] }),
+        issues.opened({ project: "p", labels: ["bug", "bug"] }),
+      ]),
+    /^workflow\("triage"\) lists the same trigger twice\. List it once\.$/,
+  );
+  checkTriggers("triage", [
+    issues.opened({ project: "p", labels: ["bug"] }),
+    issues.opened({ project: "p", labels: ["bug", "ui"] }),
+  ]);
+});
+
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();
