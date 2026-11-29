@@ -9,6 +9,8 @@ import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
+  AuthSessionId,
+  AuthStandardClientScopes,
   CommandId,
   DEFAULT_KIN_BACKGROUND_MODEL_SELECTION,
   EventId,
@@ -39,6 +41,8 @@ import { mailRuleContentHash } from "../arrivals/ruleContent.ts";
 import * as OwnerCheck from "../triggers/ownerCheck.ts";
 import * as ChatService from "../chat/KinChatService.ts";
 import * as ChatHub from "../chat/KinChatHub.ts";
+import * as People from "../people/KinPeople.ts";
+import { SessionStore } from "../../auth/SessionStore.ts";
 import * as Groups from "../chat/KinGroups.ts";
 import * as Presence from "../reply/KinPresence.ts";
 import * as ReplyBridge from "../reply/KinReplyBridge.ts";
@@ -3942,6 +3946,101 @@ describe("WakeupRunner", () => {
         ),
       );
     }).pipe(provideDeterministicTestRuntime),
+  );
+
+  it.effect(
+    "the first group wake after a real return cannot continue the in-flight owner session",
+    () =>
+      Effect.gen(function* () {
+        const hold = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          const queue = yield* KinEventQueue.KinEventQueue;
+          const identity = yield* KinIdentity.KinIdentity;
+          const owner = { _tag: "person" as const, orgId, personId: KinPersonId.make("owner") };
+          const meera = KinPersonId.make("meera");
+          const ownerSession = {
+            sessionId: AuthSessionId.make("owner-fixture"),
+            subject: "browser",
+            method: "browser-session-cookie" as const,
+            scopes: AuthStandardClientScopes,
+          };
+          const people = yield* People.make.pipe(
+            Effect.provideService(KinIdentity.KinIdentity, {
+              ...identity,
+              owner,
+              resolve: () => Effect.succeed([owner]),
+            }),
+            Effect.provide(ChatHub.layer),
+            Effect.provide(
+              Layer.mock(SessionStore)({
+                issue: () =>
+                  Effect.succeed({
+                    sessionId: AuthSessionId.make("returning-device"),
+                    token: "fixture-token",
+                    expiresAt: DateTime.makeUnsafe(Date.UTC(2027, 0, 1)),
+                  }),
+                revoke: () => Effect.succeed(true),
+              }),
+            ),
+          );
+          yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+          VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+          yield* ownerSays("dispatch-before-removal", "private");
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
+          VALUES ('private-meera', ${orgId}, 'private', 'person', ${meera}, 'member', '2026-11-26')`;
+          yield* recordJoin(sql, { orgId, chatId: "private", memberId: "private-meera" });
+          yield* people.removeAccess(ownerSession, { orgId, personId: meera });
+          yield* wake("dispatch-owner-alone", "private");
+          yield* wake("dispatch-owner-continued", "private");
+          const prior = (yield* carryRows).at(-1)!;
+          assert.include(prior, { sent: "carried" });
+
+          yield* queue.enqueue(yield* ownerSays("dispatch-in-flight", "private"));
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const running = yield* threads.streamDomainEvents.pipe(
+            Stream.filter(
+              (update) =>
+                update.type === "provider-turn.updated" && update.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          const active = yield* run();
+          yield* Fiber.join(running);
+          const inflight = (yield* carryRows).at(-1)!;
+          assert.include(inflight, {
+            sent: "carried",
+            status: "running",
+            threadId: prior.threadId,
+          });
+          const invite = yield* people.createInvite(ownerSession, {
+            orgId,
+            displayName: "Meera",
+            personId: meera,
+          });
+          yield* people.accept({ secret: invite.secret });
+          const [fenced] = yield* sql<{ ended_at: string | null; aborted_at: number | null }>`
+          SELECT t.ended_at, w.aborted_at FROM kin_wakeups w JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
+          WHERE w.org_id = ${orgId} AND w.wakeup_id = ${inflight.wakeupId}`;
+          yield* Deferred.succeed(hold, undefined);
+          yield* Fiber.join(active);
+          assert.isString(fenced?.ended_at);
+          assert.isNumber(fenced?.aborted_at);
+          yield* wake("dispatch-after-return", "private");
+          const next = (yield* carryRows).at(-1)!;
+          assert.include(next, { sent: "fresh", reason: "members" });
+          assert.notEqual(next.threadId, prior.threadId);
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+              holdRunning: (ordinal) => (ordinal === 3 ? hold : undefined),
+            }),
+          ),
+        );
+      }).pipe(provideDeterministicTestRuntime),
   );
 
   it.effect("a task from an ended owner group reports direct without adopting the old run", () =>
