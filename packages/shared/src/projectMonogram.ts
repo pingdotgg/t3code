@@ -3,11 +3,30 @@ import { splitGraphemes } from "unicode-segmenter/grapheme";
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 
+// Default grapheme boundaries split some Tamil, Kannada, and Sinhala conjuncts.
+const CONJUNCT_BOUNDARY =
+  /(?:\u0BCD\u200D?[\u0B95-\u0BB9]|\u0CCD\u200D?[\u0C95-\u0CB9]|(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6])$/u;
+
+function* monogramGlyphs(run: string) {
+  let pending = "";
+  for (const grapheme of splitGraphemes(run)) {
+    if (/^\p{M}/u.test(grapheme)) {
+      if (pending) pending += grapheme;
+    } else if (CONJUNCT_BOUNDARY.test(pending.slice(-2) + grapheme[0])) {
+      pending += grapheme;
+    } else {
+      if (pending) yield pending;
+      pending = grapheme;
+    }
+  }
+  if (pending) yield pending;
+}
+
 function monogramWords(name: string): string[][] {
   const words: string[][] = [];
   for (const run of name.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}\u200D]*/gu)) {
     let word: string[] = [];
-    for (const grapheme of splitGraphemes(run[0])) {
+    for (const grapheme of monogramGlyphs(run[0])) {
       // A joiner without a following letter in its grapheme forms a word boundary.
       const glyph = grapheme.replace(/\u200D[\p{M}\u200D]*$/u, "");
       word.push(glyph);
@@ -36,6 +55,6 @@ export function projectMonogram(projectName: string): string {
 
 // Some letters uppercase to several (ß → SS); keep one per slot so neither initial is lost.
 function upperInitial(glyph: string) {
-  const [initial] = splitGraphemes(glyph.toUpperCase());
+  const [initial] = monogramGlyphs(glyph.toUpperCase());
   return initial ?? glyph;
 }

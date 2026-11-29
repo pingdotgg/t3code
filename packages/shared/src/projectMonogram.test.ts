@@ -51,7 +51,20 @@ describe("projectMonogram", () => {
     ["ସ୍ଥାନ ଯୋଜନା", "ସ୍ଥାଯୋ"],
     ["క్షేత్రం ప్రణాళిక", "క్షేప్ర"],
     ["ക്ഷേത്രം പദ്ധതി", "ക്ഷേപ"],
+    ["ಕ್ಷೇತ್ರ ಯೋಜನೆ", "ಕ್ಷೇಯೋ"],
+    ["ಕ್ಷೇತ್ರ", "ಕ್ಷೇತ್ರ"],
+    ["ක්\u200Dරියාව ව්\u200Dයාපෘතිය", "ක්\u200Dරිව්\u200Dයා"],
+    ["க்ஷேத்திரம் திட்டம்", "க்ஷேதி"],
   ])("keeps conjuncts intact in %s", (name, expected) => {
+    expect(projectMonogram(name)).toBe(expected);
+  });
+
+  it.each([
+    ["တာ အစီအစဉ်", "တာအ"],
+    ["မြန်မာ", "မြမာ"],
+    ["စီမံကိန်း", "စီန်း"],
+    ["စီမံကိန်း မာ", "စီမာ"],
+  ])("keeps standalone vowel and tone marks attached in %s", (name, expected) => {
     expect(projectMonogram(name)).toBe(expected);
   });
 
