@@ -1,6 +1,7 @@
-import { KinDealsSetting } from "../KinDealsSetting";
+import { KinDealStagesSettings } from "../KinDealsSetting";
+import type { KinSettingsTarget } from "./kinSettingsTarget";
 
 /** Settings → Deals. */
-export function KinDealsPage() {
-  return <KinDealsSetting />;
+export function KinDealsPage(props: KinSettingsTarget) {
+  return <KinDealStagesSettings {...props} />;
 }

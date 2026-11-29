@@ -35,6 +35,8 @@ export const KIN_RULES_COPY = {
   saving: "Saving…",
   unsaved: "Unsaved changes",
   saved: "Saved. Your agents follow these from their next turn.",
+  /** After withdrawing every rule: there are no "these" any more. */
+  savedEmpty: "Saved. Your agents follow no standing rules from their next turn.",
   changedBy: (when: string, by: string | null) =>
     by === null ? `Changed ${when}` : `Changed ${when} by ${by}`,
   checked: (ago: string) => `Kin checked your memory repository ${ago}`,
@@ -231,11 +233,22 @@ const parsed = (iso: string | null) => {
   return Number.isNaN(at.getTime()) ? null : at;
 };
 
-/** "Changed today 9:41 by Asha Rao", or null when the host doesn't know. */
-function changedLine(rules: KinMemoryRules, now: Date): string | null {
-  const at = parsed(rules.changedAt);
+/**
+ * Who changed the rules, as the reader says it: "you" when the host's name for the change is the
+ * signed-in person's own (the host writes the person's display name); the name when it can't tell.
+ */
+function changedByOf(rules: KinMemoryRules, me: string | null): string | null {
   const by = rules.changedBy?.trim() || null;
-  return at === null ? null : KIN_RULES_COPY.changedBy(changedWhen(at, now), by);
+  if (by === null || me === null) return by;
+  return by.toLocaleLowerCase() === me.trim().toLocaleLowerCase() ? "you" : by;
+}
+
+/** "Changed today 9:41 by Asha Rao", or null when the host doesn't know. */
+function changedLine(rules: KinMemoryRules, now: Date, me: string | null): string | null {
+  const at = parsed(rules.changedAt);
+  return at === null
+    ? null
+    : KIN_RULES_COPY.changedBy(changedWhen(at, now), changedByOf(rules, me));
 }
 
 export interface KinRulesView {
@@ -284,8 +297,15 @@ const unseen = (refusal: KinMemoryRulesTooLarge): KinMemoryRules => ({
 export function kinRulesView(
   read: KinRulesRead,
   edits: KinRulesEdits,
-  now: Date = kinNow(),
+  options: {
+    /** The screen's minute clock, so "just now" moves on while the page sits. */
+    readonly now?: Date;
+    /** The signed-in person's display name, so their own change reads "you"; null when unknown. */
+    readonly me?: string | null;
+  } = {},
 ): KinRulesView {
+  const now = options.now ?? kinNow();
+  const me = options.me ?? null;
   const latest =
     edits.saved !== null && edits.saved.over === read
       ? edits.saved.rules
@@ -305,20 +325,17 @@ export function kinRulesView(
   const over = dirty ? kinRulesBytesOver(text, max) : 0;
   const synced = parsed(held.lastSyncedAt);
   const facts = [
-    changedLine(held, now),
+    changedLine(held, now, me),
     synced === null ? null : KIN_RULES_COPY.checked(kinAgo(synced.getTime(), now.getTime())),
   ].filter((line) => line !== null);
   const changedAt = changed === null ? null : parsed(changed.changedAt);
-  const changedBy = changed?.changedBy?.trim() || null;
+  const changedBy = changed === null ? null : changedByOf(changed, me);
   const canSave = dirty && !edits.saving && over === 0;
   // Measured against the rules a save would replace: the current ones once a save found them changed.
   const withdraws = dirty && isBlank(text) && !isBlank((changed ?? draft?.from ?? held).text);
+  const by = changedBy === "you" ? "You" : (changedBy ?? "Someone");
   const who =
-    changedAt === null
-      ? changedBy === null
-        ? "Someone changed them"
-        : `${changedBy} changed them`
-      : `${changedBy ?? "Someone"} changed them ${changedWhen(changedAt, now)}`;
+    changedAt === null ? `${by} changed them` : `${by} changed them ${changedWhen(changedAt, now)}`;
   return {
     held,
     text,
@@ -331,7 +348,9 @@ export function kinRulesView(
       : dirty
         ? KIN_RULES_COPY.unsaved
         : edits.said
-          ? KIN_RULES_COPY.saved
+          ? isBlank(held.text)
+            ? KIN_RULES_COPY.savedEmpty
+            : KIN_RULES_COPY.saved
           : null,
     tooLarge: over > 0 ? KIN_RULES_COPY.tooLarge(kib(over), kib(max)) : null,
     canSave,

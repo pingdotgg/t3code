@@ -18,8 +18,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
-import { View } from "react-native";
+import { useEffect, useState } from "react";
+import { AccessibilityInfo, Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -28,6 +28,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListSection } from "../../components/ui/ListSection";
 import { Notice } from "../../components/ui/Notice";
+import { useNowMinuteMs } from "../../lib/clock";
+import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "../settings/components/SettingsRow";
@@ -38,7 +40,7 @@ import {
   useKinAskBeforeDiscard,
 } from "./components/KinWorkPieces";
 import { kinClient } from "./state/kinClient";
-import { useKinGate } from "./state/useKinHost";
+import { useKinGate, useKinHostAt } from "./state/useKinHost";
 
 export type KinRulesParams = { readonly environmentId: string; readonly orgId: string };
 
@@ -108,7 +110,15 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
   );
   // What was last read stays up while it is read again, and the draft stays over it.
   const read = kinRulesRead(result);
-  const view = read === null ? null : kinRulesView(read, edits);
+  // The minute clock moves "Kin checked … ago" on while the screen sits, one render a minute.
+  const now = new Date(useNowMinuteMs());
+  const host = useKinHostAt(environmentId);
+  // The name the host signs the owner's own changes with; a host too old to say keeps the name.
+  const myName =
+    host._tag === "host" && host.probe._tag === "ready"
+      ? (host.probe.orgs.me.find((entry) => entry.orgId === orgId)?.displayName ?? null)
+      : null;
+  const view = read === null ? null : kinRulesView(read, edits, { now, me: myName });
   // Kept while saving too: a save that fails or finds the rules changed leaves the draft here.
   const guarded = view !== null && view.dirty;
   useKinAskBeforeDiscard(guarded);
@@ -204,10 +214,14 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
               placeholder={KIN_RULES_COPY.placeholder}
               multiline
               disabled={view.saving}
-              hint={view.tooLarge ?? view.status ?? undefined}
               onChangeText={(text) => editor.type(view.held, text)}
             />
           </ListSection>
+          {view.tooLarge !== null ? (
+            <KinRulesSaid key="too-large" message={view.tooLarge} danger />
+          ) : view.status === null ? null : (
+            <KinRulesSaid key={view.status} message={view.status} />
+          )}
           {view.facts.length === 0 ? null : (
             <Text textRole="footnote" className="px-2 text-foreground-muted">
               {view.facts.join("\n")}
@@ -216,6 +230,32 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
         </>
       )}
     </KinWorkFrame>
+  );
+}
+
+/**
+ * What the editor's last change or save came to, said aloud as it appears: TalkBack hears the live
+ * region, VoiceOver the announcement. Keyed by what it says, so a too-large line that only moves
+ * by a few bytes while typing is not read again on every key.
+ */
+function KinRulesSaid(props: { readonly message: string; readonly danger?: boolean }) {
+  const [said] = useState(props.message);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the line to VoiceOver through AccessibilityInfo when it appears
+  useEffect(() => {
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(said);
+  }, [said]);
+  return (
+    <Text
+      textRole="footnote"
+      accessibilityLiveRegion="polite"
+      {...(props.danger === true ? { accessibilityRole: "alert" as const } : {})}
+      className={cn(
+        "px-2",
+        props.danger === true ? "text-danger-foreground" : "text-foreground-muted",
+      )}
+    >
+      {props.message}
+    </Text>
   );
 }
 

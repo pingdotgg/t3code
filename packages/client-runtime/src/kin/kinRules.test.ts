@@ -74,9 +74,9 @@ function harness(read: KinRulesRead) {
     editor,
     sent,
     answer: (next: (input: KinMemorySaveRulesInput) => unknown) => answers.push(next),
-    type: (text: string) => editor.type(kinRulesView(read, edits, NOW).held, text),
+    type: (text: string) => editor.type(kinRulesView(read, edits, { now: NOW }).held, text),
     save: (confirmed?: boolean) => editor.save(read, edits, confirmed),
-    view: () => kinRulesView(read, edits, NOW),
+    view: () => kinRulesView(read, edits, { now: NOW }),
     edits: () => edits,
     refreshes: () => refreshes,
   };
@@ -84,13 +84,20 @@ function harness(read: KinRulesRead) {
 
 describe("kinRulesView", () => {
   it("says when the rules last changed and when Kin last checked the repository", () => {
-    const view = kinRulesView(OPENED, KIN_RULES_NO_EDITS, NOW);
+    const view = kinRulesView(OPENED, KIN_RULES_NO_EDITS, { now: NOW });
     expect(view.facts).toEqual([
       expect.stringMatching(/^Changed today .+ by Mira Holt$/),
       "Kin checked your memory repository 4 min ago",
     ]);
     expect(view.empty).toBe(false);
-    expect(kinRulesView(rules("  \n", null), KIN_RULES_NO_EDITS, NOW)).toMatchObject({
+    // The host signs the owner's own change with their display name; a name it can't match stays.
+    expect(
+      kinRulesView(OPENED, KIN_RULES_NO_EDITS, { now: NOW, me: "mira holt" }).facts[0],
+    ).toMatch(/^Changed today .+ by you$/);
+    expect(
+      kinRulesView(OPENED, KIN_RULES_NO_EDITS, { now: NOW, me: "Oren Vale" }).facts[0],
+    ).toMatch(/by Mira Holt$/);
+    expect(kinRulesView(rules("  \n", null), KIN_RULES_NO_EDITS, { now: NOW })).toMatchObject({
       empty: true,
       facts: ["Kin checked your memory repository 4 min ago"],
     });
@@ -114,7 +121,7 @@ describe("createKinRulesEditor", () => {
     h.type("Invented rule: quote in dollars.\n");
     // The page's read moves on; the owner's text and the revision it began from stay.
     const later = rules("Invented rule: newer.\n", "c".repeat(40));
-    expect(kinRulesView(later, h.edits(), NOW)).toMatchObject({
+    expect(kinRulesView(later, h.edits(), { now: NOW })).toMatchObject({
       text: "Invented rule: quote in dollars.\n",
       dirty: true,
       status: KIN_RULES_COPY.unsaved,
@@ -254,6 +261,7 @@ describe("createKinRulesEditor", () => {
     h.answer(() => rules("", "f".repeat(40)));
     expect(await h.save(true)).toBe("sent");
     expect(h.sent).toEqual([{ orgId, text: "", revision: OPENED.revision }]);
+    expect(h.view().status).toBe(KIN_RULES_COPY.savedEmpty);
   });
 
   it("saves the first rules over the revision a missing file reads at, without a question", async () => {
