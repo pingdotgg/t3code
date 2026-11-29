@@ -4608,6 +4608,8 @@
   "9605dc349bd2c872": "Referencia de {label} en {source}",
   "51e507aa054ee63b": "Guardar de forma segura",
   "4ba3eff83827c2d4": "Rechazar",
+  "56b05e5d3c5a0bd1": "Switch to side chat {title}",
+  "26366ebf32e3960a": "Delete side chat {title}",
   "1c4391ec5c411ba7": "No se pudo detener el flujo de trabajo",
   "fece74611dcf4173": "No se pudo detener el agente",
   "9ce30f31a483c017": "Deteniendo el flujo de trabajo {label}",

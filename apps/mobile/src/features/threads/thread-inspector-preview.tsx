@@ -16,6 +16,7 @@ import {
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import { LinkedThreadView } from "./LinkedThreadSheet";
 import type { ThreadInspectorPresentation } from "./thread-inspector-header";
+import type { SideChatTabsConfig } from "./SideChatTabsBar";
 import { ThreadPreviewRoute } from "./thread-preview-route";
 
 /** A thread shown beside or over the workspace does not take the workspace's content width. */
@@ -35,6 +36,8 @@ export function ThreadInspectorPreview(props: {
   readonly onOpen: (target: ThreadInspectorTarget) => void;
   /** Starts another side chat from the side chat's parent; absent where it cannot start one. */
   readonly onNewSideChat?: () => void;
+  /** Tab switcher for the parent thread's side chats when previewing one. */
+  readonly sideChatTabs?: SideChatTabsConfig;
   readonly renderThread: (
     props: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }> & {
       readonly inspectorPresentation: ThreadInspectorPresentation;
@@ -98,6 +101,7 @@ export function ThreadInspectorPreview(props: {
                         threadId: route.params.threadId,
                       }),
                     ...(props.onNewSideChat ? { onNewSideChat: props.onNewSideChat } : {}),
+                    ...(props.sideChatTabs ? { sideChatTabs: props.sideChatTabs } : {}),
                   },
                 })
               }

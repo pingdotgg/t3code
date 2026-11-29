@@ -132,6 +132,7 @@ import {
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { openSettings } from "../settings/settings-navigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { SideChatTabsBar } from "./SideChatTabsBar";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -685,16 +686,56 @@ function ThreadRouteContent(
     );
   };
 
+  const isOwnSideChatPreview =
+    selectedThread !== null &&
+    previewThread?.lineage.sideChat === true &&
+    previewThread.lineage.parentThreadId === threadId;
+  const handlePreviewHidden = () => {
+    if (previewTarget?.type !== "thread") return;
+    if (discardUnusedSideChat(previewTarget)) {
+      navigation.setParams({ inspector: undefined });
+    }
+  };
   const renderPreviewInspector = () =>
     previewTarget ? (
       <ThreadInspectorPreviewWhileVisible
         target={previewTarget}
         renderThread={(screen) => <ThreadRouteScreen {...screen} />}
         onClose={toggleAuxiliaryPane}
-        {...(previewThread?.lineage.sideChat === true &&
-        previewThread.lineage.parentThreadId === threadId &&
-        composer.sideChatUnavailableReason === null
+        onHidden={handlePreviewHidden}
+        {...(isOwnSideChatPreview && composer.sideChatUnavailableReason === null
           ? { onNewSideChat: startEmptySideChat }
+          : {})}
+        {...(isOwnSideChatPreview && selectedThread !== null && previewThread !== null
+          ? {
+              sideChatTabs: {
+                parentEnvironmentId: selectedThread.environmentId,
+                parentThreadId: selectedThread.id,
+                activeSideChatId: previewThread.id,
+                onSelectSideChat: (nextThreadId) =>
+                  navigation.setParams({
+                    inspector: {
+                      type: "thread",
+                      environmentId: String(selectedThread.environmentId),
+                      threadId: String(nextThreadId),
+                    },
+                  }),
+                onActiveDeleted: (nextThreadId) => {
+                  if (nextThreadId !== null) {
+                    navigation.setParams({
+                      inspector: {
+                        type: "thread",
+                        environmentId: String(selectedThread.environmentId),
+                        threadId: String(nextThreadId),
+                      },
+                    });
+                  } else {
+                    navigation.setParams({ inspector: undefined });
+                    toggleAuxiliaryPane();
+                  }
+                },
+              },
+            }
           : {})}
         onOpen={(inspector) => {
           if (
@@ -1059,11 +1100,16 @@ function ThreadRouteContent(
     connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
   );
   const inspectorHeader = props.inspectorPresentation ? (
-    <ThreadInspectorHeader
-      title={selectedThread?.title ?? gt("Thread")}
-      subtitle={threadStatusLabel ?? undefined}
-      {...props.inspectorPresentation}
-    />
+    <>
+      <ThreadInspectorHeader
+        title={selectedThread?.title ?? gt("Thread")}
+        subtitle={threadStatusLabel ?? undefined}
+        {...props.inspectorPresentation}
+      />
+      {"onMaximize" in props.inspectorPresentation && props.inspectorPresentation.sideChatTabs ? (
+        <SideChatTabsBar {...props.inspectorPresentation.sideChatTabs} />
+      ) : null}
+    </>
   ) : null;
   if (!environmentId || !threadId || !selectedThread) {
     return (
@@ -1291,26 +1337,37 @@ function LiveThreadHeader(
 function discardUnusedSideChat(target: {
   readonly environmentId: string;
   readonly threadId: string;
-}) {
+}): boolean {
   const ref = scopeThreadRef(
     EnvironmentId.make(target.environmentId),
     ThreadId.make(target.threadId),
   );
   const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (shell?.lineage.sideChat !== true || shell.latestUserMessageAt !== null) return;
+  if (shell?.lineage.sideChat !== true || shell.latestUserMessageAt !== null) return false;
   const draft = getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId));
-  if (draft.text.trim().length > 0 || draft.attachments.length > 0) return;
-  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
+  if (draft.text.trim().length > 0 || draft.attachments.length > 0) return false;
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return false;
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.delete,
     { environmentId: ref.environmentId, input: { threadId: ref.threadId, onlyIfUnused: true } },
     { label: "side chat discard", reportFailure: false },
   );
+  return true;
 }
 
 /** Reads the pane state itself, so a sidebar toggle doesn't re-render the whole thread screen. */
-function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspectorPreview>[0]) {
+function ThreadInspectorPreviewWhileVisible(
+  props: Parameters<typeof ThreadInspectorPreview>[0] & { readonly onHidden?: () => void },
+) {
+  const { onHidden, ...previewProps } = props;
   const { panes } = useWorkspacePaneState();
-  return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...props} /> : null;
+  const wasVisibleRef = useRef(panes.auxiliaryPaneVisible);
+  const notifyHidden = useEffectEvent(() => onHidden?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards an unused empty side chat when the inspector closes, without firing when it is parked at the carousel edge
+  useEffect(() => {
+    if (wasVisibleRef.current && !panes.auxiliaryPaneVisible) notifyHidden();
+    wasVisibleRef.current = panes.auxiliaryPaneVisible;
+  }, [panes.auxiliaryPaneVisible]);
+  return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...previewProps} /> : null;
 }

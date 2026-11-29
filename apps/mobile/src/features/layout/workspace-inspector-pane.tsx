@@ -16,8 +16,8 @@ import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 
-// CSS form of WORKSPACE_PANE_TIMING's Easing.inOut(Easing.cubic).
-const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
+// CSS form of WORKSPACE_PANE_TIMING's Easing.bezier(0.22, 1, 0.36, 1).
+const PANE_EASING = cubicBezier(0.22, 1, 0.36, 1);
 
 /** Pass layout props to avoid an import cycle with AdaptiveWorkspaceLayout. */
 export function WorkspaceInspectorPane(props: {

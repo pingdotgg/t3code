@@ -3,6 +3,7 @@ import { useGT } from "gt-react-native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import type { SideChatTabsConfig } from "./SideChatTabsBar";
 
 /** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
 export type ThreadInspectorPresentation =
@@ -10,6 +11,8 @@ export type ThreadInspectorPresentation =
       readonly onMaximize: () => void;
       /** Offered on a side chat beside its parent, which forks the parent again. */
       readonly onNewSideChat?: () => void;
+      /** Shown beneath the inspector bar when viewing a side chat of the parent thread. */
+      readonly sideChatTabs?: SideChatTabsConfig;
     }
   | { readonly onClose: () => void };
 

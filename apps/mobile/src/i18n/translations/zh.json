@@ -4597,6 +4597,8 @@
   "9605dc349bd2c872": "{source} 中的 {label} 引用",
   "51e507aa054ee63b": "安全保存",
   "4ba3eff83827c2d4": "拒绝",
+  "56b05e5d3c5a0bd1": "Switch to side chat {title}",
+  "26366ebf32e3960a": "Delete side chat {title}",
   "1c4391ec5c411ba7": "无法停止工作流",
   "fece74611dcf4173": "无法停止智能体",
   "9ce30f31a483c017": "正在停止工作流 {label}",

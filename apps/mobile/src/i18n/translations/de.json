@@ -4615,6 +4615,8 @@
   "9605dc349bd2c872": "Referenz für {label} in {source}",
   "51e507aa054ee63b": "Sicher speichern",
   "4ba3eff83827c2d4": "Ablehnen",
+  "56b05e5d3c5a0bd1": "Switch to side chat {title}",
+  "26366ebf32e3960a": "Delete side chat {title}",
   "1c4391ec5c411ba7": "Workflow konnte nicht gestoppt werden",
   "fece74611dcf4173": "Agent konnte nicht gestoppt werden",
   "9ce30f31a483c017": "Workflow {label} wird gestoppt",

@@ -4617,6 +4617,8 @@
   "9605dc349bd2c872": "{label} reference in {source}",
   "51e507aa054ee63b": "Save securely",
   "4ba3eff83827c2d4": "Decline",
+  "56b05e5d3c5a0bd1": "Switch to side chat {title}",
+  "26366ebf32e3960a": "Delete side chat {title}",
   "1c4391ec5c411ba7": "Could not stop workflow",
   "fece74611dcf4173": "Could not stop agent",
   "9ce30f31a483c017": "Stopping workflow {label}",
