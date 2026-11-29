@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { KinAgentId, KinWakeupId, KinMemoryItemId, KinOrgId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -1125,6 +1126,93 @@ it.effect.each(["healthy", "slow"] as const)("turn-start memory sync with a %s r
     Effect.provide(Layer.mergeAll(gitLayer, NodeServices.layer, databaseLayer)),
     Effect.scoped,
   ),
+);
+
+it.effect.each(["transient", "persistent"] as const)(
+  "a %s failed integrity audit gets one prompt background retry",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repo = fakeRepository(fs);
+      repo.files.set("rules.md", "Use the teal ledger.\n");
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let auditCalls = 0;
+      const intercepted = Layer.effect(
+        VcsProcess.VcsProcess,
+        Effect.map(VcsProcess.VcsProcess, (vcs) => ({
+          run: Effect.fn("MemoryTest.gateAuditRetry")(function* (
+            input: VcsProcess.VcsProcessInput,
+          ) {
+            if (input.args.includes("fsck") && ++auditCalls === 3) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+            const result = yield* vcs.run(input);
+            if (input.args.includes("clone"))
+              yield* fs.makeDirectory(`${input.args.at(-1)}/.git/refs`).pipe(Effect.orDie);
+            return result;
+          }),
+        })),
+      ).pipe(Layer.provide(repo.layer));
+      const clock = yield* Clock.Clock;
+      let retryTimers = 0;
+      const advance = (amount: Duration.Input) =>
+        TestClock.adjust(amount).pipe(Effect.provideService(Clock.Clock, clock));
+      yield* Effect.gen(function* () {
+        const memory = yield* Memory.Memory;
+        const first = yield* memory.prepareWakeup(orgA);
+        const prepare = memory.prepareWakeup(orgA);
+        expect(auditCalls).toBe(1);
+
+        yield* advance("5 minutes");
+        repo.failFsck(true);
+        expect((yield* memory.syncCheckout(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
+        expect((yield* prepare.pipe(Effect.flip))._tag).toBe("MemoryError");
+        expect(retryTimers).toBe(1);
+        yield* advance("29999 millis");
+        expect(auditCalls).toBe(2);
+        if (kind === "transient") repo.failFsck(false);
+        expect((yield* prepare.pipe(Effect.flip))._tag).toBe("MemoryError");
+
+        yield* advance("1 millis");
+        yield* Deferred.await(entered);
+        expect((yield* prepare.pipe(Effect.flip))._tag).toBe("MemoryError");
+        const settled = yield* memory
+          .syncCheckout(orgA)
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(settled))._tag).toBe(
+          kind === "transient" ? "Success" : "Failure",
+        );
+        if (kind === "transient") expect((yield* prepare).head).toBe(first.head);
+        else expect((yield* prepare.pipe(Effect.flip))._tag).toBe("MemoryError");
+        yield* advance("269999 millis");
+        expect(auditCalls).toBe(3);
+        expect(retryTimers).toBe(1);
+        if (kind === "persistent") {
+          yield* advance("1 millis");
+          expect((yield* memory.syncCheckout(orgA).pipe(Effect.flip))._tag).toBe("MemoryError");
+          expect(auditCalls).toBe(4);
+          expect(retryTimers).toBe(2);
+        }
+      }).pipe(
+        Effect.provide(
+          memoryTestLayer.pipe(
+            Layer.provide(configLayer(root, "unused")),
+            Layer.provide(intercepted),
+          ),
+        ),
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          sleep: (duration) => {
+            if (Duration.toMillis(duration) === 30_000) retryTimers++;
+            return clock.sleep(duration);
+          },
+        }),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, databaseLayer)), Effect.scoped),
 );
 
 it.effect("the scheduled integrity check rejects corruption in newly fetched history", () =>

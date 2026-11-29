@@ -209,7 +209,7 @@ const memorySync = Effect.fn("KinMemory.syncDue")(function* (
       ({ orgId }) =>
         memory.syncCheckout(orgId).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Kin memory sync failed; the next wake-up re-checks", {
+            Effect.logWarning("Kin memory sync failed", {
               orgId,
               cause: Cause.pretty(cause),
             }),

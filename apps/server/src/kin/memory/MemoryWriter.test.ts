@@ -58,6 +58,7 @@ it.live.each([
   "owner-rules-oversized",
   "owner-rules-no-publication",
   "journal-protected-push",
+  "journal-offline-push",
   "journal-push-race",
   "journal-push-conflict",
   "journal-push-rewritten",
@@ -253,6 +254,7 @@ it.live.each([
     let failBranch = false;
     let beforeDirectPush: ReturnType<typeof git> | undefined;
     let refusedPushes = 0;
+    let pushOffline = scenario === "journal-offline-push";
     let restarted = false;
     const memoryRuns: Array<Vcs.VcsProcessInput> = [];
     const interceptedGit = Layer.succeed(
@@ -287,13 +289,24 @@ it.live.each([
             beforeDirectPush = undefined;
             yield* publishOutside.pipe(Effect.orDie);
           }
-          const result = yield* vcs.run(input).pipe(
-            Effect.tapError(() =>
-              Effect.sync(() => {
-                if (direct) refusedPushes++;
-              }),
-            ),
-          );
+          const result = yield* vcs
+            .run(
+              direct && pushOffline
+                ? {
+                    ...input,
+                    args: input.args.map((arg) =>
+                      arg === remote ? `${root}/unreachable.git` : arg,
+                    ),
+                  }
+                : input,
+            )
+            .pipe(
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  if (direct) refusedPushes++;
+                }),
+              ),
+            );
           if (substituteTree && input.args.includes("write-tree"))
             return { ...result, stdout: substituteTree };
           if (onRefChange && input.args.includes("update-ref")) {
@@ -372,6 +385,7 @@ it.live.each([
                   scenario === "B5-journal" ||
                   scenario.startsWith("journal-push-") ||
                   scenario === "journal-protected-push" ||
+                  scenario === "journal-offline-push" ||
                   scenario === "read-during-record" ||
                   scenario.startsWith("deferral-")
                     ? "L1"
@@ -705,6 +719,19 @@ it.live.each([
           text: "Use the new ledger.",
           changedBy: "Quill Vale",
         });
+        return;
+      }
+      if (scenario === "journal-offline-push") {
+        const local = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
+        expect(refusedPushes).toBe(1);
+        expect(publishEpisodes).toEqual([]);
+        expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(original);
+        pushOffline = false;
+        const lander = yield* MemoryLander;
+        yield* lander.sweep(orgId);
+        yield* Queue.take(landingSettled);
+        expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(local.commit);
         return;
       }
       if (scenario === "journal-protected-push") {

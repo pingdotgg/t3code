@@ -137,8 +137,9 @@ const make = Effect.gen(function* () {
     args: ReadonlyArray<string>,
     env: NodeJS.ProcessEnv = {},
     stdin?: string,
+    onStdoutChunk?: (chunk: Uint8Array) => void,
   ) =>
-    memoryGit(cwd, args, stdin, env).pipe(
+    memoryGit(cwd, args, stdin, env, onStdoutChunk).pipe(
       Effect.provideService(MemoryConfig, config),
       provide,
       Effect.mapError((cause) => new MemoryError({ orgId, operation: "land", cause })),
@@ -872,7 +873,7 @@ const make = Effect.gen(function* () {
     orgId: KinOrgId,
     repoUrl: string,
   ) {
-    let rejected: string | undefined;
+    let failed: { readonly head: string; readonly refused: boolean } | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const state = yield* memory.landingState(orgId);
       if (state === undefined || state.remote === undefined || !state.remote.descends) return;
@@ -880,25 +881,52 @@ const make = Effect.gen(function* () {
         yield* recovery.writeEpisode?.(orgId, "online-copy", undefined) ?? Effect.void;
         return;
       }
-      if (state.remote.head === rejected) {
-        yield* recovery.writeEpisode?.(orgId, "online-copy", "direct-push-refused") ?? Effect.void;
+      if (state.remote.head === failed?.head) {
+        if (failed.refused)
+          yield* (
+            recovery.writeEpisode?.(orgId, "online-copy", "direct-push-refused") ?? Effect.void
+          );
         break;
       }
       const ref = `refs/heads/${main}`;
-      // This is a verified fast-forward; the expected tip also rejects a rewind during the push.
-      const pushed = yield* git(orgId, state.writer, [
-        "push",
-        `--force-with-lease=${ref}:${state.remote.head}`,
-        "--",
-        repoUrl,
-        `${state.local}:${ref}`,
-      ]).pipe(Effect.isSuccess);
+      const refspec = `${state.local}:${ref}`;
+      let status = "";
+      const decoder = new TextDecoder();
+      // The expected tip rejects a rewind; only Git's per-ref remote rejection proves a refusal.
+      const pushed = yield* gitRaw(
+        orgId,
+        state.writer,
+        [
+          "push",
+          "--porcelain",
+          `--force-with-lease=${ref}:${state.remote.head}`,
+          "--",
+          repoUrl,
+          refspec,
+        ],
+        { LC_ALL: "C" },
+        undefined,
+        (chunk) => {
+          if (status.length < 4096)
+            status += decoder.decode(chunk.subarray(0, 4096 - status.length), { stream: true });
+        },
+      ).pipe(Effect.isSuccess);
       if (pushed) {
         yield* memory.rememberPublished(orgId, state.remote.head, state.local);
         yield* recovery.writeEpisode?.(orgId, "online-copy", undefined) ?? Effect.void;
         return;
       }
-      rejected = state.remote.head;
+      failed = {
+        head: state.remote.head,
+        refused: status.split("\n").some((line) => {
+          const [flag, target, summary] = line.split("\t");
+          return (
+            flag === "!" &&
+            target === refspec &&
+            (summary?.startsWith("[remote rejected] ") ?? false)
+          );
+        }),
+      };
     }
     yield* Effect.logWarning("Memory journal publication will retry at the next sync", { orgId });
   });

@@ -1958,7 +1958,11 @@ const make = Effect.gen(function* () {
     return remote;
   });
 
-  const syncCheckout = Effect.fn("Memory.syncCheckout")(function* (orgId: KinOrgId, full: boolean) {
+  const syncCheckout = Effect.fn("Memory.syncCheckout")(function* (
+    orgId: KinOrgId,
+    full: boolean,
+    retryAudit: boolean,
+  ): Effect.fn.Return<void, MemoryFailure> {
     const result = yield* withRemoteSyncLock(
       orgId,
       Effect.gen(function* () {
@@ -1974,7 +1978,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               if (prefetched.generation !== (historyGenerations.get(orgId) ?? 0)) return;
               yield* ensureCheckouts(orgId);
-              if (checked !== undefined) integrity.set(orgId, checked);
+              if (checked !== undefined) yield* rememberIntegrity(orgId, checked, retryAudit);
               const audited = integrity.get(orgId);
               // The first local pin or startup poll must audit the repository before a quick sync can adopt a head.
               if (audited === undefined) return;
@@ -2020,6 +2024,7 @@ const make = Effect.gen(function* () {
   const syncInBackground = Effect.fn("Memory.syncInBackground")(function* (
     orgId: KinOrgId,
     full: boolean,
+    retryAudit = full,
   ) {
     const existing = syncFlights.get(orgId);
     if (existing !== undefined && (!full || existing.full)) return existing;
@@ -2029,7 +2034,7 @@ const make = Effect.gen(function* () {
     const previous =
       existing === undefined ? Effect.void : Deferred.await(existing.done).pipe(Effect.ignore);
     yield* previous.pipe(
-      Effect.andThen(syncCheckout(orgId, full)),
+      Effect.andThen(syncCheckout(orgId, full, retryAudit)),
       Effect.onExit((exit) =>
         Effect.sync(() => {
           if (syncFlights.get(orgId) === flight) syncFlights.delete(orgId);
@@ -2041,6 +2046,28 @@ const make = Effect.gen(function* () {
     );
     return flight;
   }, Effect.uninterruptible);
+
+  const rememberIntegrity = Effect.fn("Memory.rememberIntegrity")(function* (
+    orgId: KinOrgId,
+    checked: Result.Result<void, MemoryFailure>,
+    retryAudit: boolean,
+  ) {
+    integrity.set(orgId, checked);
+    if (checked._tag === "Success" || !retryAudit) return;
+    yield* Effect.sleep("30 seconds").pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (integrity.get(orgId) !== checked || syncFlights.get(orgId)?.full) return;
+          const { done } = yield* syncInBackground(orgId, true, false);
+          yield* Deferred.await(done);
+        }),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Kin memory audit retry failed", { orgId, errorTag: error._tag }),
+      ),
+      Effect.forkIn(scope, { startImmediately: true }),
+    );
+  });
 
   const isAncestor = (orgId: KinOrgId, writer: string, older: string, newer: string) =>
     git(orgId, writer, ["merge-base", "--is-ancestor", older, newer]).pipe(
@@ -2107,7 +2134,7 @@ const make = Effect.gen(function* () {
     if (audited?._tag === "Failure") return yield* audited.failure;
     if (audited === undefined) {
       const first = yield* checkIntegrity(orgId, paths.writer).pipe(Effect.result);
-      integrity.set(orgId, first);
+      yield* rememberIntegrity(orgId, first, true);
       yield* Effect.fromResult(first);
     }
     const branch = config.defaultBranch ?? "main";
