@@ -345,7 +345,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
         codex_shadow: {
           driver: "codex",
-          config: { shadowHomePath: "/native/codex-accounts/work" },
+          config: {
+            shadowHomePath: path.join(stateDir, "providers", "codex", "codex_shadow", "cli"),
+          },
         },
         codex_second: {
           driver: "codex",
@@ -354,7 +356,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_second", "cli"),
           },
         },
-        claude_work: { driver: "claudeAgent", config: { homePath: "/native/claude" } },
+        claude_work: {
+          driver: "claudeAgent",
+          config: { homePath: path.join(stateDir, "providers", "claude", "claude_work", "cli") },
+        },
         claude_second: {
           driver: "claudeAgent",
           config: {
