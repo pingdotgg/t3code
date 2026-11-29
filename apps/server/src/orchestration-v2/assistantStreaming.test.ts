@@ -343,3 +343,18 @@ effectIt.effect("reads a long streamed paragraph's whole text only to deliver it
     assert.equal(shows.at(-1), text);
   }),
 );
+
+it("does not follow an append from a snapshot a throttled rewrite replaced", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const appended = (text: string, offset: number) => ({
+    ...snapshot("m", text, true),
+    textAppend: { offset, text: text.slice(offset) },
+  });
+  assert.equal(shown(filter.filter(appended("Intro\n\n```\n", 0), 0)), "Intro\n\n");
+  // Same length as the fenced snapshot, arriving inside the 400 ms window.
+  assert.isNull(filter.filter(snapshot("m", "Intro\n\nabcd", true), 100));
+  assert.equal(
+    shown(filter.filter(appended("Intro\n\nabcd\n\nmore", 11), 500)),
+    "Intro\n\nabcd\n\n",
+  );
+});

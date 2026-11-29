@@ -240,6 +240,8 @@ interface StreamTrack {
   readonly scan: AssistantTextScan;
   // `text` is a prefix of `scan.text`, so comparing boundary offsets compares the texts.
   readonly extendsDelivered: boolean;
+  // `scan.text` is the latest snapshot, so an append to it continues the scan.
+  readonly scanIsLatest: boolean;
 }
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
@@ -310,7 +312,11 @@ export function makeAssistantStreamingFilter(
       const previous = tracks.get(key);
       const delivered = previous?.text ?? "";
       const base = previous?.scan ?? EMPTY_SCAN;
-      const hold = (scan = base, extendsDelivered = previous?.extendsDelivered ?? true) => {
+      const hold = (
+        scan = base,
+        extendsDelivered = previous?.extendsDelivered ?? true,
+        scanIsLatest = true,
+      ) => {
         track(key, {
           text: delivered,
           at: previous?.at ?? Number.NEGATIVE_INFINITY,
@@ -318,6 +324,7 @@ export function makeAssistantStreamingFilter(
           dueAt: now + idleFlushMs,
           scan,
           extendsDelivered,
+          scanIsLatest,
         });
         return null;
       };
@@ -329,10 +336,13 @@ export function makeAssistantStreamingFilter(
           : undefined;
       const appended =
         append !== undefined &&
+        (previous?.scanIsLatest ?? true) &&
         append.offset === base.text.length &&
         append.offset + append.text.length === message.text.length;
       if (previous && now - previous.at < 400)
-        return appended ? hold(appendScan(base, append.text, message.text)) : hold();
+        return appended
+          ? hold(appendScan(base, append.text, message.text))
+          : hold(base, previous.extendsDelivered, false);
       const scan = appended
         ? appendScan(base, append.text, message.text)
         : advanceScan(base, message.text);
@@ -351,6 +361,7 @@ export function makeAssistantStreamingFilter(
         dueAt: now + idleFlushMs,
         scan,
         extendsDelivered: true,
+        scanIsLatest: true,
       });
       return withText(event, ready);
     },
@@ -375,6 +386,7 @@ export function makeAssistantStreamingFilter(
           dueAt: now,
           scan: current.scan,
           extendsDelivered: current.scan.text === text,
+          scanIsLatest: current.scanIsLatest,
         });
       }
       return due;
