@@ -22,9 +22,9 @@ import { PDF_PAGE_IMAGES, type PageBudget, renderPdfPages } from "./pdfPageImage
 
 /** About 50k tokens across a turn's documents: a long contract, not a book. */
 export const TURN_TEXT_CHARS = 200_000;
-// A file's own "[Text of" or "[End of", anywhere in it, as "(…)": only Kin's lines open or close its text.
+// Neutralize a file's own frame markers without adding characters that skew the cut count.
 const FRAME_MARKER =
-  /[[\uff3b]([\t \p{Zs}\p{Cf}]*(?:text|end)[\t \p{Zs}\p{Cf}]+of\b[^\]\uff3d\n\r\u0085\u2028\u2029]*)[\]\uff3d]?/giu;
+  /[[\uff3b]([\t \p{Zs}\p{Cf}]*(?:text|end)[\t \p{Zs}\p{Cf}]+of\b[^\]\uff3d\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]*)([\]\uff3d])?/giu;
 /** Kin starts none of its own lines with this, and every line of a file's text starts with it. */
 export const FILE_LINE = "\u2502 ";
 // Every character Unicode ends a line at: each one starts a new margined line.
@@ -163,11 +163,11 @@ export class KinTurnContent extends Context.Service<
             const shown: Array<string> = [];
             let kept = 0;
             let cut = false;
-            const fits = (line: string) => {
-              const cost = line.length + (shown.length > 0 ? 1 : 0);
+            const fits = (line: string, separator = shown.length > 0 ? "\n" : "") => {
+              const cost = separator.length + line.length;
               if (cost > chars) return false;
               chars -= cost;
-              shown.push(line);
+              shown.push(separator + line);
               return true;
             };
             for (const { mark, text } of parts) {
@@ -175,24 +175,27 @@ export class KinTurnContent extends Context.Service<
                 cut = true;
                 break;
               }
-              const body = text.replace(FRAME_MARKER, "($1)");
+              const body = text.replace(
+                FRAME_MARKER,
+                (_, middle: string, end: string | undefined) => `(${middle}${end ? ")" : ""}`,
+              );
               const lines = body.split(LINE_BREAK);
               const breaks = body.match(LINE_BREAK) ?? [];
-              if (lines.length > 1 && lines.at(-1) === "") lines.pop();
               for (const [index, line] of lines.entries()) {
-                const before = index === 0 ? 0 : breaks[index - 1]!.length;
-                if (fits(`${FILE_LINE}${line}`)) {
-                  kept += before + line.length;
+                const before = breaks[index - 1];
+                const separator = before ?? (shown.length > 0 ? "\n" : "");
+                if (fits(`${FILE_LINE}${line}`, separator)) {
+                  kept += (before?.length ?? 0) + line.length;
                   if (pdf) fileShown ||= line.trim() !== "";
                   continue;
                 }
-                let room = chars - (shown.length > 0 ? 1 : 0) - FILE_LINE.length;
+                let room = chars - separator.length - FILE_LINE.length;
                 const last = line.charCodeAt(room - 1);
                 if (last >= 0xd800 && last <= 0xdbff) room -= 1;
                 if (room > 0) {
                   const part = line.slice(0, room);
-                  fits(`${FILE_LINE}${part}`);
-                  kept += before + part.length;
+                  fits(`${FILE_LINE}${part}`, separator);
+                  kept += (before?.length ?? 0) + part.length;
                   if (pdf) fileShown ||= part.trim() !== "";
                 }
                 cut = true;
@@ -200,7 +203,7 @@ export class KinTurnContent extends Context.Service<
               }
               if (cut) break;
             }
-            return `[${heading}${cut ? `, cut at ${kept} characters` : ""}]\n${shown.join("\n")}\n[End of "${name}"]`;
+            return `[${heading}${cut ? `, cut at ${kept} characters` : ""}]\n${shown.join("")}\n[End of "${name}"]`;
           };
           const lines: Array<string> =
             left === 0
@@ -220,7 +223,11 @@ export class KinTurnContent extends Context.Service<
             }
             lines.push(`${named} is saved at: ${file}]`);
             if (isPdf(attachment)) {
-              const bytes = yield* fs.readFile(file);
+              const bytes = yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => undefined));
+              if (bytes === undefined) {
+                lines.push(`[Kin couldn't read the PDF "${name}".]`);
+                continue;
+              }
               const read: PdfRead = yield* Effect.promise(() =>
                 readPdfPages(bytes).catch(() => ({
                   _tag: "unreadable" as const,
@@ -290,13 +297,13 @@ export class KinTurnContent extends Context.Service<
           };
         },
         // A file Kin can't prepare leaves the turn its text and the files that fit, never stops it.
-        (effect, input, kept, own) =>
+        (effect, input, _kept, own) =>
           effect.pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Kin couldn't prepare a turn's attachments", { cause }).pipe(
                 Effect.as({
                   text: input.text,
-                  attachments: input.billPhotos ? kept.map(({ file }) => file) : own,
+                  attachments: own,
                 }),
               ),
             ),
@@ -353,7 +360,14 @@ export class KinTurnContent extends Context.Service<
           !unavailable && shownAsPicture(file) ? [file] : [],
         );
         const text = [input.text, ...copies.reverse()].join("\n\n");
-        return yield* prepareFiles({ ...input, text }, kept, own, files.length - kept.length);
+        const prepared = yield* prepareFiles({ ...input, text }, kept, own, files.length - kept.length);
+        return {
+          ...prepared,
+          attachments: prepared.attachments.map((attachment) => {
+            const name = oneLine(attachment.name);
+            return name === attachment.name ? attachment : { ...attachment, name };
+          }),
+        };
       });
       return KinTurnContent.of({ prepare });
     }),
