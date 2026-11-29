@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type MouseEventHandler,
+  type PointerEventHandler,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -57,6 +58,7 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   onContextMenu,
+  onPointerDownCapture,
   onFocusRequest,
   children,
 }: {
@@ -64,6 +66,7 @@ export function ThreadDetailsCard({
   anchor: RefObject<Element | null>;
   handle: ReturnType<typeof PopoverCreateHandle>;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  onPointerDownCapture?: PointerEventHandler<HTMLDivElement>;
   onFocusRequest?: () => boolean;
   children: (layout: ThreadDetailsCardLayout) => ReactNode;
 }) {
@@ -224,6 +227,7 @@ export function ThreadDetailsCard({
       // Expanded, the card is only as tall as its content so the preview below stays reachable.
       style={expanded ? { maxHeight: fullHeight } : { height }}
       onContextMenu={onContextMenu}
+      onPointerDownCapture={onPointerDownCapture}
       data-thread-details-frame
       data-thread-details-squeezed={cutCount > 0 || undefined}
     >

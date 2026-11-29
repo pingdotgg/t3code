@@ -158,6 +158,9 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
   }));
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  // The menu has no trigger, so closing it would focus the card's first control (a block grip).
+  const focusBeforePress = useRef<Element | null>(null);
+  const menuReturnFocus = useRef<HTMLElement | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
@@ -241,7 +244,20 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
         )
           return;
         event.preventDefault();
+        // The right-clicked row, else what had focus before the press moved it to the scroll area.
+        const row = target.closest<HTMLElement>("button, a[href], [tabindex]");
+        const before = focusBeforePress.current;
+        menuReturnFocus.current =
+          row && event.currentTarget.contains(row) && row.dataset.slot !== "scroll-area-viewport"
+            ? row
+            : before instanceof HTMLElement && before !== document.body
+              ? before
+              : null;
+        focusBeforePress.current = null;
         setMenuPosition({ x: event.clientX, y: event.clientY });
+      }}
+      onPointerDownCapture={() => {
+        focusBeforePress.current = document.activeElement;
       }}
     >
       {({ cut, reveal }) => {
@@ -457,6 +473,7 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
               <div className="p-1 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
                 <ThreadDetailsControl
                   onClick={(event) => {
+                    menuReturnFocus.current = event.currentTarget;
                     const rect = event.currentTarget.getBoundingClientRect();
                     setMenuPosition({ x: rect.left, y: rect.bottom });
                   }}
@@ -484,6 +501,14 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
                 }
                 align="start"
                 side="bottom"
+                finalFocus={() => {
+                  // A press outside that focused something else keeps that focus.
+                  const active = document.activeElement;
+                  if (active && active !== document.body && !active.closest("[role=menu]"))
+                    return false;
+                  const element = menuReturnFocus.current;
+                  return element?.isConnected ? element : false;
+                }}
               >
                 <ThreadDetailsItemsMenuItems />
               </MenuPopup>
