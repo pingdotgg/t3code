@@ -143,8 +143,7 @@ export const resolveGitWorktreeDirectory = Effect.fn(
     readonly path: Path.Path;
     readonly cwd: string | null | undefined;
   }) {
-    const { fileSystem, path } = input;
-    const cwd = input.cwd;
+    const { fileSystem, path, cwd } = input;
     if (!cwd?.trim()) return undefined;
     // Walk the canonical parents, so a workspace symlinked into a worktree still finds its `.git`.
     let dir = yield* fileSystem.realPath(path.resolve(cwd));
