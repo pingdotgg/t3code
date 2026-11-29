@@ -44,6 +44,28 @@ function readHostSystemLocale(): string | null {
 
 const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
 
+/**
+ * Intl takes date patterns from the language, but macOS writes an override region's numeric
+ * dates in that region's own patterns (English in Germany: 04.05.26), so numeric dates use them.
+ */
+function resolveNumericLocale(locale: string | undefined): string | undefined {
+  if (!locale) return locale;
+  try {
+    const current = new Intl.Locale(locale);
+    if (!current.region) return locale;
+    const regional = new Intl.Locale(`und-${current.region}`).maximize();
+    if (regional.language === current.language) return locale;
+    return new Intl.Locale(
+      `${regional.language}-${current.region}`,
+      current.hourCycle ? { hourCycle: current.hourCycle } : {},
+    ).toString();
+  } catch {
+    return locale;
+  }
+}
+
+const numericLocale = resolveNumericLocale(timestampLocale);
+
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
 
@@ -209,6 +231,28 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
   return formatter.format(wallClockAsUtc(date));
 }
 
+const numericDateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
+
+/** Date and time in digits only, as the system writes them: 04.05.26, 09:05 in Germany. */
+export function formatNumericDateTime(isoDate: string, timestampFormat: TimestampFormat): string {
+  const date = parseTimestampDate(isoDate);
+  if (!date) return "";
+  let formatter = numericDateTimeFormatterCache.get(timestampFormat);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(numericLocale, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "UTC",
+      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+    });
+    numericDateTimeFormatterCache.set(timestampFormat, formatter);
+  }
+  return formatter.format(wallClockAsUtc(date));
+}
+
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
 export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFormat): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
@@ -224,11 +268,11 @@ const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
   year: "numeric",
 };
-const numericDateFormatter = new Intl.DateTimeFormat(timestampLocale, {
+const numericDateFormatter = new Intl.DateTimeFormat(numericLocale, {
   ...numericDateOptions,
   timeZone: "UTC",
 });
-const numericDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
+const numericDateWithYearFormatter = new Intl.DateTimeFormat(numericLocale, {
   ...numericDateWithYearOptions,
   timeZone: "UTC",
 });
@@ -262,7 +306,7 @@ function formatNumericDate(date: Date, sameYear: boolean, timeZone: string | und
       wallClockAsUtc(date),
     );
   }
-  return new Intl.DateTimeFormat(timestampLocale, {
+  return new Intl.DateTimeFormat(numericLocale, {
     ...(sameYear ? numericDateOptions : numericDateWithYearOptions),
     timeZone,
   }).format(date);

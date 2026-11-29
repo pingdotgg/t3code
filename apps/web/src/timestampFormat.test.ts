@@ -31,6 +31,19 @@ it("writes full timestamps in the system locale", async () => {
   }
 });
 
+// macOS "English, region Germany" reaches the renderer as en-DE and writes 04.05.26 like macOS.
+it("writes numeric dates in the system region's patterns", async () => {
+  using _zone = useTimeZone("UTC");
+  vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-DE" } });
+  vi.resetModules();
+  try {
+    const { formatNumericDateTime } = await import("./timestampFormat");
+    expect(formatNumericDateTime("2026-05-04T09:05:00.000Z", "locale")).toBe("04.05.26, 09:05");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("localizes the day period while honoring the system clock and explicit 24-hour mode", async () => {
   using _zone = useTimeZone("UTC");
   vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-US" } });

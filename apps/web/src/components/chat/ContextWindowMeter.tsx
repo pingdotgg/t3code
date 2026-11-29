@@ -8,6 +8,8 @@ import {
 } from "./ContextWindowMeter.logic";
 import { Minimize2Icon } from "lucide-react";
 import { composerFloatingLayerProps } from "./composerEventScope";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatNumericDateTime } from "../../timestampFormat";
 
 function formatPercentage(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) {
@@ -28,6 +30,7 @@ export function ContextWindowMeter(props: {
   compact?: boolean;
 }) {
   const { modelDisplayName, onCompact, compactDisabled, compactDisabledReason } = props;
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const missing = props.usage === null;
   const usage = props.usage ?? {
     usedPercentage: null,
@@ -61,17 +64,22 @@ export function ContextWindowMeter(props: {
         closeDelay={onCompact ? 150 : 0}
         render={
           <Button
-            size={props.compact ? "icon-xs" : "icon-sm"}
+            size={props.compact ? (onCompact ? "micro" : "icon-xs") : "icon-sm"}
             variant="ghost-muted"
             className={props.compact ? undefined : "size-7"}
-            onClick={(event) => event.stopPropagation()}
-            aria-label={
+            // aria-disabled, not disabled: the details on hover still say why it can't compact.
+            aria-disabled={onCompact && compactDisabled ? true : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (onCompact && !compactDisabled) onCompact();
+            }}
+            aria-label={`${onCompact ? "Compact. " : ""}${
               missing
                 ? "Context usage unavailable"
                 : usage.maxTokens !== null && usedPercentage
                   ? `Context window ${usedPercentage} used`
                   : `Context window ${formatContextWindowTokens(usage.usedTokens)} tokens used`
-            }
+            }`}
           >
             <span
               className={
@@ -107,6 +115,7 @@ export function ContextWindowMeter(props: {
                 />
               </svg>
             </span>
+            {onCompact ? <Minimize2Icon aria-hidden="true" className="size-3" /> : null}
           </Button>
         }
       />
@@ -120,27 +129,10 @@ export function ContextWindowMeter(props: {
         className="max-w-52 text-left whitespace-normal"
       >
         <div className="flex min-w-0 flex-col gap-1 px-2 py-1.5">
-          {onCompact ? (
-            <>
-              <Button
-                size="micro"
-                variant="ghost-muted"
-                className="self-start"
-                disabled={compactDisabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onCompact();
-                }}
-              >
-                <Minimize2Icon aria-hidden="true" className="size-3" />
-                Compact
-              </Button>
-              {compactDisabled && compactDisabledReason ? (
-                <div className="text-secondary-label text-2xs leading-tight">
-                  {compactDisabledReason}
-                </div>
-              ) : null}
-            </>
+          {onCompact && compactDisabled && compactDisabledReason ? (
+            <div className="text-secondary-label text-2xs leading-tight">
+              Can't compact: {compactDisabledReason}
+            </div>
           ) : null}
           {missing ? null : (
             <div className="flex items-center justify-between gap-2">
@@ -193,7 +185,7 @@ export function ContextWindowMeter(props: {
           ) : null}
           {usage.updatedAt ? (
             <div className="text-secondary-label text-2xs">
-              Updated {new Date(usage.updatedAt).toLocaleString()}
+              Updated {formatNumericDateTime(usage.updatedAt, timestampFormat)}
             </div>
           ) : null}
           {usage.cost != null ? (

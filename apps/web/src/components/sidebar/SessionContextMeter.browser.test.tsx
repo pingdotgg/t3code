@@ -1,7 +1,7 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
@@ -65,9 +65,8 @@ it("enables sidebar compaction when the Antigravity workspace advertises it", as
     </AppAtomRegistryProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Context usage unavailable" }));
-  const compact = page.getByRole("button", { name: "Compact", exact: true });
-  await expect.element(compact).toBeDisabled();
+  const compact = screen.getByRole("button", { name: "Compact. Context usage unavailable" });
+  await expect.element(compact).toHaveAttribute("aria-disabled", "true");
 
   await act(() =>
     appAtomRegistry.set(providers, [
@@ -79,7 +78,7 @@ it("enables sidebar compaction when the Antigravity workspace advertises it", as
       },
     ]),
   );
-  await expect.element(compact).toBeEnabled();
+  await expect.element(compact).not.toHaveAttribute("aria-disabled");
   await userEvent.click(compact);
   expect(send).toHaveBeenCalledExactlyOnceWith({
     environmentId: thread.environmentId,
