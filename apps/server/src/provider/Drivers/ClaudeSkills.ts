@@ -814,11 +814,16 @@ export function customClaudeApiEndpointHost(baseUrl: string | undefined): string
 
 // Claude's --add-dir is repeatable and variadic; parseCliArgs keeps only one value.
 export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<string> {
+  const tokens = tokenizeCliArgs(launchArgs);
   const directories: string[] = [];
   let collecting = false;
-  for (const token of tokenizeCliArgs(launchArgs)) {
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
     if (token === "--") break;
-    if (token === "--add-dir") {
+    if (token.startsWith("--") && claudeLaunchArgParseOptions.valueFlags.includes(token.slice(2))) {
+      collecting = false;
+      index++;
+    } else if (token === "--add-dir") {
       collecting = true;
     } else if (token.startsWith("--add-dir=")) {
       directories.push(token.slice("--add-dir=".length));

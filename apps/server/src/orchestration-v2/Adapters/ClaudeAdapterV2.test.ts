@@ -458,6 +458,24 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 
+  it.each([
+    ['--append-system-prompt "--" --add-dir ./workspace', "--"],
+    [
+      '--append-system-prompt "--add-dir=./reference" --add-dir ./workspace',
+      "--add-dir=./reference",
+    ],
+  ])("keeps the append-system-prompt value out of --add-dir: %s", (launchArgs, prompt) => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-append-add-dir",
+      resume: false,
+      cwd: "/tmp/project",
+      settings: { ...AUTO_COMPACT_CLAUDE_SETTINGS, launchArgs },
+    });
+    assert.include((options.systemPrompt as { readonly append?: string }).append, prompt);
+    assert.deepEqual(options.additionalDirectories, ["/tmp/project", "./workspace"]);
+  });
+
   it("gives delegated children Claude's subagent prompt cache TTL", () => {
     const lineage = (relationshipToParent: "fork" | "subagent" | null) => ({
       lineage: {
