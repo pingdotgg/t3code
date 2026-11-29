@@ -1975,7 +1975,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           const notesPage = withoutNotesPagePlaceholders(
             read(
               target.startsWith("/")
-                ? target.slice(1)
+                ? NodePath.posix.normalize(target).slice(1)
                 : NodePath.posix.join(NodePath.posix.dirname(name), target),
             ),
           );
