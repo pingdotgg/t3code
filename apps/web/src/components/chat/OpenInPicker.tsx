@@ -294,6 +294,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       >
         <ThreadDetailsControl
           className="flex-1"
+          aria-label={primaryLabel}
           disabled={
             !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
           }
