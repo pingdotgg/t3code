@@ -130,7 +130,11 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  formatModelSlugName,
+  pickModelSelection,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -167,7 +171,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
+import { composerRequiresModifier, type SIDE_SOL_MODEL } from "../composer-logic";
 import {
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -326,7 +330,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { useSideChat } from "./chat/useSideChat";
+import { useSideChat, type SideChatMessage } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -3088,7 +3092,31 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
-  const sendSideChatStable = useStableCallback(sideChat.open);
+  const sendSideChatStable = useStableCallback(
+    async (message: SideChatMessage | undefined, model?: typeof SIDE_SOL_MODEL) => {
+      if (model === undefined) return sideChat.open(message);
+      const parentModel = composerRef.current?.getSendContext().selectedModelSelection;
+      const providers = providerStatuses.filter(
+        (provider) =>
+          provider.driver === "codex" &&
+          provider.enabled &&
+          provider.availability !== "unavailable" &&
+          provider.models.some((entry) => entry.slug === model),
+      );
+      const provider =
+        providers.find((entry) => entry.instanceId === parentModel?.instanceId) ?? providers[0];
+      if (!provider) {
+        if (activeThread) {
+          setThreadError(
+            activeThread.id,
+            gt("{model} is unavailable on this environment's Codex providers.", { model }),
+          );
+        }
+        return false;
+      }
+      return sideChat.open(message, pickModelSelection(parentModel, provider.instanceId, model));
+    },
+  );
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
       environmentId,

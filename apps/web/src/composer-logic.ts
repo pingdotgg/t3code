@@ -13,6 +13,7 @@ import {
   detectComposerPullRequestTrigger,
   isCurrencyAmountQuery,
   isPathWord,
+  parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -26,7 +27,17 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "sidesol" | "clear";
+export const SIDE_SOL_MODEL = "gpt-6.2-sol";
+
+export function parseWebSideChatCommand(
+  text: string,
+): { prompt: string; model?: typeof SIDE_SOL_MODEL } | null {
+  const match = /^\/sidesol(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  return match
+    ? { prompt: match[1]?.trim() ?? "", model: SIDE_SOL_MODEL }
+    : parseSideChatCommand(text);
+}
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {

@@ -23,11 +23,25 @@ import {
   extendReplacementRangeForTrailingSpace,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
+  parseWebSideChatCommand,
   replaceTextRange,
 } from "./composer-logic";
 import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
+
+describe("parseWebSideChatCommand", () => {
+  it("sets the Sol model only for /sidesol at the start of the message", () => {
+    expect(parseWebSideChatCommand("/sidesol")).toEqual({ prompt: "", model: "gpt-6.2-sol" });
+    expect(parseWebSideChatCommand(" /SIDESOL first line\nsecond line ")).toEqual({
+      prompt: "first line\nsecond line",
+      model: "gpt-6.2-sol",
+    });
+    expect(parseWebSideChatCommand("/btw question")).toEqual({ prompt: "question" });
+    expect(parseWebSideChatCommand("/sidesolver")).toBeNull();
+    expect(parseWebSideChatCommand("ask /sidesol later")).toBeNull();
+  });
+});
 
 const terminalReference = formatTerminalContextReference({
   id: "ctx-1",
@@ -613,7 +627,7 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "model"] as const).map((command) => ({
+    const items = (["side", "btw", "sidesol", "clear", "model"] as const).map((command) => ({
       id: `slash:${command}`,
       type: "slash-command" as const,
       command,
