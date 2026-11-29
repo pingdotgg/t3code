@@ -123,6 +123,24 @@ it.layer(NetService.layer)("NetService", (it) => {
       ),
     );
 
+    it.effect("findAvailablePort skips a port held on the requested loopback alias", (ctx) =>
+      Effect.gen(function* () {
+        const net = yield* NetService.NetService;
+        // macOS only routes 127.0.0.1 unless the alias is configured.
+        if (!(yield* net.canListenOnHost(0, "127.0.0.2"))) return ctx.skip();
+        yield* Effect.acquireUseRelease(
+          openServer("127.0.0.2"),
+          (holder) =>
+            Effect.gen(function* () {
+              const selected = yield* net.findAvailablePort(getPort(holder), "127.0.0.2");
+              assert.notEqual(selected, getPort(holder));
+              assert.equal(yield* net.canListenOnHost(selected, "127.0.0.2"), true);
+            }),
+          closeServer,
+        );
+      }),
+    );
+
     for (const host of ["0.0.0.0", ""]) {
       it.effect.skipIf(ownIpv4 === undefined)(
         `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,
