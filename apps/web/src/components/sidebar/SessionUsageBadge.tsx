@@ -62,7 +62,7 @@ export function SessionUsageBadge({
             ref={(element) => {
               rowAnchor.current = element?.closest<HTMLElement>("[data-sidebar-row]") ?? element;
             }}
-            className="pointer-events-auto inline-flex shrink-0 items-center gap-1 tabular-nums"
+            className="pointer-events-auto inline-flex min-w-0 items-center gap-1 overflow-hidden tabular-nums"
             tabIndex={0}
             aria-label={
               tokens === null
@@ -80,7 +80,7 @@ export function SessionUsageBadge({
             }).format(tokens)}
           </span>
         )}
-        <span>{price}</span>
+        <span className="truncate">{price}</span>
         {burningFast ? (
           <span className="text-destructive font-bold" aria-label="High spending rate">
             !

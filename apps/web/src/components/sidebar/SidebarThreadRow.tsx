@@ -7,6 +7,7 @@ import { SessionUsageBadge } from "./SessionUsageBadge";
 import { SessionWorkspaceBadge, SessionWorkspaceDetails } from "./SessionWorkspaceBadge";
 import { SessionContextMeter } from "./SessionContextMeter";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -52,6 +53,7 @@ import {
   ChevronDownIcon,
   ClockIcon,
   FolderGit2Icon,
+  GitBranchIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
@@ -1411,13 +1413,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       working={thread.runtime?.activeRunId != null}
     />
   );
-  const diff = latestRunDiff(thread);
-  const diffCounts = diff ? (
-    <span className="shrink-0 font-mono">
-      <span className="text-diff-addition-foreground">+{formatDiffCount(diff.insertions)}</span>{" "}
-      <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
-    </span>
-  ) : null;
   const contextMeter =
     variantAction === "unsettle" ? null : (
       <SessionContextMeter
@@ -1428,7 +1423,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     );
   const sessionIndicators = (
-    <span className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs">
+    <span className="inline-flex h-4 min-w-0 items-center gap-1 overflow-x-clip whitespace-nowrap text-secondary-label text-xs">
       {contextMeter}
       <SessionUsageBadge
         environmentId={thread.environmentId}
@@ -1436,13 +1431,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         working={thread.runtime?.status === "running"}
         showTokens={variantAction !== "unsettle"}
       />
-      {variantAction === "unsettle" ? null : remoteMachineIcon}
-      <span className="inline-flex shrink-0 items-center gap-0">
+      <span className="inline-flex min-w-0 items-center gap-0">
         <SidebarProviderIcon
           thread={thread}
           providerEntryByInstanceId={props.providerEntryByInstanceId}
         />
-        <span aria-label={modelLabel}>
+        <span aria-label={modelLabel} className="truncate">
           {compactSessionModel(modelLabel, variantAction !== "unsettle")}
         </span>
       </span>
@@ -1597,12 +1591,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : (
           <span
             className={cn(
-              "flex items-center gap-1.5 text-secondary-label text-xs",
+              "flex items-center text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
+              "min-w-3.5",
             )}
           >
-            {environmentIcon}
-            <span className="min-w-0 truncate">{props.environmentLabel}</span>
+            {remoteMachineIcon}
           </span>
         );
       case "branch":
@@ -1625,12 +1619,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
-        return prBadge === null && diffCounts === null ? null : (
-          <>
-            {prBadge}
-            {diffCounts}
-          </>
-        );
+        return prBadge;
       case "issues":
         return issueBadge;
       case "agents":

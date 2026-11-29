@@ -83,7 +83,7 @@ export function ThreadMachineTransfer({
             className={
               detail
                 ? "inline-flex min-w-0 items-center gap-2 rounded-sm text-foreground/75 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                : "inline-flex shrink-0 items-center rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                : "inline-flex min-w-3.5 items-center overflow-hidden rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             }
           />
         }
@@ -97,7 +97,7 @@ export function ThreadMachineTransfer({
           kind={kind}
           className={detail ? "size-3 shrink-0" : "size-3.5 shrink-0"}
         />
-        <span>{name}</span>
+        <span className="truncate">{name}</span>
       </MenuTrigger>
       {open ? (
         <MenuPopup
