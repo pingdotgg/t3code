@@ -1422,9 +1422,6 @@ importers:
       '@electric-sql/pglite':
         specifier: 0.3.15
         version: 0.3.15
-      '@t3tools/client-runtime':
-        specifier: workspace:*
-        version: link:../../packages/client-runtime
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4

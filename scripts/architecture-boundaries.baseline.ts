@@ -33,17 +33,6 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
     reason: "Standalone protocol libraries must have zero product package dependencies.",
   },
   {
-    edge: "t3code-relay -> @t3tools/client-runtime",
-    imports: {
-      "infra/relay/package.json -> @t3tools/client-runtime": ["devDependencies"],
-      "infra/relay/src/http/Api.test.ts -> @t3tools/client-runtime/relay": [
-        "relayProtectedErrorMessage",
-      ],
-    },
-    reason:
-      "A hosted service depends on the client runtime; the shared wire pieces belong to contracts or shared.",
-  },
-  {
     edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
     imports: {
       "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
