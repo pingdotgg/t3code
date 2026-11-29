@@ -1109,7 +1109,7 @@ describe("IssueService browsing connected accounts", () => {
         connections: () => ({
           trackers: [
             connection(linear, { workspace: "acme", scopes: ["ENG"] }),
-            connection(jira, { workspace: "acme-jira", scopes: ["WEB"] }),
+            connection(jira, { workspace: "site.atlassian.net", scopes: ["WEB"] }),
           ],
           accounts: [
             connection(linear, { accountId: SECOND, workspace: "globex", scopes: ["OPS"] }),
@@ -1122,6 +1122,15 @@ describe("IssueService browsing connected accounts", () => {
       // The second Linear account has no `ENG`; it is still Linear's selection, so `OPS` stays out.
       // Jira's projects were not picked from, so Jira stays whole.
       expect(listed.sort()).toEqual(["jira.example first WEB", "linear.app first ENG"]);
+
+      listed.length = 0;
+      const stale = yield* service.list({ state: "open", scopes: ["OLD@SITE.atlassian.net"] });
+      expect(listed.sort()).toEqual(["linear.app first ENG", "linear.app second OPS"]);
+      expect(stale.entries.map((entry) => entry.tracker)).toEqual([LINEAR, LINEAR]);
+      expect(stale.trackers.find((tracker) => tracker.tracker === JIRA)).toMatchObject({
+        configured: true,
+        availableScopes: [{ key: "WEB", name: "WEB", workspace: "site.atlassian.net" }],
+      });
     }),
   );
 

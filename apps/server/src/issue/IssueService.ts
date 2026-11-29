@@ -16,6 +16,7 @@ import {
   IssueUnavailableError,
   type IssueTrackerAccountId,
   issueScopeSelected,
+  issueScopeWorkspaceSelected,
   SourceControlProviderKind,
   type IssueCandidates,
   type IssueCandidatesInput,
@@ -518,8 +519,8 @@ const make = Effect.gen(function* () {
     /** The workspace each connected account reaches, so a bound scope matches `KEY@workspace`. */
     const workspaceByAccount = new Map<string, string | undefined>();
     /**
-     * Hosts a scope selection is aimed at: one of their scopes is picked. Their reads keep only
-     * the picked scopes; another tracker's reads stay whole, since the picker serves one tracker.
+     * Hosts a scope selection is aimed at, identified by a workspace or a matching scope.
+     * Their reads keep only the picked scopes; another tracker's reads stay whole.
      */
     const targetedHosts = new Set<string>();
     const addBoundTargets = () => {
@@ -662,9 +663,10 @@ const make = Effect.gen(function* () {
         workspaceByAccount.set(accountKey(conn.tracker, conn.accountId ?? null), conn.workspace);
         if (
           requestedScopes !== null &&
-          conn.scopes.some((scope) =>
-            issueScopeSelected(requestedScopes, scope.key, conn.workspace),
-          )
+          (issueScopeWorkspaceSelected(requestedScopes, conn.workspace) ||
+            conn.scopes.some((scope) =>
+              issueScopeSelected(requestedScopes, scope.key, conn.workspace),
+            ))
         ) {
           targetedHosts.add(conn.host.toLowerCase());
         }

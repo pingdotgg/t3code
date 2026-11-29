@@ -26,7 +26,11 @@ import type {
   IssueTrackerSummary,
   ProjectId,
 } from "@t3tools/contracts";
-import { issueScopeSelected, issueScopeSelection } from "@t3tools/contracts";
+import {
+  issueScopeSelected,
+  issueScopeSelection,
+  issueScopeWorkspaceSelected,
+} from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
@@ -397,18 +401,26 @@ export function IssuesPage() {
           : null)
       );
     }
-    if (scopeTrackers.length === 1) return scopeTrackers[0] ?? null;
     // Remembered picks keep their picker, so they can be seen and cleared once another tracker
-    // also offers projects.
+    // also offers projects or the selected project is gone.
     if (search.scopes !== undefined && search.scopes.length > 0) {
       const picked = search.scopes;
-      const owners = scopeTrackers.filter((tracker) =>
-        (tracker.availableScopes ?? []).some((scope) =>
-          issueScopeSelected(picked, scope.key, scope.workspace),
-        ),
-      );
-      if (owners.length === 1) return owners[0] ?? null;
+      const owners = new Map<string, IssueTrackerSummary>();
+      for (const tracker of [...standaloneFallbackTrackers, ...scopeTrackers]) {
+        if (
+          issueScopeWorkspaceSelected(picked, tracker.workspace) ||
+          tracker.availableScopes?.some(
+            (scope) =>
+              issueScopeWorkspaceSelected(picked, scope.workspace) ||
+              issueScopeSelected(picked, scope.key, scope.workspace),
+          )
+        ) {
+          owners.set(issueTrackerKey(tracker), tracker);
+        }
+      }
+      if (owners.size === 1) return owners.values().next().value ?? null;
     }
+    if (scopeTrackers.length === 1) return scopeTrackers[0] ?? null;
     if ((search.scopes?.length ?? 0) > 0 && standaloneFallbackTrackers.length === 1) {
       return standaloneFallbackTrackers[0] ?? null;
     }

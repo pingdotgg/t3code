@@ -330,6 +330,19 @@ function parseIssueScopeSelection(selection: string): {
     : { key: selection, workspace: undefined };
 }
 
+/** Qualified picks identify their workspace even when the selected scope is unavailable. */
+export function issueScopeWorkspaceSelected(
+  selections: ReadonlyArray<string>,
+  workspace: string | undefined,
+): boolean {
+  if (workspace === undefined) return false;
+  const wantedWorkspace = workspace.toLowerCase();
+  return selections.some(
+    (selection) =>
+      parseIssueScopeSelection(selection.trim()).workspace?.toLowerCase() === wantedWorkspace,
+  );
+}
+
 /** Whether a picked scope list names this scope, matching case-insensitively. */
 export function issueScopeSelected(
   selections: ReadonlyArray<string>,
