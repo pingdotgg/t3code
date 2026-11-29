@@ -136,9 +136,10 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           return new CliUpdateError({
             reason:
               "GitHub rejected the provided token while listing t3 releases. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            cause: error,
           });
         }
-        return new CliUpdateError({ reason: "Could not list t3 releases." });
+        return new CliUpdateError({ reason: "Could not list t3 releases.", cause: error });
       }),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
@@ -571,6 +572,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
+  const releaseBaseUrl =
+    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,
@@ -581,8 +584,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    releaseBaseUrl: mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined),
-    githubToken: mirror === undefined ? githubToken : undefined,
+    releaseBaseUrl,
+    githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
@@ -618,13 +621,16 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     Effect.catchIf(
       (error): error is PinnedRuntimeInstallError =>
         isPinnedRuntimeInstallError(error) &&
+        releaseBaseUrl === undefined &&
         githubToken !== undefined &&
+        error.downloadHost === "api.github.com" &&
         (error.httpStatus === 401 || error.httpStatus === 403),
-      () =>
+      (error) =>
         Effect.fail(
           new CliUpdateError({
             reason:
               "GitHub rejected the provided token while downloading t3. Check `--github-token` (or GH_TOKEN / GITHUB_TOKEN).",
+            cause: error,
           }),
         ),
     ),
