@@ -56,19 +56,26 @@ export function SidebarUsageSummary() {
     ),
   ];
   const totalRows = groups.reduce((count, group) => count + group.windows.length, 0);
-  const [notice] = totalRows === 0 ? collectLimitNotices(presentations, m) : [];
-  let rowsLeft = Math.max(0, Math.min(4, Math.floor((height / fontScale - 120) / 88)));
+  const notices = collectLimitNotices(presentations, m);
+  const [notice] = notices;
+  let rowsLeft = Math.max(
+    0,
+    Math.min(4, Math.floor((height / fontScale - 120 - (notice ? 64 : 0)) / 88)),
+  );
   const shown = groups.flatMap((group) => {
     const windows = group.windows.slice(0, rowsLeft);
     rowsLeft -= windows.length;
     return windows.length > 0 ? [{ ...group, windows }] : [];
   });
-  const hiddenCount = totalRows - shown.reduce((count, group) => count + group.windows.length, 0);
+  const hiddenCount =
+    totalRows -
+    shown.reduce((count, group) => count + group.windows.length, 0) +
+    Math.max(0, notices.length - 1);
 
   return (
     <div className="w-64 max-w-[calc(100vw-2rem)] space-y-3 py-1">
       <div className="font-medium">{gt("Usage limits")}</div>
-      {totalRows === 0 ? (
+      {notice || totalRows === 0 ? (
         <p className="text-muted-foreground">
           {notice ? (
             <span className="line-clamp-3 wrap-anywhere">{notice}</span>
