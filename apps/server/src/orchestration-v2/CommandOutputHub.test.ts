@@ -390,6 +390,32 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("a background command among many others still ends with its own output", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      const others = Array.from({ length: 64 }, (_, index) => ({
+        threadId,
+        itemId: TurnItemId.make(`turn-item:quiet-${index}`),
+      }));
+      yield* hub.setBackgroundCommands({ owner: "provider-thread", targets: [target, ...others] });
+      yield* hub.append({ ...target, chunk: "row 1\n" });
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        exitCode: 0,
+        output: "Command running in background with ID: task-1",
+      });
+      yield* hub.setBackgroundCommands({ owner: "provider-thread", targets: [] });
+      assert.deepEqual(yield* takeFrame(yield* subscribeFrames(threadId)), {
+        kind: "replace",
+        text: "row 1\n",
+        truncated: false,
+        running: false,
+      });
+    }),
+  );
+
   it.effect("an interrupted command ends the stream with the output it printed", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

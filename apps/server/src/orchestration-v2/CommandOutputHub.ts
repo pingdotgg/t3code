@@ -116,7 +116,7 @@ export const make = Effect.gen(function* () {
   const finished = new Map<string, TerminalOutputState>();
   const subscribers = new Map<string, Set<Subscriber>>();
   const backgroundByOwner = new Map<string, ReadonlySet<string>>();
-  const ranInBackground = new Map<string, true>();
+  const endedInBackground = new Set<string>();
   const runsInBackground = (key: string) => {
     for (const keys of backgroundByOwner.values()) if (keys.has(key)) return true;
     return false;
@@ -148,6 +148,7 @@ export const make = Effect.gen(function* () {
         chunk,
       );
       finished.delete(key);
+      endedInBackground.delete(key);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -158,17 +159,20 @@ export const make = Effect.gen(function* () {
       return wakeAll(key, chunk);
     });
 
-  const release = (key: string) => {
+  const release = (key: string, background: boolean) => {
     const tail = tails.get(key);
     if (tail === undefined) return;
     tails.delete(key);
-    setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+    setBounded(finished, key, tail, MAX_FINISHED_COMMANDS, (oldest) =>
+      endedInBackground.delete(oldest),
+    );
+    if (background) endedInBackground.add(key);
   };
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {
       const key = commandKey(target);
-      if (!runsInBackground(key)) release(key);
+      if (!runsInBackground(key)) release(key, false);
     });
 
   const setBackgroundCommands: CommandOutputHubShape["setBackgroundCommands"] = ({
@@ -180,9 +184,8 @@ export const make = Effect.gen(function* () {
       const next = new Set(targets.map(commandKey));
       if (next.size === 0) backgroundByOwner.delete(owner);
       else backgroundByOwner.set(owner, next);
-      for (const key of next) setBounded(ranInBackground, key, true, MAX_LIVE_COMMANDS);
       const ended = [...previous].filter((key) => !next.has(key) && !runsInBackground(key));
-      for (const key of ended) release(key);
+      for (const key of ended) release(key, true);
       return Effect.forEach(
         ended,
         (key) =>
@@ -292,7 +295,10 @@ export const make = Effect.gen(function* () {
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined && !runsInBackground(key)) {
-            if (tail !== undefined && (settled.output === undefined || ranInBackground.has(key))) {
+            if (
+              tail !== undefined &&
+              (settled.output === undefined || endedInBackground.has(key))
+            ) {
               return {
                 kind: "replace",
                 text: tail.text,
