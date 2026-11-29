@@ -4,15 +4,18 @@ import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, VOICE_ROUTE_PREFIX } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as VoiceAttestations from "./VoiceAttestations.ts";
 import * as VoiceProxy from "./VoiceProxy.ts";
 
@@ -189,6 +192,44 @@ describe("voice proxy", () => {
       ).toEqual({
         relativeUrl: null,
       });
+    }),
+  );
+
+  it.effect("keeps a URL working after its hour-long session expires, until it is revoked", () =>
+    Effect.gen(function* () {
+      const past = DateTime.makeUnsafe(0);
+      const rows = new Map<string, AuthSessions.AuthSessionRecord>();
+      const row = (revokedAt: DateTime.Utc | null): AuthSessions.AuthSessionRecord => ({
+        sessionId: PHONE_SESSION,
+        subject: "cloud-connect",
+        scopes: [],
+        method: "dpop-access-token",
+        client: {
+          label: null,
+          ipAddress: null,
+          userAgent: null,
+          deviceType: "mobile",
+          os: null,
+          browser: null,
+        },
+        issuedAt: past,
+        expiresAt: DateTime.add(past, { hours: 1 }),
+        lastConnectedAt: null,
+        revokedAt,
+      });
+      const sessions = yield* VoiceProxy.makeVoiceAccessSessions.pipe(
+        Effect.provideService(AuthSessions.AuthSessionRepository, {
+          getById: ({ sessionId }: AuthSessions.GetAuthSessionByIdInput) =>
+            Effect.succeed(Option.fromNullishOr(rows.get(sessionId))),
+        } as unknown as AuthSessions.AuthSessionRepository["Service"]),
+      );
+      rows.set(PHONE_SESSION, row(null));
+      yield* TestClock.adjust("2 hours");
+      expect(yield* sessions.isActive(PHONE_SESSION)).toBe(true);
+      rows.set(PHONE_SESSION, row(DateTime.add(past, { minutes: 5 })));
+      expect(yield* sessions.isActive(PHONE_SESSION)).toBe(false);
+      rows.clear();
+      expect(yield* sessions.isActive(PHONE_SESSION)).toBe(false);
     }),
   );
 });
