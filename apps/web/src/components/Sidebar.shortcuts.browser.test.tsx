@@ -101,3 +101,53 @@ it("leaves thread shortcuts and their hints to the preview when their rules excl
   );
   await whileHoldingControl(() => expect(jumpHint()).not.toBeNull());
 });
+
+it("waits on thread navigation shortcuts while a confirmation dialog is open", async () => {
+  const [first, second] = [threadWithHistory("thread-a", 1), threadWithHistory("thread-b", 1)];
+  using _environment = installFakeEnvironment([first, second]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const firstPath = `/${ENVIRONMENT_ID}/${first.id}`;
+  const secondPath = `/${ENVIRONMENT_ID}/${second.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [firstPath] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Thread ${second.id}`).first()).toBeVisible();
+
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "alertdialog");
+  dialog.innerHTML = '<button type="button">Cancel</button>';
+  document.body.append(dialog);
+  using _dialog = { [Symbol.dispose]: () => dialog.remove() };
+
+  const events: KeyboardEvent[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "]" || event.key === "}" || event.key === "1") {
+      events.push(event);
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await userEvent.keyboard("{Control>}{Shift>}]{/Shift}{/Control}");
+  expect(router.history.location.pathname).toBe(firstPath);
+  expect(events.at(-1)?.defaultPrevented).toBe(true);
+
+  dialog.remove();
+  await userEvent.keyboard("{Control>}{Shift>}]{/Shift}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(secondPath));
+
+  document.body.append(dialog);
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await userEvent.keyboard("{Control>}1{/Control}");
+  expect(router.history.location.pathname).toBe(secondPath);
+  expect(events.at(-1)?.defaultPrevented).toBe(true);
+});
