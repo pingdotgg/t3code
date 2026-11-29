@@ -1141,7 +1141,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
-        // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
+        // Remember the rejected definitions so an edited server gets another policy check.
         const blockedMcpServers = yield* Ref.make<ReadonlyMap<string, McpServerConfig>>(new Map());
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
@@ -3127,7 +3127,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               sessionMcpServers !== undefined &&
               Equal.equals(rejected.get(T3_MCP_SERVER), sessionMcpServers[T3_MCP_SERVER]);
             const configuredServers = new Map(
-              Object.entries({
+              Object.entries<McpServerConfig>({
                 ...workspaceMcpServers,
                 ...(skipSessionMcp ? undefined : sessionMcpServers),
               }),
