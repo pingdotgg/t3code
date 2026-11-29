@@ -2608,7 +2608,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
+        (projection.thread.handoff !== undefined &&
+          projection.thread.handoff.state !== "failed" &&
+          projection.thread.handoff.state !== "proposed") ||
         projection.runs.some(isActiveRun)
       ) {
         return;

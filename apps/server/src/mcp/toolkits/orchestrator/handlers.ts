@@ -206,10 +206,10 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const handoff = yield* ThreadHandoff.ThreadHandoff;
-        const state = yield* handoff
-          .start({
-            threadId: input.threadId,
-            callerThreadId: scope.thread?.threadId,
+        // An agent only asks: the user confirms in the thread and picks the machine.
+        const proposed = yield* handoff
+          .propose({
+            threadId: input.threadId ?? scope.thread?.threadId,
             environmentId: input.environmentId,
             projectId: input.projectId,
             continuationPrompt: input.continuationPrompt,
@@ -229,18 +229,12 @@ const handlers = {
             ),
           );
         return {
-          state: state.state,
-          environmentId: state.environmentId,
-          label: state.label,
-          threadId: state.state === "departed" ? state.threadId : null,
-          message:
-            state.state === "pending"
-              ? `This thread moves to ${state.label} when this turn ends. End the turn now; a message to this thread before then cancels the move.`
-              : state.state === "departed"
-                ? `The thread moved to ${state.label}.`
-                : state.state === "failed"
-                  ? `The move failed: ${state.lastError}`
-                  : `The thread is moving to ${state.label}.`,
+          state: "proposed" as const,
+          environmentId: proposed.environmentId ?? null,
+          label: proposed.label ?? null,
+          message: `The user was asked to confirm the move${
+            proposed.label === undefined ? "" : ` to ${proposed.label}`
+          } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
       }),
   ),

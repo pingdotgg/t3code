@@ -176,18 +176,28 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
 /**
- * A thread moving to a linked environment. `pending` waits for the thread's
- * own turn to end (the agent asked to move); `departing` is moving now and
- * takes no new runs; `departed` lives on there as `threadId`, and this copy
- * only reads. Cleared when a move fails, with the reason in `lastError`.
+ * A thread moving to a linked environment. `proposed` is an agent's ask: the user picks the
+ * machine, and `environmentId` only suggests one. `pending` waits for the thread's turn to end;
+ * `departing` takes no new runs; `departed` continues there as `threadId` and only reads here.
  */
 export const OrchestrationV2ThreadHandoff = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("proposed"),
+    handoffId: TrimmedNonEmptyString,
+    environmentId: Schema.optional(EnvironmentId),
+    label: Schema.optional(Schema.String),
+    projectId: Schema.optional(ProjectId),
+    continuationPrompt: Schema.optional(Schema.String),
+  }),
   Schema.Struct({
     state: Schema.Literal("pending"),
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,
+    projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    /** When the user accepted, as ISO text; a message after it keeps the thread here. */
+    acceptedAt: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -4016,7 +4026,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.handoff.update"),
     commandId: CommandId,
     threadId: ThreadId,
-    expected: Schema.NullOr(Schema.Literals(["pending", "departing", "departed", "failed"])),
+    expected: Schema.NullOr(
+      Schema.Literals(["proposed", "pending", "departing", "departed", "failed"]),
+    ),
     handoff: Schema.NullOr(OrchestrationV2ThreadHandoff),
   }),
   /**

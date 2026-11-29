@@ -536,99 +536,113 @@ it.live("a move the box refuses releases the thread here, untouched", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("an agent's own move waits for its turn to end, and a message before then cancels it", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      // The laptop's turns stay open until the test lets one finish; each
-      // release lets exactly one waiting turn end.
-      const releases = yield* Queue.unbounded<void>();
-      const hold = Queue.take(releases);
-      const releaseTurn = Queue.offer(releases, undefined);
-      const a = yield* makeLaptop(laptopRepo, turns, hold);
-      yield* linkTo(a.links, b, "full-access");
-      yield* a.handoff.start_();
-      yield* createThread(a, laptopRepo);
-      const send = (id: string, text: string) =>
-        a.orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`command:send:${id}`),
+it.live(
+  "an agent's move waits for the user to accept and for its turn to end, and a message before then cancels it",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        // The laptop's turns stay open until the test lets one finish; each
+        // release lets exactly one waiting turn end.
+        const releases = yield* Queue.unbounded<void>();
+        const hold = Queue.take(releases);
+        const releaseTurn = Queue.offer(releases, undefined);
+        const a = yield* makeLaptop(laptopRepo, turns, hold);
+        yield* linkTo(a.links, b, "full-access");
+        yield* a.handoff.start_();
+        yield* createThread(a, laptopRepo);
+        const send = (id: string, text: string) =>
+          a.orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:send:${id}`),
+            threadId,
+            messageId: MessageId.make(`message:${id}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+        const handoffState = a.orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
+        // The agent only asks; the user accepts in a client, picking the machine.
+        const askToMove = a.handoff.propose({
           threadId,
-          messageId: MessageId.make(`message:${id}`),
-          text,
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
+          continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
         });
-      const handoffState = a.orchestrator
-        .getThreadProjection(threadId)
-        .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
-      // The agent asks from inside the thread, so the move waits for its turn.
-      const askToMove = a.handoff.start({
-        callerThreadId: threadId,
-        environmentId: box.environmentId,
-        continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
-      });
+        const accept = a.handoff.start({ threadId, environmentId: box.environmentId });
 
-      // Mid-turn, the agent asks to move: nothing moves yet.
-      yield* send("turn-1", "Wrap up and move this to the box.");
-      yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
-      );
-      expect((yield* askToMove).state).toBe("pending");
-      // An agent the user works through steers the same turn before it ends:
-      // new instructions win.
-      yield* until(a.orchestrator, threadId, (projection) =>
-        projection.providerTurns.some((turn) => turn.status === "running"),
-      );
-      const running = (yield* a.orchestrator.getThreadProjection(threadId)).runs.find(
-        (run) => run.status === "running",
-      );
-      if (running === undefined) return yield* Effect.die("no running turn");
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "agent",
-        creationSource: "web",
-        commandId: CommandId.make("command:send:steer"),
-        threadId,
-        messageId: MessageId.make("message:steer"),
-        text: "Actually, stay here.",
-        attachments: [],
-        dispatchMode: { type: "steer_active", targetRunId: running.id },
-      });
-      yield* releaseTurn;
-      yield* until(
-        a.orchestrator,
-        threadId,
-        (projection) => projection.thread.handoff === undefined,
-      );
-      yield* idle(a.orchestrator, threadId);
-      expect(yield* handoffState).toBe(null);
+        // Mid-turn, the agent asks to move: nothing moves yet.
+        yield* send("turn-1", "Wrap up and move this to the box.");
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        expect((yield* askToMove).state).toBe("proposed");
+        expect((yield* accept).state).toBe("pending");
+        // An agent the user works through steers the same turn before it ends:
+        // new instructions win.
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.providerTurns.some((turn) => turn.status === "running"),
+        );
+        const running = (yield* a.orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.status === "running",
+        );
+        if (running === undefined) return yield* Effect.die("no running turn");
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:steer"),
+          threadId,
+          messageId: MessageId.make("message:steer"),
+          text: "Actually, stay here.",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: running.id },
+        });
+        yield* releaseTurn;
+        yield* until(
+          a.orchestrator,
+          threadId,
+          (projection) => projection.thread.handoff === undefined,
+        );
+        yield* idle(a.orchestrator, threadId);
+        expect(yield* handoffState).toBe(null);
 
-      // Asked again, with nothing after it: it moves once the turn ends.
-      yield* send("turn-3", "Now move it.");
-      yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
-      );
-      expect((yield* askToMove).state).toBe("pending");
-      // Settling it while the turn still runs, as a restart's sweep does, leaves it waiting.
-      yield* a.handoff.settle(threadId);
-      expect(yield* handoffState).toBe("pending");
-      yield* releaseTurn;
-      yield* until(
-        a.orchestrator,
-        threadId,
-        (projection) => projection.thread.handoff?.state === "departed",
-      );
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      if (moved?.state !== "departed") return yield* Effect.die("not departed");
-      yield* idle(b.orchestrator, moved.threadId);
-      // The box's first turn is the agent's own continuation.
-      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+        // Declined, the thread stays; a second ask is a new card to decline or accept.
+        yield* askToMove;
+        yield* a.handoff.cancel(threadId);
+        expect(yield* handoffState).toBe(null);
+        yield* askToMove;
+        yield* a.handoff.cancel(threadId);
+        expect(yield* handoffState).toBe(null);
+
+        // An unanswered ask moves nothing and holds nothing up: the thread still takes turns.
+        yield* askToMove;
+        yield* send("turn-3", "Now move it.");
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        expect(yield* handoffState).toBe("proposed");
+        // Accepted with nothing after it: it moves once the turn ends.
+        expect((yield* accept).state).toBe("pending");
+        // Settling it while the turn still runs, as a restart's sweep does, leaves it waiting.
+        yield* a.handoff.settle(threadId);
+        expect(yield* handoffState).toBe("pending");
+        yield* releaseTurn;
+        yield* until(
+          a.orchestrator,
+          threadId,
+          (projection) => projection.thread.handoff?.state === "departed",
+        );
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        if (moved?.state !== "departed") return yield* Effect.die("not departed");
+        yield* idle(b.orchestrator, moved.threadId);
+        // The box's first turn is the agent's own continuation.
+        expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );

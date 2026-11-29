@@ -736,9 +736,12 @@ export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImpo
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   /** The thread to move; omit for the calling thread. */
   threadId: Schema.optional(ThreadId),
-  environmentId: EnvironmentId.annotate({
-    description: "The linked environment to move to; t3_environment_links lists them.",
-  }),
+  environmentId: Schema.optional(
+    EnvironmentId.annotate({
+      description:
+        "Your suggestion from t3_environment_links; the user picks. Omit to leave it to them.",
+    }),
+  ),
   projectId: Schema.optional(
     ProjectId.annotate({
       description: "That environment's project; omit for the one with this thread's repository.",
@@ -753,11 +756,11 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
 export type OrchestratorMcpThreadHandoffInput = typeof OrchestratorMcpThreadHandoffInput.Type;
 
 export const OrchestratorMcpThreadHandoffResult = Schema.Struct({
-  state: Schema.Literals(["pending", "departing", "departed", "failed"]),
-  environmentId: EnvironmentId,
-  label: Schema.String,
-  /** The thread there, once it has moved. */
-  threadId: Schema.NullOr(ThreadId),
+  /** The user was asked; the thread moves only if they accept. */
+  state: Schema.Literal("proposed"),
+  /** The suggested environment, when one was named. */
+  environmentId: Schema.NullOr(EnvironmentId),
+  label: Schema.NullOr(Schema.String),
   message: Schema.String,
 });
 export type OrchestratorMcpThreadHandoffResult = typeof OrchestratorMcpThreadHandoffResult.Type;
