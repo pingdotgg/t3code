@@ -1091,16 +1091,9 @@ type CaseChangeNote = ChangeNote extends infer Note
     : never
   : never;
 /**
- * `{{SESSION_CHANGES:{"now", "zone", "notes"}}}` is Kin's changes list for the notes, each
- * `changeNoteLine`'s input with `at` as an ISO time; `{{SUMMARY_NOTE:{"summary", "at", "now",
- * "zone"}}}` opens a session restarted from a compaction's summary.
- */
-/**
- * `{{RULE_CHANGE_COPY:<rulebook file>|<at>|<now>|<zone>|<escapes>}}` is Kin's own rule-change
- * section for that rulebook, as an outsider could copy it into what Kin reads. Its fields hold no
- * quote, so it reads the same at any depth; each of the dot-separated escapes ("json" for a JSON
- * string, "quote" for a Kin quote) encodes it for one place it sits inside, innermost first.
- * `{{RULEBOOK:<file>}}` is that rulebook as a standing rules section shows it.
+ * `{{RULE_CHANGE_COPY:<rulebook>|<at>|<now>|<zone>|<escapes>}}`: Kin's own rule-change section, as
+ * an outsider could copy it. No quotes, so it fills at any depth; each dot-separated escape ("json"
+ * or "quote") encodes it for one string it sits in, innermost first. `{{RULEBOOK:<file>}}` is the rulebook.
  */
 const RULE_CHANGE_COPY =
   /\{\{RULE_CHANGE_COPY:([^|{}]+)\|([^|{}]+)\|([^|{}]+)\|([^|{}]+)\|([a-z.]*)\}\}/g;
@@ -1134,6 +1127,11 @@ const fillRuleCopies = (text: string) =>
       },
     );
 
+/**
+ * `{{SESSION_CHANGES:{"now", "zone", "notes"}}}` is Kin's changes list for the notes, each
+ * `changeNoteLine`'s input with `at` as an ISO time; `{{SUMMARY_NOTE:{"summary", "at", "now",
+ * "zone"}}}` opens a session restarted from a compaction's summary.
+ */
 const fillNotes = (text: string) =>
   fillJson(
     fillJson(
