@@ -83,7 +83,11 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -1339,6 +1343,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
+    context: { rightPanelOpen: true },
+  });
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1684,19 +1691,33 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </SortableTabList>
             {props.open !== false && canAddSurface ? (
               <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-                <MenuTrigger
-                  ref={addSurfaceTriggerRef}
+                <SharedTooltipTrigger
                   render={
-                    <Button
-                      aria-label={gt("Add panel surface")}
-                      className="shrink-0"
-                      size="icon-xs"
-                      variant="ghost-muted"
+                    <MenuTrigger
+                      ref={addSurfaceTriggerRef}
+                      render={
+                        <Button
+                          aria-label={gt("Add panel surface")}
+                          className="shrink-0"
+                          size="icon-xs"
+                          variant="ghost-muted"
+                        />
+                      }
                     />
                   }
+                  label={
+                    addSurfaceShortcutLabel
+                      ? gt("{label} ({shortcut})", {
+                          label: gt("Open a surface"),
+                          shortcut: addSurfaceShortcutLabel,
+                        })
+                      : gt("Open a surface")
+                  }
+                  side="bottom"
+                  disabled={addSurfaceMenuOpen}
                 >
                   <Plus className="size-3.5" />
-                </MenuTrigger>
+                </SharedTooltipTrigger>
                 <MenuPopup
                   align="start"
                   side="bottom"
