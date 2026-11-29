@@ -95,6 +95,7 @@ describe("AuthorizedClientsHeaderAction", () => {
     await using screen = await render(
       <AuthorizedClientsHeaderAction
         environmentId={localId}
+        part="create"
         onPairingLinkCreated={() => {}}
         clientSessions={null}
         isRevokingOtherClients={false}
@@ -102,7 +103,7 @@ describe("AuthorizedClientsHeaderAction", () => {
         delegatableScopes={[...AuthStandardClientScopes]}
       />,
     );
-    await screen.getByRole("button", { name: "Create link" }).click();
+    await screen.getByRole("button", { name: "Create pairing link" }).click();
     const label = screen.getByPlaceholder("e.g. Living room iPad");
     await expect.element(label).toHaveFocus();
     await userEvent.keyboard("iPad{Enter}");
