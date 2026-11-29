@@ -1931,7 +1931,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       );
       if ((yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs)) === before) return;
-      bumpListRefsGeneration(gitCommonDir);
+      yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
       yield* Cache.invalidate(defaultBranchCache, gitCommonDir);
     },
     (effect) => Effect.ignore(effect),

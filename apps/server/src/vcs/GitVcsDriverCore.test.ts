@@ -6894,6 +6894,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("background status fetch moves the default in listed refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop", "main:feature"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const isDefault = (refs: ReadonlyArray<VcsRef>, name: string) =>
+          refs.find((ref) => ref.name === name)?.isDefault;
+        assert.isTrue(isDefault((yield* driver.listRefs({ cwd })).refs, "main"));
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+        const refs = (yield* driver.listRefs({ cwd })).refs;
+        assert.isFalse(isDefault(refs, "main"));
+        assert.isTrue(isDefault(refs, "origin/develop"));
+      }),
+    );
+
     it.effect.each(["checkout", "bare-backed worktree"] as const)(
       "uses the only remote's HEAD for default-branch detection without origin in a %s",
       (layout) =>
