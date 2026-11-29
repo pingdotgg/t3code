@@ -4,9 +4,10 @@ import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
+import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 
 // apps/mobile's agent-awareness/remoteRegistration.ts without Live Activities, widgets or
@@ -29,7 +30,6 @@ export interface PushRegistrationSession {
   readonly readClerkToken: () => Promise<string | null>;
 }
 
-const DEVICE_ID_KEY = "agent-awareness-device-id";
 // APNs answers registration with a token or an error, but offline it can stay silent.
 const PUSH_TOKEN_WAIT_MS = 15_000;
 
@@ -62,15 +62,6 @@ function setState(next: PushRegistrationState): void {
   const current = appAtomRegistry.get(pushRegistrationAtom);
   if (current.status === next.status && current.withPushToken === next.withPushToken) return;
   appAtomRegistry.set(pushRegistrationAtom, next);
-}
-
-function loadOrCreateDeviceId(): string {
-  const platform = t3Platform();
-  const stored = platform.getSecureItem(DEVICE_ID_KEY);
-  if (stored) return stored;
-  const created = randomUUID();
-  platform.setSecureItem(DEVICE_ID_KEY, created);
-  return created;
 }
 
 function readPushToken(): Promise<string | null> {
@@ -191,7 +182,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
 
 /** Removes this device from the account before sign-out, so its pushes stop. Best effort. */
 export async function unregisterPushDevice(readClerkToken: () => Promise<string | null>) {
-  const deviceId = t3Platform().getSecureItem(DEVICE_ID_KEY);
+  const deviceId = loadDeviceId();
   if (!deviceId) return;
   const clerkToken = await readClerkToken().catch(() => null);
   if (!clerkToken) return;
