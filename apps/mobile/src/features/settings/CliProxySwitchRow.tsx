@@ -15,7 +15,6 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { supportsCliProxy, usesCliProxy, withCliProxySwitch } from "./cli-proxy";
 
-/** "Use CLI proxy" under an account that can send its model requests through the proxy. */
 export function CliProxySwitchRow({
   instance,
   ...rest
