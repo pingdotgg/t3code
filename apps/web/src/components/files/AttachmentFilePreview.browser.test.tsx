@@ -2587,6 +2587,53 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
   await vi.waitFor(() => expect(firstVisibleRow()).toBe(saved));
 });
 
+it("labels a blank OpenDocument sheet name with its numbered fallback", async () => {
+  const sheet = (name: string) =>
+    `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>${name}</text:p></table:table-cell></table:table-row></table:table>`;
+  const file = await new JSZip()
+    .file("content.xml", `<office:document>${sheet("   ")}${sheet("Second")}</office:document>`)
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="book.ods"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  const picker = screen.getByRole("combobox", { name: "Sheet" });
+  await expect.element(picker, { timeout: 10_000 }).toHaveTextContent("Sheet 1");
+  await picker.click();
+  await expect.element(page.getByRole("option", { name: "Sheet 1" })).toBeVisible();
+  await page.getByRole("option", { name: "Second" }).click();
+  await expect.element(picker).toHaveTextContent("Second");
+});
+
+it("labels a blank OpenDocument slide name with its numbered fallback", async () => {
+  const file = await new JSZip()
+    .file(
+      "content.xml",
+      '<office:document><draw:page draw:name="   "><text:p>Intro</text:p></draw:page></office:document>',
+    )
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="deck.odp"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("iframe")?.title).toBe("deck.odp: Page 1"),
+    { timeout: 10_000 },
+  );
+});
+
 it("renders EPUB publisher styles and follows an anchored link to a fixed-layout section", async () => {
   const archive = new JSZip()
     .file("META-INF/container.xml", '<container><rootfile full-path="OPS/book.opf"/></container>')
