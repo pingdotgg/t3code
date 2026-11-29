@@ -3280,6 +3280,56 @@ it.layer(
       }
     }),
   );
+  it.effect("removes evicted terminals from an existing metadata subscription", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        maxRetainedInactiveSessions: 1,
+      });
+      const first = openInput({ threadId: "first" });
+      const second = openInput({ threadId: "second" });
+      const exited = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+      const liveIds = new Set<string>();
+      const unsubscribe = yield* manager.subscribeMetadata((event) =>
+        Effect.gen(function* () {
+          if (event.type === "snapshot") {
+            liveIds.clear();
+            for (const terminal of event.terminals) liveIds.add(terminal.threadId);
+          } else if (event.type === "upsert") {
+            liveIds.add(event.terminal.threadId);
+            if (event.terminal.threadId === first.threadId && event.terminal.status === "exited") {
+              yield* Deferred.succeed(exited, undefined);
+            }
+          } else {
+            liveIds.delete(event.threadId);
+            if (event.threadId === second.threadId) yield* Deferred.succeed(closed, undefined);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(first);
+      yield* manager.open(second);
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+      yield* Deferred.await(exited);
+      expect(liveIds.has(first.threadId)).toBe(true);
+
+      yield* manager.close(second);
+      yield* Deferred.await(closed);
+
+      const freshIds: string[] = [];
+      const stop = yield* manager.subscribeMetadata((event) =>
+        Effect.sync(() => {
+          if (event.type === "snapshot") {
+            freshIds.push(...event.terminals.map((terminal) => terminal.threadId));
+          }
+        }),
+      );
+      stop();
+      expect(freshIds).toEqual([]);
+      expect(liveIds.has(first.threadId)).toBe(false);
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
