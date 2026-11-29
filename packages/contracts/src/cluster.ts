@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ModelSelection } from "./modelSelection.ts";
+import { OrchestrationV2DelegatedFrom } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { HostResourcesSnapshot } from "./resourceTelemetry.ts";
 
@@ -41,6 +42,8 @@ export const ClusterThreadReport = Schema.Struct({
   /** For working threads: the latest visible message, cut. */
   latestMessage: Schema.NullOr(Schema.String),
   updatedAt: Schema.String,
+  /** The parent of a delegated task, so its resumed copy nests under the same parent. */
+  delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
 });
 export type ClusterThreadReport = typeof ClusterThreadReport.Type;
 

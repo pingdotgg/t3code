@@ -95,6 +95,7 @@ export function threadReports(input: {
             ? cut(thread.latestVisibleMessage.text, LATEST_CHARS)
             : null,
         updatedAt: DateTime.formatIso(thread.updatedAt),
+        ...(thread.delegatedFrom ? { delegatedFrom: thread.delegatedFrom } : {}),
       };
     });
 }
@@ -215,6 +216,54 @@ export function resumedElsewhere(input: {
     const lease = byName.get(resumeLeaseName(threadId));
     return lease && lease.holder !== input.selfHolder ? [{ threadId, holder: lease.holder }] : [];
   });
+}
+
+const STOPPED_STATUSES: ReadonlySet<string> = new Set(["interrupted", "cancelled", "failed"]);
+
+/**
+ * Own threads that stopped and may have been resumed by another host while this one was gone.
+ * The work goes on there, so once the registry confirms the resume they settle out of the list.
+ */
+export function stoppedResumeCandidates(input: {
+  readonly threads: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadShell,
+      "id" | "activeRunId" | "status" | "archivedAt" | "settledOverride"
+    >
+  >;
+  readonly checked: ReadonlySet<string>;
+}): ReadonlyArray<string> {
+  return input.threads.flatMap((thread) =>
+    thread.activeRunId === null &&
+    thread.archivedAt === null &&
+    thread.settledOverride === null &&
+    STOPPED_STATUSES.has(thread.status) &&
+    !input.checked.has(thread.id)
+      ? [thread.id]
+      : [],
+  );
+}
+
+/**
+ * Whether a thread's resume record names a continuation on another environment that the thread
+ * has not been picked up again since: a message after the resume means someone went on here.
+ */
+export function resumedOnOtherEnvironment(input: {
+  readonly record: unknown;
+  readonly selfEnvironmentId: string;
+  readonly latestUserMessageAt: DateTime.Utc | null;
+}): boolean {
+  const { record } = input;
+  if (typeof record !== "object" || record === null) return false;
+  const { toEnvironmentId, at } = record as {
+    readonly toEnvironmentId?: unknown;
+    readonly at?: unknown;
+  };
+  if (typeof toEnvironmentId !== "string" || toEnvironmentId === input.selfEnvironmentId) {
+    return false;
+  }
+  if (input.latestUserMessageAt === null) return true;
+  return typeof at === "number" && DateTime.toEpochMillis(input.latestUserMessageAt) <= at;
 }
 
 /** The first message of a resumed thread: where it came from, its task, and how to continue. */
