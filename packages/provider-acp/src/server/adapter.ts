@@ -35,6 +35,7 @@ import {
   parseGoalCommand,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1907,6 +1908,8 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** The latest non-empty assistant segment not yet followed by a new tool or input request. */
   closingAssistant: ActiveTextSegment | null;
+  /** Assistant segments closed since the last tool call: the replies that end the turn. */
+  readonly closingAssistantSegments: Array<ActiveTextSegment>;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -3835,8 +3838,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           kind: "user" | "assistant" | "reasoning",
           segment: ActiveTextSegment,
           completed: boolean,
-          emitsNode: boolean,
         ) {
+          // The node carries no text, so it changes only when the segment
+          // opens and when it completes.
+          const emitsNode = completed || !segment.emitted;
+          segment.emitted = true;
+          segment.dirty = false;
           // Read the text in the same step that clears `dirty`. Chunks keep
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
@@ -3979,7 +3986,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
           });
         });
-
         /**
          * Emits the stream's current segment. A `flushOf` call is a delayed
          * flush: it emits only while that segment is still current and has
@@ -3992,23 +3998,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           completed: boolean,
           flushOf?: ActiveTextSegment,
         ) {
-          const stream = textStreamFor(context, kind);
-          const segment = stream.current;
+          const segment = textStreamFor(context, kind).current;
           if (segment === null) return;
           if (flushOf !== undefined && (segment !== flushOf || !segment.dirty)) return;
-          // The node carries no text, so it changes only when the segment
-          // opens and when it completes.
-          const emitsNode = completed || !segment.emitted;
-          segment.emitted = true;
-          segment.dirty = false;
-          yield* writeTextSegment(context, kind, segment, completed, emitsNode);
+          yield* writeTextSegment(context, kind, segment, completed);
         }, textEmissionPermit.withPermit);
 
         const promoteAssistantSegment = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
-          yield* writeTextSegment(context, "assistant", segment, true, true);
+          yield* writeTextSegment(context, "assistant", segment, true);
         }, textEmissionPermit.withPermit);
 
         /**
@@ -4043,7 +4043,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (segment.sourceMessageId !== null) {
             stream.closedNamedSegments.set(segment.sourceMessageId, segment);
           }
+          if (
+            kind === "assistant" &&
+            segment.hasNonWhitespace &&
+            context.closingAssistant === segment
+          ) {
+            const closing = context.closingAssistantSegments;
+            const reopened = closing.findIndex(
+              (closed) => closed.nativeItemId === segment.nativeItemId,
+            );
+            if (reopened !== -1) closing.splice(reopened, 1);
+            closing.push(segment);
+          }
           stream.current = null;
+        });
+
+        const clearClosingAssistant = (context: ActiveAcpTurn) => {
+          context.closingAssistant = null;
+          context.closingAssistantSegments.length = 0;
+        };
+
+        // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
+        // still an answer; only the run's last reply would survive the fold otherwise.
+        const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          for (const segment of context.closingAssistantSegments.slice(0, -1)) {
+            if (segment.finalAnswer === true || !segment.hasNonWhitespace) continue;
+            segment.finalAnswer = true;
+            yield* promoteAssistantSegment(context, segment);
+          }
         });
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
@@ -4065,8 +4092,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               current.finalAnswer = true;
             }
             yield* closeTextStream(context, "assistant");
-            if (closing === current) return;
           }
+          for (const segment of context.closingAssistantSegments) {
+            if (segment.finalAnswer === true || !segment.hasNonWhitespace) continue;
+            segment.finalAnswer = true;
+            yield* promoteAssistantSegment(context, segment);
+          }
+          context.closingAssistantSegments.length = 0;
           if (closing !== null && !closing.finalAnswer && closing.hasNonWhitespace) {
             closing.finalAnswer = true;
             yield* promoteAssistantSegment(context, closing);
@@ -4084,6 +4116,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* closeTextStream(context, "user");
+          clearClosingAssistant(context);
         });
 
         const openTextSegment = Effect.fnUntraced(function* (
@@ -4186,6 +4219,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (context.closingAssistant?.nativeItemId === segment.nativeItemId) {
                 context.closingAssistant = null;
               }
+              const cleared = context.closingAssistantSegments.findIndex(
+                (closed) => closed.nativeItemId === segment.nativeItemId,
+              );
+              if (cleared !== -1) context.closingAssistantSegments.splice(cleared, 1);
             }
           }
           yield* publishTextSegment(context, kind);
@@ -5701,7 +5738,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.isProvisionalSubagentTool?.(toolCall)
           ) {
             if (previous === undefined && !context.subagents.has(toolCall.toolCallId)) {
-              context.closingAssistant = null;
+              clearClosingAssistant(context);
             }
             yield* rearmDeferredFinalize(context);
             return;
@@ -5821,7 +5858,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             projectedStatus === undefined &&
             !isExistingSubagentUpdate
           ) {
-            context.closingAssistant = null;
+            clearClosingAssistant(context);
           }
           if (subagentUpdate !== undefined) {
             if (
@@ -7587,7 +7624,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           generation: number,
           transportRequestId: string,
         ) {
-          context.closingAssistant = null;
+          clearClosingAssistant(context);
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
           const approvalOptions = flavor.approvalOptions?.(params);
@@ -7713,7 +7750,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           transportRequestId: string,
         ) {
           const context = yield* activeContext;
-          context.closingAssistant = null;
+          clearClosingAssistant(context);
           yield* closeTextStreams(context);
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -9946,6 +9983,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* closeTextStreams(context);
+          if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
             Effect.forEach(context.subagents.values(), flushPendingSubagentAssistant, {
@@ -10340,7 +10378,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             blocks.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: attachment.mimeType,
+              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
             });
           }
           return blocks;
@@ -10978,6 +11016,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistant: null,
+              closingAssistantSegments: [],
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
@@ -11334,7 +11373,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
-                  context.closingAssistant = null;
+                  clearClosingAssistant(context);
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   context.lastProgressAt = context.promptSentAt;
