@@ -225,7 +225,7 @@ const threadParams = (params: Params, plan: KinSessionPlan, user: UserConfig) =>
     };
   const kin = {
     ...params,
-    baseInstructions: plan.instructions,
+    baseInstructions: plan.instructions?.text,
     developerInstructions: null,
   };
   if (plan.seat === "confined")

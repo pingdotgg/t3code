@@ -197,7 +197,7 @@ it.effect(
           assert.deepStrictEqual(params.environments, []);
           assert.strictEqual(params.sandbox, "read-only");
           assert.strictEqual(params.approvalPolicy, "never");
-          assert.strictEqual(params.baseInstructions, kinInstructions("confined", "codex"));
+          assert.strictEqual(params.baseInstructions, kinInstructions("confined", "codex").text);
           const config = params.config as Record<string, unknown>;
           for (const [key, value] of Object.entries(Codex.CONFINED_CONFIG))
             assert.deepStrictEqual(config[key], value, key);
@@ -419,7 +419,7 @@ it.effect(
       assert.strictEqual(ownerStart?.approvalPolicy, "untrusted");
       assert.strictEqual(ownerStart?.approvalsReviewer, "user");
       assert.strictEqual(ownerStart?.sandbox, "danger-full-access");
-      assert.strictEqual(ownerStart?.baseInstructions, kinInstructions("owner", "codex"));
+      assert.strictEqual(ownerStart?.baseInstructions, kinInstructions("owner", "codex").text);
       const config = ownerStart?.config as Record<string, unknown>;
       for (const [key, value] of Object.entries(Codex.FULL_SESSION_CONFIG))
         assert.deepStrictEqual(config[key], value, key);
@@ -446,7 +446,7 @@ it.effect(
       assert.deepStrictEqual(sharedStart?.environments, []);
       assert.strictEqual(sharedStart?.approvalPolicy, "never");
       assert.strictEqual(sharedStart?.sandbox, "read-only");
-      assert.strictEqual(sharedStart?.baseInstructions, kinInstructions("confined", "codex"));
+      assert.strictEqual(sharedStart?.baseInstructions, kinInstructions("confined", "codex").text);
       const turns = sent
         .filter(({ method }) => method === "turn/start")
         .map(({ params }) => params);

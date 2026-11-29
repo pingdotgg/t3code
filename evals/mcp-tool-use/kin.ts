@@ -396,7 +396,7 @@ const TOOL_SEARCH_DESCRIPTION =
 
 /**
  * A lead's request as Kin plans its session (`lead/turn/session.ts`): its instructions are the
- * whole system prompt and only Kin's core loads up front; every other tool waits behind ToolSearch. A turn
+ * use the provider's placement and only Kin's core loads up front; other tools wait behind ToolSearch. A turn
  * with the owner's seat (kinSession, not shared) has Claude Code's own tools too; a confined one,
  * only its web search.
  */
@@ -433,17 +433,15 @@ export const kinLeadBase = <M, E>(input: {
   const deferred = [...deferredNative, ...deferredKin].toSorted((a, b) =>
     a.name === b.name ? 0 : a.name < b.name ? -1 : 1,
   );
+  const instructions = outsideTriage
+    ? { text: TRIAGE_SEAT_INSTRUCTIONS, placement: "system" }
+    : options.kinBills === true
+      ? { text: BILLS_SEAT_INSTRUCTIONS, placement: "system" }
+      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent");
   return {
     model: input.model,
-    system: [
-      text(
-        outsideTriage
-          ? TRIAGE_SEAT_INSTRUCTIONS
-          : options.kinBills === true
-            ? BILLS_SEAT_INSTRUCTIONS
-            : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent"),
-      ),
-    ],
+    system: instructions.placement === "system" ? [text(instructions.text)] : [],
+    leadingInstructions: instructions.placement === "leadingBlock" ? instructions.text : undefined,
     kinClaude: true as const,
     deferredAnnouncement:
       deferred.length > 0 && input.deferredHeader !== undefined

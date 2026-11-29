@@ -99,7 +99,9 @@ export const kinSessionWireMessages = (messages: ReadonlyArray<ApiMessage>) =>
         ),
       };
     const only = message.content.length === 1 ? message.content[0] : undefined;
-    return only?.type === "text" && typeof only.text === "string"
+    return only?.type === "text" &&
+      typeof only.text === "string" &&
+      only.cache_control === undefined
       ? { ...message, content: only.text }
       : message;
   });

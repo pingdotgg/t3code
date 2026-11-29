@@ -138,7 +138,7 @@ export const runAppServerSample = Effect.fn("evaluateMcpToolUse.runAppServerSamp
           // it keeps the session's web search and no sub-agents nobody here would answer.
           baseInstructions: outsideTriage
             ? TRIAGE_SEAT_INSTRUCTIONS
-            : kinInstructions(ownerSession ? "owner" : "confined", "codex"),
+            : kinInstructions(ownerSession ? "owner" : "confined", "codex").text,
           ...(outsideTriage ? { disableConfiguredMcpServers: true } : {}),
           config: ownerSession
             ? { ...FULL_SESSION_CONFIG, "agents.enabled": false }
