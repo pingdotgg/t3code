@@ -17,8 +17,8 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
-import { memo } from "react";
+import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
+import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -44,6 +44,7 @@ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const gt = useGT();
+  const dismissLabelId = useId();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
@@ -84,7 +85,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         <TriangleAlertIcon />
         <span className="min-w-0 truncate">{pillTitle}</span>
       </PopoverTrigger>
-      <PopoverPopup side="top" align="start" padding="compact">
+      <PopoverPopup side="top" align="start" padding="compact" width="md">
         {only === null ? (
           <MachinesDetails strained={strained} />
         ) : (
@@ -97,21 +98,46 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-divider pt-2 text-meta">
-          <span className="text-muted-foreground">
+        <div
+          role="group"
+          aria-labelledby={dismissLabelId}
+          className="mt-3 border-t border-divider pt-2"
+        >
+          <p id={dismissLabelId} className="text-meta text-muted-foreground">
             <T>Dismiss notice</T>
-          </span>
-          {canHideHostPressureUntilClear(strained) ? (
-            <InlineButton onClick={() => hide("untilClear")}>
-              <T>Until it clears</T>
-            </InlineButton>
-          ) : null}
-          <InlineButton onClick={() => hide("hour")}>
-            <T>For 1 hour</T>
-          </InlineButton>
-          <InlineButton onClick={() => hide("tomorrow")}>
-            <T>Until tomorrow</T>
-          </InlineButton>
+          </p>
+          {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
+          <div className="-mx-2 mt-1 flex flex-col">
+            {canHideHostPressureUntilClear(strained) ? (
+              <Button
+                variant="ghost"
+                size="compact"
+                className="w-full justify-start"
+                onClick={() => hide("untilClear")}
+              >
+                <CircleCheckIcon />
+                <T>Until it clears</T>
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="compact"
+              className="w-full justify-start"
+              onClick={() => hide("hour")}
+            >
+              <ClockIcon />
+              <T>For 1 hour</T>
+            </Button>
+            <Button
+              variant="ghost"
+              size="compact"
+              className="w-full justify-start"
+              onClick={() => hide("tomorrow")}
+            >
+              <CalendarClockIcon />
+              <T>Until tomorrow</T>
+            </Button>
+          </div>
         </div>
       </PopoverPopup>
     </Popover>
@@ -199,7 +225,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
       <KindExplanations kinds={kinds} pressure={null} machineName={null} />
       {props.strained.map((entry) => (
         <section key={entry.environmentId} className="mt-3 border-t border-divider pt-2">
-          <p className="truncate text-caption">{entry.label}</p>
+          <p className="truncate text-meta">{entry.label}</p>
           {kinds.length > 1 ? (
             <ul className="mt-0.5 text-caption text-muted-foreground">
               {entry.kinds.map((kind) => (
@@ -260,12 +286,13 @@ function HostPressureAgentRow(props: {
     thread?.title ??
     (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
   return (
-    <li className="flex min-w-0 items-center gap-2 text-caption">
+    <li className="flex min-w-0 items-center gap-2 text-meta">
       {threadRef === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
         <span className="min-w-0 flex-1 truncate">
           <InlineButton
+            className="max-w-full"
             onClick={() =>
               void navigate({
                 to: "/$environmentId/$threadId",
@@ -273,7 +300,7 @@ function HostPressureAgentRow(props: {
               })
             }
           >
-            {name}
+            <span className="truncate">{name}</span>
           </InlineButton>
         </span>
       )}
