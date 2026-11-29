@@ -153,3 +153,38 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
     expect("value" in focused ? focused.value : focused.textContent).toBe(typed);
   },
 );
+
+it.each<{ state: string; disabled: boolean; responding: boolean; dismisses: boolean }>([
+  { state: "an operable thread", disabled: false, responding: false, dismisses: true },
+  { state: "a read-only thread", disabled: true, responding: false, dismisses: false },
+  { state: "an answer being sent", disabled: false, responding: true, dismisses: false },
+])(
+  "the dismiss control in $state dismisses: $dismisses",
+  async ({ disabled, responding, dismisses }) => {
+    const onDismiss = vi.fn();
+    await using screen = await render(
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[{ ...prompt, dismissible: true }]}
+        cwd={undefined}
+        threadRef={threadRef}
+        disabled={disabled}
+        respondingRequestIds={responding ? [prompt.requestId] : []}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={vi.fn()}
+        onAdvance={vi.fn()}
+        onDismiss={onDismiss}
+      />,
+    );
+    const dismiss = screen.getByRole("button", { name: "Dismiss question without answering" });
+
+    // aria-disabled does not stop a click, so the browser still delivers one.
+    dismiss.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    dismiss.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onDismiss).toHaveBeenCalledTimes(dismisses ? 2 : 0);
+    if (dismisses) await expect.element(dismiss).not.toHaveAttribute("aria-disabled");
+    else await expect.element(dismiss).toHaveAttribute("aria-disabled", "true");
+  },
+);

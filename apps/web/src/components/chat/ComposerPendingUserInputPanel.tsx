@@ -245,17 +245,20 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               render={<span role="button" tabIndex={0} />}
               aria-label={gt("Dismiss question without answering")}
               title={gt("Dismiss question without answering")}
-              disabled={isResponding}
+              // A span inside the trigger ignores `disabled`, so the handlers check it themselves.
+              aria-disabled={disabled || isResponding || undefined}
               data-pending-user-input-dismiss
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                if (disabled || isResponding) return;
                 onDismiss(prompt.requestId);
               }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" && event.key !== " ") return;
                 event.preventDefault();
                 event.stopPropagation();
+                if (disabled || isResponding) return;
                 onDismiss(prompt.requestId);
               }}
             />
