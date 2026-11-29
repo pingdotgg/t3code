@@ -118,6 +118,8 @@ struct Turn {
     compaction_message: bool,
     /// `isCompactCommand`: `/compact`, optionally with preservation instructions.
     compact_command: bool,
+    /// The model the agent ran the reply on, when ACP does not report it (`executedModel`).
+    executed_model: Option<String>,
     bg: background::TurnBackground,
     subagents: subagents::TurnSubagents,
     /// The parent app thread and model selection, for subagent child threads.
@@ -474,6 +476,7 @@ impl<E: Env> Mapper<E> {
             context_usage,
             compaction_message,
             compact_command,
+            executed_model: None,
             bg: background::TurnBackground::new(continuation),
             subagents: subagents::TurnSubagents::default(),
             app_thread: to_json(&input.app_thread),
@@ -547,6 +550,9 @@ impl<E: Env> Mapper<E> {
                 _ => "partial",
             });
             set(&mut payload, "turnTokenUsage", usage);
+            if let Some(model) = &turn.executed_model {
+                set(&mut payload, "model", json!(model));
+            }
         }
         payload
     }
@@ -1944,6 +1950,12 @@ impl<E: Env> Mapper<E> {
             };
         }
         outcome
+    }
+
+    pub(crate) fn record_executed_model(&mut self, model: String) {
+        if let Some(turn) = self.turn.as_mut() {
+            turn.executed_model = Some(model);
+        }
     }
 
     pub(crate) fn record_prompt_usage(&mut self, usage: &Value) {

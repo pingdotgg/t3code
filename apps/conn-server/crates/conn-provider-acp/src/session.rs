@@ -271,6 +271,8 @@ struct State<E: Env> {
     /// T3's `startupMetadata`: metadata updates that arrived before the root session was
     /// known, the latest per session and kind; the root's are applied once it is.
     startup_updates: Vec<Value>,
+    /// Antigravity's open `update_steps` calls ([`crate::antigravity::update_steps_plan`]).
+    update_steps: std::collections::HashSet<String>,
     /// Catalog updates for the observer, held until the driver publishes the session
     /// ([`AcpSession::release_catalog_updates`]), the latest per kind in arrival order.
     /// `None` once released.
@@ -869,6 +871,7 @@ impl AcpSession {
                 ordered_calls: Vec::new(),
                 config_updates: 0,
                 startup_updates: Vec::new(),
+                update_steps: std::collections::HashSet::new(),
                 held_updates: Some(Vec::new()),
             }),
             config,
@@ -2141,6 +2144,7 @@ impl Inner {
         self.reconcile_children(generation).await;
         let mut outcome = outcome;
         let mut native_reply_pending = false;
+        let mut executed_model = None;
         if let Some(profile) = self.config.profile.clone()
             && matches!(&outcome,PromptOutcome::Stopped(r) if r=="end_turn" || r=="refusal")
         {
@@ -2152,7 +2156,7 @@ impl Inner {
             );
             drop(state);
             let refusal = matches!(&outcome, PromptOutcome::Stopped(r) if r == "refusal");
-            let (failure, next_boundary, pending) = tokio::task::spawn_blocking(move || {
+            let (failure, next_boundary, pending, model) = tokio::task::spawn_blocking(move || {
                 let failure =
                     crate::antigravity_work::terminal_error(&profile, &session, after, refusal);
                 let boundary = if failure.as_ref().is_some_and(|f| f.resume) {
@@ -2163,11 +2167,13 @@ impl Inner {
                 let pending = failure.is_none()
                     && !refusal
                     && crate::antigravity_work::pending_reply(&profile, &session);
-                (failure, boundary, pending)
+                let model = crate::antigravity_work::executed_model(&profile, &session);
+                (failure, boundary, pending, model)
             })
             .await
             .unwrap_or_default();
             native_reply_pending = pending;
+            executed_model = model;
             if self.state.lock().await.prompt_request != request {
                 return;
             }
@@ -2251,6 +2257,9 @@ impl Inner {
         }
         if native_reply_pending {
             state.mapper.mark_native_reply_pending();
+        }
+        if let Some(model) = executed_model {
+            state.mapper.record_executed_model(model);
         }
         let outs = state.mapper.prompt_settled(outcome);
         self.deliver(&mut state, outs).await;
@@ -2738,6 +2747,15 @@ async fn handle_notification(inner: &Arc<Inner>, generation: u64, method: &str, 
         if state.generation != generation {
             return;
         }
+        let planned = if inner.config.flavor.driver == crate::antigravity::DRIVER {
+            match crate::antigravity::update_steps_plan(&mut state.update_steps, params) {
+                Some(None) => return,
+                planned => planned.flatten(),
+            }
+        } else {
+            None
+        };
+        let params = planned.as_ref().unwrap_or(params);
         let replaying = state
             .replay_activity
             .as_ref()

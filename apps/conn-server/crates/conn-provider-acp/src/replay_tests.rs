@@ -194,7 +194,7 @@ pub(crate) async fn replay(flavor: &'static Flavor, golden: &Value) -> Run {
             .as_str()
             .map(std::path::PathBuf::from),
         auth_method: None,
-        profile: None,
+        profile: golden["profile"].as_str().map(std::path::PathBuf::from),
         skill_cli: None,
         default_model: None,
         observer: None,
@@ -987,6 +987,89 @@ async fn antigravity_shows_an_active_goal_while_its_prompt_runs() {
         };
         assert_eq!(goals, expected, "{commands:?}");
     }
+}
+
+/// `agy` names the model that answered only in its native transcript; the completed provider
+/// turn reports it (`executedModel`).
+#[tokio::test(start_paused = true)]
+async fn antigravity_reports_the_model_agy_executed() {
+    let profile = std::env::temp_dir().join(format!(
+        "conn-agy-model-{}",
+        conn_provider_support::ids::Env::uuid(&mut conn_provider_support::ids::SystemEnv)
+    ));
+    let logs = profile
+        .join("antigravity-acp/brain/00000000-0000-4000-8000-00000000a6f1/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        logs.join("transcript.jsonl"),
+        "{\"step_index\":0,\"type\":\"USER_INPUT\"}\n{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-test-high\",\"content\":\"T3 READY\"}\n",
+    )
+    .unwrap();
+    let mut fixture = antigravity_one_turn("Say ready", &[], Vec::new(), true);
+    fixture["profile"] = json!(profile.to_str().unwrap());
+    let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
+    std::fs::remove_dir_all(&profile).unwrap();
+    let script = crate::lock(&run.script);
+    assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+    let completed = run
+        .events
+        .iter()
+        .rfind(|e| e["type"] == "provider_turn.updated" && e["providerTurn"]["status"] == "completed")
+        .unwrap();
+    assert_eq!(completed["providerTurn"]["model"], "gemini-test-high");
+}
+
+/// `agy` reports its `update_steps` checklist only as tool calls: the steps fill the task list,
+/// and the call shows no tool row (`makeAntigravityUpdateStepsPlans`).
+#[tokio::test(start_paused = true)]
+async fn antigravity_update_steps_fills_the_task_list() {
+    let steps = |second: &str| {
+        json!({"steps": [{"title": "Read the code", "status": "done"},
+            {"title": "Write the fix", "status": second}]})
+    };
+    let updates = vec![
+        json!({"sessionUpdate": "tool_call", "toolCallId": "steps-1", "title": "Run update_steps",
+            "kind": "other", "status": "pending", "rawInput": steps("in_progress")}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "steps-1", "status": "in_progress"}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "steps-1", "status": "completed",
+            "rawInput": steps("done")}),
+        json!({"sessionUpdate": "tool_call", "toolCallId": "ls-1", "title": "ls", "kind": "execute",
+            "status": "completed"}),
+    ];
+    let run = replay(
+        &crate::antigravity::ANTIGRAVITY,
+        &antigravity_one_turn("Fix it", &[], updates, true),
+    )
+    .await;
+    let script = crate::lock(&run.script);
+    assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+    let plans: Vec<_> = run
+        .events
+        .iter()
+        .filter(|e| e["type"] == "plan.updated")
+        .map(|e| {
+            let steps = e["plan"]["steps"].as_array().unwrap();
+            (
+                e["plan"]["kind"].clone(),
+                steps.iter().map(|s| s["status"].clone()).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        plans,
+        [
+            (json!("todo_list"), vec![json!("completed"), json!("running")]),
+            (json!("todo_list"), vec![json!("completed"), json!("completed")]),
+        ]
+    );
+    let tool_text = run
+        .events
+        .iter()
+        .filter(|e| e["type"] == "turn_item.updated")
+        .map(|e| e["turnItem"].to_string())
+        .collect::<String>();
+    assert!(!tool_text.contains("update_steps"), "{tool_text}");
+    assert!(tool_text.contains("ls-1") || tool_text.contains("\"ls\""), "{tool_text}");
 }
 
 /// The session names itself T3 Code to every `agy` and refuses one below 1.5.1, which serves

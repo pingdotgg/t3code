@@ -1152,6 +1152,61 @@ fn subagent(tool: &crate::tools::ToolState) -> Option<crate::grok_background::Su
     })
 }
 
+/// `makeAntigravityUpdateStepsPlans`: `agy` reports its `update_steps` checklist only as tool
+/// calls, never as ACP `plan` updates. Each call carrying steps becomes a plan update; its other
+/// updates name it by id only and are dropped. `None`: the update passes unchanged;
+/// `Some(None)`: it is dropped.
+pub(crate) fn update_steps_plan(
+    calls: &mut std::collections::HashSet<String>,
+    params: &Value,
+) -> Option<Option<Value>> {
+    let update = &params["update"];
+    if !matches!(
+        update["sessionUpdate"].as_str(),
+        Some("tool_call" | "tool_call_update")
+    ) {
+        return None;
+    }
+    let key = format!(
+        "{}\0{}",
+        params["sessionId"].as_str().unwrap_or_default(),
+        update["toolCallId"].as_str().unwrap_or_default()
+    );
+    if update["title"] == "Run update_steps"
+        && (update["kind"].is_null() || update["kind"] == "other")
+    {
+        // A call that never ends cannot hold the set forever.
+        if calls.len() >= 256 {
+            calls.clear();
+        }
+        calls.insert(key.clone());
+    }
+    if !calls.contains(&key) {
+        return None;
+    }
+    if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+        calls.remove(&key);
+    }
+    let Some(steps) = update["rawInput"]["steps"].as_array() else {
+        return Some(None);
+    };
+    let entries: Vec<Value> = steps
+        .iter()
+        .filter_map(|step| {
+            let title = step["title"].as_str()?;
+            let status = match step["status"].as_str() {
+                Some("done") => "completed",
+                Some(status) => status,
+                None => "pending",
+            };
+            Some(json!({"content": title, "priority": "medium", "status": status}))
+        })
+        .collect();
+    let mut planned = params.clone();
+    planned["update"] = json!({"sessionUpdate": "plan", "entries": entries});
+    Some(Some(planned))
+}
+
 pub(crate) fn runtime_capabilities(version: Option<&str>) -> Value {
     let mut caps = capabilities();
     if version_triple(version).is_some_and(|v| v >= [1, 5, 0]) {

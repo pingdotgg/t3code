@@ -763,6 +763,46 @@ pub(crate) fn pending_reply(profile: &Path, session: &str) -> bool {
     pending() == Some(true)
 }
 
+/// The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the tail of
+/// the session's `transcript.jsonl`: `agy` reports the model it ran only there, not over ACP.
+pub(crate) fn executed_model(profile: &Path, session: &str) -> Option<String> {
+    if !native_id(session) {
+        return None;
+    }
+    let path = managed_file(
+        profile,
+        &[
+            "antigravity-acp",
+            "brain",
+            session,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+        ],
+    )?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(STEP_BYTES as u64);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(STEP_BYTES as u64).read_to_end(&mut bytes).ok()?;
+    for line in bytes.split(|b| *b == b'\n').rev() {
+        let Ok(step) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        match step["type"].as_str() {
+            Some("USER_INPUT") => return None,
+            Some("PLANNER_RESPONSE") => {
+                if let Some(model) = step["model"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+                    return Some(model.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -830,6 +870,30 @@ mod tests {
             "{\"type\":\"SYSTEM_MESSAGE\",\"content\":\"priority=MESSAGE_PRIORITY_LOW\"}\n",
         );
         assert!(!pending_reply(&profile, "root"));
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn the_executed_model_is_the_latest_planner_model_since_the_prompt() {
+        let profile = test_folder();
+        let log = "antigravity-acp/brain/root/.system_generated/logs/transcript.jsonl";
+        write(
+            &profile,
+            log,
+            concat!(
+                "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"old\"}\n",
+                "{\"type\":\"USER_INPUT\"}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-test-high\"}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"model\":\" \"}\n",
+            ),
+        );
+        assert_eq!(
+            executed_model(&profile, "root").as_deref(),
+            Some("gemini-test-high")
+        );
+        write(&profile, log, "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"old\"}\n{\"type\":\"USER_INPUT\"}\n");
+        assert_eq!(executed_model(&profile, "root"), None);
+        assert_eq!(executed_model(&profile, "../root"), None);
         std::fs::remove_dir_all(profile).unwrap();
     }
 
