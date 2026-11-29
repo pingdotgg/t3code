@@ -360,7 +360,12 @@ export class KinTurnContent extends Context.Service<
           !unavailable && shownAsPicture(file) ? [file] : [],
         );
         const text = [input.text, ...copies.reverse()].join("\n\n");
-        const prepared = yield* prepareFiles({ ...input, text }, kept, own, files.length - kept.length);
+        const prepared = yield* prepareFiles(
+          { ...input, text },
+          kept,
+          own,
+          files.length - kept.length,
+        );
         return {
           ...prepared,
           attachments: prepared.attachments.map((attachment) => {

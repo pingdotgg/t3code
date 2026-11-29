@@ -60,8 +60,8 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
-const legacyRequestPin = "f9e2207a285c3363c6b55e562fe75efb8ad57fde5fadde7fe85a739055671334";
-const sessionRequestPin = "f35c6e26f6ab563fdb320a0b7631e22db81554ba19ac467b679cf9890dfc0594";
+const legacyRequestPin = "38ba40b677aba4af2666cda45b2ebd7810a2637683466df7c1e10d10fff704f7";
+const sessionRequestPin = "55f2dd3b7df0379ab9a7bb3505304bdd218609ee935d06ac5a25c8a6dfab5655";
 const pinnedIds = [
   "kin-lead-rereads-github-hint",
   "kin-lead-uses-display-name",
