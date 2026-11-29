@@ -1821,7 +1821,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           yield extension === ".ods"
-            ? `\n\n## Sheet: ${part.attrs.name ?? "Untitled"}\n`
+            ? `\n\n## Sheet: ${part.attrs.name?.trim() ? part.attrs.name : "Untitled"}\n`
             : `\n\n## Slide ${++index}\n`;
           if (extension === ".ods") {
             yield* table(part);
