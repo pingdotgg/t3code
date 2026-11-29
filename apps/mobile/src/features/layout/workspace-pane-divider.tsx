@@ -32,31 +32,40 @@ interface WorkspacePaneDividerProps {
 export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
   const gt = useGT();
   const [dragging, setDragging] = useState(false);
+  const [committedSeq, setCommittedSeq] = useState(0);
   const currentWidthSV = useSharedValue(props.currentWidth);
   const minWidthSV = useSharedValue(props.preview?.minWidth ?? 0);
   const maxWidthSV = useSharedValue(props.preview?.maxWidth ?? 0);
   const directionSV = useSharedValue(props.resizeDirection);
   const dragStartWidthSV = useSharedValue(props.currentWidth);
+  const commitSeqSV = useSharedValue(0);
   const previewActiveSV = props.preview?.active ?? null;
   const previewWidthSV = props.preview?.width ?? null;
+  const previewMinWidth = props.preview?.minWidth ?? 0;
+  const previewMaxWidth = props.preview?.maxWidth ?? 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs latest bounds into shared values read by the UI-thread pan worklet
   useEffect(() => {
-    currentWidthSV.set(props.currentWidth);
     directionSV.set(props.resizeDirection);
-    if (props.preview) {
-      minWidthSV.set(props.preview.minWidth);
-      maxWidthSV.set(props.preview.maxWidth);
-    }
+    minWidthSV.set(previewMinWidth);
+    maxWidthSV.set(previewMaxWidth);
   }, [
-    currentWidthSV,
     directionSV,
     minWidthSV,
     maxWidthSV,
-    props.currentWidth,
     props.resizeDirection,
-    props.preview,
+    previewMinWidth,
+    previewMaxWidth,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs settled JS width to the UI-thread pan worklet without clobbering newer drags
+  useEffect(() => {
+    const nextWidth = props.currentWidth;
+    currentWidthSV.modify((current) => {
+      "worklet";
+      return commitSeqSV.value === committedSeq ? nextWidth : current;
+    });
+  }, [commitSeqSV, committedSeq, currentWidthSV, props.currentWidth]);
 
   const handleResizeStart = useEffectEvent(() => {
     setDragging(true);
@@ -69,7 +78,8 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     setDragging(false);
     props.onResizeEnd?.();
   });
-  const handleCommitWidth = useEffectEvent((finalWidth: number) => {
+  const handleCommitWidth = useEffectEvent((finalWidth: number, seq: number) => {
+    setCommittedSeq(seq);
     props.onResizeCommit?.(finalWidth);
   });
 
@@ -101,7 +111,10 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
           const startedWidth = dragStartWidthSV.value;
           previewActiveSV.value = 0;
           if (Math.abs(finalWidth - startedWidth) >= 0.5) {
-            runOnJS(handleCommitWidth)(finalWidth);
+            currentWidthSV.value = finalWidth;
+            const seq = commitSeqSV.value + 1;
+            commitSeqSV.value = seq;
+            runOnJS(handleCommitWidth)(finalWidth, seq);
           }
           return;
         }
