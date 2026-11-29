@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getOnboardingProviderState,
   resolveOnboardingProviderLoginCommand,
+  resolveProviderTerminalCommand,
 } from "./providerReadiness.logic";
 
 const readyCodex: ServerProvider = {
@@ -183,5 +184,46 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "unknown",
       ),
     ).toBe("codex login");
+  });
+});
+
+describe("resolveProviderTerminalCommand", () => {
+  const missing = (driver: string, extra: Partial<ServerProvider> = {}): ServerProvider => ({
+    ...readyCodex,
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    installed: false,
+    status: "error",
+    ...extra,
+  });
+
+  it.each([
+    ["opencode", "darwin", {}, "curl -fsSL https://opencode.ai/v2/install | bash"],
+    ["kiro", "windows", {}, "irm 'https://cli.kiro.dev/install.ps1' | iex"],
+    ["fx", "windows", {}, null],
+    ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
+    ["acpRegistry", "linux", {}, null],
+  ] as const)("installs a missing %s on %s", (driver, platform, extra, expected) => {
+    expect(
+      resolveProviderTerminalCommand(missing(driver, extra), DEFAULT_SERVER_SETTINGS, platform),
+    ).toBe(expected);
+  });
+
+  it("signs in only providers with a terminal login", () => {
+    const signedOut = { installed: true, auth: { status: "unauthenticated" as const } };
+    expect(
+      resolveProviderTerminalCommand(
+        missing("claudeAgent", signedOut),
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toBe("claude auth login");
+    expect(
+      resolveProviderTerminalCommand(
+        missing("opencode", signedOut),
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toBeNull();
   });
 });

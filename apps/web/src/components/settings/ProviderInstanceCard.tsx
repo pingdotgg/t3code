@@ -1,4 +1,3 @@
-import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -44,14 +43,13 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
-import { CommandBlock } from "../CommandBlock";
+import { ProviderInstallAction } from "../ProviderInstallTerminal";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
-import { useServerConfigs } from "../../state/entities";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -930,16 +928,6 @@ export function ProviderInstanceCard({
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
-  const serverConfigs = useServerConfigs();
-  const environmentOs =
-    environmentId === undefined
-      ? undefined
-      : serverConfigs.get(environmentId)?.environment.platform.os;
-  // In-app installers (Antigravity, managed Codex) have their own button in setup.
-  const installCommand =
-    enabled && liveProvider && !liveProvider.installed && !liveProvider.setup?.canInstall
-      ? resolveProviderInstallCommand(instance.driver, environmentOs)
-      : null;
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
     ? undefined
@@ -1380,13 +1368,8 @@ export function ProviderInstanceCard({
           />
         </div>
       ) : null}
-      {installCommand ? (
-        <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
-          <p className="text-muted-foreground">
-            <T>Install it on this environment with:</T>
-          </p>
-          <CommandBlock command={installCommand} />
-        </div>
+      {enabled && liveProvider && environmentId !== undefined ? (
+        <ProviderInstallAction environmentId={environmentId} provider={liveProvider} />
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-xs">

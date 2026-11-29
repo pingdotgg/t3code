@@ -8,7 +8,6 @@ import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
-import { CommandBlock } from "../CommandBlock";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -195,6 +194,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const message = incompatible?.message ?? getProviderStatusMessage(status, messages);
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
+  // Provider setup opens its install terminal.
   const installCommand =
     status.enabled && !status.installed && !status.setup?.canInstall
       ? resolveProviderInstallCommand(status.driver, environmentOs)
@@ -219,9 +219,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             >
               {message}
             </SharedTooltipTrigger>
-            {installCommand ? <CommandBlock command={installCommand} /> : null}
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {onOpenProviderSetup && hasProviderSetup(status) ? (
+              {onOpenProviderSetup && (hasProviderSetup(status) || installCommand !== null) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
                 </InlineButton>

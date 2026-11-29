@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -48,7 +49,7 @@ export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
-): string {
+): string | null {
   const instance = settings.providerInstances[provider.instanceId];
 
   if (provider.driver === "claudeAgent") {
@@ -63,5 +64,22 @@ export function resolveOnboardingProviderLoginCommand(
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
   }
 
-  return provider.driver;
+  return null;
+}
+
+/**
+ * What a setup terminal runs for a provider: its CLI installer while it is missing, or its login
+ * while it is signed out. Providers with an in-app installer install without a terminal.
+ */
+export function resolveProviderTerminalCommand(
+  provider: ServerProvider,
+  settings: ServerSettings,
+  platform: ExecutionEnvironmentPlatformOs,
+): string | null {
+  if (!provider.installed) {
+    return provider.setup?.canInstall
+      ? null
+      : resolveProviderInstallCommand(provider.driver, platform);
+  }
+  return resolveOnboardingProviderLoginCommand(provider, settings, platform);
 }
