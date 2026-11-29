@@ -239,11 +239,17 @@ function shellCommandArgumentIndex(
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
     if (option === "--" || !/^[-+]/.test(option)) return null;
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || SHELL_OPTION_BUNDLE_WITH_VALUE.test(option)) {
+    // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
+    const attachesName = shell === "zsh" || shell === "ksh";
+    const takesValue = attachesName
+      ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
+      : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
+    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
       index += 1;
       continue;
     }
-    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(option)) {
+    const flags = attachesName ? option.split("o", 1)[0]! : option;
+    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags)) {
       // fish takes the next token as the script even when it is `--`.
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
     }
@@ -253,12 +259,57 @@ function shellCommandArgumentIndex(
 
 const COMMAND_WRAPPER_OPTIONS_WITH_VALUE: Record<CommandWrapper, ReadonlySet<string>> = {
   env: new Set(["-C", "--chdir", "-S", "--split-string", "-u", "--unset"]),
-  sudo: new Set(["-C", "--close-from", "-D", "--chdir", "-g", "--group", "-u", "--user"]),
+  sudo: new Set([
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-g",
+    "--group",
+    "-h",
+    "--host",
+    "-p",
+    "--prompt",
+    "-R",
+    "--chroot",
+    "-r",
+    "--role",
+    "-T",
+    "--command-timeout",
+    "-t",
+    "--type",
+    "-u",
+    "--user",
+  ]),
 };
 
 const COMMAND_WRAPPER_FLAGS: Record<CommandWrapper, ReadonlySet<string>> = {
   env: new Set(["-", "-0", "--null", "-i", "--ignore-environment", "--debug", "-v"]),
-  sudo: new Set(["-A", "--askpass", "-b", "--background", "-E", "-H", "-i", "-n", "-S"]),
+  sudo: new Set([
+    "-A",
+    "--askpass",
+    "-B",
+    "--bell",
+    "-b",
+    "--background",
+    "-E",
+    "-H",
+    "--set-home",
+    "-i",
+    "--login",
+    "-k",
+    "--reset-timestamp",
+    "-N",
+    "--no-update",
+    "-n",
+    "--non-interactive",
+    "-P",
+    "--preserve-groups",
+    "-S",
+    "--stdin",
+    "-s",
+    "--shell",
+  ]),
 };
 
 const ANSI_C_ESCAPES: Record<string, string> = {
@@ -675,6 +726,11 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
 
+    if (character === ">" && command[index + 1] === "|") {
+      index += 1;
+      continue;
+    }
+
     const isDoubleOperator =
       (character === "&" && command[index + 1] === "&") ||
       (character === "|" && (command[index + 1] === "|" || command[index + 1] === "&"));
@@ -877,7 +933,13 @@ function staticProgramName(value: string): string | null {
 function leadingPowerShellLiteral(command: string): string | null {
   const input = command.trimStart();
   const quote = input[0];
-  if (quote !== '"' && quote !== "'") return staticProgramName(input.match(/^\S+/u)?.[0] ?? "");
+  if (quote !== '"' && quote !== "'") {
+    const token = input.match(/^\S+/u)?.[0] ?? "";
+    // Quotes (including PowerShell's typographic ones), escapes and subexpressions
+    // can hide a delimiter, so only cut at a delimiter that comes before any of them.
+    const stop = token.match(/[;|&'"`$({‘’‚‛“”„]/u);
+    return staticProgramName(stop && /[;|&]/u.test(stop[0]) ? token.slice(0, stop.index) : token);
+  }
 
   let value = "";
   for (let index = 1; index < input.length; index += 1) {
@@ -967,8 +1029,13 @@ function windowsShellPayloadProgramName(
   separator: string | null,
   segmentsRemaining: number,
 ): WindowsShellPayload {
-  const parsePayload = (payload: string | undefined): string | null => {
-    if (!payload) return null;
+  const parsePayload = (startIndex: number): string | null => {
+    const firstToken = tokens[startIndex];
+    if (!firstToken) return null;
+    const payload =
+      startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
+        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
+        : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
     return commandProgramNameInternal(command, depth + 1, "shell", segmentsRemaining);
@@ -978,10 +1045,9 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
-      const payload = tokens[index + 1];
       return {
         matched: true,
-        program: parsePayload(payload),
+        program: parsePayload(index + 1),
       };
     }
     return { matched: false, program: null };
@@ -991,10 +1057,9 @@ function windowsShellPayloadProgramName(
     const option = tokens[index]!;
     const parameter = powerShellParameter(option);
     if (parameter === "command") {
-      const payload = tokens[index + 1];
       return {
         matched: true,
-        program: parsePayload(payload),
+        program: parsePayload(index + 1),
       };
     }
     if (parameter === "file") {
@@ -1126,6 +1191,12 @@ function literalCommandAliasProgramName(command: string): string | null {
   return null;
 }
 
+function isOrGuardExit(program: string, separator: string | null, afterOrGuard: boolean) {
+  return (
+    afterOrGuard && (program === "exit" || program === "return") && !separator?.startsWith("|")
+  );
+}
+
 function wrappedShellCommandProgramName(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -1134,6 +1205,7 @@ function wrappedShellCommandProgramName(
   remainingCommand: string | null,
   separator: string | null,
   segmentsRemaining: number,
+  afterOrGuard: boolean,
 ): string | null {
   let index = start;
 
@@ -1196,11 +1268,17 @@ function wrappedShellCommandProgramName(
     target &&
     target === target.toLowerCase() &&
     NON_DESCRIPTIVE_SHELL_PROGRAMS.has(target) &&
-    !TERMINAL_SHELL_PROGRAMS.has(target) &&
+    (!TERMINAL_SHELL_PROGRAMS.has(target) || isOrGuardExit(target, separator, afterOrGuard)) &&
     !((target === "true" || target === ":") && separator === "||") &&
     remainingCommand
   ) {
-    return commandProgramNameInternal(remainingCommand, depth, "shell", segmentsRemaining - 1);
+    return commandProgramNameInternal(
+      remainingCommand,
+      depth,
+      "shell",
+      segmentsRemaining - 1,
+      separator === "||",
+    );
   }
   return null;
 }
@@ -1210,6 +1288,7 @@ function parseCommandProgramName(
   depth: number,
   context: CommandProgramContext,
   segmentsRemaining: number,
+  afterOrGuard = false,
 ): string | null {
   if (depth >= 8 || segmentsRemaining <= 0) return null;
   const commandWithoutComments = commandWithoutLeadingShellComments(command);
@@ -1310,6 +1389,7 @@ function parseCommandProgramName(
             depth,
             "shell",
             segmentsRemaining - 1,
+            commandSplit.separator === "||",
           )
         : null;
     }
@@ -1340,6 +1420,13 @@ function parseCommandProgramName(
           executionContext,
           segmentsRemaining,
         );
+      }
+      if (
+        wrapper === "sudo" &&
+        (token === "--preserve-env" || token.startsWith("--preserve-env="))
+      ) {
+        index += 1;
+        continue;
       }
       if (COMMAND_WRAPPER_OPTIONS_WITH_VALUE[wrapper].has(token)) {
         if (tokens[index + 1] === undefined) return null;
@@ -1455,6 +1542,7 @@ function parseCommandProgramName(
         commandSplit.remainingCommand,
         commandSplit.separator,
         segmentsRemaining,
+        afterOrGuard,
       );
     }
     if (
@@ -1464,7 +1552,8 @@ function parseCommandProgramName(
       tokenProgram &&
       NON_DESCRIPTIVE_SHELL_PROGRAMS.has(tokenProgram) &&
       (!TERMINAL_SHELL_PROGRAMS.has(tokenProgram) ||
-        (tokenProgram === "false" && commandSplit.separator !== "&&")) &&
+        (tokenProgram === "false" && commandSplit.separator !== "&&") ||
+        isOrGuardExit(tokenProgram, commandSplit.separator, afterOrGuard)) &&
       !(
         executionContext === "shell" &&
         tokenProgram === "true" &&
@@ -1477,6 +1566,7 @@ function parseCommandProgramName(
         depth,
         "shell",
         segmentsRemaining - 1,
+        tokenProgram !== "false" && commandSplit.separator === "||",
       );
     }
     if (
@@ -1512,6 +1602,7 @@ function parseCommandProgramName(
       depth,
       executionContext,
       segmentsRemaining - 1,
+      executionContext === "shell" && commandSplit.separator === "||",
     );
   }
   return null;
@@ -1522,12 +1613,13 @@ function commandProgramNameInternal(
   depth: number,
   context: CommandProgramContext,
   segmentsRemaining = MAX_COMMAND_SEGMENTS,
+  afterOrGuard = false,
 ): string | null {
   if (segmentsRemaining <= 0) return null;
   const calledProgram = powerShellCallOperatorProgramName(command);
   if (calledProgram !== undefined) return calledProgram;
   return (
-    parseCommandProgramName(command, depth, context, segmentsRemaining) ??
+    parseCommandProgramName(command, depth, context, segmentsRemaining, afterOrGuard) ??
     (context === "shell" ? literalCommandAliasProgramName(command) : null)
   );
 }

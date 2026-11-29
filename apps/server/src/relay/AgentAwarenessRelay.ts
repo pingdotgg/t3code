@@ -118,6 +118,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.pin-reordered":
     case "thread.active-reordered":
     case "thread.tags-updated":
+    case "thread.tool-overrides-updated":
     case "thread.bot-set": // fork: bots
     case "thread.visited":
     case "thread.visit-recorded":
