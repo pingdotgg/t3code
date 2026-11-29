@@ -24,10 +24,12 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-const access = async (path: string, mode: number) => {
+const access = async (path: string, mode: number, signal: AbortSignal) => {
+  if (signal.aborted) return;
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
+    if (signal.aborted) return;
     await NodeFSP.access(path, mode);
     return undefined;
   } catch (error) {
@@ -41,16 +43,17 @@ const access = async (path: string, mode: number) => {
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = (directory: string, path: string, mode: number) => {
-  const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
-    access(path, mode),
-  );
-  directoryTails.set(directory, result);
-  void result.then(() => {
-    if (directoryTails.get(directory) === result) directoryTails.delete(directory);
+const check = (directory: string, path: string, mode: number) =>
+  Effect.promise((signal) => {
+    const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
+      access(path, mode, signal),
+    );
+    directoryTails.set(directory, result);
+    void result.then(() => {
+      if (directoryTails.get(directory) === result) directoryTails.delete(directory);
+    });
+    return result;
   });
-  return Effect.promise(() => result);
-};
 
 // The PATH the child searches, from the environment Effect's Node spawner gives it.
 const childPath = ({ env, extendEnv }: ChildProcess.CommandOptions) => {
