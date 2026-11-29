@@ -3971,17 +3971,27 @@ describe("WakeupRunner", () => {
               owner,
               resolve: () => Effect.succeed([owner]),
             }),
-            Effect.provide(ChatHub.layer),
             Effect.provide(
-              Layer.mock(SessionStore)({
-                issue: () =>
-                  Effect.succeed({
-                    sessionId: AuthSessionId.make("returning-device"),
-                    token: "fixture-token",
-                    expiresAt: DateTime.makeUnsafe(Date.UTC(2027, 0, 1)),
-                  }),
-                revoke: () => Effect.succeed(true),
-              }),
+              Layer.merge(
+                ChatHub.layer,
+                Layer.mock(SessionStore)({
+                  cookieName: "fixture-session",
+                  legacyCookieName: undefined,
+                  issue: (input) =>
+                    Effect.succeed({
+                      sessionId: AuthSessionId.make("returning-device"),
+                      token: "fixture-token",
+                      method: "bearer-access-token",
+                      client: {
+                        ...input?.client,
+                        deviceType: input?.client?.deviceType ?? "mobile",
+                      },
+                      scopes: input?.scopes ?? [],
+                      expiresAt: DateTime.makeUnsafe(Date.UTC(2027, 0, 1)),
+                    }),
+                  revoke: () => Effect.succeed(true),
+                }),
+              ),
             ),
           );
           yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
