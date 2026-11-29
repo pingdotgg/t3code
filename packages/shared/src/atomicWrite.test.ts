@@ -315,13 +315,17 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
           chmod: (chmodPath, mode) => fs.chmod(chmodPath, mode & ~0o2000),
         });
 
-        const result = yield* Effect.exit(
+        const error = yield* Effect.flip(
           writeFileStringAtomically({ filePath, contents: "after" }).pipe(
             Effect.provideService(FileSystem.FileSystem, nonMember),
           ),
         );
 
-        assert.isTrue(Exit.isFailure(result));
+        assert.strictEqual(error.reason._tag, "PermissionDenied");
+        assert.strictEqual(
+          error.reason.description,
+          "Restoring owner access cleared the directory's setgid group.",
+        );
         assert.strictEqual(yield* fs.readFileString(filePath), "before");
       }),
   );
