@@ -20,7 +20,7 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
         const path = resolveFileDiffPath(file).replaceAll("\\", "/");
         // A multi-file patch gives an empty added or deleted file a header and no hunk.
         return (
-          (file.hunks.length > 0 || parsed.files.length > 1) &&
+          (file.hunks.length > 0 || (item.changes?.length ?? 0) > 1) &&
           item.changes?.some((recorded) => {
             const recordedPath = recorded.path.replaceAll("\\", "/");
             return (

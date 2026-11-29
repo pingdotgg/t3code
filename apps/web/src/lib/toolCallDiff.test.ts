@@ -194,6 +194,18 @@ describe("toolCallDiff", () => {
     expect(patch).toBe(diffStr);
   });
 
+  it("wraps one added file whose content repeats its own hunk-less header", () => {
+    const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
+      "\n",
+    );
+    const { patch } = toolCallDiff({
+      fileName: "a.patch",
+      diffStr,
+      changes: [{ operation: "add", path: "a.patch" }],
+    });
+    expect(patch).toContain("@@ -0,0 +1,2 @@\n+diff --git a/a.patch b/a.patch\n");
+  });
+
   it("preserves complete patches and unsupported provider output", () => {
     for (const operation of ["add", "delete"]) {
       const diffStr = [
