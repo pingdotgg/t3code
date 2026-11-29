@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
 } from "./index.ts";
 import {
+  applyThreadShellPatch,
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   OrchestrationV2FileSearchResult,
@@ -20,12 +21,15 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  threadShellPatch,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
@@ -752,5 +756,139 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("thread shell patches", () => {
+  // The socket's own codec: the shapes and bytes a client receives.
+  const encodeItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+  const decodeItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+  const at = (iso: string) => DateTime.makeUnsafe(iso);
+  const parentId = ThreadId.make("thread:lead");
+  const childId = ThreadId.make("thread:delegated-task:7f3c2a9e-5b1d-4e8a-9c0f-2d6b8e1a4c57");
+  // A running agent-created subagent row, shaped like the ones that dominate a busy shell.
+  const running: OrchestrationV2ThreadShell = {
+    id: childId,
+    projectId: "project:megpt-mono" as OrchestrationV2ThreadShell["projectId"],
+    title: "Investigate why the shell subscription resends whole rows for delegated tasks",
+    providerInstanceId: "claude" as OrchestrationV2ThreadShell["providerInstanceId"],
+    modelSelection: {
+      instanceId: "claude" as OrchestrationV2ThreadShell["providerInstanceId"],
+      model: "claude-sonnet-4-5",
+    },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: "/home/andrew/.t3/worktrees/megpt-mono/t3code-7f3c2a9e",
+    lineage: {
+      rootThreadId: parentId,
+      parentThreadId: parentId,
+      relationshipToParent: "subagent",
+    },
+    forkedFrom: null,
+    createdBy: "agent",
+    creationSource: "mcp",
+    delegatedFrom: {
+      environmentId: EnvironmentId.make("environment:box-1"),
+      threadId: parentId,
+      title: "Cut the web tab's CPU and WebSocket traffic at the root",
+    },
+    activeProviderThreadId: null,
+    latestRunId: RunId.make("run:7f3c2a9e-0001"),
+    latestRunRequestedAt: at("2026-11-29T10:00:00.000Z"),
+    latestRunStartedAt: at("2026-11-29T10:00:01.000Z"),
+    latestRunCompletedAt: null,
+    activeRunId: RunId.make("run:7f3c2a9e-0001"),
+    activityRunStartedAt: at("2026-11-29T10:00:01.000Z"),
+    activityRunStatus: "running",
+    status: "running",
+    lastError: "The previous run stopped: usage limit reached",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: {
+      id: "message:7f3c2a9e-0042" as NonNullable<
+        OrchestrationV2ThreadShell["latestVisibleMessage"]
+      >["id"],
+      role: "assistant",
+      text: "I traced the shell stream from the event store to the socket. ".repeat(24),
+      updatedAt: at("2026-11-29T10:04:00.000Z"),
+    },
+    latestUserMessageAt: at("2026-11-29T10:00:00.000Z"),
+    latestUserAuthoredMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: ["claude" as OrchestrationV2ThreadShell["providerInstanceId"]],
+    itemCount: 120,
+    visibleItemCount: 41,
+    createdAt: at("2026-11-29T10:00:00.000Z"),
+    updatedAt: at("2026-11-29T10:04:00.000Z"),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  };
+  // What a few seconds of work changes: counters, the clock, and an error that clears.
+  const { lastError: _cleared, ...withoutError } = running;
+  const progressed: OrchestrationV2ThreadShell = {
+    ...withoutError,
+    itemCount: 124,
+    visibleItemCount: 42,
+    updatedAt: at("2026-11-29T10:04:03.000Z"),
+  };
+  const wire = (item: OrchestrationV2ShellStreamItem) => JSON.stringify(encodeItem(item));
+  const overTheWire = (previous: OrchestrationV2ThreadShell, next: OrchestrationV2ThreadShell) => {
+    const item = decodeItem(
+      JSON.parse(
+        wire({ kind: "thread.patched", sequence: 2, ...threadShellPatch(previous, next) }),
+      ),
+    );
+    if (item.kind !== "thread.patched") throw new Error(`decoded ${item.kind}`);
+    return item;
+  };
+
+  it("carries only what changed and rebuilds the next row on the other side", () => {
+    const patch = overTheWire(running, progressed);
+    expect(patch.thread).toEqual({
+      id: childId,
+      itemCount: 124,
+      visibleItemCount: 42,
+      updatedAt: progressed.updatedAt,
+    });
+    expect(patch.cleared).toEqual(["lastError"]);
+    expect(applyThreadShellPatch(running, patch)).toEqual(progressed);
+    // A new field arrives, and one the row lost comes back.
+    expect(applyThreadShellPatch(progressed, overTheWire(progressed, running))).toEqual(running);
+  });
+
+  it("leaves rows the patch does not name as the reader holds them", () => {
+    const withTasks: OrchestrationV2ThreadShell = {
+      ...running,
+      pendingBackgroundTasks: [{ taskId: "task-1", kind: "monitor" }],
+    };
+    const patch = overTheWire(withTasks, { ...withTasks, itemCount: 121 });
+    expect(patch.thread).toEqual({ id: childId, itemCount: 121 });
+    expect(applyThreadShellPatch(withTasks, patch).pendingBackgroundTasks).toEqual(
+      withTasks.pendingBackgroundTasks,
+    );
+    // A required field or a name from a newer build is never cleared.
+    expect(
+      applyThreadShellPatch(running, { thread: { id: childId }, cleared: ["title", "future"] }),
+    ).toEqual(running);
+  });
+
+  it("sends a typical subagent update in a small fraction of the full row's bytes", () => {
+    const full = wire({
+      kind: "thread.updated",
+      sequence: 2,
+      location: "active",
+      thread: progressed,
+    });
+    const patch = wire({
+      kind: "thread.patched",
+      sequence: 2,
+      ...threadShellPatch(running, progressed),
+    });
+    expect(new TextEncoder().encode(full).byteLength).toBeGreaterThan(2_500);
+    expect(new TextEncoder().encode(patch).byteLength).toBeLessThan(250);
   });
 });

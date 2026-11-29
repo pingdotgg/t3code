@@ -891,7 +891,7 @@ describe("environment shell synchronization", () => {
         afterSequence: 1,
         omitIdleSubagents: true,
         omitOlderSettled: true,
-        omitUnchangedPullRequests: true,
+        patchThreadUpdates: true,
       });
       expect(yield* Ref.get(loadOptions)).toEqual([
         { omitIdleSubagents: true, omitOlderSettled: true },
@@ -952,7 +952,7 @@ describe("environment shell synchronization", () => {
     }),
   );
 
-  it.effect("fills deferred cached pull request links without overwriting newer rows", () =>
+  it.effect("fills deferred cached pull request links but not rows the socket sent", () =>
     Effect.gen(function* () {
       const link = (number: number): ThreadPullRequestLink => ({
         host: "github.com",
@@ -965,10 +965,12 @@ describe("environment shell synchronization", () => {
         stack: null,
       });
       const otherThreadId = ThreadId.make("thread-other");
+      // Unlinked on the server after the cache was saved; its replayed row equals the cached one.
+      const unlinkedRow = { ...v2ThreadShell, id: ThreadId.make("thread-unlinked") };
       const cachedSnapshot: OrchestrationV2ShellSnapshot = {
         ...v2ShellSnapshot,
         snapshotSequence: 5,
-        threads: [v2ThreadShell, { ...v2ThreadShell, id: otherThreadId }],
+        threads: [v2ThreadShell, { ...v2ThreadShell, id: otherThreadId }, unlinkedRow],
       };
       const linksReady = yield* Deferred.make<void>();
       const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
@@ -993,6 +995,7 @@ describe("environment shell synchronization", () => {
                 new Map([
                   [v2ThreadShell.id, [link(1)]],
                   [otherThreadId, [link(2)]],
+                  [unlinkedRow.id, [link(3)]],
                 ]),
               ),
             ),
@@ -1030,8 +1033,14 @@ describe("environment shell synchronization", () => {
         location: "active",
         thread: serverRow,
       });
+      yield* Queue.offer(events, {
+        kind: "thread.updated",
+        sequence: 7,
+        location: "active",
+        thread: { ...unlinkedRow },
+      });
       yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter((state) => threadsOf(state)[0]?.title === "From server"),
+        Stream.filter((state) => Option.getOrThrow(state.snapshot).snapshotSequence === 7),
         Stream.runHead,
       );
 
@@ -1044,6 +1053,7 @@ describe("environment shell synchronization", () => {
       );
       expect(filled[0]).toBe(serverRow);
       expect(filled[1]?.pullRequests).toEqual([link(2)]);
+      expect(filled[2]?.pullRequests).toBeUndefined();
     }),
   );
 

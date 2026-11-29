@@ -34,8 +34,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
+import { subscribeDynamicWithInput, subscriptionRetryDelay } from "../rpc/client.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -110,7 +109,8 @@ const EARLY_LOAD_GRACE = "3 seconds";
 type ShellOriginIdentity = Omit<Persistence.ShellCacheOrigin, "snapshotAt">;
 
 interface ShellSubscription {
-  readonly session: RpcSession;
+  /** The input of the attempt whose items apply; each resubscribe makes a new one. */
+  readonly input: object;
   /** What a snapshot from this subscription descends from; null when the server did not say. */
   readonly identity: ShellOriginIdentity | null;
 }
@@ -223,6 +223,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
+  // Threads the active fill may still write. A row the socket sends after the snapshot is
+  // newer than its links, even when it equals the row the fill was made for.
+  let unfilledIds = new Set<ThreadId>();
   const persistLatest = Effect.fn("EnvironmentShellState.persistLatest")(function* (
     flush: boolean,
   ) {
@@ -337,12 +340,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           if (delta.sequence <= sequence) continue;
           switch (delta.kind) {
             case "thread.removed":
+              unfilledIds.delete(delta.threadId);
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
+            case "thread.patched":
+              unfilledIds.delete(delta.thread.id);
               // Replayed catch-up deltas may predate a backward host clock correction.
-              if (!waiting) {
+              if (!waiting && delta.thread.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
                   DateTime.toEpochMillis(delta.thread.updatedAt),
@@ -443,13 +449,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
 
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
-    entries: ReadonlyArray<readonly [RpcSession, OrchestrationV2ShellStreamItem]>,
+    entries: ReadonlyArray<readonly [object, OrchestrationV2ShellStreamItem]>,
   ) {
-    // Read under the lock: items buffered across a session change must not land on the
-    // rows the next session loaded.
+    // Read under the lock: items an earlier attempt still had buffered must not land on the
+    // rows a later one loaded or read its cursor from.
     const subscription = yield* Ref.get(activeSubscription);
     yield* applyLocked(
-      entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
+      entries.flatMap(([input, item]) => (input === subscription?.input ? [item] : [])),
       subscription?.identity ?? null,
     );
   }, snapshotWriteLock.withPermit);
@@ -472,6 +478,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (source.loadPullRequests === undefined) return;
     const arrivedRows = new Set(applied.threads);
     const arrivedIds = new Set(source.threads.map((thread) => thread.id));
+    unfilledIds = arrivedIds;
     pendingLinkRows = new Set(applied.threads.filter((thread) => arrivedIds.has(thread.id)));
     activeFill = yield* source.loadPullRequests.pipe(
       Effect.flatMap((linksByThreadId) =>
@@ -535,13 +542,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const pendingLinkIds = new Set(
       deferred.loadPullRequests === undefined ? [] : deferred.threads.map((thread) => thread.id),
     );
+    // The fill starts under the lock too, so no socket row lands between the two unseen.
     yield* snapshotWriteLock.withPermit(
-      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds),
+      Effect.gen(function* () {
+        yield* applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds);
+        const current = yield* SubscriptionRef.get(state);
+        if (Option.isSome(current.snapshot)) {
+          yield* fillDeferredPullRequests(deferred, current.snapshot.value);
+        }
+      }),
     );
-    const current = yield* SubscriptionRef.get(state);
-    if (Option.isSome(current.snapshot)) {
-      yield* fillDeferredPullRequests(deferred, current.snapshot.value);
-    }
   }, Effect.uninterruptible);
 
   /**
@@ -646,9 +656,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
-    subscribeDynamicWithSession(
+    subscribeDynamicWithInput(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
+        // Waits out a batch being applied, so the cursor read below sees every item it kept.
+        yield* snapshotWriteLock.withPermit(Ref.set(activeSubscription, null));
         const identity = yield* session.initialConfig.pipe(
           Effect.map((config) => shellIdentity(config.environment, config)),
           Effect.orElseSucceed(() => null),
@@ -672,7 +684,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           sameShellIdentity(early.identity, identity)
             ? earlyExit.value
             : null;
-        yield* Ref.set(activeSubscription, { session, identity });
         yield* Ref.set(awaitingCompletion, true);
         yield* setSynchronizing;
 
@@ -706,23 +717,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
-          omitUnchangedPullRequests: true as const,
+          patchThreadUpdates: true as const,
         };
-        if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
-          return { ...omission, requestCompletionMarker: true as const };
-        }
-        return {
-          afterSequence: current.snapshot.value.snapshotSequence,
-          // Only rows the client already held may be refused; a cursor from the snapshot just
-          // loaded falls back to the socket snapshot, so a refusal cannot loop.
-          ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
-          // No stream item has touched the snapshot just loaded, so its identities still hold.
-          ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
-            ? { knownProjectIdentities: loaded.projectIdentities }
-            : {}),
-          ...omission,
-          requestCompletionMarker: true as const,
-        };
+        const input =
+          Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")
+            ? { ...omission, requestCompletionMarker: true as const }
+            : {
+                afterSequence: current.snapshot.value.snapshotSequence,
+                // Only rows the client already held may be refused; a cursor from the snapshot
+                // just loaded falls back to the socket snapshot, so a refusal cannot loop.
+                ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
+                // No stream item has touched the snapshot just loaded, so its identities hold.
+                ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
+                  ? { knownProjectIdentities: loaded.projectIdentities }
+                  : {}),
+                ...omission,
+                requestCompletionMarker: true as const,
+              };
+        yield* Ref.set(activeSubscription, { input, identity });
+        return input;
       }),
       {
         // A defect parks the stream, so resubscribe after a backoff rather than wait for a wakeup.

@@ -147,11 +147,45 @@ describe("environment session state", () => {
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
       const networkFailure = yield* harness.nextSettled();
-      expect(networkFailure._tag).toBe("Failure");
-      expect(sessionDeniesScope(networkFailure, "orchestration:operate")).toBe(false);
+      expect(sessionDeniesScope(networkFailure, "orchestration:read")).toBe(false);
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
       expect(sessionDeniesScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+    }),
+  );
+
+  // A check that fails on the way says nothing about grants. Treating it as a denial turned file
+  // access off and on, which remounted every reader of host files and read them again.
+  it.effect("keeps a granted session through a failed check until the host rejects it", () =>
+    Effect.gen(function* () {
+      const replies: ReadonlyArray<() => Promise<Response>> = [
+        () => Promise.resolve(Response.json(SESSION)),
+        () => Promise.resolve(new Response(null, { status: 503 })),
+        unreachable,
+        () => Promise.resolve(new Response(null, { status: 401 })),
+        unreachable,
+        () => Promise.resolve(Response.json({ ...SESSION, scopes: [] })),
+      ];
+      const harness = yield* makeHarness((requestNumber) => replies[requestNumber - 1]!());
+      const recheck = SubscriptionRef.set(harness.transport, Option.some(rpcSession())).pipe(
+        Effect.andThen(harness.nextSettled()),
+      );
+      const granted = (result: AsyncResult.AsyncResult<AuthSessionState, unknown>) =>
+        AsyncResult.isSuccess(result) &&
+        result.value.scopes?.includes("orchestration:read") === true;
+
+      expect(granted(yield* harness.nextSettled())).toBe(true);
+      // A restarting server, then a dropped network.
+      expect(granted(yield* recheck)).toBe(true);
+      expect(granted(yield* recheck)).toBe(true);
+      // The host rejects the credential, and a later failed check does not bring the grant back.
+      const rejected = yield* recheck;
+      expect(granted(rejected)).toBe(false);
+      expect(sessionDeniesScope(rejected, "orchestration:read")).toBe(true);
+      expect(granted(yield* recheck)).toBe(false);
+      // An answer without the scope takes it away.
+      const narrowed = yield* recheck;
+      expect(sessionDeniesScope(narrowed, "orchestration:read")).toBe(true);
     }),
   );
 });

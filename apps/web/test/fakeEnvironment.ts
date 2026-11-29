@@ -734,3 +734,20 @@ export async function emitThreadEvent(
     } as OrchestrationV2ThreadStreamItem),
   );
 }
+
+/** Delivers a shell update for `thread` to the live shell subscription, as a streaming thread's tick. */
+export async function emitShellThreadUpdate(
+  thread: FakeThread,
+  patch: Partial<OrchestrationV2ThreadShell> = {},
+): Promise<void> {
+  if (shellSubscriber === null) throw new Error("No live shell subscription");
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: { ...shellOf(thread), ...patch },
+    }),
+  );
+}
