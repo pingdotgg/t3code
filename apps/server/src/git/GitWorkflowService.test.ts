@@ -80,6 +80,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     ),
   );
 
+  it.effect("reports whether one ref is an ancestor of another", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ancestor-" });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      for (const args of [
+        ["init", "-b", "main"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "first"],
+        ["branch", "behind"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "second"],
+      ]) {
+        yield* driver.execute({ operation: "test.setupRepo", cwd, args });
+      }
+      const cases = [
+        ["refs/heads/behind", "refs/heads/main"],
+        ["refs/heads/main", "refs/heads/behind"],
+        ["refs/heads/main", "refs/heads/main"],
+      ] as const;
+      const found = yield* Effect.forEach(cases, ([ancestor, descendant]) =>
+        workflow.isAncestor({ cwd, ancestor, descendant }),
+      );
+      assert.deepEqual(found, [true, false, true]);
+      // A ref Git cannot read is a failed check, not an answer that it is not an ancestor.
+      const missing = yield* workflow
+        .isAncestor({ cwd, ancestor: "refs/heads/missing", descendant: "refs/heads/main" })
+        .pipe(Effect.flip);
+      assert.strictEqual(missing._tag, "GitCommandError");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layer.pipe(
+          Layer.provide(
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
+            }),
+          ),
+          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-ancestor-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("reads no HEAD path from a removed worktree without spawning Git", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
