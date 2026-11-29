@@ -15,7 +15,6 @@ import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
-import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -48,7 +47,6 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const navigation = useNavigation();
   const returnToThread = useReturnToThread();
   const repository = gitRepositoryTargetFromRoute(props.route.params);
-  const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canCreateFeatureBranch } = gitActions;
   const { selectedThread, selectedThreadProject } = useThreadSelection();
@@ -109,10 +107,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       return;
     }
 
-    const branches =
-      gitState.selectedThreadBranches.length > 0
-        ? gitState.selectedThreadBranches
-        : await gitActions.refreshSelectedThreadBranches();
+    const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
     const newBranchName = resolveAutoFeatureBranchName(
       Arr.filterMap(branches, (branch) =>
@@ -127,7 +122,6 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     confirmAction,
     copy,
     gitActions,
-    gitState.selectedThreadBranches,
     includesCommit,
     returnToThread,
     environmentId,

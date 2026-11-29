@@ -246,10 +246,18 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
 
   const refreshSelectedThreadBranches = async (): Promise<ReadonlyArray<VcsRef> | null> => {
     if (branchTarget.environmentId === null || branchTarget.cwd === null) return null;
-    const result = await readRefs({
-      environmentId: branchTarget.environmentId,
-      input: { cwd: branchTarget.cwd, limit: 100, refresh: true },
-    });
+    const readLocalRefs = async (cursor = 0): ReturnType<typeof readRefs> => {
+      const page = await readRefs({
+        environmentId: branchTarget.environmentId!,
+        input: { cwd: branchTarget.cwd!, refKind: "local", limit: 100, cursor, refresh: !cursor },
+      });
+      if (AsyncResult.isFailure(page) || page.value.nextCursor === null) return page;
+      const rest = await readLocalRefs(page.value.nextCursor);
+      return AsyncResult.isFailure(rest)
+        ? rest
+        : AsyncResult.success({ ...rest.value, refs: [...page.value.refs, ...rest.value.refs] });
+    };
+    const result = await readLocalRefs();
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
