@@ -7,6 +7,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+export PATH="$HOME/.cargo/bin:$PATH"
 
 echo "==> Checking shared Rust core (crates/*)"
 cargo fmt --all --manifest-path Cargo.toml --check
