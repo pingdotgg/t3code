@@ -410,6 +410,7 @@ export function ImageAnnotationOverlay({
         event.target instanceof SVGPathElement ? event.target.dataset.arrow : undefined;
       const index = marks.findLastIndex((mark) => {
         if (mark.kind === "arrow") return arrowId === String(mark.id);
+        if (arrowId !== undefined) return false;
         const { bounds } = mark;
         return (
           x >= bounds.x &&
