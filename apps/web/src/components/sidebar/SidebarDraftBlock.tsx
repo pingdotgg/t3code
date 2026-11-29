@@ -101,12 +101,20 @@ function draftCardLines(
   const bottomShows =
     (layout.keepLines.includes("bottom") && layout.bottom.length > 0) ||
     layout.bottom.some((token) => token.id !== "spacer" && hasContent(token));
-  return bottomShows
-    ? {
-        lines: { top, middle: layout.middle, bottom: [...layout.bottom, time] },
-        markInCorner: false,
-      }
-    : { lines: { top, middle: layout.middle, bottom: layout.bottom }, markInCorner: true };
+  if (bottomShows) {
+    return {
+      lines: { top, middle: layout.middle, bottom: [...layout.bottom, time] },
+      markInCorner: false,
+    };
+  }
+  // An environment the draft cannot name (gone from this client) leaves its place to the mark, so
+  // the card keeps the line the layout gives it, as the default card always did.
+  const unnamedEnvironment = layout.bottom.find((token) => token.id === "environment");
+  if (unnamedEnvironment !== undefined) {
+    const bottom = layout.bottom.map((token) => (token === unnamedEnvironment ? time : token));
+    return { lines: { top, middle: layout.middle, bottom }, markInCorner: false };
+  }
+  return { lines: { top, middle: layout.middle, bottom: layout.bottom }, markInCorner: true };
 }
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
