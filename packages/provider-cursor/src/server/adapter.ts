@@ -37,6 +37,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -1141,7 +1142,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
-        const blockedMcpServers = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const blockedMcpServers = yield* Ref.make<ReadonlyMap<string, McpServerConfig>>(new Map());
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
@@ -3118,11 +3119,27 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
+            // Use the same definitions for the policy check and its retry.
+            const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
+            const sessionMcpServers = cursorMcpServers(mcpSession);
+            const rejected = yield* Ref.get(blockedMcpServers);
+            const skipSessionMcp =
+              sessionMcpServers !== undefined &&
+              Equal.equals(rejected.get(T3_MCP_SERVER), sessionMcpServers[T3_MCP_SERVER]);
+            const configuredServers = new Map(
+              Object.entries({
+                ...workspaceMcpServers,
+                ...(skipSessionMcp ? undefined : sessionMcpServers),
+              }),
+            );
+            const skipped = new Set<string>();
+            if (skipSessionMcp) skipped.add(T3_MCP_SERVER);
+            for (const [name, config] of configuredServers) {
+              if (Equal.equals(rejected.get(name), config)) skipped.add(name);
+            }
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER)
-                ? undefined
-                : cursorMcpServers(mcpSession);
+              const mcpServers = blocked.has(T3_MCP_SERVER) ? undefined : sessionMcpServers;
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.
@@ -3150,10 +3167,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         dropped?.text,
                       );
               const compacted = resume === undefined && prompt === undefined;
-              // Every inline server goes only here, read again each turn: Cursor checks an agent's own
+              // Every inline server goes only here: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
+                ...workspaceMcpServers,
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
@@ -3197,7 +3214,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
             // The SDK names every blocked server at once, so one retry without them is enough.
             let noticeServers: ReadonlyArray<string> = [];
-            const skipped = yield* Ref.get(blockedMcpServers);
             const {
               sdkRun,
               mcpServers,
@@ -3218,7 +3234,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.andThen(sendWithout(blocked)),
                   // Kept only once a turn starts without them, so a failed retry still warns next time.
                   Effect.tap(() =>
-                    Ref.set(blockedMcpServers, blocked).pipe(
+                    Ref.update(blockedMcpServers, (previous) => {
+                      const next = new Map(previous);
+                      for (const name of servers) {
+                        const config = configuredServers.get(name);
+                        if (config !== undefined && !skipped.has(name)) next.set(name, config);
+                      }
+                      return next;
+                    }).pipe(
                       Effect.andThen(
                         Effect.sync(() => {
                           noticeServers = servers;
