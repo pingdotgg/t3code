@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
+import * as TestConsole from "effect/testing/TestConsole";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { cli } from "../binCli.ts";
@@ -725,6 +726,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project move", (
           (yield* readProjects(baseDir)).projects.map((entry) => entry.workspaceRoot),
           [workspaceRoot],
         );
+      }),
+  );
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project list", (it) => {
+  it.effect(
+    "prints every active project's root as JSON, archived ones marked, removed ones gone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+        const archivedRoot = `${workspaceRoot}-archived`;
+        const removedRoot = `${workspaceRoot}-removed`;
+        yield* fs.makeDirectory(archivedRoot);
+        yield* fs.makeDirectory(removedRoot);
+        yield* runCli(["project", "add", archivedRoot, "--title", "Old", "--base-dir", baseDir]);
+        yield* runCli(["project", "add", removedRoot, "--base-dir", baseDir]);
+        yield* runCli(["project", "remove", removedRoot, "--base-dir", baseDir]);
+        const archived = (yield* readProjects(baseDir)).projects.find(
+          (entry) => entry.workspaceRoot === archivedRoot,
+        );
+        yield* withProjectService(baseDir, (projects) =>
+          projects.update({
+            commandId: CommandId.make("project-cli-list-archive"),
+            projectId: archived!.id,
+            archived: true,
+          }),
+        );
+
+        const listed = yield* Effect.gen(function* () {
+          yield* runCli(["project", "list", "--json", "--base-dir", baseDir]);
+          return JSON.parse((yield* TestConsole.logLines).join("\n"));
+        }).pipe(Effect.provide(Layer.fresh(TestConsole.layer)));
+        assert.sameDeepMembers(listed, [
+          { id: project.id, title: project.title, workspaceRoot, archived: false },
+          { id: archived!.id, title: "Old", workspaceRoot: archivedRoot, archived: true },
+        ]);
       }),
   );
 });
