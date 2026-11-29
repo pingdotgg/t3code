@@ -56,6 +56,27 @@ export interface HostBoxSyncInput {
 }
 
 /**
+ * The saved environments a host is asked about, by id and by dial address, so it also lists the
+ * boxes it has since disposed. A box already marked missing needs no answer: it is kept as
+ * history, and a restored one is listed live. Asking about them all resent every box ever
+ * disposed with each poll.
+ */
+export function savedBoxQuestion(entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>) {
+  const asked = [...entries].filter(
+    ([, { target }]) =>
+      target._tag !== "BearerConnectionTarget" || target.workspaceStatus !== "missing",
+  );
+  return {
+    environmentIds: asked.map(([environmentId]) => environmentId),
+    addresses: asked.flatMap(([environmentId, { profile }]) =>
+      Option.isSome(profile) && profile.value._tag === "BearerConnectionProfile"
+        ? [{ environmentId, httpBaseUrl: profile.value.httpBaseUrl }]
+        : [],
+    ),
+  };
+}
+
+/**
  * Plans how this device's boxes of `managerId` follow the host's list, the source of truth for
  * which cloud chats exist. Applying the plan never dials, pairs or wakes a box, and planning
  * against its result plans nothing.

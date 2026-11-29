@@ -2867,6 +2867,9 @@ export const layer = Layer.effect(
       if (!service) return;
       yield* runLeaseUpkeep({
         reapExpiredLeases: () => service.reapExpiredLeases(),
+        pruneLeases: async () => {
+          await leaseRegistry.pruneDisposed();
+        },
         syncLeaseUsage: () => service.syncLeaseUsage(),
         upkeepCloudChats: () => service.upkeepCloudChats(),
         cleanUpBoxes: async () => {
