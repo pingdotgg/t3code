@@ -2049,7 +2049,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   const descriptionBoundaryEnd =
     extension === ".epub"
       ? /[\p{L}\p{M}\p{N}_]$/u
-      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…'"]$/u;
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…]['"]?$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
@@ -2182,7 +2182,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
           endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
-            value.slice(Math.max(0, end - 2), end),
+            value.slice(Math.max(0, end - 3), end),
           );
           afterImageDescription = isImageDescription;
         }
