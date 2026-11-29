@@ -263,6 +263,8 @@ describe("pull request body segmentation", () => {
     ["complete example", "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~", ""],
     ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
     ["BOM before example", "\uFEFF\t~~~", ""],
+    ["long description before example", `${"Release notes.\n\n".repeat(1100)}\t~~~`, ""],
+    ["long CRLF description", `${"Release notes.\r\n\r\n".repeat(1000)} \t- \`\`\``, "   "],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
     const segments = splitPullRequestBody(
       `${code}\n\n${indent}https://example.com/demo.mp4`,

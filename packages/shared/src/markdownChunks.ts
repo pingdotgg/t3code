@@ -47,15 +47,29 @@ const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 
 export function topLevelIndentedCodeLines(source: string): ReadonlySet<number> {
   const lines = new Set<number>();
-  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+  if (source.length <= HTML_PARSE_BUDGET_CHARS) {
+    collectIndentedCodeLines(source, 0, lines);
+  } else {
+    // Keep the block context around indented lines without parsing the whole document at once.
+    let precedingLines = 0;
+    for (const chunk of splitMarkdown(source).chunks) {
+      if (chunk.text.length <= HTML_PARSE_BUDGET_CHARS && /^\uFEFF?[ \t]/m.test(chunk.text)) {
+        collectIndentedCodeLines(chunk.text, precedingLines, lines);
+      }
+      precedingLines += chunk.lines;
+    }
+  }
+  return lines;
+}
+
+function collectIndentedCodeLines(source: string, precedingLines: number, lines: Set<number>) {
   for (const node of flowParser.parse(source).children) {
     if (node.type !== "code" || node.position === undefined) continue;
     const { start, end } = node.position;
     const first = source[(start.offset ?? 0) + (source.startsWith("\uFEFF") ? 1 : 0)];
     if (first !== " " && first !== "\t") continue;
-    for (let line = start.line; line <= end.line; line += 1) lines.add(line);
+    for (let line = start.line; line <= end.line; line += 1) lines.add(precedingLines + line);
   }
-  return lines;
 }
 
 export function markdownParagraphLines(source: string): ReadonlySet<number> {
