@@ -48,6 +48,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
+import { useThreadWorkspace } from "../files/threadWorkspace.ts";
+import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { Composer } from "./Composer.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { ThreadStatusPills } from "./ThreadAgentsScreen.tsx";
@@ -227,6 +229,7 @@ export function ThreadScreen() {
         ]
       : []),
   ];
+  const { cwd } = useThreadWorkspace(threadRef);
   const latestRun = projection === null ? null : deriveThreadActivityRun(projection);
   const runtime = projection === null ? null : deriveThreadRuntime(projection);
   const runlessWorkStartedAt = projection === null ? null : deriveRunlessWorkStartedAt(projection);
@@ -353,6 +356,14 @@ export function ThreadScreen() {
               gitMenu.busy ?? (target ? `${params.subtitle} · ${target.label}` : params.subtitle),
           }}
           menu={{ title: gitMenu.title, items: [...gitMenu.items, ...threadMenuItems] }}
+          {...(cwd === null
+            ? {}
+            : {
+                actions: {
+                  items: [{ id: "files", title: "Files", systemImage: "folder" }],
+                  onSelect: () => navigation.push("ThreadFiles", { environmentId, threadId }),
+                },
+              })}
         />
         <List
           dataSource={rows}
@@ -401,6 +412,10 @@ export function ThreadScreen() {
               ) : null}
               <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
               <ThreadStatusPills threadRef={threadRef} queuedCount={runControls.queuedCount} />
+              <PendingReviewComments
+                threadRef={threadRef}
+                onOpenReview={() => navigation.push("ThreadReview", { environmentId, threadId })}
+              />
               {approval ? (
                 <PendingApprovalCard
                   key={approval.requestId}

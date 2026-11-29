@@ -24,6 +24,8 @@ interface NativeProps extends SharedViewProps {
   tokensResetKey?: string;
   collapsedFileIdsJson?: string;
   viewedFileIdsJson?: string;
+  selectedRowIdsJson?: string;
+  collapsedCommentIdsJson?: string;
   appearanceScheme?: string;
   themeJson?: string;
   styleJson?: string;
@@ -55,6 +57,12 @@ const NativeReviewDiff = registerView("T3ReviewDiffView", () => new T3ReviewDiff
   },
   viewedFileIdsJson: (view, value) => {
     view.viewedFileIdsJson = value ?? "[]";
+  },
+  selectedRowIdsJson: (view, value) => {
+    view.selectedRowIdsJson = value ?? "[]";
+  },
+  collapsedCommentIdsJson: (view, value) => {
+    view.collapsedCommentIdsJson = value ?? "[]";
   },
   appearanceScheme: (view, value) => {
     view.appearanceScheme = value ?? "light";
@@ -89,6 +97,7 @@ interface ReviewDiffEvents {
   readonly onToggleViewedFile?: (fileId: string) => void;
   readonly onPressLine?: (rowId: string, gesture: "tap" | "longPress") => void;
   readonly onPressNotice?: (fileId: string) => void;
+  readonly onToggleComment?: (commentId: string) => void;
   readonly onPullToRefresh?: () => void;
 }
 
@@ -103,7 +112,12 @@ export function ReviewDiffView(
     readonly contentResetKey: string;
     readonly collapsedFileIds: ReadonlyArray<string>;
     readonly viewedFileIds: ReadonlyArray<string>;
+    /** Rows drawn as selected, such as a review comment's range. */
+    readonly selectedRowIds?: ReadonlyArray<string>;
+    readonly collapsedCommentIds?: ReadonlyArray<string>;
     readonly initialFileId?: string;
+    /** A source file rather than a diff: no change bar. */
+    readonly source?: boolean;
     readonly wordWrap: boolean;
     readonly refreshing?: boolean;
     readonly handle?: Ref<ReviewDiffHandle>;
@@ -124,8 +138,12 @@ export function ReviewDiffView(
     [theme, dark],
   );
   const styleJson = useMemo(
-    () => JSON.stringify(createNativeReviewDiffStyle(props.wordWrap)),
-    [props.wordWrap],
+    () =>
+      JSON.stringify({
+        ...createNativeReviewDiffStyle(props.wordWrap),
+        ...(props.source === true ? { changeBarWidth: 0 } : {}),
+      }),
+    [props.wordWrap, props.source],
   );
   const refreshable = props.onPullToRefresh !== undefined;
   const scheme = dark ? "dark" : "light";
@@ -161,6 +179,7 @@ export function ReviewDiffView(
       events.current.onPressLine?.(rowId, gesture === "longPress" ? "longPress" : "tap"),
     );
     native.setOnPressNotice((_rowId, fileId) => events.current.onPressNotice?.(fileId));
+    native.setOnToggleComment((commentId) => events.current.onToggleComment?.(commentId));
     native.setOnVisibleRowRange((firstRowIndex, lastRowIndex) =>
       highlightingEvents.current.updateVisibleRange({ firstRowIndex, lastRowIndex }),
     );
@@ -172,6 +191,7 @@ export function ReviewDiffView(
       native.setOnToggleViewedFile(undefined);
       native.setOnPressLine(undefined);
       native.setOnPressNotice(undefined);
+      native.setOnToggleComment(undefined);
       native.setOnPullToRefresh(undefined);
       native.setOnVisibleRowRange(undefined);
       native.setOnDebug(undefined);
@@ -214,6 +234,8 @@ export function ReviewDiffView(
       tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
       viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}
+      selectedRowIdsJson={JSON.stringify(props.selectedRowIds ?? [])}
+      collapsedCommentIdsJson={JSON.stringify(props.collapsedCommentIds ?? [])}
       appearanceScheme={dark ? "dark" : "light"}
       themeJson={themeJson}
       styleJson={styleJson}

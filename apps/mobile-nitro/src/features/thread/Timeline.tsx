@@ -30,6 +30,7 @@ import type {
   RunId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { AsyncResult, type Atom } from "effect/reactivity";
@@ -46,6 +47,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { openAttachment } from "../files/openAttachment.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -209,20 +211,31 @@ function AttachmentImage(props: {
   readonly height: number;
 }) {
   const theme = useTheme();
+  const open = useOpenAttachment(props.attachment);
   const url = useAssetUrl(props.environmentId, attachmentResource(props.attachment));
-  return url === null ? (
-    <View
-      layout={{ width: props.width, height: props.height }}
-      style={{ background: theme.subtle, cornerRadius: 14 }}
-    />
-  ) : (
-    <Image
-      image={imageLoaderFor(url)}
-      resizeMode="cover"
-      layout={{ width: props.width, height: props.height }}
-      style={{ cornerRadius: 14 }}
-    />
+  return (
+    <Pressable onPress={open}>
+      {url === null ? (
+        <View
+          layout={{ width: props.width, height: props.height }}
+          style={{ background: theme.subtle, cornerRadius: 14 }}
+        />
+      ) : (
+        <Image
+          image={imageLoaderFor(url)}
+          resizeMode="cover"
+          layout={{ width: props.width, height: props.height }}
+          style={{ cornerRadius: 14 }}
+        />
+      )}
+    </Pressable>
   );
+}
+
+function useOpenAttachment(attachment: ChatAttachment) {
+  const { threadRef } = useActions();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  return () => openAttachment(navigation, threadRef, attachment);
 }
 
 function AttachmentFile(props: {
@@ -230,9 +243,11 @@ function AttachmentFile(props: {
   readonly onBubble: boolean;
 }) {
   const theme = useTheme();
+  const open = useOpenAttachment(props.attachment);
   const color = props.onBubble ? theme.userBubbleForeground : theme.foreground;
   return (
-    <View
+    <Pressable
+      onPress={open}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -251,7 +266,7 @@ function AttachmentFile(props: {
       <Text fontSize={14} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
         {props.attachment.name}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -264,7 +279,12 @@ function UserMessage(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   const { threadRef } = useActions();
   const { message } = props.entry;
   const presentation = resolveUserMessagePresentation(message);
-  const text = presentation.text.trim();
+  // Context chips, such as review comments, read as their labels.
+  const shown = replaceComposerContextReferences(
+    presentation.text,
+    (reference) => reference.label || reference.kind,
+  );
+  const text = shown.trim();
   const attachments = message.attachments ?? [];
   const images = attachments.filter(isImage);
   const files = attachments.filter((attachment) => !isImage(attachment));
@@ -302,7 +322,7 @@ function UserMessage(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
           ))}
           {text.length > 0 ? (
             <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-              {presentation.text}
+              {shown}
             </Text>
           ) : null}
         </View>
@@ -311,7 +331,7 @@ function UserMessage(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
         <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
           {formatMessageTime(message.createdAt)}
         </Text>
-        {text.length > 0 ? <CopyButton text={presentation.text} /> : null}
+        {text.length > 0 ? <CopyButton text={shown} /> : null}
       </View>
     </View>
   );

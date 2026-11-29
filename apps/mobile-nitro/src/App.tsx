@@ -26,6 +26,11 @@ import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLab
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen.tsx";
 import { PullRequestReviewScreen } from "./features/pull-requests/PullRequestReviewScreen.tsx";
 import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
+import { ReviewCommentScreen } from "./features/review/ReviewCommentScreen.tsx";
+import { ThreadAttachmentScreen } from "./features/files/AttachmentScreen.tsx";
+import { ImagePreviewScreen } from "./features/files/FilePreviews.tsx";
+import { ThreadFileScreen } from "./features/files/FileScreen.tsx";
+import { ThreadFilesScreen } from "./features/files/FilesScreen.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { HtmlRenderScreen } from "./features/thread/HtmlRender.tsx";
@@ -136,6 +141,31 @@ function detailScreens() {
       <TabStack.Screen
         name="McpApp"
         component={McpAppScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <TabStack.Screen
+        name="ThreadReviewComment"
+        component={ReviewCommentScreen}
+        options={{ title: "Add comment" }}
+      />
+      <TabStack.Screen
+        name="ThreadFiles"
+        component={ThreadFilesScreen}
+        options={{ title: "Files" }}
+      />
+      <TabStack.Screen
+        name="ThreadFile"
+        component={ThreadFileScreen}
+        options={({ route }) => ({ title: route.params.path.split("/").at(-1) ?? "File" })}
+      />
+      <TabStack.Screen
+        name="ThreadAttachment"
+        component={ThreadAttachmentScreen}
+        options={({ route }) => ({ title: route.params.attachment.name })}
+      />
+      <TabStack.Screen
+        name="ImagePreview"
+        component={ImagePreviewScreen}
         options={({ route }) => ({ title: route.params.title })}
       />
       <TabStack.Screen

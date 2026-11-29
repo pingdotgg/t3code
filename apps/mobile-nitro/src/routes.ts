@@ -1,6 +1,7 @@
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { PullRequestSavedViewScope } from "@t3tools/client-runtime/pull-request-list";
 import type {
+  AssetResource,
   EnvironmentId,
   ProjectId,
   PullRequestActor,
@@ -90,6 +91,37 @@ export type DetailRoutes = {
     readonly revision?: string;
     /** The app's server, for the title before the call loads. */
     readonly title: string;
+  };
+  /** apps/mobile's review comment sheet for the line selection the review screen holds. */
+  ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */
+  ThreadFiles: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly directory?: string;
+  };
+  /** A file of the thread's workspace, relative to it or absolute. */
+  ThreadFile: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly path: string;
+  };
+  /** A file attached to one of the thread's messages. */
+  ThreadAttachment: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly attachment: {
+      readonly id: string;
+      readonly name: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+    };
+  };
+  /** One image full screen, like apps/mobile's image preview. */
+  ImagePreview: {
+    readonly environmentId: EnvironmentId;
+    readonly title: string;
+    readonly resource: AssetResource;
   };
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

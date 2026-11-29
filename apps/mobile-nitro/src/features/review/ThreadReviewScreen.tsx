@@ -1,104 +1,274 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  buildReviewCommentTarget,
+  formatReviewSelectedRangeLabel,
+  getSelectedReviewCommentLines,
+} from "@t3tools/shared/reviewCommentFormat";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo, useRef, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
-import { View } from "react-nitro-renderer";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
+import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
-import { reviewEnvironment } from "../../state/review.ts";
-import { environmentProjects, environmentThreadDetails } from "../../state/threads.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { reviewEnvironment } from "../../state/review.ts";
+import { pendingReviewCommentsAtom } from "../../state/reviewComments.ts";
+import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
+import {
+  EMPTY_REVIEW_COMMENT_SELECTION,
+  inlineReviewComment,
+  reviewCommentSelectionAtom,
+} from "./reviewCommentSelection.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
 import {
   applyReviewDiffMetadata,
   buildReviewParsedDiff,
   buildReviewSectionItems,
+  getReadyReviewCheckpoints,
+  getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
+  resolveReviewSelectedSectionId,
 } from "./reviewModel.ts";
 
-const SECTIONS: ReadonlyArray<{ readonly kind: ReviewGitSectionKind; readonly label: string }> = [
-  { kind: "branch-range", label: "Changes" },
-  { kind: "working-tree", label: "Uncommitted" },
-];
+/** A git preview of the thread's folder, or nothing while it cannot be read. */
+function useGitPreview(
+  environmentId: EnvironmentId,
+  cwd: string | null,
+  sourceKind: ReviewGitSectionKind,
+) {
+  const atom =
+    cwd === null
+      ? null
+      : reviewEnvironment.diffPreview({ environmentId, input: { cwd, sourceKind } });
+  return { atom, result: useOptionalAtomValue(atom) };
+}
 
 /**
- * apps/mobile's ReviewSheet for a thread: its branch's changes or its uncommitted files in the
- * native diff. Turn diffs and inline comments are not ported.
+ * apps/mobile's ReviewSheet for a thread: each turn's diff, its branch's changes and its
+ * uncommitted files in the native diff. Tapping a line (or a long press, then the range's end)
+ * comments on it; comments wait in the thread's next message.
  */
 export function ThreadReviewScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReview"];
-  const [threadRef] = useState(() => ({
+  const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId: params.environmentId,
-      projectId: thread?.projection.thread.projectId ?? ("" as never),
-    }),
+  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const access = useFilesystemReadAccess(params.environmentId);
+  const gitCwd = access.canReadFiles ? cwd : null;
+  const workingTree = useGitPreview(params.environmentId, gitCwd, "working-tree");
+  const branch = useGitPreview(params.environmentId, gitCwd, "branch-range");
+  const previewFor = (kind: ReviewGitSectionKind) =>
+    kind === "working-tree" ? workingTree : branch;
+  const gitSections = [workingTree, branch].flatMap(
+    ({ result }) =>
+      AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
   );
-  const cwd = worktreePath ?? project?.workspaceRoot ?? null;
-  return cwd === null ? (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <ListMessage icon="ellipsis" title="Loading the thread's folder" />
-    </View>
-  ) : (
-    <ThreadReview environmentId={params.environmentId} cwd={cwd} />
-  );
-}
+  const gitState = (kind: ReviewGitSectionKind) => {
+    if (access.isPending) return "loading" as const;
+    const { result } = previewFor(kind);
+    if (result === null) return null;
+    if (result._tag === "Failure") return "failed" as const;
+    return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
+  };
 
-function ThreadReview(props: { readonly environmentId: EnvironmentId; readonly cwd: string }) {
-  const theme = useTheme();
-  const [kind, setKind] = useState<ReviewGitSectionKind>("branch-range");
+  const checkpoints = useMemo(
+    () =>
+      getReadyReviewCheckpoints(
+        thread === null ? [] : deriveThreadCheckpointSummaries(thread.projection),
+      ),
+    [thread],
+  );
+  const [storedSectionId, setStoredSectionId] = useState<string | null>(null);
+  const baseSections = buildReviewSectionItems({
+    checkpoints,
+    gitSections,
+    turnDiffById: {},
+    gitSectionStates: {
+      "working-tree": gitState("working-tree"),
+      "branch-range": gitState("branch-range"),
+    },
+    rootName: projectName,
+  });
+  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId);
+  const checkpoint =
+    checkpoints.find((item) => getReviewSectionIdForCheckpoint(item) === selectedId) ?? null;
+
+  const turnAtom = useMemo(() => {
+    const targets = buildCheckpointDiffTargets({
+      environmentId: params.environmentId,
+      threadId: params.threadId,
+      fromTurnCount: checkpoint === null ? null : Math.max(0, checkpoint.checkpointTurnCount - 1),
+      toTurnCount: checkpoint?.checkpointTurnCount ?? null,
+      ignoreWhitespace: false,
+    });
+    return targets.fullThread !== null
+      ? orchestrationEnvironment.fullThreadDiff(targets.fullThread)
+      : targets.turn !== null
+        ? orchestrationEnvironment.turnDiff(targets.turn)
+        : null;
+  }, [checkpoint, params.environmentId, params.threadId]);
+  const turnResult = useOptionalAtomValue(turnAtom);
+  const turnDiff = turnResult === null ? null : AsyncResult.getOrElse(turnResult, () => null);
+  const turnText = useMemo(
+    () => (turnDiff === null ? null : reviewTurnDiffText(turnDiff)),
+    [turnDiff],
+  );
+
+  const baseSection = baseSections.find((item) => item.id === selectedId) ?? null;
+  const section =
+    baseSection?.kind === "turn" && turnText !== null
+      ? { ...baseSection, diff: turnText }
+      : baseSection;
+  const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
+  const diffText = section?.diff;
+  const files = section?.files;
+  const truncated = section?.truncated;
+  const parsed = useMemo(
+    () =>
+      applyReviewDiffMetadata(buildReviewParsedDiff(diffText, sectionKey), {
+        ...(files === undefined ? {} : { files }),
+        ...(truncated === undefined ? {} : { truncated }),
+      }),
+    [diffText, files, truncated, sectionKey],
+  );
+  const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
+  const comments = useMemo(
+    () =>
+      pending
+        .filter((comment) => comment.record.sectionId === section?.id)
+        .map(inlineReviewComment),
+    [pending, section?.id],
+  );
+  const data = useMemo(
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments }),
+    [parsed, comments],
+  );
+
   const [wordWrap, setWordWrap] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedComments, setCollapsedComments] = useState<ReadonlySet<string>>(new Set());
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
   const handle = useRef<ReviewDiffHandle | null>(null);
-  const previewAtom = reviewEnvironment.diffPreview({
-    environmentId: props.environmentId,
-    input: { cwd: props.cwd, sourceKind: kind },
-  });
-  const result = useAtomValue(previewAtom);
-  const preview = AsyncResult.getOrElse(result, () => null);
-  const section =
-    buildReviewSectionItems({
-      checkpoints: [],
-      gitSections: preview?.sources ?? [],
-      turnDiffById: {},
-      gitSectionStates: { "working-tree": null, "branch-range": null },
-    }).find((item) => item.kind === kind) ?? null;
-  const parsed = useMemo(
-    () =>
-      applyReviewDiffMetadata(
-        buildReviewParsedDiff(section?.diff, `${props.cwd}:${kind}`),
-        section,
-      ),
-    [section, props.cwd, kind],
-  );
-  const data = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
-  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+
+  const scope =
+    section === null
+      ? null
+      : JSON.stringify([
+          params.environmentId,
+          params.threadId,
+          section.id,
+          section.source?.diffHash ?? section.diff,
+        ]);
+  const storedSelection = useAtomValue(reviewCommentSelectionAtom);
+  const selection =
+    storedSelection.scope !== null && storedSelection.scope === scope
+      ? storedSelection
+      : EMPTY_REVIEW_COMMENT_SELECTION;
+  const rangeTarget =
+    selection.target !== null && selection.target.startIndex !== selection.target.endIndex
+      ? selection.target
+      : null;
+  const selectedRowIds = rangeTarget
+    ? getSelectedReviewCommentLines(rangeTarget).flatMap((line) => {
+        const rowId = data.rowIdByCommentLineId.get(line.id);
+        return rowId === undefined ? [] : [rowId];
+      })
+    : selection.pending
+      ? [selection.pending.rowId]
+      : [];
+  const openComment = () => navigation.push("ThreadReviewComment", { ...threadRef });
+  const clearSelection = () =>
+    appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
+
+  const onPressLine = (rowId: string, gesture: "tap" | "longPress") => {
+    if (section === null || scope === null) return;
+    const target = data.commentTargetsByRowId.get(rowId);
+    if (target === undefined) return;
+    const base = {
+      sectionId: section.id,
+      sectionTitle: section.title,
+      filePath: target.filePath,
+      lines: target.lines,
+    };
+    if (gesture === "longPress") {
+      appAtomRegistry.set(reviewCommentSelectionAtom, {
+        scope,
+        target: null,
+        pending: { ...base, lineIndex: target.lineIndex, rowId },
+      });
+      return;
+    }
+    const pendingRange = selection.pending;
+    if (pendingRange !== null && pendingRange.filePath === target.filePath) {
+      appAtomRegistry.set(reviewCommentSelectionAtom, {
+        scope,
+        target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
+        pending: pendingRange,
+      });
+      return;
+    }
+    appAtomRegistry.set(reviewCommentSelectionAtom, {
+      scope,
+      target: { ...base, startIndex: target.lineIndex, endIndex: target.lineIndex },
+      pending: null,
+    });
+    openComment();
+  };
+
+  const loading =
+    section?.kind === "turn"
+      ? turnResult === null || turnResult._tag === "Initial" || turnResult.waiting
+      : section !== null && (section.isLoading || access.isPending);
+  const error =
+    section?.kind === "turn"
+      ? turnResult?._tag === "Failure"
+        ? formatQueryError(turnResult.cause)
+        : null
+      : section !== null
+        ? (() => {
+            const { result } = previewFor(section.kind);
+            return result?._tag === "Failure" ? formatQueryError(result.cause) : null;
+          })()
+        : !access.canReadFiles && !access.isPending
+          ? (access.error ?? "This connection cannot read local diffs.")
+          : null;
   const empty =
     data.rows.length === 0
       ? error
         ? { icon: "exclamationmark.triangle", title: "Couldn't load changes", detail: error }
-        : preview === null || result.waiting
-          ? { icon: "ellipsis", title: "Loading changes", detail: "" }
-          : {
-              icon: "checkmark.circle",
-              title: kind === "working-tree" ? "No uncommitted changes" : "No changes",
-              detail: section?.subtitle ?? "",
-            }
+        : section === null && cwd === null
+          ? { icon: "ellipsis", title: "Loading the thread's folder", detail: "" }
+          : loading || (section === null && access.isPending)
+            ? { icon: "ellipsis", title: "Loading changes", detail: "" }
+            : section === null
+              ? { icon: "checkmark.circle", title: "No changes", detail: "" }
+              : {
+                  icon: "checkmark.circle",
+                  title: section.kind === "working-tree" ? "No uncommitted changes" : "No changes",
+                  detail: section.subtitle ?? "",
+                }
       : null;
 
   const jumpToFile = () => {
@@ -120,27 +290,53 @@ function ThreadReview(props: { readonly environmentId: EnvironmentId; readonly c
     });
   };
 
+  const refresh = () => {
+    if (section?.kind === "turn") {
+      if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
+      return;
+    }
+    const { atom } = section === null ? branch : previewFor(section.kind);
+    if (atom !== null) appAtomRegistry.refresh(atom);
+  };
+
+  const commentCount = pending.length;
+  const subtitle = [
+    section?.subtitle,
+    commentCount > 0 ? `${commentCount} ${commentCount === 1 ? "comment" : "comments"}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const selectionTitle = rangeTarget
+    ? `Comment on ${formatReviewSelectedRangeLabel(rangeTarget)}`
+    : selection.pending
+      ? "Select range end"
+      : null;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
       <NavigationBar
+        title={{ text: section?.title ?? "Review changes", ...(subtitle ? { subtitle } : {}) }}
         actions={{
           items: [{ id: "files", title: "Jump to file", systemImage: "list.bullet" }],
           onSelect: jumpToFile,
         }}
         filters={{
           items: [
-            ...SECTIONS.map((option) => ({
-              id: option.kind,
-              title: option.label,
+            ...baseSections.map((option) => ({
+              id: option.id,
+              title: option.title,
+              ...(option.subtitle ? { subtitle: option.subtitle } : {}),
               group: "Diff",
-              on: option.kind === kind,
+              on: option.id === selectedId,
             })),
             { id: "word-wrap", title: "Word wrap", group: "View", on: wordWrap },
           ],
           onSelect: (id) => {
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
-            const option = SECTIONS.find((candidate) => candidate.kind === id);
-            if (option) setKind(option.kind);
+            if (baseSections.some((option) => option.id === id)) {
+              clearSelection();
+              setStoredSectionId(id);
+            }
           },
         }}
       />
@@ -149,12 +345,18 @@ function ThreadReview(props: { readonly environmentId: EnvironmentId; readonly c
       ) : (
         <ReviewDiffView
           data={data}
-          contentResetKey={`${props.cwd}:${kind}`}
+          contentResetKey={sectionKey}
           collapsedFileIds={[...collapsed]}
           viewedFileIds={[...viewed]}
+          selectedRowIds={selectedRowIds}
+          collapsedCommentIds={[...collapsedComments]}
           wordWrap={wordWrap}
           handle={handle}
-          refreshing={result.waiting}
+          refreshing={loading}
+          onPressLine={onPressLine}
+          onToggleComment={(commentId) =>
+            setCollapsedComments((current) => toggled(current, commentId))
+          }
           onToggleFile={(fileId) => setCollapsed((current) => toggled(current, fileId))}
           onToggleViewedFile={(fileId) => {
             const marking = !viewed.has(fileId);
@@ -164,8 +366,51 @@ function ThreadReview(props: { readonly environmentId: EnvironmentId; readonly c
               marking === current.has(fileId) ? current : toggled(current, fileId),
             );
           }}
-          onPullToRefresh={() => appAtomRegistry.refresh(previewAtom)}
+          onPullToRefresh={refresh}
         />
+      )}
+      {selectionTitle === null ? null : (
+        <View
+          layout={{
+            position: "absolute",
+            left: insets.left + 16,
+            right: insets.right + 16,
+            bottom: insets.bottom + 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 16,
+            paddingRight: 8,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
+          style={{ background: theme.groupedCard, cornerRadius: 28 }}
+        >
+          <Text
+            fontSize={15}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            layout={{ flex: 1 }}
+          >
+            {selectionTitle}
+          </Text>
+          {rangeTarget ? (
+            <Button
+              label="Comment"
+              icon="text.bubble"
+              tone="primary"
+              compact
+              onPress={openComment}
+            />
+          ) : null}
+          <Pressable
+            onPress={clearSelection}
+            layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="xmark" size={15} color={theme.secondary} />
+          </Pressable>
+        </View>
       )}
     </View>
   );

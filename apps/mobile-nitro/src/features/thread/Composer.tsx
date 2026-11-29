@@ -38,6 +38,7 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { sendMessage } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -332,7 +333,14 @@ export function Composer(props: {
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
     uploadStatuses,
   );
-  const hasContent = draft.trim() !== "" || attachments.length > 0 || keptAttachments.length > 0;
+  const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
+    props.run === undefined ? 0 : comments.length,
+  );
+  const hasContent =
+    draft.trim() !== "" ||
+    attachments.length > 0 ||
+    keptAttachments.length > 0 ||
+    (queuedEdit === null && reviewCommentCount > 0);
   const canSend =
     hasContent &&
     attachmentBlock === null &&
@@ -412,20 +420,24 @@ export function Composer(props: {
         return;
       }
     }
+    // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
+    const reviewComments = takeReviewComments(props.threadRef, text);
     const result = await sendMessage({
       ...props.threadRef,
-      text,
+      text: reviewComments.text,
       attachments: references,
+      ...(reviewComments.context === undefined ? {} : { context: reviewComments.context }),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
     });
-    settle(
+    const failure =
       result === null
         ? "This thread is still loading."
         : result._tag === "Failure"
           ? failureText(result.cause)
-          : null,
-    );
+          : null;
+    if (failure !== null) reviewComments.restore();
+    settle(failure);
   };
 
   const resume = async () => {

@@ -16,6 +16,7 @@ import {
   type EnvironmentId,
   MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -123,6 +124,8 @@ export function sendMessage(
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
+    /** Records the text's context chips name, such as review comments. */
+    readonly context?: OrchestrationMessageContext;
     /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
     readonly followUp?: ActiveTurnComposerAction;
     readonly canSteer?: boolean;
@@ -156,6 +159,7 @@ export function sendMessage(
           (input.attachments ?? []).length > 0,
         ),
         attachments: input.attachments ?? [],
+        ...(input.context === undefined ? {} : { context: input.context }),
       },
       ...(modelSelection ? { modelSelection } : {}),
       runtimeMode: settings.runtimeMode ?? thread.projection.thread.runtimeMode,

@@ -1,0 +1,254 @@
+import type { ProjectEntry, ScopedThreadRef } from "@t3tools/contracts";
+import { fileBasename } from "@t3tools/shared/path";
+import { AsyncResult } from "effect/reactivity";
+import { createContext, useContext, useEffect, useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import {
+  createListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  useSafeAreaInsets,
+  View,
+} from "react-nitro-renderer";
+
+import type { DetailRoutes } from "../../routes.ts";
+import { useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import { useThreadWorkspace } from "./threadWorkspace.ts";
+
+const SEARCH_LIMIT = 200;
+
+type Rows = {
+  entry: { readonly entry: ProjectEntry; readonly showPath: boolean };
+  note: { readonly text: string };
+  message: { readonly icon: string; readonly title: string; readonly detail: string };
+};
+
+const OpenEntryContext = createContext<(entry: ProjectEntry) => void>(() => {});
+
+function EntryRow(props: Rows["entry"]) {
+  const theme = useTheme();
+  const open = useContext(OpenEntryContext);
+  const { entry } = props;
+  const directory = entry.kind === "directory";
+  const parent = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
+  return (
+    <Pressable
+      onPress={() => open(entry)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingLeft: 20,
+        paddingRight: 16,
+        paddingTop: 6,
+        paddingBottom: 6,
+      }}
+    >
+      <Icon
+        name={directory ? "folder" : "doc.text"}
+        size={17}
+        color={directory ? theme.primaryText : theme.secondary}
+      />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={16}
+          color={entry.ignored === true ? theme.secondary : theme.foreground}
+          numberOfLines={1}
+        >
+          {fileBasename(entry.path)}
+        </Text>
+        {props.showPath && parent !== "" ? (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {parent}
+          </Text>
+        ) : null}
+      </View>
+      {directory ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
+    </Pressable>
+  );
+}
+
+function Note(props: Rows["note"]) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={13}
+      color={theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 12 }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+const renderers: ListRenderers<Rows> = {
+  entry: ({ item }) => <EntryRow {...item.data} />,
+  note: ({ item }) => <Note {...item.data} />,
+  message: ({ item }) => <ListMessage {...item.data} />,
+};
+
+const byKindThenName = (left: ProjectEntry, right: ProjectEntry) =>
+  left.kind === right.kind
+    ? fileBasename(left.path).localeCompare(fileBasename(right.path))
+    : left.kind === "directory"
+      ? -1
+      : 1;
+
+/**
+ * apps/mobile's thread Files browser: one folder of the thread's workspace at a time, folders
+ * first, with a search across the whole workspace. Reading needs the session's file access.
+ */
+export function ThreadFilesScreen() {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["ThreadFiles"];
+  const [threadRef] = useState<ScopedThreadRef>(() => ({
+    environmentId: params.environmentId,
+    threadId: params.threadId,
+  }));
+  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const access = useFilesystemReadAccess(params.environmentId);
+  const directory = params.directory ?? "";
+  const [query, setQuery] = useState("");
+  const search = query.trim().slice(0, 256);
+  const readable = access.canReadFiles ? cwd : null;
+  const listAtom =
+    readable === null || search !== ""
+      ? null
+      : projectEnvironment.listEntries({
+          environmentId: params.environmentId,
+          input: { cwd: readable, directoryPath: directory },
+        });
+  const searchAtom =
+    readable === null || search === ""
+      ? null
+      : projectEnvironment.searchEntries({
+          environmentId: params.environmentId,
+          input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
+        });
+  const listResult = useOptionalAtomValue(listAtom);
+  const searchResult = useOptionalAtomValue(searchAtom);
+  const result = searchResult ?? listResult;
+  const [rows] = useState(() => createListDataSource<Rows>());
+
+  const open = (entry: ProjectEntry) => {
+    if (entry.kind === "directory") {
+      navigation.push("ThreadFiles", { ...threadRef, directory: entry.path });
+    } else {
+      navigation.push("ThreadFile", { ...threadRef, path: entry.path });
+    }
+  };
+
+  // The native List owns its rows outside React.
+  useEffect(() => {
+    const message = (icon: string, title: string, detail = ""): ListItem<Rows> => ({
+      type: "message",
+      key: "message",
+      data: { icon, title, detail },
+    });
+    if (!access.canReadFiles) {
+      rows.replaceData([
+        access.isPending
+          ? message("ellipsis", "Checking file access…")
+          : message(
+              "lock",
+              "Files unavailable",
+              access.error ?? "This connection cannot read host files.",
+            ),
+      ]);
+      return;
+    }
+    if (cwd === null) {
+      rows.replaceData([
+        message(
+          "folder",
+          "Files unavailable",
+          "This thread does not have an active workspace path.",
+        ),
+      ]);
+      return;
+    }
+    if (result === null || result._tag === "Initial") {
+      rows.replaceData([message("ellipsis", search === "" ? "Loading files…" : "Searching…")]);
+      return;
+    }
+    const value = AsyncResult.getOrElse(result, () => null);
+    if (value === null) {
+      rows.replaceData([
+        message(
+          "exclamationmark.triangle",
+          "Couldn't load files",
+          result._tag === "Failure" ? formatQueryError(result.cause) : "",
+        ),
+      ]);
+      return;
+    }
+    const entries = search === "" ? [...value.entries].sort(byKindThenName) : value.entries;
+    const items: Array<ListItem<Rows>> = entries.map((entry) => ({
+      type: "entry",
+      key: entry.path,
+      data: { entry, showPath: search !== "" },
+    }));
+    if (items.length === 0) {
+      items.push(
+        search === ""
+          ? message("folder", "This folder is empty")
+          : message("magnifyingglass", "No matching files"),
+      );
+    }
+    if (value.truncated) {
+      items.push({
+        type: "note",
+        key: "truncated",
+        data: {
+          text:
+            search === ""
+              ? "This folder has more entries than can be listed."
+              : "Showing the first matches. Refine the search to narrow them.",
+        },
+      });
+    }
+    rows.replaceData(items);
+  }, [access.canReadFiles, access.isPending, access.error, cwd, result, search, rows]);
+
+  const refresh = () => {
+    const atom = searchAtom ?? listAtom;
+    if (atom !== null) appAtomRegistry.refresh(atom);
+  };
+
+  return (
+    <OpenEntryContext.Provider value={open}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: directory === "" ? "Files" : fileBasename(directory),
+            subtitle: directory === "" ? projectName : `${projectName} · ${directory}`,
+          }}
+          search={{ placeholder: "Search files", onChange: setQuery, debounceMs: 200 }}
+        />
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={48}
+          contentPadding={{ left: insets.left, right: insets.right, bottom: 16 }}
+          refreshControl={{ refreshing: false, onRefresh: refresh }}
+          layout={{ flex: 1 }}
+        />
+      </View>
+    </OpenEntryContext.Provider>
+  );
+}

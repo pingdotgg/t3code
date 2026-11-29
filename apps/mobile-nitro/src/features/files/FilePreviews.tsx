@@ -1,0 +1,89 @@
+import { useRoute } from "react-nitro-navigation";
+import { Image, useSafeAreaInsets, View } from "react-nitro-renderer";
+
+import { openUrl } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrl } from "../../state/assets.ts";
+import { Button } from "../../ui/Button.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { shareUrl } from "../../ui/uikit.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+
+/** An image fitted to the screen below the navigation bar. */
+export function FittedImage(props: { readonly url: string | null }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      layout={{
+        flex: 1,
+        paddingTop: insets.top + 8,
+        paddingBottom: insets.bottom + 8,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
+      {props.url === null ? null : (
+        <Image image={imageLoaderFor(props.url)} resizeMode="contain" layout={{ flex: 1 }} />
+      )}
+    </View>
+  );
+}
+
+/** A file this app cannot draw: it opens in Safari or the share sheet from its signed URL. */
+export function ExternalFilePreview(props: {
+  readonly url: string | null;
+  readonly icon: string;
+  readonly title: string;
+  readonly detail: string;
+}) {
+  const { url } = props;
+  return (
+    <View layout={{ gap: 16, alignItems: "center" }}>
+      <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
+      {url === null ? null : (
+        <View layout={{ flexDirection: "row", gap: 12 }}>
+          <Button
+            label="Open in Safari"
+            icon="safari"
+            tone="primary"
+            onPress={() => openUrl(url)}
+          />
+          <Button label="Share" icon="square.and.arrow.up" onPress={() => shareUrl(url)} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** The menu items for a file's signed URL, like apps/mobile's media actions. */
+export function urlMenuItems(url: string | null) {
+  return url === null
+    ? []
+    : [
+        {
+          id: "share",
+          title: "Save or share",
+          icon: "square.and.arrow.up",
+          onPress: () => shareUrl(url),
+        },
+        { id: "open", title: "Open in Safari", icon: "safari", onPress: () => openUrl(url) },
+      ];
+}
+
+/** One image full screen, from a message attachment or the workspace. */
+export function ImagePreviewScreen() {
+  const theme = useTheme();
+  const params = useRoute().params as DetailRoutes["ImagePreview"];
+  const url = useAssetUrl(params.environmentId, params.resource);
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{ text: params.title }}
+        menu={{ title: "Image", items: urlMenuItems(url) }}
+      />
+      <FittedImage url={url} />
+    </View>
+  );
+}
