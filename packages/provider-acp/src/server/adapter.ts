@@ -693,6 +693,13 @@ export interface AcpAdapterV2Flavor {
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   };
   readonly runtimeHarness?: string;
+  /**
+   * False when the agent's native subagent tool runs children outside T3 Code that never
+   * appear as T3 threads (Mistral Vibe's `tools.agents`), so the injected orchestration
+   * text routes every subagent through `delegate_task`. Default true: agents whose native
+   * children T3 surfaces as threads keep using them.
+   */
+  readonly nativeSubagents?: boolean;
   readonly registerExtensions?: (
     context: AcpAdapterV2ExtensionContext,
   ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -10417,6 +10424,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const text = t3AcpPromptWithInstructions({
             prompt: messageText,
             state: instructionState,
+            nativeSubagents: flavor.nativeSubagents,
             ...(previousInstructionState === undefined || compactionMarker !== undefined
               ? {}
               : { previousState: previousInstructionState }),

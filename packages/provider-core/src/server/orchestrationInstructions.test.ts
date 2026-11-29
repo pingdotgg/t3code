@@ -104,4 +104,33 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("name the host app first, because the ACP agent's own system prompt claims it is standalone", () => {
+    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const injected = t3AcpPromptWithInstructions({ prompt: "Hi.", state });
+    assert.match(injected, /^<t3_code_instructions>\nYou are running as an agent inside T3 Code/);
+    // An unchanged state still skips the whole block, identity included.
+    assert.equal(
+      t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
+      "Again.",
+    );
+  });
+
+  it("route every subagent through delegate_task when the agent's native children never reach T3", () => {
+    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const withoutNative = t3AcpPromptWithInstructions({
+      prompt: "Use a subagent to review this.",
+      state,
+      nativeSubagents: false,
+    });
+    assert.include(
+      withoutNative,
+      "Use `delegate_task` for subagents, including when the child uses your provider and model.",
+    );
+    assert.notInclude(withoutNative, "use your native tool");
+    // The default keeps the native-tool guidance for agents T3 surfaces children for.
+    const withNative = t3AcpPromptWithInstructions({ prompt: "Use a subagent.", state });
+    assert.include(withNative, "use your native tool");
+    assert.notInclude(withNative, "including when the child uses your provider and model");
+  });
 });

@@ -83,11 +83,24 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
+/**
+ * ACP agents keep their own CLI system prompt, which still describes them as standalone,
+ * so the injected note opens by naming the host. Without this the model anchors on its
+ * own identity and reaches for its own subagent/thread features instead of T3's.
+ */
+const T3_CODE_ACP_HOST_INSTRUCTIONS =
+  "You are running as an agent inside T3 Code, the host application connected to you over ACP, not as a standalone CLI.";
+
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
   readonly previousState?: T3AcpInstructionState;
+  /**
+   * False when the agent's native subagent tool runs children outside T3 Code that never
+   * appear as T3 threads, so `delegate_task` is the only subagent route. Default true.
+   */
+  readonly nativeSubagents?: boolean | undefined;
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
@@ -100,6 +113,7 @@ export function t3AcpPromptWithInstructions(input: {
     return input.prompt;
   }
   const instructions = [
+    T3_CODE_ACP_HOST_INSTRUCTIONS,
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
@@ -107,7 +121,7 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3CodeOrchestrationSections(input.nativeSubagents ?? true).join("\n\n"),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),

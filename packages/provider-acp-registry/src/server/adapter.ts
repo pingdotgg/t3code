@@ -304,7 +304,11 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                 ),
             ),
         }),
-    ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    // Vibe's native `tools.agents` children run outside T3 Code and never appear as T3
+    // threads, so its injected orchestration text must route subagents through delegate_task.
+    ...(isVibe
+      ? { nativeSubagents: false, registerExtensions: registerMistralVibeAcpExtensions }
+      : {}),
     ...(isClaude
       ? {
           followAgentWorkState: true,
