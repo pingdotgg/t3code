@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  cancelProvisionRequest,
   drainProvisionCancellations,
   forgetProvisionRequest,
   isProvisionRequestActive,
@@ -107,6 +108,32 @@ describe("draft deletion and promotion", () => {
         return { kind: "disposed" };
       }),
     ).toEqual([draftId]);
+  });
+
+  it("still disposes a cancelled request's machine after its draft is promoted", async () => {
+    const draftId = DraftId.make("cancelled-then-promoted");
+    const saved = reserveProvisionRequest(draftId, request);
+    const store = useComposerDraftStore.getState();
+    const environmentId = EnvironmentId.make("manager");
+    store.setProjectDraftThreadId(
+      scopeProjectRef(environmentId, ProjectId.make("cancel-promotion-project")),
+      draftId,
+      { threadId: ThreadId.make("cancel-promotion-thread") },
+    );
+    cancelProvisionRequest(draftId);
+    store.markDraftThreadPromoting(
+      draftId,
+      scopeThreadRef(environmentId, ThreadId.make("cancel-promotion-thread")),
+    );
+    store.finalizePromotedDraftThread(draftId);
+    const disposed: string[] = [];
+    expect(
+      await drainProvisionCancellations(async (pending) => {
+        disposed.push(pending.input.requestId);
+        return { kind: "disposed" };
+      }),
+    ).toEqual([draftId]);
+    expect(disposed).toEqual([saved.input.requestId]);
   });
 
   it("forgets the request but keeps the environment when its draft is promoted into a thread", async () => {
