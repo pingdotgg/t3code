@@ -770,7 +770,9 @@ impl MacBrowserView {
                 modifiers: modifiers_to_cef_flags(event.modifiers),
                 windows_key_code: event.windows_key_code,
                 native_key_code: event.native_key_code,
-                is_system_key: i32::from(event.is_system_key),
+                // Per CEF's `cef_key_event_t`, `is_system_key` is a Windows-only flag and
+                // must always be false on macOS.
+                is_system_key: 0,
                 character: event.character,
                 unmodified_character: event.unmodified_character,
                 focus_on_editable_field: 0,
@@ -778,6 +780,26 @@ impl MacBrowserView {
             };
             host.send_key_event(Some(&cef_event));
         }
+    }
+
+    pub(crate) fn send_cdp_fire_and_forget(&self, method: &str, params: serde_json::Value) -> bool {
+        if self.closed.get() {
+            return false;
+        }
+        let Some(host) = self.browser.host() else {
+            return false;
+        };
+        // Request id `0` is disjoint from `CdpCore`'s positive IDs (`1..`), so the empty
+        // reply is dropped without growing `CdpCore::pending` or breaking after a detach.
+        let payload = serde_json::json!({
+            "id": 0,
+            "method": method,
+            "params": params,
+        });
+        let Ok(bytes) = serde_json::to_vec(&payload) else {
+            return false;
+        };
+        host.send_dev_tools_message(Some(bytes.as_slice())) != 0
     }
 
     pub(crate) fn execute_edit_command(&self, command: EditCommand) {

@@ -22,10 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use conn_theme::Tokens;
-use conn_web::{
-    BrowserView, EditCommand, KeyEvent as WebKeyEvent, KeyEventKind, Rect as WebRect, WebRuntime,
-    WebRuntimeState,
-};
+use conn_web::{BrowserView, Rect as WebRect, WebRuntime, WebRuntimeState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Corners, CursorStyle, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
@@ -35,7 +32,7 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use super::input::{gpui_key_to_windows_vk, map_cursor_style, map_modifiers, map_mouse_button};
+use super::input::{map_cursor_style, map_modifiers, map_mouse_button};
 use super::local_page::{LocalPage, random_hex};
 use super::protocol::MAX_MESSAGE_BYTES;
 use crate::a11y::ConnA11yExt as _;
@@ -681,68 +678,15 @@ impl IsolatedSurface {
             return;
         };
         let ks = &event.keystroke;
-        let mods = map_modifiers(ks.modifiers, None, event.is_held);
 
         // Standard macOS Cmd+edit shortcuts go straight to the focused frame.
-        if ks.modifiers.platform && !ks.modifiers.control && !ks.modifiers.alt {
-            let command = match ks.key.as_str() {
-                "c" => Some(EditCommand::Copy),
-                "x" => Some(EditCommand::Cut),
-                "v" => Some(EditCommand::Paste),
-                "a" => Some(EditCommand::SelectAll),
-                "z" if ks.modifiers.shift => Some(EditCommand::Redo),
-                "z" => Some(EditCommand::Undo),
-                _ => None,
-            };
-            if let Some(command) = command {
-                view.execute_edit_command(command);
-                cx.stop_propagation();
-                return;
-            }
+        if let Some(command) = crate::web_keyboard::standard_edit_command(ks) {
+            view.execute_edit_command(command);
+            cx.stop_propagation();
+            return;
         }
 
-        let first_char = ks
-            .key_char
-            .as_deref()
-            .and_then(|s| s.encode_utf16().next())
-            .unwrap_or(0);
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::RawKeyDown,
-            windows_key_code: gpui_key_to_windows_vk(&ks.key),
-            native_key_code: 0,
-            character: first_char,
-            unmodified_character: ks.key.encode_utf16().next().unwrap_or(0),
-            modifiers: mods,
-            is_system_key: ks.modifiers.alt,
-        });
-
-        if !ks.modifiers.platform && !ks.modifiers.control {
-            if ks.key == "enter" {
-                view.send_key_event(WebKeyEvent {
-                    kind: KeyEventKind::Char,
-                    windows_key_code: 0x0D,
-                    native_key_code: 0,
-                    character: u16::from(b'\r'),
-                    unmodified_character: u16::from(b'\r'),
-                    modifiers: mods,
-                    is_system_key: false,
-                });
-            } else if let Some(text) = ks.key_char.as_deref() {
-                for unit in text.encode_utf16() {
-                    if unit >= 0x20 {
-                        view.send_key_event(WebKeyEvent {
-                            kind: KeyEventKind::Char,
-                            windows_key_code: i32::from(unit),
-                            native_key_code: 0,
-                            character: unit,
-                            unmodified_character: unit,
-                            modifiers: mods,
-                            is_system_key: false,
-                        });
-                    }
-                }
-            }
-        }
+        crate::web_keyboard::dispatch_key_down(view, ks, event.is_held);
         cx.stop_propagation();
     }
 
@@ -759,20 +703,7 @@ impl IsolatedSurface {
         let Some(view) = guard.as_ref() else {
             return;
         };
-        let ks = &event.keystroke;
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::KeyUp,
-            windows_key_code: gpui_key_to_windows_vk(&ks.key),
-            native_key_code: 0,
-            character: ks
-                .key_char
-                .as_deref()
-                .and_then(|s| s.encode_utf16().next())
-                .unwrap_or(0),
-            unmodified_character: ks.key.encode_utf16().next().unwrap_or(0),
-            modifiers: map_modifiers(ks.modifiers, None, false),
-            is_system_key: ks.modifiers.alt,
-        });
+        crate::web_keyboard::dispatch_key_up(view, &event.keystroke);
         cx.stop_propagation();
     }
 }

@@ -33,6 +33,7 @@ mod theme_boot;
 #[cfg(test)]
 mod ui_tests;
 mod vibrancy;
+mod web_keyboard;
 mod workspace_editor;
 mod workspace_image;
 

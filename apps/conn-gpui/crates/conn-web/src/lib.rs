@@ -955,6 +955,24 @@ impl BrowserView {
         let _ = event;
     }
 
+    /// Dispatches one CDP command directly on CEF's UI thread without tracking a reply.
+    ///
+    /// Returns `true` when CEF accepted the message (for example, `Input.dispatchKeyEvent`
+    /// carrying macOS Blink editing commands). Callers can fall back to [`Self::send_key_event`]
+    /// when this returns `false`.
+    #[must_use]
+    pub fn send_cdp_fire_and_forget(&self, method: &str, params: serde_json::Value) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.send_cdp_fire_and_forget(method, params)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (method, params);
+            false
+        }
+    }
+
     /// Executes a standard edit command on the focused frame.
     pub fn execute_edit_command(&self, command: EditCommand) {
         #[cfg(target_os = "macos")]

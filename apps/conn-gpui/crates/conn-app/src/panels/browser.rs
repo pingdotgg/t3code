@@ -23,9 +23,8 @@ use conn_desktop::vault::{
 use conn_state::AnnotationRecord;
 use conn_theme::Tokens;
 use conn_web::{
-    BrowserView, ContextMenuEvent, CursorKind, EditCommand, KeyEvent as WebKeyEvent, KeyEventKind,
-    Modifiers as WebModifiers, MouseButton as WebMouseButton, NewTabRequest, Rect as WebRect,
-    WebRuntime, WebRuntimeState,
+    BrowserView, ContextMenuEvent, CursorKind, Modifiers as WebModifiers,
+    MouseButton as WebMouseButton, NewTabRequest, Rect as WebRect, WebRuntime, WebRuntimeState,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -2838,7 +2837,6 @@ impl BrowserPanel {
         };
 
         let ks = &event.keystroke;
-        let mods = map_modifiers(ks.modifiers, None, event.is_held);
 
         // Toggle Developer Tools (`Alt+Command+I`, as in Conn desktop's View menu).
         if ks.modifiers.platform && ks.modifiers.alt && !ks.modifiers.control && ks.key == "i" {
@@ -2852,69 +2850,13 @@ impl BrowserPanel {
         }
 
         // Dispatch standard macOS Cmd+edit shortcuts directly to the focused frame.
-        if ks.modifiers.platform && !ks.modifiers.control && !ks.modifiers.alt {
-            let cmd = match ks.key.as_str() {
-                "c" => Some(EditCommand::Copy),
-                "x" => Some(EditCommand::Cut),
-                "v" => Some(EditCommand::Paste),
-                "a" => Some(EditCommand::SelectAll),
-                "z" if ks.modifiers.shift => Some(EditCommand::Redo),
-                "z" => Some(EditCommand::Undo),
-                _ => None,
-            };
-            if let Some(edit_cmd) = cmd {
-                view.execute_edit_command(edit_cmd);
-                cx.stop_propagation();
-                return;
-            }
+        if let Some(edit_cmd) = crate::web_keyboard::standard_edit_command(ks) {
+            view.execute_edit_command(edit_cmd);
+            cx.stop_propagation();
+            return;
         }
 
-        let windows_key_code = gpui_key_to_windows_vk(&ks.key);
-        let first_char = ks
-            .key_char
-            .as_deref()
-            .and_then(|s| s.encode_utf16().next())
-            .unwrap_or(0);
-        let unmodified_char = ks.key.encode_utf16().next().unwrap_or(0);
-
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::RawKeyDown,
-            windows_key_code,
-            native_key_code: 0,
-            character: first_char,
-            unmodified_character: unmodified_char,
-            modifiers: mods,
-            is_system_key: ks.modifiers.alt,
-        });
-
-        if !ks.modifiers.platform && !ks.modifiers.control {
-            if ks.key == "enter" {
-                view.send_key_event(WebKeyEvent {
-                    kind: KeyEventKind::Char,
-                    windows_key_code: 0x0D,
-                    native_key_code: 0,
-                    character: u16::from(b'\r'),
-                    unmodified_character: u16::from(b'\r'),
-                    modifiers: mods,
-                    is_system_key: false,
-                });
-            } else if let Some(text) = ks.key_char.as_deref() {
-                for unit in text.encode_utf16() {
-                    if unit >= 0x20 {
-                        view.send_key_event(WebKeyEvent {
-                            kind: KeyEventKind::Char,
-                            windows_key_code: i32::from(unit),
-                            native_key_code: 0,
-                            character: unit,
-                            unmodified_character: unit,
-                            modifiers: mods,
-                            is_system_key: false,
-                        });
-                    }
-                }
-            }
-        }
-
+        crate::web_keyboard::dispatch_key_down(view, ks, event.is_held);
         cx.stop_propagation();
     }
 
@@ -2932,26 +2874,7 @@ impl BrowserPanel {
             return;
         };
 
-        let ks = &event.keystroke;
-        let mods = map_modifiers(ks.modifiers, None, false);
-        let windows_key_code = gpui_key_to_windows_vk(&ks.key);
-        let first_char = ks
-            .key_char
-            .as_deref()
-            .and_then(|s| s.encode_utf16().next())
-            .unwrap_or(0);
-        let unmodified_char = ks.key.encode_utf16().next().unwrap_or(0);
-
-        view.send_key_event(WebKeyEvent {
-            kind: KeyEventKind::KeyUp,
-            windows_key_code,
-            native_key_code: 0,
-            character: first_char,
-            unmodified_character: unmodified_char,
-            modifiers: mods,
-            is_system_key: ks.modifiers.alt,
-        });
-
+        crate::web_keyboard::dispatch_key_up(view, &event.keystroke);
         cx.stop_propagation();
     }
 
@@ -4169,59 +4092,6 @@ fn map_cursor_style(kind: CursorKind) -> CursorStyle {
         CursorKind::ContextMenu => CursorStyle::ContextualMenu,
         CursorKind::Alias => CursorStyle::DragLink,
         CursorKind::Copy => CursorStyle::DragCopy,
-    }
-}
-
-fn gpui_key_to_windows_vk(key: &str) -> i32 {
-    match key {
-        "backspace" => 0x08,
-        "tab" => 0x09,
-        "enter" => 0x0D,
-        "escape" => 0x1B,
-        "space" | " " => 0x20,
-        "pageup" => 0x21,
-        "pagedown" => 0x22,
-        "end" => 0x23,
-        "home" => 0x24,
-        "left" => 0x25,
-        "up" => 0x26,
-        "right" => 0x27,
-        "down" => 0x28,
-        "insert" => 0x2D,
-        "delete" => 0x2E,
-        "f1" => 0x70,
-        "f2" => 0x71,
-        "f3" => 0x72,
-        "f4" => 0x73,
-        "f5" => 0x74,
-        "f6" => 0x75,
-        "f7" => 0x76,
-        "f8" => 0x77,
-        "f9" => 0x78,
-        "f10" => 0x79,
-        "f11" => 0x7A,
-        "f12" => 0x7B,
-        ";" => 0xBA,
-        "=" => 0xBB,
-        "," => 0xBC,
-        "-" => 0xBD,
-        "." => 0xBE,
-        "/" => 0xBF,
-        "`" => 0xC0,
-        "[" => 0xDB,
-        "\\" => 0xDC,
-        "]" => 0xDD,
-        "'" => 0xDE,
-        other => {
-            let mut chars = other.chars();
-            match (chars.next(), chars.next()) {
-                (Some(ch), None) if ch.is_ascii_alphabetic() => {
-                    i32::from(ch.to_ascii_uppercase() as u8)
-                }
-                (Some(ch), None) if ch.is_ascii_digit() => i32::from(ch as u8),
-                _ => 0,
-            }
-        }
     }
 }
 
