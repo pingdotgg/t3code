@@ -696,6 +696,12 @@ class Terminal {
           if (STRING_SEQUENCE_INTRODUCERS.has(sequence[1]!)) {
             return sequence.slice(0, 2) + (sequence.endsWith(ESC) ? ESC : "");
           }
+          // DEL makes csi() ignore the sequence, so later chunks are consumed through its final byte.
+          // A trailing high surrogate stays so the next chunk decides whether it ends the CSI.
+          if (sequence[1] === "[") {
+            const last = sequence.charCodeAt(sequence.length - 1);
+            return `${ESC}[\u007f${last >= 0xd800 && last <= 0xdbff ? sequence.at(-1) : ""}`;
+          }
           return "";
         }
         this.escape(sequence);

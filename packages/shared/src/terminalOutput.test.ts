@@ -195,6 +195,36 @@ describe("appendTerminalOutput", () => {
     expect(feed([`a\u001b]0;${"t".repeat(80)}`, "\u001b", "\\b"]).text).toBe("ab");
   });
 
+  it("hides an oversized CSI however it is split into chunks", () => {
+    const input = `\u001b[?${"1;".repeat(32)}25hOK`;
+    for (let cut = 60; cut < input.length - 2; cut += 1) {
+      expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("OK");
+      expect(
+        feed([input.slice(0, cut), input.slice(cut, cut + 3), input.slice(cut + 3)]).text,
+      ).toBe("OK");
+    }
+    const red = "\u001b[31mR";
+    const styled = `${red}\u001b[?${"1;".repeat(40)}`;
+    expect(feed([styled, "25hS\u001b[0m"]).text).toBe("\u001b[0;31mRS\u001b[0m");
+    const state = feed([styled]);
+    expect(feed([terminalOutputResumeText(state), "25hS\u001b[0m"]).text).toBe(
+      "\u001b[0;31mRS\u001b[0m",
+    );
+  });
+
+  it("restarts or cancels an oversized split CSI", () => {
+    const oversized = `a\u001b[${"1;".repeat(40)}`;
+    expect(feed([oversized, "2;\u001b[32mb"]).text).toBe("a\u001b[0;32mb\u001b[0m");
+    expect(feed([oversized, "2\u0018b"]).text).toBe("ab");
+    expect(feed([oversized, "2\u0018b"]).text).toBe(feed([`${oversized}2\u0018b`]).text);
+  });
+
+  it("keeps a high surrogate that ends an oversized split CSI for the next chunk", () => {
+    const prefix = `\u001b[?${"1;".repeat(32)}`;
+    expect(feed([`${prefix}\uD83D`, "OK"]).text).toBe("OK");
+    expect(feed([`${prefix}\uD83D`, "\uDE00OK"]).text).toBe("OK");
+  });
+
   it("keeps a DCS payload hidden past a BEL until ST, wherever the chunk splits", () => {
     const dcs = "\u001bPqA\u0007BBB\u001b\\OK";
     for (let cut = 0; cut <= dcs.length; cut += 1) {
