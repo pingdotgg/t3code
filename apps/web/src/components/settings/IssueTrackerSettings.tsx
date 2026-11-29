@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   boundIssueTrackerScopes,
+  canBindIssueTrackerProjects,
   hasIssueTrackerTeams,
   issueTrackerBindInput,
   issueTrackerBindingFor,
@@ -297,7 +298,7 @@ function TrackerRow({
                   </div>
                 }
               />
-              {usable ? (
+              {canBindIssueTrackerProjects(tracker) ? (
                 <ProjectBindings
                   environmentId={environmentId}
                   tracker={tracker}

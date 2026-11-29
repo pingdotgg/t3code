@@ -209,6 +209,14 @@ export function issueTrackerScopeOptions(
   ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
 }
 
+/**
+ * Whether the account's project pickers are offered. A tracker that cannot be reached keeps them,
+ * with only the saved teams; a refused credential does not.
+ */
+export function canBindIssueTrackerProjects(tracker: IssueTrackerConnection): boolean {
+  return tracker.connected && (tracker.account !== null || tracker.unavailable === true);
+}
+
 export function hasIssueTrackerTeams(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],

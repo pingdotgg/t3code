@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
+  canBindIssueTrackerProjects,
   hasIssueTrackerTeams,
   issueTrackerBindings,
   issueTrackerSummary,
@@ -184,7 +185,6 @@ export function SettingsIssueTrackerRouteScreen({
     (entry) => entry.tracker === route.params.tracker && entry.accountId === route.params.accountId,
   );
   const disabled = !canWrite || !canEdit;
-  const usable = tracker?.connected === true && tracker.account !== null;
   const canAddAccount =
     tracker !== undefined &&
     route.params.accountId === undefined &&
@@ -217,7 +217,8 @@ export function SettingsIssueTrackerRouteScreen({
               disabled={disabled}
             />
           </SettingsSection>
-          {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
+          {canBindIssueTrackerProjects(tracker) &&
+          hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
             <SettingsSection
               title={gt("Projects")}
               footer={gt(

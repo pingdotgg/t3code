@@ -7,6 +7,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   boundIssueTrackerScopes,
+  canBindIssueTrackerProjects,
+  hasIssueTrackerTeams,
   issueTrackerBindingFor,
   issueTrackerScopeOptions,
 } from "./issueTrackers.ts";
@@ -51,5 +53,31 @@ describe("boundIssueTrackerScopes", () => {
     expect(binding).toEqual({ ...second, scope: "ENG", additionalScopes: ["OPS"] });
     expect(boundIssueTrackerScopes(second, binding)).toEqual(["ENG", "OPS"]);
     expect(boundIssueTrackerScopes({ tracker }, binding)).toEqual([]);
+  });
+});
+
+describe("canBindIssueTrackerProjects", () => {
+  it("keeps a saved team pickable while the tracker cannot be reached, not once it refuses the key", () => {
+    const linear = IssueTrackerKind.make("linear");
+    const unreachable = {
+      tracker: linear,
+      displayName: "Linear",
+      host: "linear.app",
+      scopeNoun: "team",
+      credential: { label: "Personal API key", helpUrl: null },
+      connected: true,
+      account: null,
+      detail: "Linear could not be reached.",
+      unavailable: true,
+      scopes: [],
+    };
+    const bindings = { server: { tracker: linear, scope: "ENG" } };
+    expect(canBindIssueTrackerProjects(unreachable)).toBe(true);
+    expect(hasIssueTrackerTeams(unreachable, bindings)).toBe(true);
+    expect(issueTrackerScopeOptions(unreachable, ["ENG"])).toEqual([
+      { key: "ENG", name: "ENG", addable: true },
+    ]);
+    const { unavailable: _, ...refused } = unreachable;
+    expect(canBindIssueTrackerProjects(refused)).toBe(false);
   });
 });

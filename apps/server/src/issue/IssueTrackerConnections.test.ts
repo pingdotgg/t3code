@@ -197,7 +197,8 @@ describe("IssueTrackerConnections", () => {
             remove: (name) => Effect.sync(() => void secrets.delete(name)),
           }),
           Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-            list: () => Effect.succeed(new Map()),
+            list: () =>
+              Effect.succeed(new Map([["server" as ProjectId, { tracker: LINEAR, scope: "ENG" }]])),
             listAccounts: Effect.succeed([]),
             removeAccount: () => Effect.void,
           }),
@@ -210,7 +211,9 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-      const { trackers } = yield* connections.list;
+      const { trackers, bindings } = yield* connections.list;
+      // The saved team stays listed, so the clients can still show and change it.
+      expect(bindings).toEqual({ server: { tracker: LINEAR, scope: "ENG" } });
       expect(trackers).toMatchObject([
         { tracker: LINEAR, connected: true, account: null, detail },
         { tracker: JIRA, connected: true, account: "jira-user", scopes: [{ key: "OPS" }] },
