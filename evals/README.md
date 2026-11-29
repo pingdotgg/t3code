@@ -51,6 +51,10 @@ A case's `{{CHARACTER:<domain>}}` and `{{COLLEAGUES:<domain>}}` are a standard a
 
 ### The Kin gate
 
+For a placement gate, use the same clean checkout, cases, model and sample count for both arms. `--kin-placement` defaults to `first_block`, works with both layouts, and does not change non-Claude models.
+Arm X: `node mcp-tool-use/run.ts --no-step-limit --model <id> --case <ids> --samples 8 --kin-placement system --out <baseline>`.
+Arm Y: repeat with `--kin-placement first_block --out <candidate>`, then run `pnpm kin:compare --baseline <baseline> --candidate <candidate>`. Both arms use the same instruction text, including the first-block wording.
+
 1. Make a baseline on the text before the change: `pnpm kin:baseline --model claude-haiku-5-5 --out <baseline>`. Haiku is Kin's cheapest agent model and the gate's default. Every case runs 8 samples, once: keep the folder, it serves every change until Kin's text on `kin` moves on. Its `run.json` records the model, effort, harness, shell model, step limit (`maxSteps`, 0 for none), template, a hash of the runner and graders, a hash of each case and of every first request.
 2. Run the changed text: `pnpm kin:candidate --model claude-haiku-5-5 --baseline <baseline> --out <candidate>`. A case starts with 3 samples and stops there when they agree with each other and with every baseline sample; otherwise it is topped up to 8. A stable case costs 3 samples, as it did before the gate. A case whose first samples all errored is not topped up, and the compare fails it as no data: run it again. The run refuses a stale baseline before it spends anything.
 3. `pnpm kin:compare --baseline <baseline> --candidate <candidate>`. The overall verdict is pass unless a case is worse.

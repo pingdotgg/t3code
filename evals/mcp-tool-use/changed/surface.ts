@@ -31,18 +31,24 @@ import {
   kinSessionOf,
   kinGitHubOf,
   kinTurnFiles,
+  kinRunPlacement,
 } from "../kin.ts";
+import { KIN_PLACEMENTS, type KinLayout, type KinPlacement } from "../kin-session-wire.ts";
 import { kinSeatOf } from "../kin-seat.ts";
 import { filledKinMocks } from "../kin-checks.ts";
 import { rubricRequest } from "../rubric.ts";
 import {
+  type Arm,
   type Base,
   buildBase,
-  buildMessages,
+  buildCodexBase,
+  Capture,
+  CodexCapture,
+  firstRequestBody,
   makeSample,
   McpToolUseCase,
   normalizeToolName,
-  requestBody,
+  prepareEvalCase,
   requestEffort,
   NOT_GRADER,
   type RunConfig,
@@ -72,7 +78,7 @@ export const runnerHash = () =>
   );
 
 /** The runner this file's part list was checked against. */
-export const REVIEWED_RUNNER = "ba3b1661106396d8";
+export const REVIEWED_RUNNER = "72ac7febcb9efe60";
 
 export const CaseSurface = Schema.Struct({
   /** The case as run.json hashes it, and its first request as run.json hashes it. */
@@ -91,6 +97,7 @@ export type CaseSurface = typeof CaseSurface.Type;
 
 export const Surface = Schema.Struct({
   runner: Schema.String,
+  kinPlacement: Schema.optional(Schema.Literals(KIN_PLACEMENTS)),
   model: Schema.String,
   effort: Schema.String,
   shellModel: Schema.String,
@@ -233,60 +240,28 @@ export const laterParts = (testCase: McpToolUseCase, tools: ReadonlySet<string>)
   return { later, pinned };
 };
 
-/** The Kin case files `pnpm kin:*` run, as a candidate run passes them. */
+/** Read the case sources; surfaceOf shares the runner’s preparation. */
 export const readCases = (files: ReadonlyArray<string>) => {
   const decode = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
   return files.flatMap((file) =>
     NodeFS.readFileSync(file, "utf8")
       .split("\n")
       .filter((line) => line.trim() !== "")
-      .map((line) => {
-        const testCase = decode(line);
-        // As run.ts: a prior call's resultFile is read into its result before anything is hashed.
-        const priorTurns = (testCase.setup.priorTurns ?? []).map((turn) => ({
-          ...turn,
-          toolCalls: (turn.toolCalls ?? []).map((call) =>
-            call.resultFile === undefined
-              ? call
-              : {
-                  ...call,
-                  result: NodeFS.readFileSync(
-                    NodePath.resolve(RUNNER_DIR, "../..", call.resultFile),
-                    "utf8",
-                  ),
-                },
-          ),
-        }));
-        return { ...testCase, setup: { ...testCase.setup, priorTurns } };
-      }),
+      .map((line) => decode(line)),
   );
 };
 
 type Model = RunConfig["model"];
 
-// run.ts's capture schema: decoding puts each block's declared keys first, and the request hash
-// sees that key order.
-const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
-const AnyBlock = Schema.StructWithRest(
-  Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
-  Rest,
-);
-const Content = Schema.Union([Schema.String, Schema.Array(AnyBlock)]);
-const Capture = Schema.Struct({
-  request: Schema.Struct({
-    provider_native: Schema.Struct({
-      system: Schema.optional(Content),
-      messages: Schema.Array(Schema.Struct({ role: Schema.String, content: Content })),
-      tools: Schema.Array(Schema.StructWithRest(Schema.Struct({ name: Schema.String }), Rest)),
-    }),
-  }),
-});
-const decodeCapture = Schema.decodeSync(Schema.fromJsonString(Capture));
-const readTemplate = (bytes: Uint8Array) =>
-  decodeCapture(new TextDecoder().decode(NodeZlib.gunzipSync(bytes))).request.provider_native;
+const decodeClaudeCapture = Schema.decodeEffect(Schema.fromJsonString(Capture));
+const decodeCodexCapture = Schema.decodeEffect(Schema.fromJsonString(CodexCapture));
+const readTemplate = (name: "claude" | "codex") =>
+  NodeZlib.gunzipSync(
+    NodeFS.readFileSync(NodePath.join(RUNNER_DIR, `templates/${name}.json.gz`)),
+  ).toString("utf8");
 
 /**
- * Builds each case's base and first request as run.ts's `main` does for a Claude model, and
+ * Builds each case's base and first request as run.ts's `main` does for captured harnesses, and
  * hashes its parts. run.json's own `case` and `request` hashes check that this build is the run's.
  */
 export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
@@ -294,12 +269,21 @@ export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
   readonly model: Model;
   readonly effort?: string | undefined;
   readonly shellModel: string;
+  readonly kinPlacement?: KinPlacement | undefined;
+  readonly kinLayout?: KinLayout | undefined;
+  readonly arm?: Arm | undefined;
 }) {
-  const { model, effort } = input;
-  if (model.startsWith("gpt-"))
-    return yield* Effect.die(new Error("Changed cases only runs Claude models."));
-  const templateBytes = NodeFS.readFileSync(NodePath.join(RUNNER_DIR, "templates/claude.json.gz"));
-  const native = readTemplate(templateBytes);
+  const { model, effort, kinLayout = "legacy", arm = "tools" } = input;
+  const codex = model.startsWith("gpt-");
+  const native = codex
+    ? {
+        codex: true as const,
+        request: (yield* decodeCodexCapture(readTemplate("codex"))).request.provider_native,
+      }
+    : {
+        codex: false as const,
+        request: (yield* decodeClaudeCapture(readTemplate("claude"))).request.provider_native,
+      };
   // run.ts `baseKey` for a Claude model.
   const options = (testCase: McpToolUseCase) => {
     const { setup, prompt } = testCase;
@@ -310,6 +294,7 @@ export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
       browserAccess: setup.world?.browserAgentAccess !== false,
       links: setup.linkedEnvironments === true,
       forge: setup.forge !== false,
+      agentFeedback: setup.world?.agentFeedback ?? "off",
       kinAgent: setup.world?.kinAgent === true,
       kinLead: setup.world?.kinLead === true,
       kinSession: kinSessionOf(testCase),
@@ -327,15 +312,25 @@ export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
     const key = hashJson(options(testCase));
     const cached = bases.get(key);
     if (cached !== undefined) return kinDated(testCase, cached);
-    const built = buildBase(native, {
+    const baseOptions = {
       model,
+      arm,
       keepUserInstructions: false,
       subagent: role === "delegated-child",
-      nativeSubagent: role === "native-subagent",
       ...seat,
-    });
+    };
+    const built = native.codex
+      ? buildCodexBase(native.request, {
+          ...baseOptions,
+          effort: effort === "mixed" ? undefined : effort,
+        })
+      : buildBase(native.request, {
+          ...baseOptions,
+          kinPlacement: input.kinPlacement,
+          nativeSubagent: role === "native-subagent",
+        });
     const base: Base =
-      role === "native-subagent"
+      !native.codex && role === "native-subagent"
         ? {
             ...built,
             subagentContext: yield* Effect.promise(() =>
@@ -348,15 +343,15 @@ export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
   });
   const cases: Record<string, CaseSurface> = {};
   const efforts = new Set<string>();
-  for (const testCase of input.cases) {
+  for (const fixture of input.cases) {
+    const testCase = yield* prepareEvalCase(fixture, arm);
     const sample = makeSample(testCase, yield* baseFor(testCase));
     yield* Effect.scoped(Effect.andThen(withDevices(sample), withBackgroundWait(sample)));
     sample.kinFiles = yield* kinTurnFiles(testCase);
-    const messages = buildMessages(sample);
     const { base, tools } = sample;
     const wireEffort = requestEffort(base, effort === "mixed" ? undefined : effort);
     efforts.add(wireEffort);
-    const body = requestBody(sample, wireEffort, messages);
+    const { body } = firstRequestBody(sample, wireEffort, kinLayout);
     const schemas: Record<string, string> = {};
     for (const tool of [...tools, ...base.deferred]) schemas[tool.name] = hashJson(tool);
     const names = new Set(Object.keys(schemas).map(normalizeToolName));
@@ -383,6 +378,7 @@ export const surfaceOf = Effect.fn("changedCases.surfaceOf")(function* (input: {
   }
   return {
     runner: runnerHash(),
+    kinPlacement: kinRunPlacement(codex ? "codex" : "claudeAgent", input.kinPlacement),
     model,
     effort: effort ?? (efforts.size === 1 ? [...efforts][0]! : "mixed"),
     shellModel: input.shellModel,

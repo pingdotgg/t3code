@@ -14,7 +14,7 @@ import {
   TURN_DIVIDER,
 } from "../../apps/server/src/kin/lead/LeadPrompt.ts";
 import { fillKinRules, kinInstructions, kinLegacyHeaderPlace, kinSessionSplit } from "./kin.ts";
-import { buildBase, buildMessages, makeSample, McpToolUseCase } from "./run.ts";
+import { buildBase, buildMessages, makeSample, McpToolUseCase, requestBody } from "./run.ts";
 import {
   expectationsForLayout,
   KIN_SESSION_CACHE,
@@ -112,6 +112,32 @@ it("pins the session requests of both carry seeds", () => {
   assert.equal(digest(requests), sessionRequestPin);
 });
 
+it("keeps the Codex app-server dry request identical under both placement flags", () => {
+  const requests = (placement: "first_block" | "system") =>
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        "mcp-tool-use/run.ts",
+        "--dry-run",
+        "--no-step-limit",
+        "--harness",
+        "app-server",
+        "--model",
+        "gpt-6.1-sol",
+        "--cases",
+        "mcp-tool-use/cases/kin.ndjson",
+        "--case",
+        "kin-lead-hi-gets-one-line",
+        "--kin-placement",
+        placement,
+      ],
+      { cwd: new URL("..", import.meta.url) },
+    );
+  const system = requests("system");
+  assert.notEqual(system.byteLength, 0);
+  assert.deepEqual(requests("first_block"), system);
+});
+
 const header = 'Your reply goes to chat "direct-1", your direct chat with the owner.';
 const standing = "# Standing rules\n\nInvented rule: the dispatch log stays inside Tidewater.";
 const wake = (event: string) =>
@@ -141,7 +167,7 @@ const txt = (text: string) => ({ type: "text", text });
 const date = txt("Today's date is 2026-11-26.");
 const instructionText = kinInstructions("owner", "claudeAgent").text;
 const markedInstructions = { ...txt(instructionText), cache_control: KIN_SESSION_CACHE };
-const caseBase = () => ({
+const caseBase = (kinPlacement?: "system" | "first_block") => ({
   ...buildBase(
     {
       system: [
@@ -158,6 +184,7 @@ const caseBase = () => ({
       kinAgent: true,
       kinLead: true,
       kinSession: true,
+      kinPlacement,
       keepUserInstructions: false,
     },
   ),
@@ -182,6 +209,51 @@ const context = (value: string) => txt(`UserPromptSubmit hook additional context
 const rendered = (layout: "legacy" | "session", testCase = carryCase) =>
   buildMessages(makeSample(testCase, caseBase()), layout);
 
+it("the system arm renders the instructions in system text and no leading block", () => {
+  const base = caseBase("system");
+  assert.deepEqual(base.system, [txt(instructionText)]);
+  assert.isUndefined("leadingInstructions" in base ? base.leadingInstructions : undefined);
+  assert.strictEqual(
+    buildMessages(makeSample(carryCase, base))[0]?.content[0]?.text,
+    carryCase.prompt,
+  );
+});
+
+it("the first-block arm renders the block first and leaves Kin system text empty", () => {
+  const base = caseBase("first_block");
+  assert.deepEqual(base.system, []);
+  assert.deepEqual(buildMessages(makeSample(carryCase, base))[0]?.content[0], markedInstructions);
+});
+
+it.each(["legacy", "session"] as const)(
+  "the two %s arms' requests differ only in where the instructions sit",
+  (layout) => {
+    const build = (placement: "system" | "first_block") => {
+      const sample = makeSample(carryCase, caseBase(placement));
+      return requestBody(
+        sample,
+        "medium",
+        buildMessages(sample, layout),
+        false,
+        layout === "session",
+      );
+    };
+    const { system, ...x } = build("system");
+    const { messages, system: empty, ...y } = build("first_block");
+    const [first, ...later] = messages;
+    assert.deepEqual(system, [markedInstructions]);
+    assert.deepEqual(empty, []);
+    const blocks = first?.content;
+    assert.isArray(blocks);
+    if (!Array.isArray(blocks)) return;
+    assert.lengthOf(blocks, 2);
+    assert.deepEqual(blocks[0], markedInstructions);
+    assert.deepEqual(x, {
+      ...y,
+      messages: [{ role: "user", content: blocks[1]?.text }, ...later],
+    });
+  },
+);
 it("replays only the last wake in legacy and the real earlier tool blocks in session", () => {
   assert.deepEqual(rendered("legacy"), [
     { role: "user", content: [markedInstructions, txt(carryCase.prompt)] },

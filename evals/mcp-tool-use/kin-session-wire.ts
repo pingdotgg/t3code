@@ -1,3 +1,4 @@
+import type { ServerSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -69,6 +70,11 @@ export const carryMockState = (
   }
   return { mockCalls, mockHistory };
 };
+
+export const KIN_PLACEMENTS = ["system", "first_block"] as const satisfies ReadonlyArray<
+  ServerSettings["kinInstructionPlacement"]
+>;
+export type KinPlacement = (typeof KIN_PLACEMENTS)[number];
 
 export const KIN_LAYOUTS = ["legacy", "session"] as const;
 export type KinLayout = (typeof KIN_LAYOUTS)[number];

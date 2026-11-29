@@ -1,6 +1,14 @@
 import { assert, it } from "@effect/vitest";
 
-import { compare, fisherLower, needsTopUp, type RunManifest, tally, verdict } from "./gate.ts";
+import {
+  compare,
+  fisherLower,
+  needsTopUp,
+  report,
+  type RunManifest,
+  tally,
+  verdict,
+} from "./gate.ts";
 
 const t = (passes: number, finished: number) => ({ passes, finished });
 
@@ -123,4 +131,29 @@ it("passes unless a case is worse in every batch pooled or has no finished sampl
   assert.deepStrictEqual(compare(unlimited, [same]).refused, [
     "maxSteps differs: baseline no limit, candidate 6",
   ]);
+});
+
+it("accepts a placement-only pair and refuses a pair whose grading differs", () => {
+  const a = { manifest: manifest({ kinPlacement: "system" }), rows: rows("a", 8, 8) };
+  const b = {
+    manifest: manifest({
+      kinPlacement: "first_block",
+      cases: { a: { case: "1", request: "block" } },
+    }),
+    rows: rows("a", 8, 8),
+  };
+  const result = compare(a, [b]);
+  assert.isTrue(result.pass);
+  assert.include(report(result), "Kin instruction placement: system → first_block");
+  assert.include(
+    compare(a, [{ ...b, manifest: { ...b.manifest, commit: "another" } }]).refused,
+    "Kin instruction placement comparisons require the same clean checkout",
+  );
+  assert.include(
+    compare(a, [{ ...b, manifest: { ...b.manifest, grader: "other" } }]).refused[0],
+    "grader differs",
+  );
+  assert.isNotEmpty(
+    compare(a, [b, { ...b, manifest: { ...b.manifest, kinPlacement: "system" } }]).refused,
+  );
 });
