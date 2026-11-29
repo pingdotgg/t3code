@@ -45,44 +45,55 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 
-export function topLevelIndentedCodeLines(source: string): ReadonlySet<number> {
-  const lines = new Set<number>();
-  if (source.length <= HTML_PARSE_BUDGET_CHARS) {
-    collectIndentedCodeLines(source, 0, lines);
-  } else {
-    // Keep the block context around indented lines without parsing the whole document at once.
-    let precedingLines = 0;
-    for (const chunk of splitMarkdown(source).chunks) {
-      if (chunk.text.length <= HTML_PARSE_BUDGET_CHARS && /^\uFEFF?[ \t]/m.test(chunk.text)) {
-        collectIndentedCodeLines(chunk.text, precedingLines, lines);
-      }
+/** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
+export function markdownFlowLineLookup(source: string) {
+  const chunks =
+    source.length <= HTML_PARSE_BUDGET_CHARS
+      ? [{ text: source, lines: Infinity }]
+      : splitMarkdownBlocks(source, 0, true).chunks;
+  let remaining = HTML_PARSE_BUDGET_CHARS;
+  let precedingLines = 0;
+  let chunkIndex = 0;
+  let kinds: ReturnType<typeof classifyFlowLines> | undefined;
+
+  return (line: number) => {
+    let chunk = chunks[chunkIndex];
+    while (chunk && line > precedingLines + chunk.lines) {
       precedingLines += chunk.lines;
+      chunk = chunks[++chunkIndex];
+      kinds = undefined;
     }
-  }
-  return lines;
+    if (!chunk) return undefined;
+    if (kinds === undefined) {
+      if (chunk.text.length > remaining) return undefined;
+      remaining -= chunk.text.length;
+      kinds = classifyFlowLines(chunk.text);
+    }
+    return kinds.get(line - precedingLines);
+  };
 }
 
-function collectIndentedCodeLines(source: string, precedingLines: number, lines: Set<number>) {
-  for (const node of flowParser.parse(source).children) {
-    if (node.type !== "code" || node.position === undefined) continue;
-    const { start, end } = node.position;
-    const first = source[(start.offset ?? 0) + (source.startsWith("\uFEFF") ? 1 : 0)];
-    if (first !== " " && first !== "\t") continue;
-    for (let line = start.line; line <= end.line; line += 1) lines.add(precedingLines + line);
-  }
-}
-
-export function markdownParagraphLines(source: string): ReadonlySet<number> {
-  const lines = new Set<number>();
-  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+function classifyFlowLines(source: string) {
+  const kinds = new Map<number, "indented-code" | "paragraph">();
   const nodes = [...flowParser.parse(source).children];
-  for (const node of nodes) {
-    if (node.type === "paragraph" && node.position) {
-      for (let line = node.position.start.line; line <= node.position.end.line; line++)
-        lines.add(line);
+  const topLevelCount = nodes.length;
+  const bomOffset = source.startsWith("\uFEFF") ? 1 : 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    const position = node.position;
+    if (node.type === "paragraph" && position) {
+      for (let line = position.start.line; line <= position.end.line; line++) {
+        kinds.set(line, "paragraph");
+      }
+    } else if (node.type === "code" && position && i < topLevelCount) {
+      const first = source[(position.start.offset ?? 0) + bomOffset];
+      if (first !== " " && first !== "\t") continue;
+      for (let line = position.start.line; line <= position.end.line; line++) {
+        kinds.set(line, "indented-code");
+      }
     } else if ("children" in node) nodes.push(...node.children);
   }
-  return lines;
+  return kinds;
 }
 
 function indentationColumn(whitespace: string, column = 0): number {
@@ -479,6 +490,14 @@ export interface SplitMarkdown {
  * duplicate heading slugs still restart per piece.
  */
 export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): SplitMarkdown {
+  return splitMarkdownBlocks(text, targetChars, false);
+}
+
+function splitMarkdownBlocks(
+  text: string,
+  targetChars: number,
+  splitAtDedentedBlocks: boolean,
+): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
   const chunkLineRanges: Array<readonly [start: number, end: number]> = [];
@@ -619,7 +638,9 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
           !ambiguousHtml &&
           chars >= targetChars &&
           ((line.startsWith("#") && ATX_HEADING.test(line)) ||
-            (afterBlankLine && BLOCK_START.test(line) && !LIST_ITEM.test(line)));
+            (afterBlankLine &&
+              ((BLOCK_START.test(line) && !LIST_ITEM.test(line)) ||
+                (splitAtDedentedBlocks && dedented && !blank))));
         if (cutPoint && openWrappers === 0) flush(lineIndex);
         else if (cutPoint) heldCut = lineIndex;
 
