@@ -492,6 +492,7 @@ it("keeps pasted Theme JSON when an earlier file read finishes", async () => {
   const editor = page.getByRole("textbox", { name: "Theme JSON" });
   const pasted = JSON.stringify(theme("Dawn"));
   await userEvent.fill(editor, pasted);
+  await expect.element(page.getByRole("button", { name: "Add theme", exact: true })).toBeEnabled();
 
   await act(async () => {
     earlierRead.resolve(JSON.stringify(theme("Dusk")));
