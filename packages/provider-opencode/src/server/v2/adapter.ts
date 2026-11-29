@@ -4635,8 +4635,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         addedAny ||= added;
       }
-      // Add returns no indication whether OpenCode reused the connection or recreated it after
-      // idle Location eviction. Before 2.2.6, tools from a new connection load asynchronously.
+      // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects, and
+      // an add does not say whether idle Location eviction dropped the old connection.
       if (addedAny && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
