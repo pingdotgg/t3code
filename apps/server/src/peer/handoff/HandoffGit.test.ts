@@ -278,15 +278,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("keeps a branch it created when someone moved it before a later step failed", () =>
+  it.effect("runs no repository hooks, and its undo keeps a branch someone moved since", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h7", outDir });
-        // A hook that fires when the worktree is checked out moves the branch
-        // the apply just created, then fails the checkout.
+        // A checkout hook would run with this machine's rights on content another one sent.
         const hooks = yield* sh(box, [
           "rev-parse",
           "--path-format=absolute",
@@ -295,28 +294,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         ]);
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const moved = yield* sh(box, ["rev-parse", "main"]);
+        const ran = path.join(path.dirname(box), "hook-ran");
         const hook = path.join(hooks, "post-checkout");
         yield* fileSystem.makeDirectory(hooks, { recursive: true });
-        yield* fileSystem.writeFileString(
-          hook,
-          `#!/bin/sh\ngit -C "${box}" update-ref refs/heads/fix/login ${moved}\nexit 1\n`,
-        );
+        yield* fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
         yield* fileSystem.chmod(hook, 0o755);
 
-        const failed = yield* handoff
-          .apply({
-            repoRoot: box,
-            worktreePath: path.join(path.dirname(box), "box-worktree"),
-            handoffId: "h7",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
-        assert.equal(failed._tag, "HandoffGitStepError");
-        // The rollback left the branch where the other process put it.
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: path.join(path.dirname(box), "box-worktree"),
+          handoffId: "h7",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.isFalse(yield* fileSystem.exists(ran));
+
+        // Someone moves the branch the apply created; taking the apply back leaves it theirs.
+        const moved = yield* sh(box, ["rev-parse", "main"]);
+        yield* sh(box, ["update-ref", "refs/heads/fix/login", moved]);
+        yield* applied.undo;
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), moved);
       }),
     ),

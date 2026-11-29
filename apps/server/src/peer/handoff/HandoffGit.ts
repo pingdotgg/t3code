@@ -144,6 +144,12 @@ const IDENTITY = {
 
 const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${handoffId}/${name}`;
 
+/**
+ * The checkout holds what another machine sent, and a repository can keep its hooks in the
+ * working tree (a relative `core.hooksPath`), so no hook may run on it.
+ */
+const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
+
 const make = Effect.gen(function* () {
   const processes = yield* VcsProcess.VcsProcess;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -170,7 +176,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(
           (cause) =>
             new HandoffGitStepError({
-              step: args[0] ?? "git",
+              step: (args[0] === "-c" ? args[2] : args[0]) ?? "git",
               cause,
             }),
         ),
@@ -344,12 +350,12 @@ const make = Effect.gen(function* () {
           Effect.ignore,
         ),
       );
-      yield* git(
-        input.repoRoot,
-        branch === null
+      yield* git(input.repoRoot, [
+        ...NO_HOOKS,
+        ...(branch === null
           ? ["worktree", "add", "--detach", input.worktreePath, input.tip]
-          : ["worktree", "add", input.worktreePath, branch],
-      );
+          : ["worktree", "add", input.worktreePath, branch]),
+      ]);
       // The working tree as it was, untracked files included, then the
       // index back on the tip so the changes show as uncommitted.
       // The branch may have moved between the check above and the checkout.
@@ -361,6 +367,7 @@ const make = Effect.gen(function* () {
       }
       // A sparse checkout would otherwise leave out handed-off files outside its patterns.
       yield* git(input.worktreePath, [
+        ...NO_HOOKS,
         "checkout",
         "--no-overlay",
         "--ignore-skip-worktree-bits",
@@ -369,7 +376,7 @@ const make = Effect.gen(function* () {
         ".",
       ]);
       // By path, so the index is reset without writing the branch someone may have moved since.
-      yield* git(input.worktreePath, ["reset", "--quiet", input.tip, "--", "."]);
+      yield* git(input.worktreePath, [...NO_HOOKS, "reset", "--quiet", input.tip, "--", "."]);
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
       return { branch, undo: rollback };
       // An interrupted apply is taken back like a failed one.
