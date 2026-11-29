@@ -628,10 +628,10 @@ function AgentsSection({
           name={name}
           signIn={state === "signIn"}
           disabled={
-            // A finished install terminal must not block signing in, but a running installer must
-            // finish first: signing in replaces its terminal and would kill it.
+            // Opening a terminal replaces the open one, so a running installer must finish first.
+            setupCommandRunning ||
             (terminalSession?.providerInstanceId === provider.instanceId &&
-              (terminalSession.signIn === provider.installed || setupCommandRunning)) ||
+              terminalSession.signIn === provider.installed) ||
             serverConfig === null ||
             !canOperateTerminal
           }

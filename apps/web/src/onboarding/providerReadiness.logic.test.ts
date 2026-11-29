@@ -206,6 +206,24 @@ describe("resolveOnboardingProviderLoginCommand", () => {
       ),
     ).toBe("codex login");
   });
+
+  it("keeps a curly quote in a POSIX binary path, which only PowerShell treats as a quote", () => {
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath: "/opt/O\u2019Brien/codex" },
+            },
+          },
+        },
+        "darwin",
+      ),
+    ).toBe("'/opt/O\u2019Brien/codex' login");
+  });
 });
 
 describe("resolveProviderTerminalCommand", () => {
