@@ -58,9 +58,9 @@ it("drops theme defaults from a client's settings patch", () => {
 describe("auto-settle settings", () => {
   it("does not settle on merge unless a host turns it on", () => {
     expect(decodeServerSettings({}).sidebarAutoSettleOnMerge).toBe(false);
-    expect(
-      decodeServerSettings({ sidebarAutoSettleOnMerge: true }).sidebarAutoSettleOnMerge,
-    ).toBe(true);
+    expect(decodeServerSettings({ sidebarAutoSettleOnMerge: true }).sidebarAutoSettleOnMerge).toBe(
+      true,
+    );
   });
 });
 
