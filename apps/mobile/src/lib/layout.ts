@@ -224,8 +224,6 @@ export function deriveWorkspacePaneLayout(input: {
   readonly auxiliaryPanePreferredWidth?: number;
   /** The native inspector column's width; UIKit lays it out, not this layout. */
   readonly nativeInspectorWidth?: number;
-  /** Precomputed boolean override so callers can avoid invalidating pane state on every width pixel. */
-  readonly nativeInspectorSuppressesSidebar?: boolean;
 }): WorkspacePaneLayout {
   const viewportWidth = Math.max(0, input.viewportWidth);
   const floats = input.primarySidebarFloats ?? input.layout.variant === "medium";
@@ -248,16 +246,14 @@ export function deriveWorkspacePaneLayout(input: {
     preferredPrimarySidebarVisible &&
     !floats &&
     auxiliaryPaneVisible &&
-    (input.nativeWorkspace && input.nativeInspectorSuppressesSidebar !== undefined
-      ? input.nativeInspectorSuppressesSidebar
-      : inspectorWidth !== null &&
-        input.layout.listPaneWidth !== null &&
-        viewportWidth -
-          (input.nativeWorkspace ? (input.horizontalSafeArea ?? 0) : 0) -
-          input.layout.listPaneWidth -
-          (input.layout.listPaneGap ?? 0) -
-          inspectorWidth <
-          INSPECTOR_MIN_MAIN_WIDTH);
+    inspectorWidth !== null &&
+    input.layout.listPaneWidth !== null &&
+    viewportWidth -
+      (input.nativeWorkspace ? (input.horizontalSafeArea ?? 0) : 0) -
+      input.layout.listPaneWidth -
+      (input.layout.listPaneGap ?? 0) -
+      inspectorWidth <
+      INSPECTOR_MIN_MAIN_WIDTH;
   const primarySidebarVisible =
     preferredPrimarySidebarVisible && !primarySidebarSuppressedByAuxiliary;
   const primarySidebarWidth = primarySidebarVisible ? preferredPrimarySidebarWidth : 0;

@@ -1084,52 +1084,13 @@ function ThreadDetailBody(
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
   const [screenWidth, setScreenWidth] = useState<number | null>(null);
-  const lastScreenWidthCommitAtRef = useRef(0);
-  const screenWidthSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleScreenLayout = (event: LayoutChangeEvent) => {
-    const nextHeight = event.nativeEvent.layout.height;
-    setScreenHeight((current) =>
-      current !== null && Math.abs(current - nextHeight) <= 1 ? current : nextHeight,
-    );
+    setScreenHeight(event.nativeEvent.layout.height);
     const width = Math.round(event.nativeEvent.layout.width);
-    const now = Date.now();
-    // Apply initial layout and isolated resizes immediately; coalesce rapid multi-frame streams
-    // (such as continuous split-screen resizing) so ThreadFeed/CoreText don't thrash per pixel.
-    if (
-      screenWidth === null ||
-      Math.abs(screenWidth - width) <= 1 ||
-      now - lastScreenWidthCommitAtRef.current > 120
-    ) {
-      if (screenWidthSettleTimerRef.current !== null) {
-        clearTimeout(screenWidthSettleTimerRef.current);
-        screenWidthSettleTimerRef.current = null;
-      }
-      lastScreenWidthCommitAtRef.current = now;
-      setScreenWidth((current) =>
-        current !== null && Math.abs(current - width) <= 1 ? current : width,
-      );
-      return;
-    }
-    if (screenWidthSettleTimerRef.current !== null) {
-      clearTimeout(screenWidthSettleTimerRef.current);
-    }
-    screenWidthSettleTimerRef.current = setTimeout(() => {
-      screenWidthSettleTimerRef.current = null;
-      lastScreenWidthCommitAtRef.current = Date.now();
-      setScreenWidth((current) =>
-        current !== null && Math.abs(current - width) <= 1 ? current : width,
-      );
-    }, 90);
+    setScreenWidth((current) =>
+      current !== null && Math.abs(current - width) <= 1 ? current : width,
+    );
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending screenWidth settle timer on unmount
-  useEffect(
-    () => () => {
-      if (screenWidthSettleTimerRef.current !== null) {
-        clearTimeout(screenWidthSettleTimerRef.current);
-      }
-    },
-    [],
-  );
   const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky

@@ -35,16 +35,12 @@ import {
   workspaceSelectionCheck,
 } from "./workspace/workspace-selection-store";
 import { workspaceTabColumns, workspaceTabPage } from "./workspace/workspace-tab-navigation";
-import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { Split, Stack, type SplitHostCommands } from "react-native-screens";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import {
-  INSPECTOR_MIN_MAIN_WIDTH,
-  nativeInspectorWidthBounds,
-  nativeSidebarColumnWidth,
-} from "../../lib/layout";
+import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/layout";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
@@ -239,17 +235,14 @@ function WorkspaceColumns(
     openWorkspaceTab,
     setNativeInspectorWidth,
   } = useAdaptiveWorkspaceLayout();
-  const inspectorWidth = useNativeInspectorWidth();
+  const {
+    width: inspectorWidth,
+    minWidth: inspectorMinWidth,
+    maxWidth: inspectorMaxWidth,
+  } = useNativeInspectorWidth();
   const dragPreview = use(NativeInspectorDragPreviewContext);
-  const windowDimensions = useWindowDimensions();
-  const nativeMetrics = useNativeLayoutMetrics();
-  const viewportWidth = nativeMetrics?.width ?? windowDimensions.width;
-  const horizontalSafeArea =
-    (nativeMetrics?.safeArea.left ?? 0) + (nativeMetrics?.safeArea.right ?? 0);
-  const inspectorBounds = nativeInspectorWidthBounds({ viewportWidth, horizontalSafeArea });
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
-  const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
   // Split screens must remain mounted while UIKit animates a detached route away.
@@ -375,11 +368,11 @@ function WorkspaceColumns(
         ? {
             active: dragPreview.active,
             width: dragPreview.width,
-            minWidth: inspectorBounds.minWidth,
-            maxWidth: inspectorBounds.maxWidth,
+            minWidth: inspectorMinWidth,
+            maxWidth: inspectorMaxWidth,
           }
         : undefined,
-    [dragPreview, inspectorBounds.maxWidth, inspectorBounds.minWidth],
+    [dragPreview, inspectorMaxWidth, inspectorMinWidth],
   );
   if (!primary) return null;
   return (
@@ -508,12 +501,6 @@ function WorkspaceColumns(
                       resizeDirection={-1}
                       preview={dividerPreview}
                       onResizeCommit={setNativeInspectorWidth}
-                      onResizeStart={() => {
-                        resizeStartWidth.current = inspectorWidth;
-                      }}
-                      onResizeBy={(delta) =>
-                        setNativeInspectorWidth(resizeStartWidth.current + delta)
-                      }
                     />
                   </View>
                 </View>

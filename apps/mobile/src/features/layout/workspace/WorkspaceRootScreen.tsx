@@ -106,7 +106,7 @@ function WorkspaceRootContent() {
     (layout.usesSplitView ||
       deviceType === "pad" ||
       (nativeMetrics !== null && nativeMetrics.verticalBarEdge !== "none"));
-  const width = Math.round(columnMetrics?.width ?? windowWidth);
+  const width = columnMetrics?.width ?? windowWidth;
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const workspace = useWorkspaceTabs()!;

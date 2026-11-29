@@ -61,8 +61,8 @@ import {
   deriveWorkspacePaneLayout,
   isPrimarySidebarPinned,
   isWorkspaceListPath,
-  INSPECTOR_MIN_MAIN_WIDTH,
   nativeInspectorColumnWidth,
+  nativeInspectorWidthBounds,
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -304,6 +304,16 @@ function AdaptiveWorkspaceLayoutContent(
   const inspectorWidthFor = (fraction: number) =>
     nativeInspectorColumnWidth({ viewportWidth, horizontalSafeArea, fraction });
   const nativeInspectorWidth = inspectorWidthFor(nativeInspectorWidthFraction);
+  const { minWidth: nativeInspectorMinWidth, maxWidth: nativeInspectorMaxWidth } =
+    nativeInspectorWidthBounds({ viewportWidth, horizontalSafeArea });
+  const nativeInspectorWidthValue = useMemo(
+    () => ({
+      width: nativeInspectorWidth,
+      minWidth: nativeInspectorMinWidth,
+      maxWidth: nativeInspectorMaxWidth,
+    }),
+    [nativeInspectorWidth, nativeInspectorMinWidth, nativeInspectorMaxWidth],
+  );
   const [fileInspectorPreferredWidth, setFileInspectorPreferredWidth] = useState<number | null>(
     null,
   );
@@ -421,15 +431,6 @@ function AdaptiveWorkspaceLayoutContent(
     workspaceInspector?.active === true &&
     workspaceInspector.routeKey === inspectorSheetRoute;
   const inspectorActive = workspaceInspector?.active ?? false;
-  const nativeInspectorSuppressesSidebar =
-    nativeWorkspace &&
-    layout.listPaneWidth !== null &&
-    width -
-      horizontalSafeArea -
-      layout.listPaneWidth -
-      (layout.listPaneGap ?? 0) -
-      nativeInspectorWidth <
-      INSPECTOR_MIN_MAIN_WIDTH;
   const panes = useMemo(
     () =>
       deriveWorkspacePaneLayout({
@@ -443,10 +444,10 @@ function AdaptiveWorkspaceLayoutContent(
         auxiliaryPanePreferredVisible:
           !workspacePage && inspectorActive && fileInspectorPreferredVisible,
         auxiliaryPanePreferredWidth: fileInspectorPreferredWidth ?? undefined,
-        nativeInspectorSuppressesSidebar,
+        nativeInspectorWidth,
       }),
     [
-      nativeInspectorSuppressesSidebar,
+      nativeInspectorWidth,
       horizontalSafeArea,
       fileInspectorPreferredVisible,
       fileInspectorPreferredWidth,
@@ -1021,7 +1022,7 @@ function AdaptiveWorkspaceLayoutContent(
         savedFilters={props.savedThreadListFilters}
       >
         <AdaptiveWorkspaceContext value={contextValue}>
-          <NativeInspectorWidthContext value={nativeInspectorWidth}>
+          <NativeInspectorWidthContext value={nativeInspectorWidthValue}>
             <WorkspacePaneStateContext value={paneState}>
               <NativeWorkspaceInspectorContext value={nativeWorkspaceInspectorValue}>
                 {props.children}
