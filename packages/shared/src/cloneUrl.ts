@@ -92,11 +92,19 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
 }
 
 /**
- * Git sends SCP paths verbatim. For folder suggestions, strip a pasted query in the last
- * segment. A query containing slashes needs a `.git` suffix before the `?key=`.
+ * Git sends SCP paths verbatim. For folder suggestions, recognize pasted `ref=` queries
+ * even when the ref contains slashes. For other keys, prefer a later `.git` leaf over
+ * interpreting part of a parent directory as a query.
  */
 export function withoutScpQuery(path: string): string {
-  return path.replace(/(?:\?[^/]*\/*|(?<=\.git)\?[^/=]*=.*)$/, "");
+  const withoutRef = path.replace(/\?ref=.*$/, "");
+  if (withoutRef !== path) return withoutRef;
+
+  const withoutTrailingQuery = path.replace(/\?[^/]*\/*$/, "");
+  if (/\.git\/*$/i.test(withoutTrailingQuery)) return withoutTrailingQuery;
+
+  const queryAfterGitSuffix = /(?<=\.git\/*)\?[^/=]*=.*$/i.exec(path);
+  return queryAfterGitSuffix ? path.slice(0, queryAfterGitSuffix.index) : withoutTrailingQuery;
 }
 
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
