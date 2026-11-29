@@ -189,9 +189,13 @@ function resolveShareableWebAppBaseUrl(): string {
 
 export function TeamsSettings({
   onboarding = false,
+  onInitializingChange,
+  onInitialized,
   initialEnvironmentId = null,
 }: {
   readonly onboarding?: boolean;
+  readonly onInitializingChange?: (initializing: boolean) => void;
+  readonly onInitialized?: () => void;
   readonly initialEnvironmentId?: EnvironmentId | null;
 }) {
   const gt = useGT();
@@ -341,6 +345,7 @@ export function TeamsSettings({
       return;
     }
     setInitializing(true);
+    onInitializingChange?.(true);
     const result = await runInitialize({
       environmentId: selectedEnvironmentId,
       input: {
@@ -349,7 +354,9 @@ export function TeamsSettings({
       },
     });
     setInitializing(false);
+    onInitializingChange?.(false);
     if (result._tag === "Success") {
+      onInitialized?.();
       setTeamNameInput("");
       setOwnerPseudoInput("");
       setMyPseudoDraft(null);

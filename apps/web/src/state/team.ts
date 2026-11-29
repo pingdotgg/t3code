@@ -1,9 +1,8 @@
+import { resolveThreadTeamContext } from "../components/team/threadTeamContext";
 import { useAtomValue } from "@effect/atom-react";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   canCurrentMemberChangeThreadView,
-  canCurrentMemberLeaveThreadNote,
-  canCurrentMemberResolveThreadNotes,
   canCurrentMemberToggleThreadLock,
   createTeamEnvironmentAtoms,
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -19,7 +18,6 @@ import {
   resolveTeamThreadAcceptedNotes,
   resolveTeamThreadCreatorPseudo,
   resolveTeamThreadEnvironmentAccessForClient,
-  resolveTeamThreadNotes,
   resolveTeamThreadPendingNotes,
   resolveTeamThreadPostPermission,
   resolveTeamThreadTurnControls,
@@ -618,83 +616,7 @@ export function useTeamThreadContext(input: {
     | undefined;
 }): ResolvedThreadTeamContext {
   const teamStates = useTeamStatesByEnvironment();
-  const directState = teamStates.get(input.environmentId) ?? null;
-  if (directState !== null && directState.team !== null) {
-    const envAccess = resolveTeamThreadEnvironmentAccessForClient({
-      teamState: directState,
-      threadId: input.threadId,
-      viewingOnLocalExecutionEnvironment: false,
-    });
-    const notes = resolveTeamThreadNotes({ teamState: directState, threadId: input.threadId });
-    return {
-      teamEnvironmentId: input.environmentId,
-      teamState: directState,
-      isViewingOnLocalExecutionEnvironment: false,
-      envAccess,
-      canLeaveNote: canCurrentMemberLeaveThreadNote({
-        teamState: directState,
-        threadId: input.threadId,
-      }),
-      canResolveNotes: canCurrentMemberResolveThreadNotes({
-        teamState: directState,
-        threadId: input.threadId,
-        viewingOnLocalExecutionEnvironment: false,
-      }),
-      notes,
-      pendingNotes: resolveTeamThreadPendingNotes({
-        teamState: directState,
-        threadId: input.threadId,
-      }),
-      acceptedNotes: resolveTeamThreadAcceptedNotes({
-        teamState: directState,
-        threadId: input.threadId,
-      }),
-    };
-  }
-  const assignment = resolveProjectTeamAssignment({ project: input.project, teamStates });
-  if (assignment !== null) {
-    const envAccess = resolveTeamThreadEnvironmentAccessForClient({
-      teamState: assignment.teamState,
-      threadId: input.threadId,
-      viewingOnLocalExecutionEnvironment: true,
-    });
-    const notes = resolveTeamThreadNotes({
-      teamState: assignment.teamState,
-      threadId: input.threadId,
-    });
-    return {
-      teamEnvironmentId: assignment.teamEnvironmentId,
-      teamState: assignment.teamState,
-      isViewingOnLocalExecutionEnvironment: true,
-      envAccess,
-      canLeaveNote: false,
-      canResolveNotes: canCurrentMemberResolveThreadNotes({
-        teamState: assignment.teamState,
-        threadId: input.threadId,
-        viewingOnLocalExecutionEnvironment: true,
-      }),
-      notes,
-      pendingNotes: resolveTeamThreadPendingNotes({
-        teamState: assignment.teamState,
-        threadId: input.threadId,
-      }),
-      acceptedNotes: resolveTeamThreadAcceptedNotes({
-        teamState: assignment.teamState,
-        threadId: input.threadId,
-      }),
-    };
-  }
-  return {
-    teamEnvironmentId: null,
-    teamState: EMPTY_TEAM_ENVIRONMENT_STATE,
-    isViewingOnLocalExecutionEnvironment: false,
-    envAccess: TEAM_THREAD_ENV_ACCESS_ALLOWED,
-    canLeaveNote: false,
-    canResolveNotes: false,
-    notes: EMPTY_NOTES,
-    pendingNotes: EMPTY_NOTES,
-    acceptedNotes: EMPTY_NOTES,
-  };
+  return resolveThreadTeamContext({ ...input, teamStates });
 }
 
 export function readTeamThreadNotesForSend(input: {

@@ -8,6 +8,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { IssueTemplateList } from "@t3tools/contracts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -238,6 +239,38 @@ const decodeBody = Schema.decodeUnknownSync(
 );
 
 describe("GitHubIssueTracker", () => {
+  it.effect("uses the pinned member for issue service GraphQL viewer calls", () =>
+    Effect.gen(function* () {
+      const headers: Array<string | undefined> = [];
+      const api = yield* GitHubIssueTracker.make.pipe(
+        Effect.provide(
+          transport(
+            HttpClient.make((request) => {
+              headers.push(request.headers.authorization);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(JSON.stringify({ data: { viewer: { login: "alice" } } }), {
+                    headers: { "content-type": "application/json" },
+                  }),
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+      yield* api.getViewer({ cwd: "/repo", host: "github.localhost:12345" }).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.localhost:12345",
+          token: Redacted.make("alice"),
+          credentialFingerprint: "alice",
+          apiBaseUrl: "http://github.localhost:12345",
+        }),
+      );
+      expect(headers).toEqual(["Bearer alice"]);
+    }),
+  );
+
   it.effect("reads only the fields needed to link a GitHub issue and rejects missing issues", () =>
     Effect.gen(function* () {
       const requests: unknown[] = [];

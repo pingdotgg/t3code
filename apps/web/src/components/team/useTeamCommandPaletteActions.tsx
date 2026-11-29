@@ -104,7 +104,7 @@ export function useTeamCommandPaletteActions(
   const items: CommandPaletteActionItem[] = [];
   const workspaces = useWorkspaceTeams();
   const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
-  if (workspaces.length > 0) {
+  if (workspaces.length + (personalEnabled ? 1 : 0) >= 2) {
     for (const workspace of [
       ...(personalEnabled ? [{ id: null, name: "me" }] : []),
       ...workspaces,

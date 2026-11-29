@@ -227,7 +227,16 @@ function runAgent(): void {
       });
     });
   const sleep = (ms: number, signal: AbortSignal, limit = MAX_RECORDED_DELAY_MS) =>
-    untilAbort(new Promise((resolve) => setTimeout(resolve, Math.min(ms, limit))), signal);
+    new Promise<void>((resolve) => {
+      if (signal.aborted) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.min(ms, limit));
+      signal.addEventListener("abort", done, { once: true });
+    });
 
   const playTurn = async (
     sessionId: string,

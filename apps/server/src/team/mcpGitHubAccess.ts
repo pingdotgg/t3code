@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as TeamService from "./TeamService.ts";
@@ -23,24 +24,33 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
     const scope = Option.getOrUndefined(context);
     const team = yield* Effect.serviceOption(TeamService.TeamService);
     const configured = Option.isSome(team) && (yield* team.value.isTeamConfigured());
+    const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+    const marker =
+      scope?.thread !== undefined && Option.isSome(broker)
+        ? yield* broker.value.resolveMcpContext(scope.thread.threadId)
+        : null;
     if (
       !configured &&
       scope?.thread?.actingMemberId === undefined &&
-      scope?.thread?.teamAutomation === undefined
+      scope?.thread?.teamAutomation === undefined &&
+      marker === null
     )
       return null;
     const authorKind =
-      scope?.thread?.teamAutomation === undefined
-        ? ("member" as const)
-        : ("team_automation" as const);
+      scope?.thread?.teamAutomation !== undefined
+        ? ("team_automation" as const)
+        : !configured && scope?.thread?.actingMemberId === undefined && marker !== null
+          ? marker.authorKind
+          : ("member" as const);
     const memberId =
       scope?.thread?.actingMemberId ??
       (scope?.client !== undefined && Option.isSome(team)
         ? Option.getOrNull(
             yield* team.value.resolveMemberIdForSession(AuthSessionId.make(scope.client.sessionId)),
           )
-        : null);
-    const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+        : !configured
+          ? (marker?.authorMemberId ?? null)
+          : null);
     const credential = Option.isNone(broker)
       ? null
       : yield* broker.value.resolveMcpCredential({
@@ -62,6 +72,8 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
     const needsReconnect = Option.isSome(record) && record.value.needsReconnect === true;
     return {
       credential,
+      threadId: scope?.thread?.threadId ?? null,
+      authorMemberId: memberId,
       authorKind,
       needsReconnect,
       hint: needsReconnect
@@ -74,7 +86,7 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
 );
 
 export function githubHost(apiBaseUrl: string) {
-  const host = new URL(apiBaseUrl).host.toLowerCase();
+  const host = new URL(apiBaseUrl).hostname.toLowerCase();
   return host === "api.github.com"
     ? "github.com"
     : host.startsWith("api.") && host.endsWith(".ghe.com")
@@ -100,6 +112,10 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
     };
     const run = effect.pipe(
       Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned),
+      Effect.provideService(
+        SourceControlRateLimit.CredentialScope,
+        `team:${pinned.credentialFingerprint}`,
+      ),
     );
     if (!gitPush) return yield* run;
     return yield* Effect.scoped(
@@ -112,36 +128,33 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
           });
         const fs = fsOption.value;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-team-mcp-git-" });
-        const platform = yield* HostProcess.Platform;
-        const askpass = `${directory}/askpass${platform === "win32" ? ".cmd" : ""}`;
-        const script = `${directory}/askpass.cjs`;
+        const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+        if (Option.isNone(broker) || resolved.threadId === null)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Team GitHub pushes require an active team turn.",
+          });
+        const brokerEnv = yield* broker.value.prepareMcpGitEnvironment({
+          threadId: resolved.threadId,
+          authorKind: resolved.authorKind,
+          authorMemberId: resolved.authorMemberId,
+        });
+        const askpass = brokerEnv.GIT_ASKPASS;
         const emptyConfig = `${directory}/gitconfig`;
+        const emptyNetrc = `${directory}/.netrc`;
         yield* fs.writeFileString(emptyConfig, "");
+        yield* fs.writeFileString(emptyNetrc, "");
         const allowedOrigin = TeamGitHubBroker.deriveAllowedGitOrigin(cred.apiBaseUrl)?.origin;
-        const executable = yield* HostProcess.ExecutablePath;
-        yield* fs.writeFileString(
-          script,
-          `#!${executable}
-const match = /^\\s*(username|password)\\s+for\\s+['"]?([a-zA-Z][a-zA-Z0-9+.-]*:\\/\\/[^'"\\s]+)['"]?\\s*:?\\s*$/i.exec(process.argv[2] || "");
-if (!match) process.exit(1);
-try { if (new URL(match[2]).origin !== process.env.T3_TEAM_MCP_GITHUB_ORIGIN) process.exit(1); } catch { process.exit(1); }
-process.stdout.write((match[1].toLowerCase() === "username" ? "x-access-token" : process.env.T3_TEAM_MCP_GITHUB_TOKEN || "") + "\\n");
-`,
-        );
-        yield* fs.writeFileString(
-          askpass,
-          platform === "win32"
-            ? `@echo off\r\n"${executable}" "${script}" "%~1"\r\n`
-            : `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' '${script.replaceAll("'", "'\\''")}' "$@"\n`,
-        );
-        yield* fs.chmod(askpass, 0o700);
         const host = yield* HostProcess.Environment;
         const env: NodeJS.ProcessEnv = Object.fromEntries(
           Object.keys(host)
-            .filter((key) => /^(GH_|GITHUB_|GIT_)/i.test(key))
+            .filter((key) => /^(GH_|GITHUB_|GIT_|T3_TEAM_.*TOKEN)|^(NETRC|CURL_NETRC)$/i.test(key))
             .map((key) => [key, undefined]),
         );
         Object.assign(env, {
+          ...brokerEnv,
+          NETRC: emptyNetrc,
+          CURL_NETRC: emptyNetrc,
           HOME: directory,
           USERPROFILE: directory,
           XDG_CONFIG_HOME: directory,
@@ -155,17 +168,15 @@ process.stdout.write((match[1].toLowerCase() === "username" ? "x-access-token" :
           GIT_CONFIG_VALUE_0: "",
           GIT_CONFIG_KEY_1: "http.extraHeader",
           GIT_CONFIG_VALUE_1: "",
-          GIT_CONFIG_KEY_2: `url.https://${pinned.host}/.insteadOf`,
+          GIT_CONFIG_KEY_2: `url.${allowedOrigin}/.insteadOf`,
           GIT_CONFIG_VALUE_2: `git@${pinned.host}:`,
-          GIT_CONFIG_KEY_3: `url.https://${pinned.host}/.insteadOf`,
+          GIT_CONFIG_KEY_3: `url.${allowedOrigin}/.insteadOf`,
           GIT_CONFIG_VALUE_3: `ssh://git@${pinned.host}/`,
           GIT_CONFIG_KEY_4: `http.${allowedOrigin}/.extraHeader`,
           GIT_CONFIG_VALUE_4: "",
           GIT_CONFIG_KEY_5: "core.askPass",
           GIT_CONFIG_VALUE_5: askpass,
           GIT_SSH_COMMAND: "false",
-          T3_TEAM_MCP_GITHUB_ORIGIN: allowedOrigin,
-          T3_TEAM_MCP_GITHUB_TOKEN: cred.token,
           GIT_AUTHOR_NAME: cred.githubName || cred.githubLogin,
           GIT_COMMITTER_NAME: cred.githubName || cred.githubLogin,
           GIT_AUTHOR_EMAIL: cred.githubEmail || `${cred.githubLogin}@users.noreply.github.com`,
@@ -205,8 +216,21 @@ const PINNED_TOOLS = new Set([
   "link_issue",
   "link_pull_request",
   "link_pull_requests",
+  "read_pull_request_guide",
 ]);
-export const pinTeamGitHubTool = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
-  PINNED_TOOLS.has(name)
+const DETACHED_GITHUB_TOOLS = new Set(["watch_pull_request", "write_pull_request_guides"]);
+export const pinTeamGitHubTool = Effect.fn("TeamMcpGitHubAccess.pinTool")(function* <A, E, R>(
+  name: string,
+  effect: Effect.Effect<A, E, R>,
+) {
+  if (DETACHED_GITHUB_TOOLS.has(name) && (yield* resolveTeamTurnGitHubCredential()) !== null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "Background GitHub polling and review-guide generation are unavailable in team agent turns. Use pull_request_read and ci_logs with your turn's GitHub account.",
+    });
+  }
+  return yield* PINNED_TOOLS.has(name)
     ? withTeamTurnGitHubCredential(effect, name === "pull_request_create")
     : effect;
+});

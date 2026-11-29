@@ -2175,7 +2175,7 @@ const make = Effect.gen(function* () {
       updatedAt: nowIso,
     };
 
-    const defaultEnvironment = yield* withMembershipMutationGate(
+    const { defaultEnvironment, seededAssets } = yield* withMembershipMutationGate(
       withRemoteRevocationBarrier(
         Effect.gen(function* () {
           yield* repository
@@ -2206,22 +2206,24 @@ const make = Effect.gen(function* () {
                   ),
               }),
             );
-          if (Option.isSome(assetsRepositoryOption)) {
-            const validated = yield* validateTeamPrepromptPayload(DEFAULT_GITHUB_PREPROMPT).pipe(
-              Effect.mapError(toInternalError),
-            );
-            yield* assetsRepositoryOption.value
-              .upsertPreprompt({
-                ...DEFAULT_GITHUB_PREPROMPT,
-                id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-                teamId,
-                contentHash: validated.contentHash,
-                updatedByMemberId: ownerId,
-                now: nowIso,
+          const seededAssets = Option.isSome(assetsRepositoryOption)
+            ? yield* Effect.gen(function* () {
+                const validated = yield* validateTeamPrepromptPayload(
+                  DEFAULT_GITHUB_PREPROMPT,
+                ).pipe(Effect.mapError(toInternalError));
+                return yield* assetsRepositoryOption.value
+                  .upsertPreprompt({
+                    ...DEFAULT_GITHUB_PREPROMPT,
+                    id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+                    teamId,
+                    contentHash: validated.contentHash,
+                    updatedByMemberId: ownerId,
+                    now: nowIso,
+                  })
+                  .pipe(Effect.mapError(toInternalError));
               })
-              .pipe(Effect.mapError(toInternalError));
-          }
-          return yield* ensureDefaultEnvironmentForTeam(team);
+            : null;
+          return { defaultEnvironment: yield* ensureDefaultEnvironmentForTeam(team), seededAssets };
         }),
       ),
     );
@@ -2229,6 +2231,14 @@ const make = Effect.gen(function* () {
     yield* publish({ version: 1, type: "teamUpdated", payload: team });
     yield* publish({ version: 1, type: "memberUpserted", payload: owner });
     yield* publish({ version: 1, type: "environmentUpserted", payload: defaultEnvironment });
+    if (seededAssets !== null) {
+      yield* publish({ version: 1, type: "prepromptUpserted", payload: seededAssets.preprompt });
+      yield* publish({
+        version: 1,
+        type: "assetsUpdated",
+        payload: { teamId: team.id, revision: NonNegativeInt.make(seededAssets.revision) },
+      });
+    }
     yield* publishAccessChange({ type: "workspace" });
 
     return { team, owner } satisfies TeamInitializeResult;

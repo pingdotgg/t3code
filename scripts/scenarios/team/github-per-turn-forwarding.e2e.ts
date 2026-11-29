@@ -4,12 +4,17 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  parseTeamJoinLink,
+  makeTeamProviderInstanceId,
+} from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { rpcClient, runPromise } from "../t3.ts";
+import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import {
   confirmDestructiveActionDialog,
@@ -98,10 +103,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 
     const githubStatus = await mcpCall("github_status");
     const githubSearch = await mcpCall("github_search", { query: "auth", repository: "org/repo", kind: "issue", state: "open", limit: 3 });
-    const remote = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim();
-    const pullRequestRead = await mcpCall("pull_request_read", { host: new URL(remote).host, repository: "org/repo", number: 1 });
+    const pullRequestRead = await mcpCall("pull_request_read", { repository: "org/repo", number: 1 });
     const listIssues = await mcpCall("list_issues", { query: "auth" });
-    const ciLogs = await mcpCall("ci_logs", { repository: "org/repo", number: 1 });
+    const ciLogs = await mcpCall("ci_logs", { repository: "org/repo", number: 2 });
     const filePath = join(process.cwd(), "turn-" + turnNum + ".txt");
     writeFileSync(filePath, "turn " + turnNum + " pid=" + process.pid + "\\n", "utf8");
 
@@ -312,7 +316,10 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const projectDir = await topology.teamServer.project(
     "team-github-repo",
     { "README.md": "# Team GitHub M7\n" },
-    { gitOriginUrl: fakeGitHub.repoUrl },
+    {
+      gitOriginUrl: fakeGitHub.repoUrl,
+      gitConfiguredOriginUrl: "https://github.localhost/org/repo.git",
+    },
   );
   const probeScriptPath = NodePath.join(topology.teamServer.home, "github-probe-acp.mjs");
   NodeFS.writeFileSync(probeScriptPath, GITHUB_PROBE_ACP, "utf8");
@@ -364,6 +371,58 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await expect
     .poll(() => alice.page.getByTestId("team-preprompts-list").textContent())
     .toContain("GitHub access via T3 Code tools");
+
+  await openTeamInviteForm(alice.page);
+  await alice.page.getByTestId("team-invite-role-select").click();
+  await alice.page.getByRole("option", { name: "Owner", exact: true }).click();
+  await alice.page.getByTestId("team-invite-pseudo-input").fill("probe-setup");
+  await alice.page.getByTestId("team-invite-create").click();
+  await expect
+    .poll(() => alice.page.getByTestId("team-invite-weblink").inputValue())
+    .toContain("pseudo=probe-setup");
+  const setupInvite = parseTeamJoinLink(
+    await alice.page.getByTestId("team-invite-weblink").inputValue(),
+  );
+  const setupSession = await alice.page.request.post(
+    `${topology.teamServer.origin}/api/team/invites/redeem`,
+    { data: { token: setupInvite!.token, pseudo: "probe-setup" } },
+  );
+  expect(setupSession.status()).toBe(200);
+  const { accessToken } = (await setupSession.json()) as { readonly accessToken: string };
+  await runPromise(
+    Effect.gen(function* () {
+      const client = yield* rpcClientForToken(topology.teamServer.origin, accessToken);
+      const state = yield* client["team.getState"]({});
+      if (state.team === null) throw new Error("Missing team");
+      yield* client["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "GitHub Probe",
+        deliveryStrategy: "remote-only",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+        enabled: true,
+      });
+      yield* client["server.updateSettings"]({
+        patch: {
+          defaultModelSelection: {
+            instanceId: makeTeamProviderInstanceId(state.team.id, probeInstanceId),
+            model: "default",
+          },
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
+  await alice.open("/settings/projects");
+  await alice.page
+    .getByRole("button", { name: /team-github-repo/i })
+    .first()
+    .click();
+  await alice.page.getByTestId("project-team-select").click();
+  await alice.page.getByRole("option", { name: "Acme GitHub M7", exact: true }).click();
+  await expect
+    .poll(() => alice.page.getByTestId("project-team-select").textContent())
+    .toContain("Acme GitHub M7");
+  await alice.open("/settings/teams");
 
   const bobJoinLink = await createInviteAndJoin({
     inviter: alice,
@@ -489,6 +548,25 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   expect(searchQuery).toContain("repo:org/repo");
   expect(searchQuery).toContain("is:issue");
   expect(searchQuery).toContain("is:open");
+  const aliceGraphql = fakeGitHub.apiRequests().filter((request) => request.url === "/graphql");
+
+  expect(
+    aliceGraphql.some((request) => request.body.includes("PullRequest")),
+    JSON.stringify({
+      pr: turn1.pullRequestRead,
+      ci: turn1.ciLogs,
+      issue: turn1.listIssues,
+      paths: fakeGitHub.apiRequests().map((request) => request.url),
+    }),
+  ).toBe(true);
+  expect(aliceGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
+  expect(
+    aliceGraphql.some(
+      (request) =>
+        (JSON.parse(request.body) as { variables?: { number?: number } }).variables?.number === 2,
+    ),
+  ).toBe(true);
+  expect(aliceGraphql.every((request) => request.token === fakeGitHub.tokens.alice)).toBe(true);
   expect(turn1.promptText).toContain("github_status");
   expect(turn1.promptText).toContain("github_search");
   expect(turn1.hasStaticGhToken).toBe(false);
@@ -568,6 +646,19 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
       .filter((request) => request.url.startsWith("/search/issues"))
       .map((request) => request.token),
   ).toEqual([fakeGitHub.tokens.alice, fakeGitHub.tokens.bob]);
+  const bobGraphql = fakeGitHub
+    .apiRequests()
+    .filter((request) => request.url === "/graphql")
+    .slice(aliceGraphql.length);
+  expect(bobGraphql.some((request) => request.body.includes("PullRequest"))).toBe(true);
+  expect(bobGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
+  expect(
+    bobGraphql.some(
+      (request) =>
+        (JSON.parse(request.body) as { variables?: { number?: number } }).variables?.number === 2,
+    ),
+  ).toBe(true);
+  expect(bobGraphql.every((request) => request.token === fakeGitHub.tokens.bob)).toBe(true);
   expect(turn2.pid).not.toBe(turn1.pid);
   expect(turn2.hasStaticGhToken).toBe(false);
   expect(turn2.hasStaticGitHubToken).toBe(false);

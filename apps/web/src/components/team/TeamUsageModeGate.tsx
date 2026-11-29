@@ -49,6 +49,7 @@ export function TeamUsageModeGate({
   const [knownTeams, setKnownTeams] = useState({
     snapshotKey: teamSnapshotKey,
     environmentIds: new Set([...teamStates].flatMap(([id, state]) => (state.team ? [id] : []))),
+    resolvedEnvironmentIds: new Set(teamStates.keys()),
   });
   if (knownTeams.snapshotKey !== teamSnapshotKey) {
     const environmentIds = new Set(knownTeams.environmentIds);
@@ -56,10 +57,14 @@ export function TeamUsageModeGate({
       if (state.team) environmentIds.add(id);
       else environmentIds.delete(id);
     }
-    setKnownTeams({ snapshotKey: teamSnapshotKey, environmentIds });
+    setKnownTeams({
+      snapshotKey: teamSnapshotKey,
+      environmentIds,
+      resolvedEnvironmentIds: new Set([...knownTeams.resolvedEnvironmentIds, ...teamStates.keys()]),
+    });
   }
   const pendingInvite = useAtomValue(teamJoinDialogRequestAtom);
-  const { environments } = useEnvironments();
+  const { environments, isReady = true } = useEnvironments();
   const [mode, setMode] = useState<"join" | "create">("join");
   const [inviteLink, setInviteLink] = useState("");
   const [addingServer, setAddingServer] = useState(false);
@@ -67,6 +72,7 @@ export function TeamUsageModeGate({
   const [saving, setSaving] = useState(false);
   const [joining, setJoining] = useState(false);
   const choose = async (personalWorkspaceEnabled: boolean) => {
+    setError(null);
     setSaving(true);
     try {
       await updateClientSettings({
@@ -77,9 +83,8 @@ export function TeamUsageModeGate({
       setError(
         gt("Could not save your choice. Please try again.", { $id: "team.usage.saveError" }),
       );
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
   if (
     !hydrated ||
@@ -88,6 +93,18 @@ export function TeamUsageModeGate({
   )
     return null;
   const unconfigured = settings.usageModeConfiguredAt === null;
+  const loadingTeamConnections =
+    !isReady ||
+    environments.some(
+      (environment) =>
+        !knownTeams.resolvedEnvironmentIds.has(environment.environmentId) &&
+        (environment.connection.phase === "connecting" ||
+          (environment.connection.phase === "reconnecting" &&
+            (environment.connection.error === null ||
+              environment.connection.awaitingApproval === true)) ||
+          (environment.connection.phase === "connected" &&
+            !teamStates.has(environment.environmentId))),
+    );
   const reconnectingTeam = environments.some(
     (environment) =>
       knownTeams.environmentIds.has(environment.environmentId) &&
@@ -96,7 +113,10 @@ export function TeamUsageModeGate({
   if (
     !unconfigured &&
     !joining &&
-    (settings.personalWorkspaceEnabled || teams.length > 0 || reconnectingTeam)
+    (settings.personalWorkspaceEnabled ||
+      teams.length > 0 ||
+      reconnectingTeam ||
+      loadingTeamConnections)
   )
     return null;
   const parsed = parseTeamJoinLink(inviteLink);
@@ -197,7 +217,14 @@ export function TeamUsageModeGate({
                   <Button variant="outline" onClick={() => setAddingServer(true)}>
                     {gt("Connect to a Team Server", { $id: "team.usage.connectServer" })}
                   </Button>
-                  <TeamsSettings onboarding />
+                  <TeamsSettings
+                    onboarding
+                    onInitializingChange={setJoining}
+                    onInitialized={() => {
+                      closeTeamJoinDialog();
+                      void navigate({ to: "/" });
+                    }}
+                  />
                   <AddEnvironmentDialog
                     open={addingServer}
                     onOpenChange={setAddingServer}

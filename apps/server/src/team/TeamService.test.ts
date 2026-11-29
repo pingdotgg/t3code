@@ -141,6 +141,16 @@ describe("TeamService", () => {
         const sessions = yield* SessionStore.SessionStore;
 
         const ownerSession = yield* sessions.issue({ subject: "owner-browser" });
+        const subscribed = yield* Deferred.make<void>();
+        const initializationEvents = yield* team.streamState(ownerSession.sessionId).pipe(
+          Stream.tap((event) =>
+            event.type === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "assetsUpdated"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(subscribed);
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
           payload: { name: "Acme Engineering", ownerPseudo: "Alice" },
@@ -155,6 +165,17 @@ describe("TeamService", () => {
           }),
         ]);
 
+        const published = yield* Fiber.join(initializationEvents);
+        expect(published).toContainEqual({
+          version: 1,
+          type: "prepromptUpserted",
+          payload: seeded?.[0],
+        });
+        expect(published).toContainEqual({
+          version: 1,
+          type: "assetsUpdated",
+          payload: { teamId: init.team.id, revision: 1 },
+        });
         expect(init.team.name).toBe("Acme Engineering");
         expect(init.owner.pseudo).toBe("Alice");
         expect(init.owner.role).toBe("owner");

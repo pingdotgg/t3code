@@ -1112,7 +1112,12 @@ export const make = Effect.gen(function* () {
         input.repository === undefined
           ? yield* api.credential(host)
           : yield* appAccess.credentialFor(host, input.repository);
-      const credential = { host, token, credentialFingerprint: key };
+      const credential = {
+        ...(yield* GitHubRequestPolicy.PinnedGitHubCredential),
+        host,
+        token,
+        credentialFingerprint: key,
+      };
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const lock = identityLocks.get(key) ?? { gate: Semaphore.makeUnsafe(1), users: 0 };
@@ -1177,14 +1182,13 @@ export const make = Effect.gen(function* () {
     use,
   ) =>
     captureVerifiedCredential(input).pipe(
-      Effect.flatMap(({ host, token, accountId, viewer, credentialFingerprint }) =>
-        use({ accountId, viewer, credentialFingerprint }).pipe(
-          Effect.provideService(SourceControlRateLimit.CredentialScope, credentialFingerprint),
-          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-            host,
-            token,
-            credentialFingerprint,
-          }),
+      Effect.flatMap(({ accountId, viewer, ...credential }) =>
+        use({ accountId, viewer, credentialFingerprint: credential.credentialFingerprint }).pipe(
+          Effect.provideService(
+            SourceControlRateLimit.CredentialScope,
+            credential.credentialFingerprint,
+          ),
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, credential),
         ),
       ),
     );
@@ -1382,6 +1386,7 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
+    const inherited = yield* GitHubRequestPolicy.PinnedGitHubCredential;
     const { token, fingerprint } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
@@ -1394,6 +1399,7 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          ...inherited,
           host,
           token,
           credentialFingerprint: fingerprint,

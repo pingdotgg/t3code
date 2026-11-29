@@ -1,9 +1,9 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, McpCapabilityUnavailableError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 const shared = {
-  failure: OrchestratorMcpFailure,
+  failure: Schema.Union([OrchestratorMcpFailure, McpCapabilityUnavailableError]),
   failureMode: "return" as const,
   dependencies: [McpInvocationContext.McpInvocationContext],
 };

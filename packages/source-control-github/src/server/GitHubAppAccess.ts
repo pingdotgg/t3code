@@ -203,6 +203,8 @@ export const make = Effect.gen(function* () {
   const credentialFor: GitHubAppAccess["Service"]["credentialFor"] = Effect.fn(
     "GitHubAppAccess.credentialFor",
   )(function* (host, repository) {
+    if ((yield* GitHubRequestPolicy.PinnedGitHubCredential) !== null)
+      return yield* api.credential(host);
     // Pinned work cannot be handed on, so only confirmed app access keeps the app credential.
     if ((yield* coverageFor(host, repository)) === "covered") return yield* api.credential(host);
     return yield* api

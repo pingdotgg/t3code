@@ -45,6 +45,7 @@ export interface RecordedBrowserNotification {
 
 export interface TeamProjectOptions {
   readonly gitOriginUrl?: string;
+  readonly gitConfiguredOriginUrl?: string;
 }
 
 export interface TeamMemberHandle {
@@ -1084,7 +1085,11 @@ export async function startTeamTopology(input: {
           const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
           const author = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
           yield* git(["init", "--quiet", "--initial-branch=main"]);
-          yield* git(["remote", "add", "origin", originUrl]);
+          const configuredOrigin = inputProject.options?.gitConfiguredOriginUrl ?? originUrl;
+          yield* git(["remote", "add", "origin", configuredOrigin]);
+          if (configuredOrigin !== originUrl) {
+            yield* git(["config", `url.${originUrl}.insteadOf`, configuredOrigin]);
+          }
           yield* git(["add", "--all"]);
           yield* git([...author, "commit", "--quiet", "--message", "Initial commit"]);
           const client = yield* HttpApiClient.make(EnvironmentHttpApi, {

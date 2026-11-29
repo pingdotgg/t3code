@@ -475,6 +475,46 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect("does not return another credential's cached private issue", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: (input) =>
+              Effect.gen(function* () {
+                const scope = yield* SourceControlRateLimit.CredentialScope;
+                reads.push(scope);
+                if (scope !== "team:alice")
+                  return yield* new IssueTrackerError({
+                    tracker: GITHUB,
+                    operation: "getIssue",
+                    reason: "failed",
+                    detail: "HTTP 404",
+                  });
+                return { ...issue(input.key), body: "Alice's private issue" };
+              }),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      const aliceRead = service
+        .detail(ref)
+        .pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "team:alice"));
+      expect((yield* aliceRead).body).toBe("Alice's private issue");
+      yield* aliceRead;
+      const bob = yield* service
+        .detail(ref)
+        .pipe(
+          Effect.provideService(SourceControlRateLimit.CredentialScope, "team:bob"),
+          Effect.result,
+        );
+      expect(bob._tag).toBe("Failure");
+      expect(reads).toEqual(["team:alice", "team:bob"]);
+    }),
+  );
+
   it.effect("refuses what the tracker did not declare before calling it", () =>
     Effect.gen(function* () {
       let calls = 0;

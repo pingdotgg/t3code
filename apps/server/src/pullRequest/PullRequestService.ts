@@ -175,6 +175,8 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
+const cacheNamespace = (scope: string, routed: string | undefined) =>
+  scope === "" ? routed : JSON.stringify([scope, routed ?? null]);
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
@@ -1250,10 +1252,11 @@ export const make = Effect.gen(function* () {
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, roots] = JSON.parse(key) as [
+      const [host, kind, roots, credentialScope] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
         ReadonlyArray<string>,
+        string,
       ];
       const registered = registry.get(kind);
       if (registered === null) {
@@ -1268,7 +1271,9 @@ export const make = Effect.gen(function* () {
           error: null as PullRequestProviderError | null,
         })),
         Effect.tap((result) =>
-          Effect.map(Clock.currentTimeMillis, (at) => viewersByHost.set(host, { at, result })),
+          Effect.map(Clock.currentTimeMillis, (at) =>
+            viewersByHost.set(JSON.stringify([host, credentialScope]), { at, result }),
+          ),
         ),
         Effect.catch((error) =>
           Effect.succeed({
@@ -1288,16 +1293,17 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const resolveViewers = (
+  const resolveViewers = Effect.fn("PullRequestService.resolveViewers")(function* (
     projects: ReadonlyArray<SupportedProject>,
     viewerRoots: WorkspaceProjects["viewerRoots"],
     options?: { readonly allowPaused: boolean },
-  ) =>
-    Effect.forEach(
+  ) {
+    const credentialScope = yield* SourceControlRateLimit.CredentialScope;
+    return yield* Effect.forEach(
       [...new Set(projects.map(({ host }) => host))],
       (host) =>
         Effect.flatMap(Clock.currentTimeMillis, (now): Effect.Effect<ResolvedViewer> => {
-          const held = viewersByHost.get(host);
+          const held = viewersByHost.get(JSON.stringify([host, credentialScope]));
           if (held !== undefined && now - held.at <= Duration.toMillis(VIEWER_CACHE_TTL)) {
             return Effect.succeed(held.result);
           }
@@ -1306,7 +1312,7 @@ export const make = Effect.gen(function* () {
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
-          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort()]);
+          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), credentialScope]);
           if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
@@ -1330,6 +1336,7 @@ export const make = Effect.gen(function* () {
         }),
       { concurrency: REPOSITORY_CONCURRENCY },
     );
+  });
 
   const matchesRowFilters = (
     item: ProviderChangeRequest,
@@ -1721,7 +1728,11 @@ export const make = Effect.gen(function* () {
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
-    if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
+    if (
+      (yield* routingCredential) === null &&
+      (yield* SourceControlRateLimit.CredentialScope) === "" &&
+      epochCounter === epochAtStart
+    ) {
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
         .map((entry) => [refCacheKey(entry), previewFields(entry)] as const)
@@ -3317,8 +3328,8 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
+  const listCacheKey = (input: PullRequestListInput, credentialScope: string) =>
+    JSON.stringify([
       listingsEpoch,
       input.state,
       input.involvement ?? null,
@@ -3340,15 +3351,18 @@ export const make = Effect.gen(function* () {
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
+      credentialScope,
     ]);
+  const list = Effect.fn("PullRequestService.list")(function* (input: PullRequestListInput) {
+    const key = listCacheKey(input, yield* SourceControlRateLimit.CredentialScope);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    return yield* Cache.get(listCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
         (_cause) => Cache.get(listCache, key),
       ),
     );
-  };
+  });
 
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
@@ -3794,11 +3808,20 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_STATS_CACHE_TTL : Duration.zero),
     },
   );
-  const statsBatchKey = (refs: Iterable<PullRequestRef>) =>
+  const statsBatchKey = (refs: Iterable<CredentialRef>) =>
     JSON.stringify([
       listingsEpoch,
       [...refs]
-        .map((ref) => [ref.projectId, ref.repository, ref.number, refEpoch(ref)] as const)
+        .map(
+          (ref) =>
+            [
+              ref.projectId,
+              ref.repository,
+              ref.number,
+              refEpoch(ref),
+              ref[credentialNamespace] ?? null,
+            ] as const,
+        )
         .toSorted((left, right) =>
           `${left[0]} ${left[1]} ${left[2]}`.localeCompare(`${right[0]} ${right[1]} ${right[2]}`),
         ),
@@ -4085,13 +4108,24 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
         const credential = yield* routingCredential;
+        const scope = yield* SourceControlRateLimit.CredentialScope;
+        const fingerprint = cacheNamespace(scope, credential?.credentialFingerprint);
         return yield* read(
-          credential === null
-            ? ref
-            : { ...ref, [credentialNamespace]: credential.credentialFingerprint },
+          fingerprint === undefined ? ref : { ...ref, [credentialNamespace]: fingerprint },
           ...args,
         );
       });
+
+  const scopedRead =
+    <I extends PullRequestRef, Args extends ReadonlyArray<unknown>, A, E>(
+      read: (input: I, ...args: Args) => Effect.Effect<A, E>,
+    ) =>
+    (input: I, ...args: Args) =>
+      SourceControlRateLimit.CredentialScope.pipe(
+        Effect.flatMap((scope) =>
+          scope === "" ? read(input, ...args) : credentialCached(read)(input, ...args),
+        ),
+      );
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
   const diffFiles = (() => {
@@ -4207,8 +4241,14 @@ export const make = Effect.gen(function* () {
     filterOptions,
     // The local operation owns the span; this wrapper only canonicalizes refs.
     listStats: Effect.fnUntraced(function* (input) {
+      const scope = yield* SourceControlRateLimit.CredentialScope;
       const refs = yield* Effect.forEach(input.refs, (ref) =>
-        canonicalRef(ref).pipe(Effect.option),
+        canonicalRef(ref).pipe(
+          Effect.map((value) =>
+            scope === "" ? value : { ...value, [credentialNamespace]: scope },
+          ),
+          Effect.option,
+        ),
       );
       return yield* listStats({ ...input, refs: refs.flatMap(Option.toArray) });
     }),
@@ -4240,28 +4280,28 @@ export const make = Effect.gen(function* () {
     servesProject,
     addressedProject,
     preview: credentialCached(preview),
-    threadComments,
+    threadComments: scopedRead(threadComments),
     diff: credentialCached(diff),
-    diffFileContents,
+    diffFileContents: scopedRead(diffFileContents),
     filesViewed: credentialCached(filesViewed),
-    setFilesViewed,
+    setFilesViewed: scopedRead(setFilesViewed),
     changeBreakdown: credentialCached((input) =>
       Cache.get(changeBreakdownCache, refCacheKey(input)),
     ),
-    runAction: runActionAndInvalidate,
-    checkLogs,
-    rerunChecks,
-    update: invalidatedByMutation(update),
-    comment: invalidatedByMutation(comment),
-    updateComment: invalidatedByMutation(updateComment),
-    submitReview: invalidatedByMutation(submitReview),
-    replyToThread: invalidatedByMutation(replyToThread),
-    setThreadResolution: invalidatedByMutation(setThreadResolution),
-    setReaction: invalidatedByMutation(setReaction),
-    reviewerCandidates,
-    requestReviewers: invalidatedByMutation(requestReviewers),
-    labelCandidates,
-    setLabels: invalidatedByMutation(setLabels),
+    runAction: scopedRead(runActionAndInvalidate),
+    checkLogs: scopedRead(checkLogs),
+    rerunChecks: scopedRead(rerunChecks),
+    update: scopedRead(invalidatedByMutation(update)),
+    comment: scopedRead(invalidatedByMutation(comment)),
+    updateComment: scopedRead(invalidatedByMutation(updateComment)),
+    submitReview: scopedRead(invalidatedByMutation(submitReview)),
+    replyToThread: scopedRead(invalidatedByMutation(replyToThread)),
+    setThreadResolution: scopedRead(invalidatedByMutation(setThreadResolution)),
+    setReaction: scopedRead(invalidatedByMutation(setReaction)),
+    reviewerCandidates: scopedRead(reviewerCandidates),
+    requestReviewers: scopedRead(invalidatedByMutation(requestReviewers)),
+    labelCandidates: scopedRead(labelCandidates),
+    setLabels: scopedRead(invalidatedByMutation(setLabels)),
     invalidate,
   });
 });

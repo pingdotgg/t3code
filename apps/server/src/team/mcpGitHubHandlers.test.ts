@@ -65,7 +65,16 @@ describe("team GitHub MCP tools", () => {
         login: "personal",
         authorKind: "personal",
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.provide(NodeCrypto.layer)),
+      const refused = yield* toolkit.handle("github_status", {}).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...invocation(),
+          capabilities: new Set<McpInvocationContext.McpCapability>(),
+        }),
+      );
+      expect(refused.at(-1)?.result).toMatchObject({ _tag: "McpCapabilityUnavailableError" });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect(
@@ -80,6 +89,7 @@ describe("team GitHub MCP tools", () => {
             assertActorIsActiveMember: () => Effect.void,
           }),
           Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
+            resolveMcpContext: () => Effect.succeed(null),
             resolveMcpCredential: (input) =>
               Effect.succeed(
                 connected
@@ -190,6 +200,6 @@ describe("team GitHub MCP tools", () => {
             Effect.provideService(McpInvocationContext.McpInvocationContext, context),
           );
         expect(hits).toHaveLength(2);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.provide(NodeCrypto.layer)),
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

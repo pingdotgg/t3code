@@ -87,6 +87,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -138,6 +139,7 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -176,6 +178,7 @@ it("/compact stays in the slash menu while a turn runs, since a typed command qu
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),

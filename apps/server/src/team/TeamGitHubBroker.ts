@@ -20,7 +20,7 @@ import {
   ThreadId,
   type AuthSessionId,
   type ScheduledTaskId,
-  type ProviderSessionId,
+  ProviderSessionId,
   type TeamGitHubAuthMethod,
   type TeamGitHubIdentity,
   type TeamGitHubRemoteLeaseIssueResponse,
@@ -50,6 +50,8 @@ import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import { localSyncMirroredRunId } from "./TeamLocalSyncService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
 
@@ -1262,6 +1264,7 @@ export class TeamGitHubBrokerStartError extends Schema.TaggedError<TeamGitHubBro
 }
 
 interface SessionBrokerChannel {
+  readonly mcpTurnId?: string;
   readonly token: string;
   readonly providerSessionId: ProviderSessionId;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -1478,6 +1481,15 @@ export interface RequestRemoteTurnLeaseInput {
 export class TeamGitHubBroker extends Context.Service<
   TeamGitHubBroker,
   {
+    readonly prepareMcpGitEnvironment: (input: {
+      readonly threadId: ThreadId;
+      readonly authorKind: TeamGitHubTurnAuthorKind;
+      readonly authorMemberId: TeamMemberId | null;
+    }) => Effect.Effect<Readonly<Record<string, string>>, TeamGitHubBrokerStartError, Scope.Scope>;
+    readonly resolveMcpContext: (threadId: ThreadId) => Effect.Effect<{
+      readonly authorKind: TeamGitHubTurnAuthorKind;
+      readonly authorMemberId: TeamMemberId | null;
+    } | null>;
     readonly resolveMcpCredential: (input: {
       readonly threadId?: ThreadId;
       readonly authorKind: TeamGitHubTurnAuthorKind;
@@ -1572,6 +1584,8 @@ const make = Effect.gen(function* () {
   const hostEnv = yield* HostProcess.Environment;
   const secretsOption = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const teamRepoOption = yield* Effect.serviceOption(TeamRepository.TeamRepository);
+  const assetsRepoOption = yield* Effect.serviceOption(TeamAssetsRepository.TeamAssetsRepository);
+  const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
   const githubRepoOption = yield* Effect.serviceOption(TeamGitHubRepository.TeamGitHubRepository);
   const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
   const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
@@ -1624,7 +1638,29 @@ const make = Effect.gen(function* () {
   });
 
   const channelsRef = yield* Ref.make<ReadonlyMap<string, SessionBrokerChannel>>(new Map());
-  const mcpLeasedThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+  const mcpTeamContexts = yield* Ref.make<
+    ReadonlyMap<
+      ThreadId,
+      {
+        readonly authorKind: TeamGitHubTurnAuthorKind;
+        readonly authorMemberId: TeamMemberId | null;
+      }
+    >
+  >(new Map());
+  const markMcpTeamContext = (input: {
+    readonly threadId: ThreadId;
+    readonly authorKind: TeamGitHubTurnAuthorKind;
+    readonly authorMemberId: TeamMemberId | null;
+  }) =>
+    Ref.update(
+      mcpTeamContexts,
+      (contexts) =>
+        new Map([
+          ...contexts,
+          [input.threadId, { authorKind: input.authorKind, authorMemberId: input.authorMemberId }],
+        ]),
+    );
+  const mcpLeasedTurns = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const activeTurnLeasesRef = yield* Ref.make<ReadonlyMap<string, ActiveTurnLease>>(new Map());
   const remoteLeasesRef = yield* Ref.make<ReadonlyMap<string, IssuedRemoteTurnLease>>(new Map());
   const memberCredGenRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
@@ -1928,12 +1964,99 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const resolveMcpCredential = Effect.fn("TeamGitHubBroker.resolveMcpCredential")(
+    function* (input: {
+      readonly threadId?: ThreadId;
+      readonly authorKind: TeamGitHubTurnAuthorKind;
+      readonly authorMemberId: TeamMemberId | null;
+    }) {
+      const leases = yield* Ref.get(activeTurnLeasesRef);
+      const now = yield* Clock.currentTimeMillis;
+      // MCP credential IDs differ from provider session IDs; the immutable actor and thread bind this lease.
+      for (const lease of leases.values()) {
+        if (lease.threadId !== input.threadId) continue;
+        if (
+          lease.authorKind !== input.authorKind ||
+          lease.authorMemberId !== input.authorMemberId ||
+          lease.revoked ||
+          lease.expiresAtMs <= now ||
+          !(yield* canUseScheduledMemberLease(lease))
+        )
+          return null;
+        return lease.source.kind === "remote"
+          ? yield* resolveRemoteLeaseFromServer(lease)
+          : yield* resolveLocalCredential({
+              teamId: lease.source.teamId,
+              authorKind: lease.authorKind,
+              authorMemberId: lease.authorMemberId,
+              expectedUpdatedAt: lease.source.credentialUpdatedAt,
+              enforceDefaultEnvironmentAcl: true,
+            });
+      }
+      if (Option.isNone(teamRepoOption)) return null;
+      if (input.threadId !== undefined) {
+        if (Option.isNone(projectionStoreOption)) return null;
+        const shell = yield* projectionStoreOption.value
+          .getThreadShell(input.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const turnId = shell?.activeRunId;
+        if (
+          turnId == null ||
+          shell?.deletedAt !== null ||
+          (yield* Ref.get(mcpLeasedTurns)).get(input.threadId) === turnId ||
+          !(yield* isTurnStillActive(input.threadId, turnId))
+        )
+          return null;
+        const attribution = yield* teamRepoOption.value
+          .getTurnAttribution(turnId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(attribution) ||
+          attribution.value.threadId !== input.threadId ||
+          attribution.value.authorKind !== input.authorKind ||
+          attribution.value.authorMemberId !== input.authorMemberId
+        )
+          return null;
+      }
+      const workspace = yield* teamRepoOption.value
+        .getWorkspace()
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(workspace)) return null;
+      return yield* resolveLocalCredential({
+        teamId: workspace.value.id,
+        authorKind: input.authorKind,
+        authorMemberId: input.authorMemberId,
+        enforceDefaultEnvironmentAcl: true,
+      });
+    },
+  );
+
   const resolveActiveCredentialForChannel = Effect.fn(
     "TeamGitHubBroker.resolveActiveCredentialForChannel",
   )(function* (
     channel: SessionBrokerChannel,
     requestedThreadId?: string,
   ): Effect.fn.Return<ResolvedBrokerCredential | null> {
+    if (channel.mcpTurnId !== undefined) {
+      const threadId = [...channel.attachedThreadIds][0];
+      if (threadId === undefined || requestedThreadId !== threadId) return null;
+      const active = [...(yield* Ref.get(activeTurnLeasesRef)).values()].find(
+        (lease) => lease.threadId === threadId,
+      );
+      const shell =
+        active === undefined && Option.isSome(projectionStoreOption)
+          ? yield* projectionStoreOption.value
+              .getThreadShell(threadId)
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
+      if ((active?.turnId ?? shell?.activeRunId) !== channel.mcpTurnId) return null;
+      const credential = yield* resolveMcpCredential({
+        threadId,
+        authorKind: channel.authorKind,
+        authorMemberId: channel.authorMemberId,
+      });
+      return credential === null ? null : { ...credential, threadId };
+    }
     const hasExplicitThreadId = requestedThreadId !== undefined && requestedThreadId.length > 0;
     const isMultiThreadChannel = channel.attachedThreadIds.size > 1;
     // On multi-thread sessions (e.g. Codex), strictly require and match the requesting thread's
@@ -2647,44 +2770,92 @@ const make = Effect.gen(function* () {
   );
 
   return TeamGitHubBroker.of({
-    resolveMcpCredential: Effect.fn("TeamGitHubBroker.resolveMcpCredential")(function* (input) {
-      const leases = yield* Ref.get(activeTurnLeasesRef);
-      const now = yield* Clock.currentTimeMillis;
-      // MCP credential IDs differ from provider session IDs; the immutable actor and thread bind this lease.
-      for (const lease of leases.values()) {
-        if (lease.threadId !== input.threadId) continue;
-        if (
-          lease.authorKind !== input.authorKind ||
-          lease.authorMemberId !== input.authorMemberId ||
-          lease.revoked ||
-          lease.expiresAtMs <= now ||
-          !(yield* canUseScheduledMemberLease(lease))
-        )
-          return null;
-        return lease.source.kind === "remote"
-          ? yield* resolveRemoteLeaseFromServer(lease)
-          : yield* resolveLocalCredential({
-              teamId: lease.source.teamId,
-              authorKind: lease.authorKind,
-              authorMemberId: lease.authorMemberId,
-              expectedUpdatedAt: lease.source.credentialUpdatedAt,
-              enforceDefaultEnvironmentAcl: true,
-            });
-      }
-      if (input.threadId !== undefined && (yield* Ref.get(mcpLeasedThreads)).has(input.threadId))
-        return null;
-      if (Option.isNone(teamRepoOption)) return null;
-      const workspace = yield* teamRepoOption.value
-        .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(workspace)) return null;
-      return yield* resolveLocalCredential({
-        teamId: workspace.value.id,
-        authorKind: input.authorKind,
-        authorMemberId: input.authorMemberId,
-        enforceDefaultEnvironmentAcl: true,
-      });
+    prepareMcpGitEnvironment: Effect.fn("TeamGitHubBroker.prepareMcpGitEnvironment")(
+      function* (input) {
+        if (listener === null || (yield* resolveMcpCredential(input)) === null) {
+          return yield* new TeamGitHubBrokerStartError({
+            cause: new Error("Active team GitHub credential is unavailable."),
+          });
+        }
+        const active = [...(yield* Ref.get(activeTurnLeasesRef)).values()].find(
+          (lease) => lease.threadId === input.threadId,
+        );
+        const shell =
+          active === undefined && Option.isSome(projectionStoreOption)
+            ? yield* projectionStoreOption.value
+                .getThreadShell(input.threadId)
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+        const turnId = active?.turnId ?? shell?.activeRunId;
+        if (turnId == null)
+          return yield* new TeamGitHubBrokerStartError({
+            cause: new Error("No active team turn."),
+          });
+        const token = `t3ghm_${NodeCrypto.randomBytes(32).toString("base64url")}`;
+        yield* Effect.acquireRelease(
+          Ref.update(
+            channelsRef,
+            (channels) =>
+              new Map([
+                ...channels,
+                [
+                  token,
+                  {
+                    token,
+                    providerSessionId: ProviderSessionId.make(`mcp:${NodeCrypto.randomUUID()}`),
+                    attachedThreadIds: new Set([input.threadId]),
+                    authorKind: input.authorKind,
+                    authorMemberId: input.authorMemberId,
+                    credentialGeneration: 0,
+                    mcpTurnId: turnId,
+                  },
+                ],
+              ]),
+          ),
+          () =>
+            Ref.update(channelsRef, (channels) => {
+              const next = new Map(channels);
+              next.delete(token);
+              return next;
+            }),
+        );
+        return {
+          GIT_ASKPASS: listener.askpassPath,
+          [TEAM_GH_BROKER_ENDPOINT_ENV]: listener.endpoint,
+          [TEAM_GH_BROKER_TOKEN_ENV]: token,
+          [TEAM_GH_BROKER_NODE_ENV]: nodeExecPath,
+          T3CODE_THREAD_ID: input.threadId,
+        };
+      },
+    ),
+
+    resolveMcpContext: Effect.fn("TeamGitHubBroker.resolveMcpContext")(function* (threadId) {
+      const existing = (yield* Ref.get(mcpTeamContexts)).get(threadId);
+      if (existing !== undefined) return existing;
+      if (Option.isNone(assetsRepoOption) || Option.isNone(projectionStoreOption)) return null;
+      const unknownTeamContext = { authorKind: "member" as const, authorMemberId: null };
+      const shell = yield* projectionStoreOption.value.getThreadShell(threadId).pipe(Effect.option);
+      if (Option.isNone(shell)) return unknownTeamContext;
+      if (shell.value === null) return null;
+      const project = Option.isSome(projectsOption)
+        ? Option.getOrNull(
+            yield* projectsOption.value
+              .getShell(shell.value.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none())),
+          )
+        : null;
+      const assigned = yield* assetsRepoOption.value
+        .findLocalTeamIdForProject({
+          projectId: shell.value.projectId,
+          repoIdentityKey: project?.repositoryIdentity?.canonicalKey ?? null,
+        })
+        .pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => true),
+        );
+      return assigned ? unknownTeamContext : null;
     }),
+    resolveMcpCredential,
     getEndpoint: Effect.fn("TeamGitHubBroker.getEndpoint")(() =>
       Effect.succeed(listener?.endpoint ?? null),
     ),
@@ -2705,6 +2876,7 @@ const make = Effect.gen(function* () {
 
     prepareSessionEnvironment: Effect.fn("TeamGitHubBroker.prepareSessionEnvironment")(
       function* (input) {
+        yield* markMcpTeamContext(input);
         let identity: Pick<
           TeamGitHubIdentity,
           "githubLogin" | "githubName" | "githubEmail"
@@ -2934,7 +3106,11 @@ const make = Effect.gen(function* () {
     ),
 
     activateLocalTurnLease: Effect.fn("TeamGitHubBroker.activateLocalTurnLease")(function* (input) {
-      yield* Ref.update(mcpLeasedThreads, (threads) => new Set([...threads, input.threadId]));
+      yield* markMcpTeamContext(input);
+      yield* Ref.update(
+        mcpLeasedTurns,
+        (turns) => new Map([...turns, [input.threadId, input.turnId]]),
+      );
       if (Option.isNone(teamRepoOption)) return;
       const workspaceOpt = yield* teamRepoOption.value
         .getWorkspace()
@@ -3022,7 +3198,11 @@ const make = Effect.gen(function* () {
 
     activateRemoteTurnLease: Effect.fn("TeamGitHubBroker.activateRemoteTurnLease")(
       function* (input) {
-        yield* Ref.update(mcpLeasedThreads, (threads) => new Set([...threads, input.threadId]));
+        yield* markMcpTeamContext(input);
+        yield* Ref.update(
+          mcpLeasedTurns,
+          (turns) => new Map([...turns, [input.threadId, input.turnId]]),
+        );
         const expiresAtMs = Date.parse(input.expiresAt);
         const nowMs = yield* Clock.currentTimeMillis;
         const lease: ActiveTurnLease = {

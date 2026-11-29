@@ -14,6 +14,7 @@ import { closeTeamJoinDialog, openTeamJoinDialog } from "./teamJoinDialogState";
 import "~/index.css";
 
 let settings = { ...DEFAULT_CLIENT_SETTINGS };
+let catalogReady = true;
 let teamStates = new Map<EnvironmentId, TeamEnvironmentState>();
 let environments: Array<{
   environmentId: EnvironmentId;
@@ -32,8 +33,31 @@ vi.mock("./TeamWorkspaceBar", () => ({
   useWorkspaceTeams: () =>
     [...teamStates.values()].flatMap((state) => (state.team ? [state.team] : [])),
 }));
-vi.mock("~/state/environments", () => ({ useEnvironments: () => ({ environments }) }));
-vi.mock("./TeamsSettings", () => ({ TeamsSettings: () => <div>Create form</div> }));
+vi.mock("~/state/environments", () => ({
+  useEnvironments: () => ({ environments, isReady: catalogReady }),
+}));
+vi.mock("./TeamsSettings", () => ({
+  TeamsSettings: (props: {
+    onInitializingChange?: (initializing: boolean) => void;
+    onInitialized?: () => void;
+  }) => (
+    <div>
+      <span>Create form</span>
+      <button data-testid="begin-create" onClick={() => props.onInitializingChange?.(true)}>
+        Begin create
+      </button>
+      <button
+        data-testid="finish-create"
+        onClick={() => {
+          props.onInitializingChange?.(false);
+          props.onInitialized?.();
+        }}
+      >
+        Finish create
+      </button>
+    </div>
+  ),
+}));
 vi.mock("../settings/AddEnvironmentDialog", () => ({ AddEnvironmentDialog: () => null }));
 vi.mock("./TeamJoinForm", () => ({
   TeamJoinForm: (props: {
@@ -72,6 +96,7 @@ function resetSettings() {
   save.mockClear();
   teamStates = new Map();
   environments = [];
+  catalogReady = true;
   closeTeamJoinDialog();
   return { [Symbol.dispose]: () => closeTeamJoinDialog() };
 }
@@ -85,6 +110,29 @@ describe("TeamUsageModeGate", () => {
     ];
     await screen.rerender(fixture(true));
     await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+  });
+
+  it("waits for saved company connections and their initial team snapshot on cold reload", async () => {
+    using _settings = resetSettings();
+    settings = {
+      ...settings,
+      personalWorkspaceEnabled: false,
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    };
+    const env = EnvironmentId.make("saved-team");
+    catalogReady = false;
+    await using screen = await render(fixture());
+    expect(page.getByTestId("team-company-gate").query()).toBeNull();
+    catalogReady = true;
+    environments = [{ environmentId: env, connection: { phase: "connecting" } }];
+    await screen.rerender(fixture());
+    expect(page.getByTestId("team-company-gate").query()).toBeNull();
+    environments = [{ environmentId: env, connection: { phase: "connected" } }];
+    await screen.rerender(fixture());
+    expect(page.getByTestId("team-company-gate").query()).toBeNull();
+    teamStates = new Map([[env, EMPTY_TEAM_ENVIRONMENT_STATE]]);
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
   });
 
   it("requires an explicit fork choice even after upstream onboarding", async () => {
@@ -186,6 +234,37 @@ describe("TeamUsageModeGate", () => {
     await screen.rerender(fixture());
     await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
     await page.getByTestId("finish-join").click();
+    await expect.element(page.getByTestId("team-company-gate")).not.toBeInTheDocument();
+  });
+  it("retains company creation until initialization completes and leaves the hosted gate", async () => {
+    using _settings = resetSettings();
+    settings = {
+      ...settings,
+      personalWorkspaceEnabled: false,
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    };
+    await using screen = await render(fixture());
+    await page.getByRole("tab", { name: "Create a new team" }).click();
+    await page.getByTestId("begin-create").click();
+    const env = EnvironmentId.make("hub");
+    teamStates = new Map([
+      [
+        env,
+        {
+          ...EMPTY_TEAM_ENVIRONMENT_STATE,
+          team: {
+            id: TeamId.make("acme"),
+            name: "Acme",
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      ],
+    ]);
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
+    await page.getByTestId("finish-create").click();
     await expect.element(page.getByTestId("team-company-gate")).not.toBeInTheDocument();
   });
 });

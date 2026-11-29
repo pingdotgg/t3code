@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, McpCapabilityUnavailableError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import { HttpClient } from "effect/http";
@@ -48,6 +48,7 @@ const SearchResponse = Schema.fromJsonString(
 const decodeViewer = Schema.decodeEffect(Viewer);
 const decodeSearch = Schema.decodeEffect(SearchResponse);
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+const isCapabilityFailure = Schema.is(McpCapabilityUnavailableError);
 const failed = () =>
   new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -144,7 +145,7 @@ const make = Effect.gen(function* () {
           needsReconnect: false,
           hint: Option.isSome(viewer) ? null : "Connect GitHub in Settings → Providers & GitHub.",
         };
-      }).pipe(Effect.mapError(failed)),
+      }),
     ),
     github_search: McpToolAccess.reads((input) =>
       withTeamTurnGitHubCredential(
@@ -189,7 +190,11 @@ const make = Effect.gen(function* () {
             })),
           };
         }),
-      ).pipe(Effect.mapError((cause) => (isMcpFailure(cause) ? cause : failed()))),
+      ).pipe(
+        Effect.mapError((cause) =>
+          isMcpFailure(cause) || isCapabilityFailure(cause) ? cause : failed(),
+        ),
+      ),
     ),
   } satisfies McpToolAccess.Handlers<typeof TeamGitHubToolkit.tools>;
 });

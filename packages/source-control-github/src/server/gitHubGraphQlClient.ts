@@ -218,10 +218,11 @@ const capResponse = Effect.fn("gitHubGraphQlClient.capResponse")(function* (
 const layerProtocol = GraphQLProtocol.layerHttp({
   url: ({ context }) => {
     const target = Context.getUnsafe(context, GitHubGraphQlTarget);
+    const host = normalizeHost(target.host);
     const pinned = Context.get(context, GitHubRequestPolicy.PinnedGitHubCredential);
-    return pinned?.host === target.host && pinned.apiBaseUrl !== undefined
+    return pinned?.host === host && pinned.apiBaseUrl !== undefined
       ? `${pinned.apiBaseUrl.replace(/\/api\/v3\/?$/, "/api").replace(/\/+$/, "")}/graphql`
-      : GitHubRequestPolicy.gitHubApiUrls(target.host).graphql;
+      : GitHubRequestPolicy.gitHubApiUrls(host).graphql;
   },
 }).pipe(
   Layer.provide(
