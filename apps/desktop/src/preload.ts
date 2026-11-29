@@ -1,5 +1,7 @@
 import type {
   DesktopBridge,
+  DesktopDirectTouchEvent,
+  DesktopDirectTouchRegion,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -127,6 +129,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  ...(clientPlatform === "darwin"
+    ? {
+        setDirectTouchRegion: (region: DesktopDirectTouchRegion) =>
+          ipcRenderer.send(IpcChannels.DIRECT_TOUCH_REGION_CHANNEL, region),
+        onDirectTouch: (listener: (event: DesktopDirectTouchEvent) => void) => {
+          const handler = (_event: Electron.IpcRendererEvent, event: DesktopDirectTouchEvent) =>
+            listener(event);
+          ipcRenderer.on(IpcChannels.DIRECT_TOUCH_EVENT_CHANNEL, handler);
+          return () => ipcRenderer.removeListener(IpcChannels.DIRECT_TOUCH_EVENT_CHANNEL, handler);
+        },
+      }
+    : {}),
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);

@@ -999,6 +999,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/mac-direct-touch",
+  "!apps/desktop/prod-resources/mac-direct-touch/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1123,6 +1125,7 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+  { from: "apps/desktop/prod-resources/mac-direct-touch", to: "mac-direct-touch" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2497,6 +2500,31 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
       { cwd: input.repoRoot },
     ),
     { label: "build macOS Apple Speech helper", verbose: input.verbose },
+  );
+});
+
+export const stageMacDirectTouch = Effect.fn("stageMacDirectTouch")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-direct-touch.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageResourcesDir, "mac-direct-touch", "t3-direct-touch.dylib"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS direct touch library", verbose: input.verbose },
   );
 });
 
@@ -3893,6 +3921,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageAppleSpeech({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageMacDirectTouch({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

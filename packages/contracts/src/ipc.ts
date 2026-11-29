@@ -1116,6 +1116,29 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** A renderer area, in CSS pixels from the top-left of the page, that captures direct touches. */
+export const DesktopDirectTouchRegionSchema = Schema.Struct({
+  region: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_147_483_647 })),
+  rect: Schema.NullOr(
+    Schema.Struct({
+      x: Schema.Finite,
+      y: Schema.Finite,
+      width: Schema.Finite.check(Schema.isGreaterThan(0)),
+      height: Schema.Finite.check(Schema.isGreaterThan(0)),
+    }),
+  ),
+});
+export type DesktopDirectTouchRegion = typeof DesktopDirectTouchRegionSchema.Type;
+
+/** One touchscreen contact in CSS pixels. A cancel with contact 0 cancels every contact. */
+export interface DesktopDirectTouchEvent {
+  readonly region: number;
+  readonly phase: "begin" | "move" | "end" | "cancel";
+  readonly contact: number;
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1128,6 +1151,9 @@ export interface DesktopBridge {
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
+  /** macOS only: touchscreen contacts that AppKit would otherwise turn into mouse events. */
+  setDirectTouchRegion?: (region: DesktopDirectTouchRegion) => void;
+  onDirectTouch?: (listener: (event: DesktopDirectTouchEvent) => void) => () => void;
   /**
    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
    * only the main process can spend a notification click's activation token.

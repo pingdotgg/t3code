@@ -48,6 +48,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import { bindMacDirectTouch } from "./MacDirectTouch.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
@@ -828,6 +829,26 @@ export const make = Effect.gen(function* () {
         void runPromise(electronShell.openExternal(url));
       }
     });
+
+    if (environment.platform === "darwin") {
+      const library = environment.isPackaged
+        ? environment.path.join(
+            environment.resourcesPath,
+            "mac-direct-touch",
+            "t3-direct-touch.dylib",
+          )
+        : environment.path.join(
+            environment.rootDir,
+            "native",
+            "mac-direct-touch",
+            "build",
+            environment.processArch,
+            "t3-direct-touch.dylib",
+          );
+      bindMacDirectTouch(window, library).catch((cause: unknown) =>
+        runFork(logWindowWarning("touchscreen input is unavailable", { cause })),
+      );
+    }
 
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,

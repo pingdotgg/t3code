@@ -47,7 +47,7 @@ export function DevicePhoneViewport(props: {
     profileRef.current = props.profile;
     modelRef.current = props.model;
     accessoryRef.current = props.accessory;
-    interactionRef.current?.end();
+    interactionRef.current?.cancel();
     viewerRef.current?.setModel(props.model);
     viewerRef.current?.setAccessory(props.accessory);
     viewerRef.current?.setScreen(props.screen, props.profile);
@@ -109,7 +109,11 @@ export function DevicePhoneViewport(props: {
           className="size-full touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
-            if (!interactionRef.current?.begin(event.pointerId, point(event), event.altKey)) return;
+            const started = interactionRef.current?.begin(event.pointerId, point(event), {
+              forceOrbit: event.altKey,
+              finger: event.pointerType === "touch",
+            });
+            if (!started) return;
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             (event.currentTarget.closest('[role="application"]') as HTMLElement | null)?.focus();
@@ -119,8 +123,8 @@ export function DevicePhoneViewport(props: {
             interactionRef.current?.move(event.pointerId, point(event));
             interactionRef.current?.end(event.pointerId);
           }}
-          onPointerCancel={(event) => interactionRef.current?.end(event.pointerId)}
-          onLostPointerCapture={(event) => interactionRef.current?.end(event.pointerId)}
+          onPointerCancel={(event) => interactionRef.current?.cancel(event.pointerId)}
+          onLostPointerCapture={(event) => interactionRef.current?.cancel(event.pointerId)}
         />
       </div>
     </div>

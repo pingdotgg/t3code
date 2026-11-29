@@ -9,6 +9,7 @@ Open the right panel in a project thread and choose **Device** (first-time setup
 - Start a stopped device or attach to a running one; open additional devices via **+ → Device**.
 - Click, drag, and type directly on the live screen; use the toolbar for Home, Back, Recents, rotate, power off, **3D view** (and fold/unfold on foldables), **Tools**, or **Float device over chat**.
 - **Tools drawer**: Inspect the foreground app, toggle dark mode, text size, accessibility overlays, mock location, app permissions, iOS VoiceOver / test push notifications, and Android orientation / network toggles.
+- In **3D view**, drag the screen to use the device and drag around it to turn it. On a touchscreen, turn it with two fingers. Touchscreens work in browsers that report touch input and in the desktop app on macOS 27 or later.
 - Closing a tab stops streaming without powering off the device. Turn off **Settings → Devices → Use devices** to stop helper processes.
 
 ## Host prerequisites
