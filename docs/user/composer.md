@@ -93,11 +93,11 @@ Press `ArrowUp` in an empty composer to cycle backward through earlier prompts i
 
 ## Suggested next prompt
 
-Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
+Enable **Settings → Labs → Suggest next prompt** on web or desktop to show a predicted next message in the empty composer after a Claude, Codex, or OpenCode turn completes.
 
 - Press `Tab` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
-- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- Each suggestion uses an extra model request, even if you dismiss it. The request can reuse cached conversation history. Claude can skip suggestions on the first turn or near usage limits.
+- Suggestions require Codex CLI 0.165+ or OpenCode 2 when using those providers. Open Claude threads pick up the setting after restarting.
 
 ## Edit an earlier prompt
 

@@ -591,7 +591,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
     scope: "environment",
-    searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
+    searchTerms: [
+      msg("beta tab autocomplete predict next message claude codex opencode ghost text"),
+    ],
   },
   {
     id: "simlock-hosts",
