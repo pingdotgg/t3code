@@ -628,13 +628,14 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
-    const frameImage =
-      odf && node.name === "frame" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
-        ? children(node).find((child) => child.name === "image")
-        : undefined;
-    if (frameImage) {
-      // An image frame's SVG title and description are its alternative text. They label the
-      // image, not the frame, so a text box in the same frame still reads as its own text.
+    if (
+      odf &&
+      node.name === "frame" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+      children(node).some((child) => child.name === "image")
+    ) {
+      // An image frame's SVG title and description are its alternative text. They stand in only
+      // for themselves, so a text box in the frame and text inside the image still read as text.
       const labels = children(node).filter(
         (child) => child.name === "title" || child.name === "desc",
       );
@@ -644,10 +645,19 @@ function xml(
         .replaceAll(/\s+/g, " ")
         .trim();
       if (description) {
-        frameImage.imageDescription = description;
-        frameImage.hasText = true;
-        node.children = node.children.filter(
-          (child) => typeof child === "string" || !labels.includes(child),
+        const altText: XmlNode = {
+          name: "desc",
+          attrs: {},
+          children: [],
+          imageDescription: description,
+          hasText: true,
+        };
+        node.children = node.children.flatMap((child) =>
+          typeof child === "string" || !labels.includes(child)
+            ? [child]
+            : child === labels[0]
+              ? [altText]
+              : [],
         );
       }
     }

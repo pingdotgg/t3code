@@ -1877,8 +1877,8 @@ describe("question answer paths", () => {
             ],
             [
               "odp",
-              '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"/><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
-              "## Slide 1\nRoutes\nPier A\nHarbour map Piers A to D",
+              '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"><text:p>Scale 1:500</text:p></draw:image><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
+              "## Slide 1\nRoutes\nPier A\nScale 1:500\nHarbour map Piers A to D",
             ],
           ] as const
         ).map(([ext, body, exact]) => ({
