@@ -2357,7 +2357,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               url: "https://mcp.linear.app/mcp",
               headers: { Authorization: "Bearer hand-edited" },
             },
-            docs: { command: "npx", args: ["-y", "docs-mcp"] },
+            docs: {
+              command: "npx",
+              args: ["-y", "docs-mcp"],
+              env: {
+                DOCS_TOKEN: "${DOCS_TOKEN}",
+                DOCS_AUTH: "Bearer ${DOCS_TOKEN}",
+                DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}",
+                DOCS_LOGIN: "docs-literal-key:${DOCS_USER}",
+              },
+            },
           },
           projectSettingsOverrides: {
             "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
@@ -2385,9 +2394,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ],
           },
         },
+        // A value naming an environment variable isn't a secret.
         docs: {
           enabled: true,
-          transport: { type: "stdio", command: "npx", args: ["-y", "docs-mcp"], env: [] },
+          transport: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "docs-mcp"],
+            env: [
+              { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
+              { name: "DOCS_AUTH", value: "Bearer ${DOCS_TOKEN}", sensitive: false },
+              // Other literal text, a default included, may be a secret.
+              {
+                name: "DOCS_KEY",
+                value: "${DOCS_KEY:-docs-fallback-key}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+              {
+                name: "DOCS_LOGIN",
+                value: "docs-literal-key:${DOCS_USER}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
+          },
         },
       });
       // A project's server is added, not read as a switch for one it lacks.
@@ -2395,7 +2426,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
         { enabled: true, transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] } },
       );
-      assert.notInclude(yield* fileSystem.readFileString(serverConfig.settingsPath), "hand-edited");
+      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.notInclude(persisted, "hand-edited");
+      assert.include(persisted, "${DOCS_TOKEN}");
+      assert.notInclude(persisted, "docs-fallback-key");
+      assert.notInclude(persisted, "docs-literal-key");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -2427,6 +2462,123 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         { name: "TOKEN", value: "", sensitive: true },
       ]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("never pairs a settings read with the token of a save it overlapped", () => {
+    // Set once a save stores "new-token": its next secret read waits until released.
+    let paused:
+      | { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+      | undefined;
+    let pauseNextGet: typeof paused;
+    const layerSecret = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+        ...store,
+        set: (name: string, value: Uint8Array) =>
+          store.set(name, value).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (new TextDecoder().decode(value) === "new-token") pauseNextGet = paused;
+              }),
+            ),
+          ),
+        get: (name: string) =>
+          Effect.suspend(() => {
+            const held = pauseNextGet;
+            pauseNextGet = undefined;
+            return held === undefined
+              ? store.get(name)
+              : Deferred.succeed(held.entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(held.release)),
+                  Effect.andThen(store.get(name)),
+                );
+          }),
+      })),
+    ).pipe(Layer.provide(ServerSecretStore.layer));
+    const layerSettings = ServerSettingsModule.layer.pipe(
+      Layer.provide(layerSecret),
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-secret-race-test-" }),
+        ),
+      ),
+    );
+    const linear = (url: string, token: string) => ({
+      mcpServers: {
+        linear: {
+          enabled: true,
+          transport: {
+            type: "http" as const,
+            url,
+            headers: [{ name: "Authorization", value: token, sensitive: true }],
+          },
+        },
+      },
+    });
+    const endpoint = (settings: ServerSettings) => {
+      const transport = settings.mcpServers.linear?.transport;
+      return transport?.type === "http" ? `${transport.url} ${transport.headers[0]?.value}` : "";
+    };
+    return Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* serverSettings.updateSettings(linear("https://old.example/mcp", "old-token"));
+      paused = { entered: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() };
+
+      // The save stops after storing the new token, before it updates the settings.
+      const save = yield* serverSettings
+        .updateSettings(linear("https://new.example/mcp", "new-token"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(paused.entered);
+      const read = endpoint(yield* serverSettings.getSettings);
+      yield* Deferred.succeed(paused.release, undefined);
+      yield* Fiber.join(save);
+
+      assert.equal(read, "https://old.example/mcp old-token");
+      assert.equal(
+        endpoint(yield* serverSettings.getSettings),
+        "https://new.example/mcp new-token",
+      );
+    }).pipe(Effect.provide(layerSettings));
+  });
+
+  it.effect("sends each change with the token saved alongside it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const changes = yield* serverSettings.subscribeChanges;
+        const save = (url: string, token: string) =>
+          serverSettings.updateSettings({
+            mcpServers: {
+              linear: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url,
+                  headers: [{ name: "Authorization", value: token, sensitive: true }],
+                },
+              },
+            },
+          });
+
+        // Both saves land before the first change is read.
+        yield* save("https://old.example/mcp", "old-token");
+        yield* save("https://new.example/mcp", "new-token");
+
+        const received = yield* changes.pipe(Stream.take(2), Stream.runCollect);
+        assert.deepEqual(
+          Array.from(received, (settings) => {
+            const transport = settings.mcpServers.linear?.transport;
+            return transport?.type === "http" ? [transport.url, transport.headers[0]?.value] : [];
+          }),
+          [
+            ["https://old.example/mcp", "old-token"],
+            ["https://new.example/mcp", "new-token"],
+          ],
+        );
+      }),
+    ).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("drops a replaced MCP server's secret when the renamed one has none stored", () =>
