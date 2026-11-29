@@ -46,6 +46,40 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
     }),
   );
 
+  it.effect("merges only Windows manifests for a Windows-only release", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "merge-release-update-manifests-win-",
+      });
+      for (const arch of ["arm64", "x64"]) {
+        yield* fs.writeFileString(
+          path.join(releaseAssetsDir, `nightly-win-${arch}.yml`),
+          manifest(`T3-Code-1.2.3-${arch}.exe`),
+        );
+      }
+
+      yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, "win");
+
+      const win = yield* fs.readFileString(path.join(releaseAssetsDir, "nightly.yml"));
+      assert.include(win, "T3-Code-1.2.3-arm64.exe");
+      assert.include(win, "T3-Code-1.2.3-x64.exe");
+      assert.deepEqual(yield* fs.readDirectory(releaseAssetsDir), ["nightly.yml"]);
+
+      yield* fs.remove(path.join(releaseAssetsDir, "nightly.yml"));
+      yield* fs.writeFileString(
+        path.join(releaseAssetsDir, "nightly-win-x64.yml"),
+        manifest("T3-Code-1.2.3-x64.exe"),
+      );
+      const exit = yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, "win").pipe(
+        Effect.exit,
+      );
+      assert.equal(exit._tag, "Failure");
+      assert.include(String(exit), "Incomplete Windows updater manifests");
+    }),
+  );
+
   it.effect.each([
     {
       platform: "macOS",

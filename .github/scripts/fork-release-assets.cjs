@@ -37,6 +37,17 @@ const TARGETS = [
 const METADATA_FILE = "t3code-release.json";
 const INSTALL_SCRIPT_FILES = ["install.sh", "install.ps1"];
 const LINUX_X64_ARTIFACT_ARCH = { ".AppImage": "x86_64", ".deb": "amd64" };
+const CLI_TARGETS = TARGETS.filter((target) => target.cliKey);
+const WINDOWS_TARGETS = TARGETS.filter((target) => target.platform.startsWith("win-"));
+// Windows desktop embeds the Linux archives for WSL, so a Windows-only release ships them too.
+const DISTRIBUTIONS = {
+  all: { desktop: TARGETS, cli: CLI_TARGETS },
+  windows: {
+    desktop: WINDOWS_TARGETS,
+    cli: CLI_TARGETS.filter((target) => !target.platform.startsWith("mac-")),
+  },
+  cli: { desktop: [], cli: CLI_TARGETS },
+};
 
 function cliArchiveName(version, target) {
   return "t3-" + version + "-" + target.cliKey;
@@ -44,7 +55,7 @@ function cliArchiveName(version, target) {
 
 function forkReleaseCliAssets(version) {
   return [
-    ...TARGETS.filter((target) => target.cliKey).map((target) => cliArchiveName(version, target)),
+    ...CLI_TARGETS.map((target) => cliArchiveName(version, target)),
     "SHA256SUMS",
     METADATA_FILE,
     ...INSTALL_SCRIPT_FILES,
@@ -178,7 +189,8 @@ async function stageForkReleaseAssets({
   databaseMigration,
   distribution = "all",
 }) {
-  if (!["all", "cli"].includes(distribution)) throw new Error("Invalid release distribution.");
+  const selected = Object.hasOwn(DISTRIBUTIONS, distribution) && DISTRIBUTIONS[distribution];
+  if (!selected) throw new Error("Invalid release distribution.");
   if (!["stable", "nightly", "preview"].includes(channel))
     throw new Error("Invalid release channel.");
   const base = "[1-9]\\d*\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)";
@@ -188,13 +200,14 @@ async function stageForkReleaseAssets({
   if (!Number.isSafeInteger(databaseMigration) || databaseMigration < 0) {
     throw new Error("Expected a non-negative database migration ID.");
   }
-  if (distribution === "cli") {
-    const artifacts = new Set(
-      TARGETS.filter((target) => target.cliKey).map((target) => "cli-" + target.platform),
-    );
+  if (distribution !== "all") {
+    const artifacts = new Set([
+      ...selected.desktop.map((target) => "desktop-" + target.platform),
+      ...selected.cli.map((target) => "cli-" + target.platform),
+    ]);
     for (const name of readdirSync(inputDir)) {
       if (!artifacts.has(name))
-        throw new Error("Unexpected artifact " + name + " in cli distribution.");
+        throw new Error("Unexpected artifact " + name + " in " + distribution + " distribution.");
     }
   }
 
@@ -204,22 +217,20 @@ async function stageForkReleaseAssets({
     if (files.has(name)) throw new Error("Conflicting release asset " + name + ".");
     files.set(name, join(inputDir, artifact, name));
   };
-  for (const target of TARGETS) {
-    if (distribution === "all") {
-      for (const name of await desktopFiles(inputDir, target, version, channel)) {
-        add("desktop-" + target.platform, name);
-      }
+  for (const target of selected.desktop) {
+    for (const name of await desktopFiles(inputDir, target, version, channel)) {
+      add("desktop-" + target.platform, name);
     }
-    if (target.cliKey) {
-      const artifact = "cli-" + target.platform;
-      const name = cliArchiveName(version, target);
-      const names = artifactFiles(inputDir, artifact);
-      if (names.length !== 1 || names[0] !== name) {
-        throw new Error(artifact + " must contain exactly " + name + ".");
-      }
-      add(artifact, name);
-      cliArchives.push(name);
+  }
+  for (const target of selected.cli) {
+    const artifact = "cli-" + target.platform;
+    const name = cliArchiveName(version, target);
+    const names = artifactFiles(inputDir, artifact);
+    if (names.length !== 1 || names[0] !== name) {
+      throw new Error(artifact + " must contain exactly " + name + ".");
     }
+    add(artifact, name);
+    cliArchives.push(name);
   }
 
   const installScripts = INSTALL_SCRIPT_FILES.map((name) => [
@@ -238,7 +249,7 @@ if (require.main === module) {
   const [, , inputDir, outputDir, channel, version, migration, distribution = "all"] = process.argv;
   if (!inputDir || !outputDir || !channel || !version || !/^\d+$/.test(migration)) {
     console.error(
-      "Usage: fork-release-assets.cjs <input-dir> <output-dir> <channel> <version> <database-migration> [all|cli]",
+      "Usage: fork-release-assets.cjs <input-dir> <output-dir> <channel> <version> <database-migration> [all|windows|cli]",
     );
     process.exitCode = 1;
   } else {

@@ -52,6 +52,30 @@ the variable is `unsigned`.
   must download new versions by hand. In-app passkeys are unavailable, because their
   entitlements are applied only when signing.
 
+### Windows-only desktop releases
+
+To release only the Windows desktop app, dispatch `fork-release.yml` with
+`distribution=windows`, or set the repository variable `T3CODEJP_RELEASE_DISTRIBUTION`
+to `windows` so tag pushes, scheduled Nightlies, and dispatches with an empty
+`distribution` use it. The input wins over the variable; with both empty the run builds
+`all`. Any other value fails preflight, so `T3CODEJP_RELEASE_DISTRIBUTION=cli` makes
+tag pushes and scheduled runs fail.
+
+A Windows-only run is a desktop release with the same channels, publication switch
+(`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing rule as `all`. Signing
+mode `required` still checks every Apple and Azure secret, so a fork without Apple
+credentials also needs `T3CODEJP_RELEASE_SIGNING_MODE=unsigned`. It builds Windows
+x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows embeds as its WSL runtime.
+The release contains the two installers, their blockmaps and merged `latest.yml` or
+`nightly.yml` (Stable and Nightly only), the Windows and Linux CLI archives, installer
+scripts, `t3code-release.json`, and `SHA256SUMS`.
+
+Windows clients update from it as usual. A Windows-only Stable becomes GitHub's Latest
+release and a Windows-only Nightly moves the Nightly pointer, but neither carries macOS
+or Linux update metadata, so those clients find no update until the next `all` release.
+It also lacks the macOS CLI archive that hosted Web deployment checks for, so keep
+`T3CODEJP_WEB_PUBLISH` off while publishing Windows-only releases.
+
 ### Versions and channels
 
 The fork has its own version sequence, starting at `1.0.0`, independent of upstream's
@@ -71,7 +95,8 @@ keep the upstream new-commit and six-hour publication-gap checks.
 ### Standalone CLI releases
 
 To release the server and its bundled Web client independently, manually run
-`fork-release.yml` with `distribution=cli`. It builds and smoke-tests macOS ARM64,
+`fork-release.yml` with `distribution=cli` (see
+[Windows-only desktop releases](#windows-only-desktop-releases) for the repository default). It builds and smoke-tests macOS ARM64,
 Linux x64/ARM64, and Windows x64/ARM64 archives without packaging desktop apps.
 These CLI archives are unsigned (macOS uses an ad hoc signature); this operation
 does not perform Developer ID signing, notarization, or Windows Trusted Signing.

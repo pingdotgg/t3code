@@ -14,7 +14,7 @@ export async function run({
   readonly core: ActionsCore;
   readonly env: Environment;
 }): Promise<void> {
-  const distribution = env.DISTRIBUTION || "all";
+  const distribution = env.DISTRIBUTION || env.DEFAULT_DISTRIBUTION || "all";
   const plan = await planForkRelease({
     github,
     context,
@@ -55,6 +55,8 @@ export async function run({
     publish: plan.publish,
     require_signing: plan.requireSigning,
     distribution: plan.distribution,
+    desktop_matrix: JSON.stringify({ include: plan.desktopTargets }),
+    cli_matrix: JSON.stringify({ include: plan.cliTargets }),
     deploy_web: deployWeb,
   })) {
     core.setOutput(name, value);

@@ -63,8 +63,40 @@ describe("fork release preflight", () => {
       publish: true,
       require_signing: true,
       distribution: "all",
+      desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
+      cli_matrix: JSON.stringify({ include: [] }),
       deploy_web: true,
     });
+  });
+
+  it.each([
+    ["the dispatch input", { DISTRIBUTION: "windows", DEFAULT_DISTRIBUTION: "cli" }],
+    ["the repository default", { DISTRIBUTION: "", DEFAULT_DISTRIBUTION: "windows" }],
+  ])("plans a Windows-only desktop release from %s", async (_, env) => {
+    const core = captureCore();
+    await plan({ ...nightly, ...env, CLI_PUBLISH_ENABLED: "" }, core);
+    const targets = (name: string) =>
+      (
+        JSON.parse(String(core.outputs[name])) as {
+          include: Array<{ platform: string; arch: string }>;
+        }
+      ).include.map(({ platform, arch }) => `${platform}-${arch}`);
+    expect(core.outputs).toMatchObject({
+      distribution: "windows",
+      publish: true,
+      has_update_feed: true,
+      require_signing: true,
+    });
+    expect(targets("desktop_matrix")).toEqual(["win-x64", "win-arm64"]);
+    expect(targets("cli_matrix")).toEqual(["linux-x64", "linux-arm64"]);
+  });
+
+  it("rejects an unknown repository default distribution", async () => {
+    const core = captureCore();
+    expect(
+      await specificationRejection(plan({ ...nightly, DEFAULT_DISTRIBUTION: "macos" }, core)),
+    ).toBe("Invalid release distribution.");
+    expect(core.outputs).toEqual({});
   });
 
   it.each([

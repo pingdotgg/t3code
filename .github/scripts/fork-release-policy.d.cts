@@ -1,4 +1,5 @@
 type Environment = Readonly<Record<string, string | undefined>>;
+type MatrixTarget = Readonly<Record<string, string | boolean>>;
 
 export type ForkReleasePlan =
   | { readonly shouldBuild: false; readonly channel: string; readonly reason: string }
@@ -16,6 +17,8 @@ export type ForkReleasePlan =
       readonly isPrerelease: boolean;
       readonly makeLatest: boolean;
       readonly hasUpdateFeed: boolean;
+      readonly desktopTargets: ReadonlyArray<MatrixTarget>;
+      readonly cliTargets: ReadonlyArray<MatrixTarget>;
     };
 
 export function planForkRelease(options: {

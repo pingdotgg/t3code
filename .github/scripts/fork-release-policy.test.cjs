@@ -167,6 +167,75 @@ test("CLI-only publication keeps desktop feeds and signing validation separate",
   );
 });
 
+test("each distribution selects its desktop and CLI build targets", async () => {
+  const targets = (plan) => ({
+    desktop: plan.desktopTargets.map(({ platform, arch }) => platform + "-" + arch),
+    cli: plan.cliTargets.map(({ platform, arch }) => platform + "-" + arch),
+  });
+  for (const [distribution, expected] of [
+    [
+      "all",
+      {
+        desktop: ["mac-arm64", "mac-x64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"],
+        cli: [],
+      },
+    ],
+    ["windows", { desktop: ["win-x64", "win-arm64"], cli: ["linux-x64", "linux-arm64"] }],
+    [
+      "cli",
+      { desktop: [], cli: ["mac-arm64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"] },
+    ],
+  ]) {
+    const plan = await fixture({ distribution }).run();
+    assert.deepEqual(targets(plan), expected, distribution);
+  }
+});
+
+test("a Windows-only release is a desktop release on every trigger", async () => {
+  const pages = [[release("v1.2.11-nightly.20261125.15", { hoursAgo: 8 })]];
+  for (const [options, channel] of [
+    [{ context: { eventName: "schedule" } }, "nightly"],
+    [{ context: { eventName: "push", ref: "refs/tags/v1.3.0" } }, "stable"],
+    [{ dispatchChannel: "stable" }, "stable"],
+    [{ dispatchChannel: "nightly" }, "nightly"],
+    [{ dispatchChannel: "preview" }, "preview"],
+  ]) {
+    for (const [signingMode, requireSigning] of [
+      [undefined, channel !== "preview"],
+      ["unsigned", false],
+    ]) {
+      const plan = await fixture({
+        ...options,
+        distribution: "windows",
+        publishEnabled: true,
+        signingMode,
+        pages,
+      }).run();
+      const label = `${channel} ${signingMode}`;
+      assert.equal(plan.distribution, "windows", label);
+      assert.equal(plan.channel, channel, label);
+      assert.equal(plan.makeLatest, channel === "stable", label);
+      assert.equal(plan.hasUpdateFeed, channel !== "preview", label);
+      assert.equal(plan.requireSigning, requireSigning, label);
+      assert.doesNotMatch(plan.name, /CLI/, label);
+    }
+  }
+  const promotion = await fixture({ distribution: "windows", dispatchChannel: "stable", pages });
+  assert.equal((await promotion.run()).ref, promoted);
+  const validation = await fixture({
+    distribution: "windows",
+    dispatchChannel: "nightly",
+    validateSigning: true,
+  }).run();
+  assert.equal(validation.requireSigning, true);
+  assert.equal(validation.publish, false);
+  for (const distribution of ["Windows", "win", "desktop", ""]) {
+    const { run, reads } = fixture({ distribution });
+    await assert.rejects(run, /^Error: Invalid release distribution\.$/);
+    assert.deepEqual(reads, []);
+  }
+});
+
 test("manual signing validation requires signing and creates only Actions artifacts", async () => {
   for (const publishEnabled of [false, true]) {
     const { run } = fixture({

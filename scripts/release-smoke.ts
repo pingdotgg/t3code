@@ -351,9 +351,14 @@ function assertPreInstallPreflights(root: string): void {
     {
       workflow: "fork-release.yml",
       entry: "fork-release-preflight.ts",
-      env: { DISPATCH_CHANNEL: "nightly", PUBLISH_ENABLED: "true", WEB_PUBLISH_ENABLED: "true" },
+      env: {
+        DISPATCH_CHANNEL: "nightly",
+        PUBLISH_ENABLED: "true",
+        WEB_PUBLISH_ENABLED: "true",
+        DEFAULT_DISTRIBUTION: "windows",
+      },
       valid: { ...forkWeb, ...forkConnect },
-      output: ["tag", "v1.0.0-nightly.20261124.23"],
+      output: ["distribution", "windows"],
       invalid: forkConnect,
       error: "Set the three fork hosted Web repository variables before publishing hosted Web.",
     },
@@ -588,6 +593,24 @@ try {
   assertExists(
     winDebugX64Path,
     "Windows release smoke unexpectedly removed the x64 builder debug fixture.",
+  );
+
+  const windowsOnlyRoot = NodePath.resolve(tempRoot, "windows-only");
+  writeWindowsManifestFixtures(windowsOnlyRoot, "latest");
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [
+      NodePath.resolve(repoRoot, "scripts/merge-release-update-manifests.ts"),
+      "--platform",
+      "win",
+      NodePath.resolve(windowsOnlyRoot, "release-assets"),
+    ],
+    { cwd: repoRoot, stdio: "inherit" },
+  );
+  assertContains(
+    NodeFS.readFileSync(NodePath.resolve(windowsOnlyRoot, "release-assets/latest.yml"), "utf8"),
+    "T3-Code-9.9.9-smoke.0-arm64.exe",
+    "Windows-only merge did not write the merged Windows manifest.",
   );
 
   Effect.runSync(Console.log("Release smoke checks passed."));
