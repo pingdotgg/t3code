@@ -1324,7 +1324,7 @@ const make = Effect.gen(function* () {
                   input,
                   root,
                   kernel.list(),
-                  searchAuthoringCatalog(file, input.query ?? ""),
+                  searchAuthoringCatalog(file, input.query ?? "", kernel.list()),
                 ),
               ),
             )

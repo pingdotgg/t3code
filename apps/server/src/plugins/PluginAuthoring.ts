@@ -1,4 +1,12 @@
-import type { PluginAuthoringGuide, PluginAuthoringGuideInput } from "@t3tools/contracts";
+import {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+  type PluginAuthoringGuide,
+  type PluginAuthoringGuideInput,
+} from "@t3tools/contracts";
+import type * as SchemaAST from "effect/SchemaAST";
 import type { PluginServiceDefinition } from "./PluginKernel.ts";
 
 const THREADS = "t3/orchestration-v2/ThreadManagementService";
@@ -222,11 +230,90 @@ export const loadAuthoringCatalog = () =>
   ));
 
 const CATALOG_RESULTS = 20;
+// Bounds one result; the largest event payloads describe nested turn items.
+const MAX_SHAPE = 5000;
 
 /** Ranks by query words found, counting a word in a name or slot above one in props or a signature. */
+type ServerCatalogEntry = NonNullable<PluginAuthoringGuide["catalog"]>["server"][number];
+
+/** A short TypeScript-like reading of a schema, e.g. `"usage_limit" | "provider_error" | null`. */
+function describeAst(ast: SchemaAST.AST, depth = 0): string {
+  switch (ast._tag) {
+    case "Literal":
+      return JSON.stringify(ast.literal);
+    case "Union":
+      return [...new Set(ast.types.flatMap((type) => describeAst(type, depth).split(" | ")))].join(
+        " | ",
+      );
+    case "Objects":
+      return depth > 1
+        ? "{…}"
+        : `{ ${ast.propertySignatures
+            .map((property) => `${String(property.name)}: ${describeAst(property.type, depth + 1)}`)
+            .join("; ")} }`;
+    case "Arrays":
+      return `Array<${ast.rest[0] === undefined ? "unknown" : describeAst(ast.rest[0], depth + 1)}>`;
+    default:
+      return ast._tag.toLowerCase();
+  }
+}
+
+const structMembers = (
+  schema: unknown,
+): ReadonlyArray<{ readonly fields: Record<string, { readonly ast: SchemaAST.AST }> }> => {
+  const value = schema as {
+    readonly members?: ReadonlyArray<unknown>;
+    readonly fields?: Record<string, { readonly ast: SchemaAST.AST }>;
+  };
+  if (value.members) return value.members.flatMap(structMembers);
+  return value.fields ? [{ fields: value.fields }] : [];
+};
+
+const describeFields = (
+  fields: Record<string, { readonly ast: SchemaAST.AST }>,
+  skip: ReadonlyArray<string> = [],
+) =>
+  `{ ${Object.entries(fields)
+    .filter(([name]) => !skip.includes(name))
+    .map(([name, field]) => `${name}: ${describeAst(field.ast, 1)}`)
+    .join("; ")} }`;
+
+const literalType = (fields: Record<string, { readonly ast: SchemaAST.AST }>) =>
+  fields.type?.ast._tag === "Literal" ? String(fields.type.ast.literal) : undefined;
+
+let orchestrationEntries: ReadonlyArray<ServerCatalogEntry> | undefined;
+/** Events a server plugin can subscribe to, commands it can dispatch, and the records it reads. */
+const orchestrationCatalog = () =>
+  (orchestrationEntries ??= [
+    ...structMembers(OrchestrationV2DomainEvent).flatMap(({ fields }) => {
+      const type = literalType(fields);
+      const payload = fields.payload?.ast;
+      return type === undefined
+        ? []
+        : [{ kind: "event" as const, name: type, shape: payload ? describeAst(payload) : "{}" }];
+    }),
+    ...structMembers(OrchestrationV2Command).flatMap(({ fields }) => {
+      const type = literalType(fields);
+      return type === undefined
+        ? []
+        : [{ kind: "command" as const, name: type, shape: describeFields(fields, ["type"]) }];
+    }),
+    {
+      kind: "record",
+      name: "ThreadShell (ProjectionStoreV2.getThreadShell)",
+      shape: describeFields(OrchestrationV2ThreadShell.fields),
+    },
+    {
+      kind: "record",
+      name: "AppThread (ProjectionStoreV2.getThread)",
+      shape: describeFields(OrchestrationV2AppThread.fields),
+    },
+  ]);
+
 export function searchAuthoringCatalog(
   file: AuthoringCatalogFile,
   query: string,
+  services: ReadonlyArray<PluginServiceDefinition> = [],
 ): NonNullable<PluginAuthoringGuide["catalog"]> {
   const words = query
     .toLowerCase()
@@ -268,6 +355,21 @@ export function searchAuthoringCatalog(
       const matched = score([entry.export, 3], [entry.id, 1], [entry.signature, 1]);
       return matched === 0 ? 0 : matched * 2 + (entry.signature.includes("(") ? 1 : 0);
     }),
+    server: top(
+      [
+        ...services.map((service) => ({
+          kind: "service" as const,
+          name: service.key,
+          shape: service.members.join(", "),
+        })),
+        ...orchestrationCatalog(),
+      ],
+      (entry) => score([entry.name, 3], [entry.shape, 1]),
+    ).map((entry) =>
+      entry.shape.length > MAX_SHAPE
+        ? { ...entry, shape: `${entry.shape.slice(0, MAX_SHAPE)}…` }
+        : entry,
+    ),
   };
 }
 
@@ -288,7 +390,7 @@ export function createPluginAuthoringGuide(
     pluginDirectory,
     workflow: [
       "Inspect the requested reference in the real app and preserve its existing controls, data and actions.",
-      'Before reading T3 Code source, call plugins_authoring_guide with topic "catalog" and a query (e.g. "usage limits") to find existing component slots with their props and the app modules that hold the data.',
+      'Before reading T3 Code source, call plugins_authoring_guide with topic "catalog" and a query (e.g. "usage limits") to find component slots with their props, the app modules that hold the data, and for server plugins the live services, orchestration events, commands and thread records.',
       "Choose a recipe, then call plugins_authoring_guide with its topic and your plugin id. UI and thread recipes include ready-to-save files; service/provider recipes require inspecting the owning contract before implementation.",
       "Write files under pluginDirectory/<manifest-id>. New plugins start disabled; enable through plugins_set_enabled after preparing the requested local code.",
       "Edits hot reload automatically. Use plugins_reload as an explicit retry; inspect plugins_list and the real client for activation errors.",

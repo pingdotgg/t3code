@@ -155,6 +155,14 @@ export const PluginAuthoringGuide = Schema.Struct({
       modules: Schema.Array(
         Schema.Struct({ id: Schema.String, export: Schema.String, signature: Schema.String }),
       ),
+      /** Server plugins: live services with members, orchestration events and commands, and thread records. */
+      server: Schema.Array(
+        Schema.Struct({
+          kind: Schema.Literals(["service", "event", "command", "record"]),
+          name: Schema.String,
+          shape: Schema.String,
+        }),
+      ),
     }),
   ),
 });

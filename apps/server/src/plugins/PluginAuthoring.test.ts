@@ -35,6 +35,7 @@ describe("plugin authoring catalog", () => {
     expect(searchAuthoringCatalog(await loadAuthoringCatalog(), "zzzz-no-such-thing")).toEqual({
       components: [],
       modules: [],
+      server: [],
     });
   });
 
@@ -44,7 +45,34 @@ describe("plugin authoring catalog", () => {
       createPluginAuthoringGuide({ topic: "catalog" }, "/plugins", [], {
         components: [],
         modules: [],
+        server: [],
       }).catalog,
-    ).toEqual({ components: [], modules: [] });
+    ).toEqual({ components: [], modules: [], server: [] });
+  });
+
+  it("finds what a server plugin needs to react to a usage-limit stop", async () => {
+    const { server } = searchAuthoringCatalog(
+      await loadAuthoringCatalog(),
+      "run.updated limitRecovery lastErrorClass ThreadManagementService",
+      [
+        {
+          key: "t3/orchestration-v2/ThreadManagementService",
+          pluginId: "t3.thread",
+          members: ["dispatch", "getRunCount"],
+          bindings: 1,
+          enabled: true,
+          lifecycle: false,
+          scopes: [],
+        },
+      ],
+    );
+    const byName = (name: string) => server.find((entry) => entry.name === name);
+
+    expect(byName("run.updated")?.shape).toContain("status:");
+    expect(byName("thread.metadata.update")?.shape).toContain("limitRecovery:");
+    expect(byName("t3/orchestration-v2/ThreadManagementService")?.shape).toContain("dispatch");
+    expect(server.find((entry) => entry.name.startsWith("ThreadShell"))?.shape).toContain(
+      '"usage_limit"',
+    );
   });
 });
