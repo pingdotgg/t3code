@@ -1024,8 +1024,13 @@ function windowsShellPayloadProgramName(
 ): WindowsShellPayload {
   const parsePayload = (startIndex: number, powerShell = false): string | null => {
     // PowerShell has no backslash escapes, so `C:\repo\ # note` ends in a comment.
+    // Quoted text is left alone: it can hold a nested shell's own escapes.
     const payloadTokens = powerShell
-      ? tokens.slice(startIndex).map((token) => token.replaceAll("\\", "/"))
+      ? tokens
+          .slice(startIndex)
+          .map((token) =>
+            token.replace(/("[^"]*"|'[^']*')|\\/gu, (match, quoted?: string) => quoted ?? "/"),
+          )
       : tokens.slice(startIndex);
     const firstToken = payloadTokens[0];
     if (!firstToken) return null;

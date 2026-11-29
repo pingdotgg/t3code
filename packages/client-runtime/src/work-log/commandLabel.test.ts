@@ -175,6 +175,7 @@ describe("commandProgramName", () => {
     [String.raw`cd x\\ #tag; git --version`, null],
     [String.raw`pwsh -Command 'cd C:\repo\ # note; git --version'`, null],
     [`pwsh -Command git log --author "O'Brien"`, "git"],
+    [String.raw`pwsh -Command 'bash -lc "/opt/My\ Tools/git --version"'`, "git"],
   ])("respects shell comment boundaries: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
