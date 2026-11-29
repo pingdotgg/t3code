@@ -11,6 +11,12 @@ describe("projectMonogram", () => {
     expect(projectMonogram("Café Ünïcode")).toBe("CÜ");
   });
 
+  it("keeps the second initial when the first uppercases to several letters", () => {
+    expect(projectMonogram("ß2")).toBe("S2");
+    expect(projectMonogram("ᾠδή")).toBe("ὨΉ");
+    expect(projectMonogram("Fuß")).toBe("FS");
+  });
+
   it("uses one character for CJK names", () => {
     expect(projectMonogram("健康顾问")).toBe("健");
     expect(projectMonogram("定时任务与编排")).toBe("定");
