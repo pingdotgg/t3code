@@ -5084,6 +5084,8 @@
   "be61723be45aacfd": "{term, select, mr {Använd en URL till en merge request, 123 eller #123.} cr {Använd en URL till en ändringsbegäran, 123 eller #123.} other {Använd en URL till en pull request, 123 eller #123.}}",
   "ed09d936d8ba9792": "Sluta bevaka",
   "af6adbd67cef13b1": "Bevaka ändringar",
+  "6ba068ad0d2cfa99": "Bevaka misslyckade kontroller",
+  "8fbe1f9d02d3e0eb": "bevakar misslyckade kontroller",
   "13eb3e529a3e9bff": "Avfärda från tråden",
   "986951276ab5723d": "Ta bort länk från tråd",
   "a9c188a91c93fdb4": "Kunde inte ändra bevakningen",

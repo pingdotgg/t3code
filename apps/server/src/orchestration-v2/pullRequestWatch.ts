@@ -70,6 +70,11 @@ export function evaluatePullRequestWatch(
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
   const headSha = detail.headSha ?? watch.headSha;
+  const failuresOnly = watch.wakeOn === "failures";
+  // A cancelled check is no failure to fix, so failures-only records it like a finished one.
+  const isFailed = failuresOnly
+    ? (check: PullRequestCheck) => check.status === "failure"
+    : isFailedCheck;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
 
@@ -87,7 +92,7 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
-  const failed = checks.filter(isFailedCheck);
+  const failed = checks.filter(isFailed);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
@@ -143,7 +148,7 @@ export function evaluatePullRequestWatch(
   const gate = required.length > 0 ? required : checks;
   const passedNow =
     awaitingApproval.length === 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) => check.status !== "pending" && !isFailed(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
@@ -177,7 +182,7 @@ export function evaluatePullRequestWatch(
     } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
-    } else if (gate.some(isFailedCheck)) {
+    } else if (gate.some(isFailed)) {
       // A failed gate never sends the passed wake. A failure seen while other checks still run, or
       // a failed check that ran again, owes one wake once every check has finished. Only whether
       // the list is empty matters here, and the failed checks are never empty.
@@ -276,11 +281,15 @@ export function evaluatePullRequestWatch(
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
-  const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
-  const progress = headMoved || (changes.length > 0 && !commentsOnly);
+  // Failures-only keeps every answer above, so switching back never replays it.
+  const reported = failuresOnly
+    ? changes.filter((change) => change.kind === "checks-failed")
+    : changes;
+  const commentsOnly = reported.length > 0 && reported.every((change) => change.kind === "remarks");
+  const progress = headMoved || (reported.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {
-    changes,
+    changes: reported,
     next: {
       startedAt: watch.startedAt,
       headSha,
@@ -304,6 +313,7 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
+      ...(watch.wakeOn !== undefined && { wakeOn: watch.wakeOn }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };

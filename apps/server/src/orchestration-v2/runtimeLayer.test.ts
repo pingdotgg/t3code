@@ -32,6 +32,7 @@ import {
   type PullRequestComment,
   PullRequestOperationError,
   type PullRequestWatchUntil,
+  type PullRequestWatchWakeOn,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -4545,6 +4546,100 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("keeps a failures-only watch across reads and replay until the user changes it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const threadId = ThreadId.make("runtime-pull-request-watch-failures");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-failures-create"),
+        threadId,
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "Watch for failed checks",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      const watchOf = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const watch = (id: string, watching: boolean, wakeOn?: PullRequestWatchWakeOn) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(id),
+          threadId,
+          ...key,
+          watching,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "manual" },
+          ...(wakeOn !== undefined && { wakeOn }),
+        });
+      const wake = (id: string) => ({
+        messageId: MessageId.make(id),
+        text: "Update",
+        notification: {
+          source: { kind: "monitor" as const },
+          outcome: "completed" as const,
+          summary: "#7",
+        },
+      });
+
+      yield* watch("pr-watch-failures-start", true, "failures");
+      const started = yield* watchOf;
+      assert.equal(started?.wakeOn, "failures");
+      if (started === undefined) return;
+
+      // A read that began before the setting changed keeps the current one.
+      const { wakeOn: _read, ...readBefore } = started;
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("pr-watch-failures-record"),
+        threadId,
+        ...key,
+        startedAt: started.startedAt,
+        watch: { ...readBefore, headSha: "abc123", passed: true, checksPending: false },
+      });
+      assert.equal((yield* watchOf)?.wakeOn, "failures");
+      assert.equal((yield* watchOf)?.headSha, "abc123");
+      // But its news, read under every-change wakes, never reaches the agent.
+      const stale = yield* orchestrator
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("pr-watch-failures-stale-wake"),
+          threadId,
+          ...key,
+          startedAt: started.startedAt,
+          watch: { ...readBefore, headSha: "abc123", passed: true, checksPending: false },
+          wake: wake("pr-watch-failures-stale"),
+        })
+        .pipe(Effect.flip);
+      assert.equal(stale._tag, "OrchestratorDispatchError");
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.deepEqual(messages, []);
+
+      yield* watch("pr-watch-failures-again", true);
+      assert.equal((yield* watchOf)?.wakeOn, "failures");
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.equal((yield* watchOf)?.wakeOn, "failures");
+
+      yield* watch("pr-watch-failures-off", true, "changes");
+      assert.isUndefined((yield* watchOf)?.wakeOn);
+      assert.equal((yield* watchOf)?.headSha, "abc123");
+      yield* watch("pr-watch-failures-on", true, "failures");
+      yield* watch("pr-watch-failures-stop", false);
+      assert.isUndefined(yield* watchOf);
+      // A new watch wakes on every change unless asked otherwise.
+      yield* watch("pr-watch-failures-restart", true);
+      assert.isUndefined((yield* watchOf)?.wakeOn);
+    }),
+  );
+
   it.effect.each(["manual", "automatic"])("settling ends every pull request watch: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4991,6 +5086,203 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* worker.drain();
       }),
+  );
+
+  it.effect("a failures-only watch wakes only for new failed checks, then ends silently", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-failures-only");
+      const projectId = ProjectId.make("pr-watch-failures-only-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch failures",
+        workspaceRoot: "/workspace/watch-failures",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-failures-only-create"),
+        threadId,
+        projectId,
+        title: "Watch failures",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-failures-only-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 9,
+        watching: true,
+        wakeOn: "failures",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/9", source: "manual" },
+      });
+      let host: {
+        headSha: string;
+        status: "pending" | "success" | "failure";
+        state: "open" | "merged";
+        mergeability: "mergeable" | "conflicting";
+      } = { headSha: "abc1234def", status: "pending", state: "open", mergeability: "mergeable" };
+      const pullRequests = Layer.mock(PullRequestService.PullRequestService)({
+        watchFingerprint: () => Effect.succeed(null),
+        detail: () =>
+          Effect.succeed({
+            ...watchedPullRequestDetail({ projectId, number: 9, at: "2026-10-02T12:00:00.000Z" }),
+            headSha: host.headSha,
+            state: host.state,
+            mergeability: host.mergeability,
+            checks: [
+              {
+                name: "test",
+                status: host.status,
+                description: null,
+                url: `https://github.com/pingdotgg/t3code/actions/runs/1/job/${host.headSha}`,
+                required: true,
+              },
+            ],
+          }),
+        activity: () =>
+          Effect.succeed({
+            comments: [],
+            commentCount: 0,
+            commentsTruncated: false,
+            reviewThreads: [],
+            commits: [],
+          }),
+      });
+      const services = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, pullRequests);
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      let reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(services));
+      // Without a host fingerprint, a settled pull request is read again after 10 minutes.
+      const sweep = Effect.suspend(() => reactor.sweep).pipe(
+        Effect.andThen(TestClock.adjust("10 minutes")),
+        Effect.andThen(worker.drain()),
+      );
+      const watchOf = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const summaries = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+
+      yield* sweep;
+      assert.isTrue((yield* watchOf)?.checksPending);
+      host = { ...host, status: "success" };
+      yield* sweep;
+      assert.deepEqual(yield* summaries, []);
+      assert.isTrue((yield* watchOf)?.passed);
+      assert.isFalse((yield* watchOf)?.checksPending);
+
+      host = { ...host, headSha: "def5678abc", status: "pending" };
+      yield* sweep;
+      host = { ...host, status: "failure" };
+      yield* sweep;
+      assert.deepEqual(yield* summaries, ["#9: checks failed"]);
+      // The same failure, a conflict, and a restart all stay quiet.
+      host = { ...host, mergeability: "conflicting" };
+      yield* sweep;
+      reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(services));
+      yield* sweep;
+      assert.deepEqual(yield* summaries, ["#9: checks failed"]);
+      assert.equal((yield* watchOf)?.wakeOn, "failures");
+      assert.isTrue((yield* watchOf)?.conflicting);
+
+      host = { ...host, state: "merged" };
+      yield* sweep;
+      assert.isUndefined(yield* watchOf);
+      assert.deepEqual(yield* summaries, ["#9: checks failed"]);
+    }),
+  );
+
+  it.effect("a failures-only watch stops silently when the host cannot be read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-failures-unreadable");
+      const projectId = ProjectId.make("pr-watch-failures-unreadable-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch failures unreadable",
+        workspaceRoot: "/workspace/watch-failures-unreadable",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-failures-unreadable-create"),
+        threadId,
+        projectId,
+        title: "Watch failures unreadable",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("pr-watch-failures-unreadable-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 10,
+        watching: true,
+        wakeOn: "failures",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/10", source: "manual" },
+      });
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(PullRequestService.PullRequestService)({
+              watchFingerprint: () => Effect.succeed(null),
+              detail: () =>
+                Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "detail",
+                    detail: "host read failed",
+                    cause: new PullRequestProviderError({
+                      provider: SourceControlProviderKind.make("github"),
+                      operation: "detail",
+                      reason: "not-found",
+                      detail: "host read failed",
+                    }),
+                  }),
+                ),
+              activity: () =>
+                Effect.succeed({
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      for (let pass = 0; pass < 10; pass += 1) {
+        yield* reactor.sweep;
+        yield* worker.drain();
+        yield* TestClock.adjust("2 minutes");
+      }
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.deepEqual(messages, []);
+    }),
   );
 
   // regression: watched #26248 merged and its agent kept saying it was still watching

@@ -5,6 +5,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   type PullRequestSummary,
+  type PullRequestWatchWakeOn,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
   type ThreadPullRequestLink,
@@ -156,8 +157,8 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   );
   return {
     commands,
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (watching: boolean, target: PullRequestTarget, wakeOn?: PullRequestWatchWakeOn) =>
+      service.setWatching({ threadId: THREAD_ID, target, watching, wakeOn }),
   };
 });
 
@@ -198,6 +199,22 @@ describe("PullRequestWatchService", () => {
           checksPending,
         );
       }
+    }),
+  );
+
+  it.effect("passes the wake setting with a watch, never with an unwatch", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ readChecksState: "pending" });
+      const target = { url: "https://github.com/t3tools/t3code/pull/9" };
+      yield* harness.setWatching(true, target, "failures");
+      yield* harness.setWatching(false, target, "failures");
+      yield* harness.setWatching(true, target);
+      const commands = yield* Ref.get(harness.commands);
+      expect(commands.map((command) => "wakeOn" in command && command.wakeOn)).toEqual([
+        "failures",
+        false,
+        false,
+      ]);
     }),
   );
 

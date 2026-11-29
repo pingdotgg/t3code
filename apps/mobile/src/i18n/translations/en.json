@@ -5086,6 +5086,8 @@
   "be61723be45aacfd": "{term, select, mr {Use a merge request URL, 123, or #123.} cr {Use a change request URL, 123, or #123.} other {Use a pull request URL, 123, or #123.}}",
   "ed09d936d8ba9792": "Stop watching",
   "af6adbd67cef13b1": "Watch for changes",
+  "6ba068ad0d2cfa99": "Watch for failed checks",
+  "8fbe1f9d02d3e0eb": "watching for failed checks",
   "13eb3e529a3e9bff": "Dismiss from thread",
   "986951276ab5723d": "Unlink from thread",
   "a9c188a91c93fdb4": "Couldn't change watching",

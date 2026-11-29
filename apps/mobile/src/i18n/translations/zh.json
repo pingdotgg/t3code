@@ -5066,6 +5066,8 @@
   "be61723be45aacfd": "{term, select, mr {请使用 merge request URL、123 或 #123。} cr {请使用 change request URL、123 或 #123。} other {请使用 pull request URL、123 或 #123。}}",
   "ed09d936d8ba9792": "停止关注",
   "af6adbd67cef13b1": "关注更改",
+  "6ba068ad0d2cfa99": "关注失败的检查",
+  "8fbe1f9d02d3e0eb": "关注失败的检查中",
   "13eb3e529a3e9bff": "从会话中忽略",
   "986951276ab5723d": "取消与会话的关联",
   "a9c188a91c93fdb4": "无法更改关注状态",

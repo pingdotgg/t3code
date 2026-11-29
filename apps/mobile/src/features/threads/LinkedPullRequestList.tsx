@@ -113,7 +113,11 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               size: stack.size,
             })
           : undefined,
-        watching ? gt("watching") : undefined,
+        watching
+          ? link.watch?.wakeOn === "failures"
+            ? gt("watching for failed checks")
+            : gt("watching")
+          : undefined,
         checks === null
           ? undefined
           : snapshot?.checksState === "passing"

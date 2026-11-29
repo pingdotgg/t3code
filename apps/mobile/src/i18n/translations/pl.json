@@ -5053,6 +5053,8 @@
   "be61723be45aacfd": "{term, select, mr {Użyj adresu URL merge requesta, 123 lub #123.} cr {Użyj adresu URL zgłoszenia zmiany, 123 lub #123.} other {Użyj adresu URL pull requesta, 123 lub #123.}}",
   "ed09d936d8ba9792": "Przestań obserwować",
   "af6adbd67cef13b1": "Obserwuj zmiany",
+  "6ba068ad0d2cfa99": "Obserwuj nieudane sprawdzenia",
+  "8fbe1f9d02d3e0eb": "obserwowanie nieudanych sprawdzeń",
   "13eb3e529a3e9bff": "Odrzuć z wątku",
   "986951276ab5723d": "Usuń powiązanie z wątkiem",
   "a9c188a91c93fdb4": "Nie udało się zmienić obserwowania",

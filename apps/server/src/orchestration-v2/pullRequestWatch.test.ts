@@ -4,6 +4,7 @@ import {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -1349,6 +1350,136 @@ Review triggered.
       ).next.checksPending;
     assert.isFalse(unanswered(null));
     assert.isTrue(unanswered(STARTED));
+  });
+});
+
+describe("evaluatePullRequestWatch with wakeOn failures", () => {
+  const failuresOnly = (overrides: Partial<ThreadPullRequestWatch> = {}) =>
+    watch({ wakeOn: "failures", ...overrides });
+  const kinds = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
+    report.changes.map((change) => change.kind);
+
+  it("keeps waking for passed checks when the watch wakes on every change", () => {
+    const running = evaluatePullRequestWatch(watch(), detail(), noRemarks);
+    const passed = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("lint", "success"), check("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isUndefined(passed.next.wakeOn);
+  });
+
+  it("records passing CI without waking", () => {
+    const running = evaluatePullRequestWatch(failuresOnly(), detail(), noRemarks);
+    assert.deepEqual(running.changes, []);
+    assert.isTrue(running.next.checksPending);
+    const passed = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("lint", "success"), check("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(passed.changes, []);
+    assert.isTrue(passed.next.passed);
+    assert.isFalse(passed.next.checksPending);
+    assert.equal(passed.next.wakeOn, "failures");
+  });
+
+  it("wakes once per new failure, again after a rerun or push fails", () => {
+    const red = detail({ checks: [check("lint", "success"), check("test", "failure")] });
+    const failed = evaluatePullRequestWatch(failuresOnly(), red, noRemarks);
+    assert.deepEqual(failed.changes, [
+      { kind: "checks-failed", failed: [check("test", "failure")] },
+    ]);
+    assert.equal(failed.next.wakeOn, "failures");
+    // The same failure read again, and the other checks settling, stay quiet.
+    assert.deepEqual(evaluatePullRequestWatch(failed.next, red, noRemarks).changes, []);
+
+    const other = evaluatePullRequestWatch(
+      failed.next,
+      detail({ checks: [check("lint", "failure"), check("test", "failure")] }),
+      noRemarks,
+    );
+    assert.deepEqual(other.changes, [
+      { kind: "checks-failed", failed: [check("lint", "failure")] },
+    ]);
+
+    const rerun = evaluatePullRequestWatch(failed.next, detail(), noRemarks);
+    assert.deepEqual(rerun.changes, []);
+    assert.deepEqual(kinds(evaluatePullRequestWatch(rerun.next, red, noRemarks)), [
+      "checks-failed",
+    ]);
+
+    const pushed = evaluatePullRequestWatch(
+      failed.next,
+      { ...red, headSha: "bbbbbbbbbb" },
+      noRemarks,
+    );
+    assert.deepEqual(kinds(pushed), ["checks-failed"]);
+    assert.equal(pushed.next.headSha, "bbbbbbbbbb");
+  });
+
+  it("ignores cancelled checks but wakes when one fails afterwards", () => {
+    const cancelled = evaluatePullRequestWatch(
+      failuresOnly(),
+      detail({ checks: [check("lint", "success"), check("test", "cancelled")] }),
+      noRemarks,
+    );
+    assert.deepEqual(cancelled.changes, []);
+    assert.deepEqual(cancelled.next.failedChecks, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        cancelled.next,
+        detail({ checks: [check("lint", "success"), check("test", "failure")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-failed", failed: [check("test", "failure")] }],
+    );
+  });
+
+  it("keeps failures already there at the start quiet", () => {
+    const red = detail({ checks: [check("lint", "failure"), check("test", "success")] });
+    const baseline = evaluatePullRequestWatch(
+      failuresOnly({ awaitingBaseline: "all" }),
+      red,
+      noRemarks,
+    );
+    assert.deepEqual(baseline.changes, []);
+    assert.deepEqual(baseline.next.failedChecks, ["lint"]);
+    assert.deepEqual(evaluatePullRequestWatch(baseline.next, red, noRemarks).changes, []);
+  });
+
+  it("records comments, conflicts and other news without waking or ending", () => {
+    const busy = detail({
+      checks: [{ ...check("CI", "action-required"), url: run(1) }],
+      mergeability: "conflicting",
+      rebaseRequired: true,
+      mergeQueueRemoval: { id: "drop", removedAt: STARTED, reason: "CI failed" },
+    });
+    let state = failuresOnly();
+    for (let index = 0; index <= PULL_REQUEST_WATCH_WAKE_LIMIT; index += 1) {
+      const at = DateTime.formatIso(
+        DateTime.makeUnsafe(Date.parse(STARTED) + (index + 1) * 60_000),
+      );
+      const report = evaluatePullRequestWatch(state, busy, [remark("reviewer", at)]);
+      assert.deepEqual(report.changes, []);
+      assert.isFalse(report.exhausted);
+      assert.equal(report.next.wakes, 0);
+      assert.equal(report.next.remarksThrough, at);
+      state = report.next;
+    }
+    assert.isTrue(state.conflicting);
+    assert.isTrue(state.approvalAnnounced);
+    assert.equal(state.mergeQueueRemovalId, "drop");
+
+    const silent = evaluate(
+      failuresOnly({ headSha: "aaaaaaaaaa", checksAwaitedSince: STARTED }),
+      detail({ checks: [] }),
+      noRemarks,
+      Date.parse(STARTED) + 60 * 60_000,
+    );
+    assert.deepEqual(silent.changes, []);
+    assert.isNull(silent.next.checksAwaitedSince);
   });
 });
 

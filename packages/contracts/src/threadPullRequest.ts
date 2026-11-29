@@ -124,12 +124,18 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** Which news wakes the agent. Absent means every change; every read still updates the watch. */
+  wakeOn: Schema.optional(Schema.Literal("failures")),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 
 /** `merged` also ends when the PR closes or the agent unwatches it. */
 export const PullRequestWatchUntil = Schema.Literals(["checks", "merged"]);
 export type PullRequestWatchUntil = typeof PullRequestWatchUntil.Type;
+
+/** `failures` wakes only for newly failed checks; the PR still updates and ends silently. */
+export const PullRequestWatchWakeOn = Schema.Literals(["changes", "failures"]);
+export type PullRequestWatchWakeOn = typeof PullRequestWatchWakeOn.Type;
 
 export const ThreadPullRequestLink = Schema.Struct({
   ...ThreadPullRequestKey.fields,

@@ -5084,6 +5084,8 @@
   "be61723be45aacfd": "{term, select, mr {Verwende eine Merge-Request-URL, 123 oder #123.} cr {Verwende eine Änderungsanfrage-URL, 123 oder #123.} other {Verwende eine Pull-Request-URL, 123 oder #123.}}",
   "ed09d936d8ba9792": "Beobachtung beenden",
   "af6adbd67cef13b1": "Auf Änderungen beobachten",
+  "6ba068ad0d2cfa99": "Auf fehlgeschlagene Checks beobachten",
+  "8fbe1f9d02d3e0eb": "beobachtet fehlgeschlagene Checks",
   "13eb3e529a3e9bff": "Aus dem Thread entfernen",
   "986951276ab5723d": "Verknüpfung mit Thread lösen",
   "a9c188a91c93fdb4": "Beobachten konnte nicht geändert werden",

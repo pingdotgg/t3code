@@ -97,6 +97,7 @@ export function ThreadDetailsPrRow({
   onOpen,
   onActed,
   onStopWatching,
+  watchesFailuresOnly = false,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -109,6 +110,7 @@ export function ThreadDetailsPrRow({
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
   onStopWatching?: (() => void) | undefined;
+  watchesFailuresOnly?: boolean | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
@@ -479,12 +481,16 @@ export function ThreadDetailsPrRow({
           />
         }
         label={
-          <>
+          watchesFailuresOnly ? (
+            <T>
+              Watching for failed checks: the agent wakes only when a check fails. Click to stop.
+            </T>
+          ) : (
             <T>
               Watching: the agent wakes when checks finish, someone comments, or the branch
               conflicts. Click to stop.
             </T>
-          </>
+          )
         }
       >
         <EyeIcon

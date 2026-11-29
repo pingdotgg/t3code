@@ -18,6 +18,7 @@ import {
   PullRequestUnavailableError,
   PullRequestVisibility,
   PullRequestWatchUntil,
+  PullRequestWatchWakeOn,
   ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
   ThreadId,
@@ -399,6 +400,12 @@ const WatchPullRequestInput = Schema.Struct({
     PullRequestWatchUntil.annotate({
       description:
         'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+    }),
+  ),
+  wakeOn: Schema.optional(
+    PullRequestWatchWakeOn.annotate({
+      description:
+        '"failures": wake only on newly failed checks, if the user asks for just that. Omit to keep the current value.',
     }),
   ),
 });

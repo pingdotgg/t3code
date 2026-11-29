@@ -230,7 +230,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
-    left.until === right.until
+    left.until === right.until &&
+    left.wakeOn === right.wakeOn
   );
 }
 
@@ -365,6 +366,9 @@ export const make = Effect.gen(function* () {
       error?._tag === "PullRequestUnavailableError" && error.reason !== "provider-unsupported"
         ? error.message
         : null;
+    if (target.watch.wakeOn === "failures") {
+      return record(target, null).pipe(Effect.tap(() => ended(target, "unreadable")));
+    }
     return record(target, null, {
       text:
         unusable === null
@@ -562,7 +566,8 @@ export const make = Effect.gen(function* () {
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
-    return endedByAgent(target)
+    // The PR's own state shows the end, and no failure is left for the agent to fix.
+    return endedByAgent(target) || target.watch.wakeOn === "failures"
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
           groupKey,

@@ -66,6 +66,7 @@ Threads can link multiple PRs (even across repos on the same host). Creating a P
 
 - **Agent PR tools**: Agents can read, open, update, comment on, and merge PRs in the thread's repo using your configured sign-in (refusing merges if the head moved since last read).
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server polls every 2 minutes and wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
+  - To wake the agent only when a check fails, choose **Watch for failed checks** in **Linked items** or ask the agent to watch for failed checks. Passed or cancelled checks, comments, and conflicts still show on the PR without a wake, and merge/close or repeated read failures end the watch silently.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
 

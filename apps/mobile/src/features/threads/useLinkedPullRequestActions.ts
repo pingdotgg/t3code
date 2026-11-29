@@ -49,6 +49,7 @@ export function useLinkedPullRequestActions(input: {
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
   const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const canWatchFailures = canStartWatch && capabilities?.threadPullRequestWatchFailures === true;
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: false });
@@ -161,6 +162,9 @@ export function useLinkedPullRequestActions(input: {
             },
           ]
         : []),
+      ...(canWatchFailures && open && !watching
+        ? [{ id: "watch-failures", title: gt("Watch for failed checks"), image: "eye" }]
+        : []),
       ...(canEdit
         ? [
             {
@@ -208,6 +212,21 @@ export function useLinkedPullRequestActions(input: {
             repository: link.repository,
             number: link.number,
             watching: link.watch === undefined,
+          },
+        }),
+      );
+    else if (action === "watch-failures" && thread !== null)
+      void run(
+        gt("Couldn't change watching"),
+        watch({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: true,
+            wakeOn: "failures",
           },
         }),
       );

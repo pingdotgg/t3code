@@ -5078,6 +5078,8 @@
   "be61723be45aacfd": "{term, select, mr {Utilisez l’URL d’une merge request, 123 ou #123.} cr {Utilisez l’URL d’une demande de modification, 123 ou #123.} other {Utilisez l’URL d’une pull request, 123 ou #123.}}",
   "ed09d936d8ba9792": "Arrêter la surveillance",
   "af6adbd67cef13b1": "Surveiller les changements",
+  "6ba068ad0d2cfa99": "Surveiller les checks en échec",
+  "8fbe1f9d02d3e0eb": "suivi des checks en échec",
   "13eb3e529a3e9bff": "Écarter du fil",
   "986951276ab5723d": "Dissocier du fil",
   "a9c188a91c93fdb4": "Impossible de modifier le suivi",

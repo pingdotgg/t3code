@@ -1,4 +1,9 @@
-import type { ProjectId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type {
+  ProjectId,
+  PullRequestWatchWakeOn,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -103,15 +108,19 @@ function LinkRowImpl({
   onSetWatching,
   onIntent,
   canStartWatch,
+  canWatchFailures,
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
   projectId: ProjectId | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
-  onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
+  onSetWatching:
+    | ((link: ThreadPullRequestLink, watching: boolean, wakeOn?: PullRequestWatchWakeOn) => void)
+    | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
+  canWatchFailures: boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -220,12 +229,14 @@ function LinkRowImpl({
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
-                      <>
+                      link.watch?.wakeOn === "failures" ? (
+                        <T>Watching for failed checks: the agent wakes only when a check fails</T>
+                      ) : (
                         <T>
                           Watching: the agent wakes when checks finish, someone comments, or the
                           branch conflicts
                         </T>
-                      </>
+                      )
                     }
                   >
                     <EyeIcon role="img" aria-label={gt("Watching")} className="size-3.5" />
@@ -380,6 +391,12 @@ function LinkRowImpl({
                 {watching ? gt("Stop watching") : gt("Watch for changes")}
               </MenuItem>
             ) : null}
+            {onSetWatching !== null && open && !watching && canStartWatch && canWatchFailures ? (
+              <MenuItem onClick={() => onSetWatching(link, true, "failures")}>
+                <EyeIcon className="size-3.5" />
+                {gt("Watch for failed checks")}
+              </MenuItem>
+            ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
               {link.source === "stack" ? gt("Dismiss from thread") : gt("Unlink from thread")}
@@ -476,6 +493,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     );
   };
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
+  const supportsWatchFailures = capabilities?.threadPullRequestWatchFailures === true;
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
@@ -488,7 +506,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+  const handleSetWatching = (
+    link: ThreadPullRequestLink,
+    watching: boolean,
+    wakeOn?: PullRequestWatchWakeOn,
+  ) => {
     void watch({
       environmentId: threadRef.environmentId,
       input: {
@@ -497,6 +519,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         repository: link.repository,
         number: link.number,
         watching,
+        ...(wakeOn !== undefined && { wakeOn }),
       },
     });
   };
@@ -507,6 +530,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     environmentProjects,
     capabilities,
     supportsWatch,
+    supportsWatchFailures,
     thread,
     opensInApp,
     primaryEnvironmentId,
@@ -580,6 +604,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}
+              canWatchFailures={supportsWatchFailures}
             />
           )}
           estimatedItemSize={44}

@@ -5077,6 +5077,8 @@
   "be61723be45aacfd": "{term, select, mr {Usa la URL de una merge request, 123 o #123.} cr {Usa la URL de una solicitud de cambios, 123 o #123.} other {Usa la URL de una pull request, 123 o #123.}}",
   "ed09d936d8ba9792": "Dejar de seguir",
   "af6adbd67cef13b1": "Seguir los cambios",
+  "6ba068ad0d2cfa99": "Seguir las comprobaciones fallidas",
+  "8fbe1f9d02d3e0eb": "siguiendo comprobaciones fallidas",
   "13eb3e529a3e9bff": "Descartar del hilo",
   "986951276ab5723d": "Desvincular del hilo",
   "a9c188a91c93fdb4": "No se pudo cambiar el seguimiento",

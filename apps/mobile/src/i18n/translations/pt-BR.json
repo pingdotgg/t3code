@@ -5078,6 +5078,8 @@
   "be61723be45aacfd": "{term, select, mr {Use a URL de um merge request, 123 ou #123.} cr {Use a URL de uma solicitação de alteração, 123 ou #123.} other {Use a URL de um pull request, 123 ou #123.}}",
   "ed09d936d8ba9792": "Parar de acompanhar",
   "af6adbd67cef13b1": "Acompanhar alterações",
+  "6ba068ad0d2cfa99": "Acompanhar verificações com falha",
+  "8fbe1f9d02d3e0eb": "acompanhando verificações com falha",
   "13eb3e529a3e9bff": "Dispensar da thread",
   "986951276ab5723d": "Desvincular da thread",
   "a9c188a91c93fdb4": "Não foi possível alterar o acompanhamento",

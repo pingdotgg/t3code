@@ -42,6 +42,7 @@ import {
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
+  type PullRequestWatchWakeOn,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextSourcePoint,
@@ -942,8 +943,12 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // Only the agent sets `until` and `wakeOn`, so a read in flight keeps what the watch has now.
+  const watch = withWatchSettings(
+    command.watch,
+    existing?.until ?? "checks",
+    existing?.wakeOn ?? "changes",
+  );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -951,14 +956,21 @@ function syncedPullRequestWatch(
   return withoutChecksAnswer(watch);
 }
 
-function withUntil(
+function withWatchSettings(
   watch: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
+  wakeOn: PullRequestWatchWakeOn | undefined,
 ): ThreadPullRequestWatch {
-  if (until === undefined || until === (watch.until ?? "checks")) return watch;
-  if (until === "merged") return { ...watch, until };
-  const { until: _checks, ...rest } = watch;
-  return rest;
+  const nextUntil = until === undefined ? watch.until : until === "merged" ? until : undefined;
+  const nextWakeOn =
+    wakeOn === undefined ? watch.wakeOn : wakeOn === "failures" ? wakeOn : undefined;
+  if (nextUntil === watch.until && nextWakeOn === watch.wakeOn) return watch;
+  const { until: _until, wakeOn: _wakeOn, ...rest } = watch;
+  return {
+    ...rest,
+    ...(nextUntil !== undefined && { until: nextUntil }),
+    ...(nextWakeOn !== undefined && { wakeOn: nextWakeOn }),
+  };
 }
 
 const withoutChecksAnswer = ({
@@ -4407,6 +4419,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         entries.some(({ entry, link }) => link?.watch?.startedAt !== entry.startedAt) ||
+        // News read under the other wake setting is dropped; the next read uses the current one.
+        (wake &&
+          entries.some(
+            ({ entry, link }) =>
+              entry.watch !== null &&
+              (entry.watch.wakeOn ?? "changes") !== (link?.watch?.wakeOn ?? "changes"),
+          )) ||
         (wake && inactive) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
@@ -5604,7 +5623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : withUntil(
+                : withWatchSettings(
                     existing.watch ?? {
                       startedAt,
                       headSha: null,
@@ -5649,6 +5668,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    command.wakeOn,
                   );
           if (watch === existing.watch && links === linked) return thread;
           const final =
