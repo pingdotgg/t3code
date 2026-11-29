@@ -22,6 +22,10 @@ describe("delimited file previews", () => {
     ]);
   });
   it("detects semicolon-separated CSV from its first records outside quotes", () => {
+    expect(parseDelimitedPreview("Mass, kg;Count\n5;2", ",").rows).toEqual([
+      ["Mass, kg", "Count"],
+      ["5", "2"],
+    ]);
     expect(parseDelimitedPreview("a;b\r\n1;2,5", ",").rows).toEqual([
       ["a", "b"],
       ["1", "2,5"],
@@ -53,6 +57,37 @@ describe("delimited file previews", () => {
       ['24"', "a;b;c"],
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
+  });
+  it.each([
+    ["inside the header", "Name;Role", ["Name;Role"]],
+    [
+      "inside the second record with a semicolon header",
+      "Name;Role;Team\nDoe",
+      ["Name", "Role", "Team"],
+    ],
+    ["inside the second record with a mixed header", "a;b;c,name\n1", ["a;b;c", "name"]],
+    ["after the second record exceeds the header", "Name;Role;Team\nDoe;a;b;c", ["Name;Role;Team"]],
+  ])("detects the delimiter when a CSV prefix ends %s", (_label, text, header) => {
+    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
+  });
+  it("keeps reading CSV records until one tells commas and semicolons apart", () => {
+    expect(
+      parseDelimitedPreview(
+        "Name, full;Role\nDoe, Jane;Engineer\nRoe, Rick;Designer\nPrince;Artist\n",
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Name, full", "Role"],
+      ["Doe, Jane", "Engineer"],
+      ["Roe, Rick", "Designer"],
+      ["Prince", "Artist"],
+    ]);
+    expect(parseDelimitedPreview("a,b;c\n1,2;3\n4,5;6\n7,8", ",").rows.at(-1)).toEqual(["7", "8"]);
+    expect(
+      parseDelimitedPreview("Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist", ",", {
+        inputComplete: false,
+      }).rows[0],
+    ).toEqual(["Name", " full;Role"]);
   });
   describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
     it("preserves a final quoted empty record without requiring a line ending", () => {

@@ -94,6 +94,29 @@ describe("SidebarHostPressureWarning", () => {
     expect(screen.container.textContent).toBe("2 machines need attention");
   });
 
+  it("stays hidden until the problem clears, then shows its return", async () => {
+    using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
+    await using screen = await render(<SidebarHostPressureWarning />);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    const untilClear = await vi.waitFor(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "Until it clears",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(() => untilClear.click());
+    expect(screen.container.textContent).toBe("");
+
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
+    // The mocked configs are not reactive, so remount to read the new episode.
+    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
+    expect(screen.container.textContent).toBe("Machine overloaded");
+  });
+
   it("leaves out a disconnected machine's last reading", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
     await using screen = await render(<SidebarHostPressureWarning />);
