@@ -415,6 +415,26 @@ describe("SlackLiveEvents.run", () => {
     }),
   );
 
+  it.effect.each([86_400, 9_007_199_254_740_991])(
+    "caps a ticket retry-after of %s seconds at the reconnect ceiling",
+    (retryAfterSeconds) =>
+      Effect.gen(function* () {
+        const limited = new SlackError({
+          reason: "rate-limited",
+          message: "slow down",
+          retryAfterSeconds,
+        });
+        const loop = yield* start({ cursor: recent, ticketErrors: { 1: limited } });
+        const signal = yield* loop.nextSignal;
+        expect(signal).toMatchObject({ _tag: "Reconnecting", retryAt: NOW + 300_000 });
+        yield* TestClock.adjust(299_999);
+        expect(loop.ticketCallTimes).toHaveLength(1);
+        yield* TestClock.adjust(1);
+        yield* loop.nextConnection;
+        expect(loop.ticketCallTimes).toEqual([NOW, NOW + 300_000]);
+      }),
+  );
+
   it.effect.each([
     ["missing-tool", "missing-tool"],
     ["unauthenticated", "unauthenticated"],

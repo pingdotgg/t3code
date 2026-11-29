@@ -118,32 +118,33 @@ it.effect("rounds up a fractional upstream retry interval", () =>
   }),
 );
 
-it.effect.each([
-  0,
-  -1,
-  Number.NaN,
-  Number.POSITIVE_INFINITY,
-  Number.NEGATIVE_INFINITY,
-  9_007_199_254_740_992,
-])("ignores a retry interval of %s with or without an active pause", (retryAfterSeconds) =>
-  Effect.gen(function* () {
-    const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
-    yield* reportRateLimited(retryAfterSeconds);
-    yield* acquire;
-    yield* reportRateLimited(30);
-    yield* reportRateLimited(retryAfterSeconds);
-    yield* expectRateLimited(acquire, 30);
-    yield* TestClock.adjust("30 seconds");
-    yield* acquire;
-  }),
+it.effect.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  "ignores a retry interval of %s with or without an active pause",
+  (retryAfterSeconds) =>
+    Effect.gen(function* () {
+      const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
+      yield* reportRateLimited(retryAfterSeconds);
+      yield* acquire;
+      yield* reportRateLimited(30);
+      yield* reportRateLimited(retryAfterSeconds);
+      yield* expectRateLimited(acquire, 30);
+      yield* TestClock.adjust("30 seconds");
+      yield* acquire;
+    }),
 );
 
-it.effect("accepts the largest retry interval representable by SlackError", () =>
-  Effect.gen(function* () {
-    const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
-    yield* reportRateLimited(9_007_199_254_740_991);
-    yield* expectRateLimited(acquire, 9_007_199_254_740_991);
-  }),
+it.effect.each([301, 86_400, 9_007_199_254_740_991, 9_007_199_254_740_992])(
+  "caps an upstream pause of %s seconds at five minutes",
+  (retryAfterSeconds) =>
+    Effect.gen(function* () {
+      const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
+      yield* reportRateLimited(retryAfterSeconds);
+      yield* expectRateLimited(acquire, 300);
+      yield* TestClock.adjust("299999 millis");
+      yield* expectRateLimited(acquire, 1);
+      yield* TestClock.adjust("1 millis");
+      yield* acquire;
+    }),
 );
 
 it.effect("admits the 500th search and refuses later searches until UTC midnight", () =>
@@ -187,12 +188,12 @@ it.effect("reports each next deadline while the minute, day, and pause overlap",
     yield* expectRateLimited(acquire, 30);
     yield* TestClock.adjust("30 seconds");
     yield* expectRateLimited(acquire, 30);
-    yield* reportRateLimited(700);
-    yield* TestClock.adjust("30 seconds");
-    yield* expectRateLimited(acquire, 600);
-    yield* TestClock.adjust("10 minutes");
-    yield* expectRateLimited(acquire, 70);
-    yield* TestClock.adjust("70 seconds");
+    yield* TestClock.adjust("450 seconds");
+    yield* reportRateLimited(300);
+    yield* expectRateLimited(acquire, 180);
+    yield* TestClock.adjust("3 minutes");
+    yield* expectRateLimited(acquire, 120);
+    yield* TestClock.adjust("120 seconds");
     yield* acquire;
   }),
 );
