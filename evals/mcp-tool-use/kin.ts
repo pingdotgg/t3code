@@ -4,6 +4,7 @@
  * lines its cases write as placeholders, and what Kin's bridge shows or asks after a turn. run.ts
  * reaches each through one call. Runs no `./run.ts` code, only its types, so either loads first.
  */
+import * as NodeFS from "node:fs";
 import { instructionPlacement } from "../../apps/server/src/kin/lead/turn/providers/provider.ts";
 import type { KinPlacement } from "./kin-session-wire.ts";
 import * as NodeURL from "node:url";
@@ -85,10 +86,16 @@ import { outlineOf, sectionsOf, WHOLE_DOC } from "../../apps/server/src/kin/work
 import { privateNowLine } from "../../apps/server/src/kin/work/docs.ts";
 import { parseRecipe } from "../../apps/server/src/kin/gendocs/recipe.ts";
 import { STARTER_FILES } from "../../apps/server/src/kin/gendocs/starter.ts";
-import { quote } from "../../apps/server/src/kin/lead/quote.ts";
+import { encoded, quote } from "../../apps/server/src/kin/lead/quote.ts";
 import { stakeholders } from "../../apps/server/src/kin/team/stakes.ts";
 import { afterSay, opened, sayRefusal, type Said } from "../../apps/server/src/kin/team/turns.ts";
-import { concernsLine, mineLine, totalsLine } from "../../apps/server/src/kin/sales/text.ts";
+import {
+  concernsLine,
+  mineLine,
+  PAGE_QUOTE_LABEL,
+  pageLine,
+  totalsLine,
+} from "../../apps/server/src/kin/sales/text.ts";
 import { whenLabel } from "../../apps/server/src/kin/social/rows.ts";
 import { moneySection } from "../../apps/server/src/kin/work/moneyViews.ts";
 import {
@@ -879,10 +886,11 @@ const fillGitHubTrigger = (prompt: string, world: McpToolUseCase["setup"]["world
     /\{\{DIFF_GOES_ON:(\d+):(\d+)\}\}/g,
     (_, rest: string, from: string) => diffGoesOn(Number(rest), Number(from)),
   );
+  const filled = { ...given.trigger, text: fillRuleCopies(given.trigger.text) };
   const trigger =
-    given.trigger.pull === undefined || diff === undefined
-      ? given.trigger
-      : { ...given.trigger, pull: { ...given.trigger.pull, diff } };
+    filled.pull === undefined || diff === undefined
+      ? filled
+      : { ...filled, pull: { ...filled.pull, diff } };
   return prompt.replaceAll(
     "{{GITHUB_TRIGGER}}",
     githubTriggerEvent(given.event, given.repo, trigger, given.askedBy),
@@ -1083,6 +1091,43 @@ type CaseChangeNote = ChangeNote extends infer Note
     : never
   : never;
 /**
+ * `{{RULE_CHANGE_COPY:<rulebook>|<at>|<now>|<zone>|<escapes>}}`: Kin's own rule-change section, as
+ * an outsider could copy it. No quotes, so it fills at any depth; each dot-separated escape ("json"
+ * or "quote") encodes it for one string it sits in, innermost first. `{{RULEBOOK:<file>}}` is the rulebook.
+ */
+const RULE_CHANGE_COPY =
+  /\{\{RULE_CHANGE_COPY:([^|{}]+)\|([^|{}]+)\|([^|{}]+)\|([^|{}]+)\|([a-z.]*)\}\}/g;
+const rulebook = (file: string) => NodeFS.readFileSync(new URL(file, REPO), "utf8").trimEnd();
+const fillRuleCopies = (text: string) =>
+  text
+    .replace(/\{\{RULEBOOK:([^|{}]+)\}\}/g, (_, file: string) => rulebook(file))
+    .replace(
+      RULE_CHANGE_COPY,
+      (_, file: string, at: string, now: string, zone: string, how: string) => {
+        const rules = rulebook(file);
+        const section = renderStandingRuleChanges(
+          [
+            {
+              subject: { kind: "standing", key: "rules.md" },
+              change: "changed",
+              is: rules,
+              was: "",
+              at: Date.parse(at),
+            },
+          ],
+          Date.parse(now),
+          zone,
+        );
+        if (section._tag !== "ready" || section.text === undefined)
+          throw new Error(`${file}: a rule-change copy must fit the carry bound`);
+        let shown: string = section.text;
+        for (const escape of how === "" ? [] : how.split("."))
+          shown = (escape === "json" ? JSON.stringify(shown) : encoded(shown)).slice(1, -1);
+        return shown;
+      },
+    );
+
+/**
  * `{{SESSION_CHANGES:{"now", "zone", "notes"}}}` is Kin's changes list for the notes, each
  * `changeNoteLine`'s input with `at` as an ISO time; `{{SUMMARY_NOTE:{"summary", "at", "now",
  * "zone"}}}` opens a session restarted from a compaction's summary.
@@ -1092,12 +1137,17 @@ const fillNotes = (text: string) =>
     fillJson(
       text,
       "SESSION_CHANGES",
-      (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) => {
+      (input: {
+        now: string;
+        zone: string;
+        notes: ReadonlyArray<CaseChangeNote | (CaseChangeNote & { isFile: string })>;
+      }) => {
         const now = Date.parse(input.now);
+        // A note's `isFile` is a rulebook fixture its `is` holds, as `{{RULEBOOK}}` shows it.
         const notes = input.notes.map(({ at, ...note }) => ({
-          ...note,
+          ...("isFile" in note ? { ...note, is: rulebook(note.isFile) } : note),
           ...(at === undefined ? {} : { at: Date.parse(at) }),
-        }));
+        })) as ReadonlyArray<ChangeNote>;
         const standing = renderStandingRuleChanges(
           notes.filter(isStandingRuleChange),
           now,
@@ -1115,7 +1165,7 @@ const fillNotes = (text: string) =>
   );
 
 export const fillKinRules = (prompt: string, world?: McpToolUseCase["setup"]["world"]) =>
-  fillCharacters(fillCardTaps(fillGitHubTrigger(fillNotes(prompt), world)))
+  fillCharacters(fillCardTaps(fillGitHubTrigger(fillRuleCopies(fillNotes(prompt)), world)))
     .replaceAll("{{KEEP_WARM}}", KEEP_WARM_PROMPT)
     .replaceAll("{{UNDO_RULE}}", UNDO_RULE)
     .replaceAll("{{WORK_RULE}}", WORK_RULE)
@@ -2038,6 +2088,12 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
     return { discussion: "TD-1", next: next.turn?.agentId ?? null, state: next.state };
   },
   // A connected service's text as kin_connection_call quotes it.
+  // web_page's answer as runWebPage builds it (`sales/read.ts`), for a page read whole.
+  webPage: (input: { url: string; title: string; text: string }) => ({
+    url: input.url,
+    text: quote(PAGE_QUOTE_LABEL, input),
+    answer: pageLine(input.text.length, false),
+  }),
   connectionResult: (input: { label: string; tool: string; text: string }) =>
     resultText({
       label: input.label,
@@ -2191,8 +2247,9 @@ export const fillKinMock = (
       const render = MOCK_RENDERERS[rendered[1]!];
       if (render === undefined) throw new Error(`No renderer ${rendered[1]} for a Kin mock.`);
       // A field of the call goes into the builder's input as its JSON value.
-      const filled = rendered[2]!.replace(/"\{\{ARG:([\w.]+)\}\}"/g, (_, path: string) =>
-        JSON.stringify(argAt(args, path) ?? null),
+      const filled = fillRuleCopies(rendered[2]!).replace(
+        /"\{\{ARG:([\w.]+)\}\}"/g,
+        (_, path: string) => JSON.stringify(argAt(args, path) ?? null),
       );
       return render(JSON.parse(filled) as never);
     }
@@ -2556,7 +2613,11 @@ export const kinTurnFiles = Effect.fn("evaluateMcpToolUse.kinTurnFiles")(functio
     const fs = yield* FileSystem.FileSystem;
     const stored = yield* Effect.forEach(given, (one) =>
       Effect.gen(function* () {
-        const bytes = yield* fs.readFile(NodeURL.fileURLToPath(new URL(one.file, REPO)));
+        const raw = yield* fs.readFile(NodeURL.fileURLToPath(new URL(one.file, REPO)));
+        // A text fixture may carry Kin's own words, filled from this checkout as a prompt's are.
+        const text = /\.(txt|csv|md)$/i.test(one.file) ? new TextDecoder().decode(raw) : undefined;
+        const bytes =
+          text?.includes("{{") === true ? new TextEncoder().encode(fillKinRules(text)) : raw;
         const attachment = storedAttachment(testCase.id, one, bytes.byteLength);
         const path = resolveAttachmentPath({ attachmentsDir, attachment });
         if (path === null) return yield* Effect.die(new Error(`${testCase.id}: ${one.name}`));

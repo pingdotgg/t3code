@@ -115,9 +115,9 @@ const layer = (prefix: string) =>
   ServerConfig.layerTest(process.cwd(), { prefix }).pipe(Layer.provideMerge(NodeServices.layer));
 
 it.each([
-  ["codex", "42b542f6a01c88ad40e9e024006c55a1898680cc542918f0522c009c47f1f64d"],
-  ["acpRegistry", "ac16102dadbeff7df20a39eb58f11fb7a38f04e8ebe03e1e21f08b4b347d7a7a"],
-  ["antigravity", "ac16102dadbeff7df20a39eb58f11fb7a38f04e8ebe03e1e21f08b4b347d7a7a"],
+  ["codex", "e41b3172483566176c0ff5677707e0b8fe41da66c559e5a7a13710bba45e0664"],
+  ["acpRegistry", "c4bd819c7193b8d700d634be78852eceb48ad05558c40a537e3e4627bbffb1bd"],
+  ["antigravity", "c4bd819c7193b8d700d634be78852eceb48ad05558c40a537e3e4627bbffb1bd"],
 ])("renders both %s seats byte-for-byte apart from the version line", (driver, expected) => {
   const pair = [kinInstructions("owner", driver), kinInstructions("confined", driver)];
   assert.deepStrictEqual(
