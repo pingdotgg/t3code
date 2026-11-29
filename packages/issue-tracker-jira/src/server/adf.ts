@@ -36,9 +36,13 @@ const attr = (node: AdfNode, key: string): string | null => {
 const escape = (text: string) =>
   text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 
-/** Line openers that would make a paragraph a heading, quote, list or setext underline. */
+/** Line openers that would make a paragraph a heading, quote, list, setext underline or, when
+    indented, a code block. A leading space or tab is written as a character reference. */
 const escapeLineStarts = (text: string) =>
-  text.replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2").replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2");
+  text
+    .replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2")
+    .replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2")
+    .replace(/^[ \t]/gm, (space) => (space === "\t" ? "&#9;" : "&#32;"));
 
 /** A backtick run longer than any inside `code`, so the code cannot close its own fence. */
 const fence = (code: string, least: number) =>

@@ -122,6 +122,15 @@ describe("adf", () => {
     expect(hasUnwritableContent(table(cell(broken)))).toBe(true);
   });
 
+  it("keeps a paragraph that starts with a tab or spaces a paragraph", () => {
+    const paragraph = (value: string) => ({
+      type: "paragraph",
+      content: [{ type: "text", text: value }],
+    });
+    const content = [paragraph("\tTabbed"), paragraph("    four spaces"), paragraph("  # two")];
+    expect(markdownToAdf(adfToMarkdown({ type: "doc", content })).content).toEqual(content);
+  });
+
   it("writes a reference link as the inline link its first definition names", () => {
     const markdown = [
       "See [the log][log] and ![shot][img].",
