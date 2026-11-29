@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@t3tools/shared/sidebarRowLayout";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -51,6 +52,8 @@ it.effect("applies the theme through the service and reports a refusal as an inv
         getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
       }),
       Layer.mock(EnvironmentThemeService)({
+        read: () =>
+          Effect.succeed({ current: "", sidebarRowLayout: {}, themesDir: "/themes", themes: [] }),
         apply: (input) =>
           "themeId" in input && input.themeId === "missing"
             ? Effect.fail(
@@ -71,6 +74,12 @@ it.effect("applies the theme through the service and reports a refusal as an inv
           Effect.map((parts) => parts.at(-1)?.result),
         );
 
+      const read = yield* toolkit.handle("t3_theme_read", {}).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((parts) => parts.at(-1)?.result),
+      );
+      expect(read).toMatchObject({ sidebarRowLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT });
       expect(yield* call({ themeId: "agent-look", theme: AGENT_THEME })).toEqual({
         themeId: "agent-look",
         published: true,
@@ -79,6 +88,16 @@ it.effect("applies the theme through the service and reports a refusal as an inv
       expect(yield* call({ appearance: "dark" })).toEqual({
         appearance: "dark",
         published: false,
+      });
+      const sidebarRowLayout = {
+        top: ["projectIcon", "title:wrap", "time"],
+        bottom: ["branch:compact", "spacer", "agents"],
+        hidden: ["projectName", "environment", "terminals", "pullRequest", "issues", "subagents"],
+      };
+      expect(yield* call({ sidebarRowLayout })).toEqual({ sidebarRowLayout, published: false });
+      expect(yield* call({ sidebarRowLayout: { top: ["title"] } })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Missing: projectIcon"),
       });
       expect(yield* call({ theme: AGENT_THEME })).toMatchObject({ code: "invalid_request" });
       expect(yield* call({})).toMatchObject({ code: "invalid_request" });

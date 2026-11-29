@@ -39,6 +39,10 @@
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
     },
+    "./sidebarRowLayout": {
+      "types": "./src/sidebarRowLayout.ts",
+      "import": "./src/sidebarRowLayout.ts"
+    },
     "./themeCss": {
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"

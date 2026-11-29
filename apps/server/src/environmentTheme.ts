@@ -13,6 +13,7 @@ import {
   THEME_CSS_MAX_LENGTH,
 } from "@t3tools/contracts";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import type { StoredSidebarRowLayout } from "@t3tools/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import {
   MOBILE_DEFAULT_THEME_ID,
@@ -133,17 +134,17 @@ export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublis
     Effect.suspend(() => (compromised ? Effect.void : rollback));
 });
 
-/** The settings write that makes a theme or mode the default failed. */
+/** The settings write that makes a theme, mode, or sidebar row layout the default failed. */
 export class EnvironmentThemeNotSelectedError extends Schema.TaggedError<EnvironmentThemeNotSelectedError>()(
   "EnvironmentThemeNotSelectedError",
   {
-    /** Absent when only the appearance was set. */
+    /** Absent when only the appearance or sidebar row layout was set. */
     themeId: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    const subject = this.themeId === undefined ? "The appearance" : `Theme "${this.themeId}"`;
+    const subject = this.themeId === undefined ? "The change" : `Theme "${this.themeId}"`;
     return `${subject} was not applied, because the settings could not be saved.`;
   }
 }
@@ -157,6 +158,7 @@ export class EnvironmentThemeService extends Context.Service<
     readonly read: (themeId?: string) => Effect.Effect<
       {
         readonly current: string;
+        readonly sidebarRowLayout: StoredSidebarRowLayout;
         /** Where theme files and their background images live. */
         readonly themesDir: string;
         readonly themes: ReadonlyArray<EnvironmentTheme>;
@@ -166,18 +168,21 @@ export class EnvironmentThemeService extends Context.Service<
     >;
 
     /**
-     * Makes `themeId` the environment theme and `appearance` its mode, so connected clients
-     * switch to them. With `theme`, first publishes that file under the id, replacing one already
-     * there.
+     * Makes `themeId` the environment theme, `appearance` its mode, and `sidebarRowLayout` its
+     * sidebar row layout, so connected clients switch to them. With `theme`, first publishes that
+     * file under the id, replacing one already there. The layout must already be valid.
      */
     readonly apply: (
-      input:
+      input: (
         | {
             readonly themeId: string;
             readonly theme?: EnvironmentThemeFile | undefined;
-            readonly appearance?: Exclude<DefaultAppearancePreference, ""> | undefined;
           }
-        | { readonly appearance: Exclude<DefaultAppearancePreference, ""> },
+        | { readonly themeId?: undefined }
+      ) & {
+        readonly appearance?: Exclude<DefaultAppearancePreference, ""> | undefined;
+        readonly sidebarRowLayout?: StoredSidebarRowLayout | undefined;
+      },
     ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
 
     /** Subscribes before reading to retain changes during connection. */
@@ -491,9 +496,8 @@ const make = Effect.gen(function* () {
   const apply: EnvironmentThemeService["Service"]["apply"] = Effect.fn(
     "EnvironmentThemeService.apply",
   )(function* (input) {
-    const themeId = "themeId" in input ? input.themeId : undefined;
+    const { themeId, appearance, sidebarRowLayout } = input;
     const theme = "theme" in input ? input.theme : undefined;
-    const { appearance } = input;
     if (themeId !== undefined && !isEnvironmentThemeId(themeId)) {
       return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
     }
@@ -509,6 +513,12 @@ const make = Effect.gen(function* () {
           ...(appearance === undefined
             ? {}
             : { defaultAppearance: appearance, defaultAppearanceSetAt: setAt }),
+          ...(sidebarRowLayout === undefined
+            ? {}
+            : {
+                defaultSidebarRowLayout: sidebarRowLayout,
+                defaultSidebarRowLayoutSetAt: setAt,
+              }),
         })
         .pipe(Effect.mapError((cause) => new EnvironmentThemeNotSelectedError({ themeId, cause })));
     });
@@ -538,9 +548,10 @@ const make = Effect.gen(function* () {
     "EnvironmentThemeService.read",
   )(function* (themeId) {
     const { themes } = yield* refresh;
-    const { defaultTheme } = yield* settings.getSettings;
+    const { defaultTheme, defaultSidebarRowLayout } = yield* settings.getSettings;
     const themesDir = environmentThemesDir;
-    if (themeId === undefined) return { current: defaultTheme, themesDir, themes };
+    const current = { current: defaultTheme, sidebarRowLayout: defaultSidebarRowLayout };
+    if (themeId === undefined) return { ...current, themesDir, themes };
     const theme = themes.find((candidate) => candidate.id === themeId);
     if (theme === undefined) {
       return yield* new EnvironmentThemeRefusedError({
@@ -549,7 +560,7 @@ const make = Effect.gen(function* () {
         known: themes.map(({ id }) => id),
       });
     }
-    return { current: defaultTheme, themesDir, themes, theme };
+    return { ...current, themesDir, themes, theme };
   });
 
   return {
