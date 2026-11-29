@@ -156,6 +156,7 @@ function paintOps(
       }
       case "mark": {
         const { x, y, width: w, height: h } = op.box;
+        // The fill's color can be any CSS color; reading it back is the simplest way to pick contrast.
         const p = context.getImageData((x + w / 2) * scale, (y + h / 2) * scale, 1, 1).data;
         context.save();
         context.globalAlpha = op.alpha;
@@ -567,8 +568,9 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         const color = style.accentColor !== "auto" ? style.accentColor : style.color;
         contentOps.push({ kind: "fill", box, color, radius, alpha: dim });
         contentOps.push({ kind: "mark", box, dash: element.indeterminate, alpha });
-      } else
+      } else {
         contentOps.push({ kind: "stroke", box, color: style.color, width: 1, radius, alpha: dim });
+      }
       return;
     }
 
