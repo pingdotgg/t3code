@@ -3,6 +3,7 @@ import {
   type SlackConversationSummary,
   type SlackError,
   type SlackPerson,
+  slackPreviewText,
   SlackTs,
   SlackUserId,
 } from "@t3tools/contracts";
@@ -19,6 +20,7 @@ import { conversationKindFromId } from "./slackRows.ts";
 
 export interface SlackConversationInfo {
   readonly summary: SlackConversationSummary;
+  readonly topic?: string;
   readonly slackLastReadTs: SlackTs | undefined;
   readonly latestTs: SlackTs | undefined;
   readonly unreadCountDisplay: number | undefined;
@@ -78,9 +80,15 @@ export const make = Effect.gen(function* () {
   ) {
     const { channel } = yield* gateway.call("slack_get_channel_info", { channel_id: channelId });
     if (channel === undefined) return undefined;
+    const kind = conversationKind(channelId, channel);
+    const description =
+      kind === "channel" || kind === "private-channel"
+        ? channel.topic?.value?.trim() || channel.purpose?.value?.trim()
+        : undefined;
     return {
-      kind: conversationKind(channelId, channel),
+      kind,
       name: channel.name || null,
+      topic: description ? slackPreviewText(description) : undefined,
       userId: Option.getOrUndefined(decodeUserId(channel.user)),
       slackLastReadTs: Option.getOrUndefined(decodeTs(channel.last_read)),
       latestTs: Option.getOrUndefined(decodeTs(channel.latest?.ts)),
@@ -118,8 +126,10 @@ export const make = Effect.gen(function* () {
       const channel = yield* Effect.flatten(Cache.get(markers, channelId));
       const name =
         channel === undefined ? null : yield* Effect.flatten(Cache.get(names, channelId));
+      const topic = channel?.topic;
       return {
         summary: { id: channelId, kind: channel?.kind ?? conversationKindFromId(channelId), name },
+        ...(topic === undefined ? {} : { topic }),
         slackLastReadTs: channel?.slackLastReadTs,
         latestTs: channel?.latestTs,
         unreadCountDisplay: channel?.unreadCountDisplay,

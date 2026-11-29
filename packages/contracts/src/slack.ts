@@ -87,6 +87,8 @@ export const SlackConversationSummary = Schema.Struct({
   kind: SlackConversationKind,
   name: Schema.NullOr(Schema.String),
   teamId: Schema.optional(SlackTeamId),
+  /** Set only on the reader's summary. */
+  topic: Schema.optional(Schema.String),
 });
 export type SlackConversationSummary = typeof SlackConversationSummary.Type;
 

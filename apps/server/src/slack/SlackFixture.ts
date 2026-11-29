@@ -52,11 +52,24 @@ type FixtureChannel = {
   type: "public_channel" | "im" | "mpim";
   name?: string;
   user?: SlackUserId;
+  topic?: string;
+  purpose?: string;
 };
 
 const channels = {
-  deploys: { id: SlackChannelId.make("C0000000001"), name: "deploys", type: "public_channel" },
-  design: { id: SlackChannelId.make("C0000000002"), name: "design-review", type: "public_channel" },
+  deploys: {
+    id: SlackChannelId.make("C0000000001"),
+    name: "deploys",
+    type: "public_channel",
+    topic: "Release train status. Ping <@U0000000002|Ada Park> for rollbacks",
+  },
+  design: {
+    id: SlackChannelId.make("C0000000002"),
+    name: "design-review",
+    type: "public_channel",
+    topic: "",
+    purpose: "Share design drafts and coordinate reviews.",
+  },
   incidents: { id: SlackChannelId.make("C0000000003"), name: "incidents", type: "public_channel" },
   adaDm: { id: SlackChannelId.make("D0000000001"), type: "im", user: people.ada.id },
   benDm: { id: SlackChannelId.make("D0000000002"), type: "im", user: people.ben.id },
@@ -285,7 +298,8 @@ function makeResponses(
 ): {
   [T in SlackReadTool]: (args: SlackToolArgs[T]) => SlackToolResponse<T> | SlackError;
 } {
-  const findChannel = (id: string) => Object.values(channels).find((channel) => channel.id === id);
+  const findChannel = (id: string): FixtureChannel | undefined =>
+    Object.values(channels).find((channel) => channel.id === id);
   const findPerson = (id: string): FixturePerson | undefined =>
     Object.values(people).find((person) => person.id === id);
   const channelHistory = (id: string) =>
@@ -363,6 +377,8 @@ function makeResponses(
         channel: {
           ...channelFields(channel),
           is_channel: channel.type === "public_channel",
+          ...(channel.topic === undefined ? {} : { topic: { value: channel.topic } }),
+          ...(channel.purpose === undefined ? {} : { purpose: { value: channel.purpose } }),
           ...(latest === undefined
             ? {}
             : { latest: { ts: latest.ts, user: latest.author.id, text: latest.text } }),

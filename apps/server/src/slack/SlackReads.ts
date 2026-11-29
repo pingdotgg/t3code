@@ -545,7 +545,11 @@ export const make = Effect.gen(function* () {
     const nextCursor = response.has_more ? response.response_metadata?.next_cursor : undefined;
     return {
       ref,
-      conversation: { ...info.summary, ...(team === undefined ? {} : { teamId: team }) },
+      conversation: {
+        ...info.summary,
+        ...(team === undefined ? {} : { teamId: team }),
+        ...(info.topic === undefined ? {} : { topic: info.topic }),
+      },
       messages,
       ...(nextCursor ? { nextCursor } : {}),
       unread: isSlackUnread({ latestTs: latestKnownTs, slackLastReadTs, seenTs }),

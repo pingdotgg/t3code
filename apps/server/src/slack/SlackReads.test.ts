@@ -1,10 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import { SlackChannelId, SlackError, SlackTeamId, SlackTs, SlackUserId } from "@t3tools/contracts";
+import {
+  SlackChannelId,
+  SlackConversation,
+  SlackError,
+  SlackTeamId,
+  SlackTs,
+  SlackUserId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SlackDirectory from "./SlackDirectory.ts";
@@ -23,6 +31,8 @@ type Handlers = {
     args: SlackToolArgs[T],
   ) => Effect.Effect<SlackToolResponse<T>, SlackError>;
 };
+
+const encodeConversation = Schema.encodeSync(SlackConversation);
 
 const setup = (handlers: Handlers) =>
   Effect.gen(function* () {
@@ -878,6 +888,13 @@ describe("SlackReads.readConversation", () => {
         response_metadata: { next_cursor: "older" },
       }),
   };
+  const channelWithTopic = {
+    id: deploys,
+    name: "deploys",
+    last_read: "20.000000",
+    topic: { value: "Release train\nPing <@UADA|Ada Park> for rollbacks" },
+    purpose: { value: "Release coordination" },
+  };
 
   it.effect.each([
     {
@@ -946,6 +963,59 @@ describe("SlackReads.readConversation", () => {
     }),
   );
 
+  it.effect("returns unchanged history without a topic when Slack refuses channel info scope", () =>
+    Effect.gen(function* () {
+      const { reads } = yield* setup({
+        ...readHandlers,
+        slack_get_channel_info: () => Effect.fail(missingScope),
+      });
+      expect(yield* reads.readConversation({ channelId: deploys })).toStrictEqual({
+        ref: { channelId: "CDEPLOYS" },
+        conversation: { id: "CDEPLOYS", kind: "channel", name: null },
+        messages: [
+          { ts: "10.000000", author: ada, text: "first", files: [] },
+          { ts: "20.000000", author: ada, text: "second", files: [] },
+          { ts: "30.000000", author: ada, text: "third", files: [] },
+        ],
+        nextCursor: "older",
+        unread: true,
+        permalink: "",
+      });
+    }),
+  );
+
+  it.effect(
+    "adds a topic to the reader summary without adding it to cached list or search rows",
+    () =>
+      Effect.gen(function* () {
+        const { reads } = yield* setup({
+          ...readHandlers,
+          slack_get_channel_info: () => Effect.succeed({ channel: channelWithTopic }),
+          slack_search: () =>
+            Effect.succeed({
+              results: { messages: [hit("CDEPLOYS", "30.000000", "Deploying", ada)] },
+            }),
+        });
+        yield* reads.setIdentity(ident);
+        const rowSummary = { id: deploys, kind: "channel", name: "deploys", teamId: team };
+        const readerSummary = {
+          ...rowSummary,
+          topic: "Release train Ping @Ada Park for rollbacks",
+        };
+        const before = yield* reads.listConversations({ tab: "channels" });
+        expect(before.rows.map((row) => row.conversation)).toStrictEqual([rowSummary]);
+
+        const result = yield* reads.readConversation({ channelId: deploys });
+        expect(result.conversation).toStrictEqual(readerSummary);
+        expect(encodeConversation(result).conversation).toStrictEqual(readerSummary);
+
+        const after = yield* reads.listConversations({ tab: "channels" });
+        expect(after.rows.map((row) => row.conversation)).toStrictEqual([rowSummary]);
+        const search = yield* reads.search({ query: "Deploying" });
+        expect(search.hits.map(({ row }) => row.conversation)).toStrictEqual([rowSummary]);
+      }),
+  );
+
   it.effect("returns only messages newer than after and passes it as oldest", () =>
     Effect.gen(function* () {
       const { reads, localState, argsOf } = yield* setup(readHandlers);
@@ -984,6 +1054,10 @@ describe("SlackReads.readConversation", () => {
     Effect.gen(function* () {
       const { reads, argsOf } = yield* setup({
         ...readHandlers,
+        slack_get_channel_info: () =>
+          Effect.succeed({
+            channel: { ...channelWithTopic, is_private: true, topic: { value: "" } },
+          }),
         slack_get_thread_replies: () =>
           Effect.succeed({
             messages: [
@@ -1008,6 +1082,13 @@ describe("SlackReads.readConversation", () => {
         threadTs: SlackTs.make("100.000000"),
       });
       expect(thread.ref).toStrictEqual({ channelId: "CDEPLOYS", threadTs: "100.000000" });
+      expect(thread.conversation).toStrictEqual({
+        id: deploys,
+        kind: "private-channel",
+        name: "deploys",
+        teamId: team,
+        topic: "Release coordination",
+      });
       expect(thread.messages[0]).toStrictEqual({
         ts: "100.000000",
         author: ada,
