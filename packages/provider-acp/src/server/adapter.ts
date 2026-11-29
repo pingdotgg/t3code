@@ -457,11 +457,10 @@ export interface AcpAdapterV2Flavor {
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
-   * Runs before `session/prompt`. The check reports a failure hidden by a clean stop, or
-   * by silence when the inactivity watchdog retires the prompt (`retired`). A failure
-   * restarts the runtime; a `broken` thread's next turn starts a fresh session. A retired
-   * prompt the agent had already finished reports `completed`.
-   * `textOnly` is true when the prompt carries no attachments and only text blocks.
+   * Runs before `session/prompt` (`textOnly`: no attachments, only text blocks). The check
+   * reports a failure hidden by a clean stop, or by silence when the watchdog retires the
+   * prompt (`retired`); a retired prompt the agent had finished reports `completed`. A
+   * failure restarts the runtime; a `broken` thread's next turn starts a fresh session.
    */
   readonly watchPromptOutcome?: (
     sessionId: string,
