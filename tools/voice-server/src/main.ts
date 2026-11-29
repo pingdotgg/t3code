@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { decodeToWav, isSilent, run, T3CliSender, WhisperTranscriber } from "./adapters.ts";
-import { dataDirectory, readConfig, writeLink } from "./config.ts";
+import { dataDirectory, readConfig, showsLivePreview, writeLink } from "./config.ts";
 import { CloudEngine, type Engine, engineOrder, LocalEngine } from "./engines.ts";
 import { createHttpServer } from "./httpServer.ts";
 import { JobStore } from "./jobStore.ts";
@@ -44,6 +44,8 @@ async function serve(): Promise<void> {
   log(`engines: ${engines.map((engine) => engine.name).join(", ")}`);
   // Without the local engine this host never starts whisper-server: weak hosts are cloud only.
   const runsWhisper = engines.some((engine) => engine.name === "local");
+  const previews = showsLivePreview(config, runsWhisper);
+  if (runsWhisper && !previews) log("live preview off (livePreview: false)");
   const vocabulary = new VocabularyClient(config.cloud);
   const pullVocabulary = () =>
     vocabulary.pull().then(
@@ -71,7 +73,7 @@ async function serve(): Promise<void> {
       await decodeToWav(config, audio, wav, startSeconds);
     },
     isSilent: (wav) => isSilent(config, wav),
-    recognize: runsWhisper
+    recognize: previews
       ? (wav, language) =>
           whisper.recognize(wav, language, {
             timeoutMillis: LIVE_RECOGNIZE_TIMEOUT_MILLIS,
@@ -92,7 +94,7 @@ async function serve(): Promise<void> {
     environmentId,
     onJobCreated: () => worker.notify(),
     warm: () => {
-      if (!runsWhisper) return;
+      if (!previews) return;
       whisper.warm().catch((error: unknown) => log(`warm-up failed: ${String(error)}`));
     },
     live,
