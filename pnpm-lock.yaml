@@ -216,6 +216,18 @@ catalogs:
     '@effect/sql-sqlite-do':
       specifier: 4.1.5
       version: 4.1.5
+    '@formatjs/intl-displaynames':
+      specifier: 6.8.13
+      version: 6.8.13
+    '@formatjs/intl-getcanonicallocales':
+      specifier: 2.5.6
+      version: 2.5.6
+    '@formatjs/intl-locale':
+      specifier: 4.2.13
+      version: 4.2.13
+    '@formatjs/intl-pluralrules':
+      specifier: 5.4.6
+      version: 5.4.6
     '@noble/curves':
       specifier: 1.9.1
       version: 1.9.1
@@ -604,16 +616,16 @@ importers:
         specifier: 58.0.29
         version: 58.0.29(patch_hash=2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6)(@babel/core@7.29.7(supports-color@8.1.1))(expo@58.0.26)(react-dom@19.3.0(react@19.3.0))(react-native-worklets@0.14.0(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
       '@formatjs/intl-displaynames':
-        specifier: 6.8.13
+        specifier: 'catalog:'
         version: 6.8.13
       '@formatjs/intl-getcanonicallocales':
-        specifier: 2.5.6
+        specifier: 'catalog:'
         version: 2.5.6
       '@formatjs/intl-locale':
-        specifier: 4.2.13
+        specifier: 'catalog:'
         version: 4.2.13
       '@formatjs/intl-pluralrules':
-        specifier: 5.4.6
+        specifier: 'catalog:'
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.9.0
@@ -895,6 +907,18 @@ importers:
       '@effect/atom-react':
         specifier: 4.1.5
         version: 4.1.5(effect@4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a))(react@19.3.0)(scheduler@0.28.0)
+      '@formatjs/intl-displaynames':
+        specifier: 'catalog:'
+        version: 6.8.13
+      '@formatjs/intl-getcanonicallocales':
+        specifier: 'catalog:'
+        version: 2.5.6
+      '@formatjs/intl-locale':
+        specifier: 'catalog:'
+        version: 4.2.13
+      '@formatjs/intl-pluralrules':
+        specifier: 'catalog:'
+        version: 5.4.6
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

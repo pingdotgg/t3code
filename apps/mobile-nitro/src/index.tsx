@@ -1,5 +1,6 @@
 // Must stay first: installs the globals the shared runtime expects.
 import "./platform/globals.ts";
+import "./platform/intlPolyfills.ts";
 import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
 
