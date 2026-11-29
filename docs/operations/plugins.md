@@ -108,9 +108,47 @@ export function activate(host) {
 }
 ```
 
-This additive slot retains the native composer and other plugins' notices. For usage
-or other live data, read it through existing services or `host.invoke`; do not replace
+This additive slot retains the native composer and other plugins' notices. Do not replace
 `chat.composer` to add a banner. Banner items also support actions, children, and dismissal.
+
+### App data
+
+Read data the app already has instead of fetching it again. Inside a composer slot,
+`host.data.useComposer()` returns what that composer resolved: `environmentId`, `threadRef`
+(null for an unsent draft), the `provider` the next message uses (`instanceId`, `driver`,
+`snapshot`), `model`, the environment's `providers` and its `usageLimitSources`. It returns
+null outside a composer.
+
+With the `client:services` permission, `host.modules.load(id)` returns one of the app's own
+state, hook or helper modules, such as `state/environments` or
+`@t3tools/shared/usageLimits`. Modules load on demand, so load them during `activate` and
+call their hooks from components as the app does. `host.modules.ids()` lists the ids without
+the permission; a rejected load fails activation unless the plugin catches it.
+
+```tsx
+export async function activate(host: WebPluginHost) {
+  const { collectProviderUsageLimits } = await host.modules.load<
+    typeof import("@t3tools/shared/usageLimits")
+  >("@t3tools/shared/usageLimits");
+  function ClaudeUsage() {
+    const composer = host.data.useComposer();
+    if (!composer?.provider || !String(composer.provider.driver).startsWith("claude")) return null;
+    const report = collectProviderUsageLimits(
+      composer.provider.instanceId,
+      composer.providers,
+      composer.usageLimitSources,
+      Date.now(),
+      composer.model,
+    );
+    // Render report.accounts[].limits.windows with host.ui.chat.BannerStack.
+  }
+  host.register([{ slot: "chat.composer.banners", id: "claude-usage", component: ClaudeUsage }]);
+}
+```
+
+To find a component slot, its props, or the module that holds some data, call
+`plugins_authoring_guide` with `topic: "catalog"` and a `query`. Regenerate the catalog
+with `vp run plugins:catalog` after changing app modules or component slots; CI checks it.
 
 Use `host.ui.chat.Thread` with a durable `threadRef` to embed the normal chat view
 in a panel. It keeps the native model, effort, speed, permissions, attachments,

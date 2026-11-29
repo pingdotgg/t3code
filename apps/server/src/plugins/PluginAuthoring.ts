@@ -154,7 +154,7 @@ const recipeDefinitions = [
     notes: [
       "Register a unique contribution id at chat.composer.banners. It receives {environmentId, threadRef}; drafts have threadRef:null.",
       "Use host.ui.chat.BannerStack with native item fields: id, variant, icon, title, optional description, actions, children and onDismiss.",
-      "Read actual data through host.invoke or existing services. Keep hooks inside your contribution component. Do not replace chat.composer to add a banner.",
+      "Read the composer's thread, provider and model with host.data.useComposer(); load app data helpers with host.modules.load (client:services). Keep hooks inside your contribution component. Do not replace chat.composer to add a banner.",
     ],
   },
   {
