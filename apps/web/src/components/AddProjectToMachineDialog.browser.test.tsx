@@ -82,15 +82,15 @@ vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => () => undefined) as never,
 }));
+const REMOTE_TARGET = {
+  environmentId: EnvironmentId.make("environment-2"),
+  label: "Remote machine",
+  machine: "linux",
+} as const;
+const targets = vi.hoisted(() => vi.fn());
 vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
   ...(await original()),
-  useAddProjectTargets: () => [
-    {
-      environmentId: EnvironmentId.make("environment-2"),
-      label: "Remote machine",
-      machine: "linux",
-    },
-  ],
+  useAddProjectTargets: () => targets() ?? [REMOTE_TARGET],
 }));
 vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
@@ -176,6 +176,47 @@ describe("AddProjectToMachineDialog", () => {
     reply.resolve(projectId);
     await expect.element(progress).toBeVisible();
     await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
+  });
+
+  it("drops a stale error once the folder is edited", async () => {
+    project.setup(PROJECT);
+    clone.mockRejectedValueOnce(new Error("Destination already exists."));
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    await folder.fill("");
+    await userEvent.keyboard("{Enter}");
+    const missing = screen.getByText("Choose a folder on the other machine.");
+    await expect.element(missing).toBeVisible();
+    await folder.fill("/checkout");
+    await expect.element(missing).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Enter}");
+    const failed = screen.getByText("Destination already exists.");
+    await expect.element(failed).toBeVisible();
+    await folder.fill("/checkout-2");
+    await expect.element(failed).not.toBeInTheDocument();
+  });
+
+  it("drops a stale clone error once another machine is picked", async () => {
+    project.setup(PROJECT);
+    using _targets = { [Symbol.dispose]: () => targets.mockReset() };
+    targets.mockReturnValue([
+      REMOTE_TARGET,
+      { environmentId: EnvironmentId.make("environment-4"), label: "Laptop", machine: "laptop" },
+    ]);
+    clone.mockRejectedValueOnce(new Error("Destination already exists."));
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    const failed = screen.getByText("Destination already exists.");
+    await expect.element(failed).toBeVisible();
+    await screen.getByRole("combobox", { name: "Machine to add the project to" }).click();
+    await page.getByRole("option", { name: "Laptop" }).click();
+    await expect.element(failed).not.toBeInTheDocument();
   });
 
   it("closes when its project goes away", async () => {
