@@ -179,6 +179,8 @@ describe("commandProgramName", () => {
     ["whoami>/dev/null", "whoami"],
     ["cat</etc/hosts", "cat"],
     ["whoami&>/dev/null", "whoami"],
+    ["2>|/dev/null git --version", "git"],
+    ["cd /tmp && >|/tmp/log deno test", "deno"],
     ["'my>tool' arg", "my>tool"],
     ["my\\>tool arg", "my>tool"],
   ])("handles redirections around commands: %s", (command, program) => {

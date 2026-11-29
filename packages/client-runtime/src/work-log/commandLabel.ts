@@ -726,6 +726,11 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
 
+    if (character === ">" && command[index + 1] === "|") {
+      index += 1;
+      continue;
+    }
+
     const isDoubleOperator =
       (character === "&" && command[index + 1] === "&") ||
       (character === "|" && (command[index + 1] === "|" || command[index + 1] === "&"));
