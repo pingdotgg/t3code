@@ -69,6 +69,7 @@ export interface KinSessionPlan {
   readonly shell: KinShell | undefined;
   /** Why a built-in call is refused now, as the line the model reads; undefined admits it. */
   readonly refusal: Effect.Effect<string | undefined>;
+  readonly fileRead?: Effect.Effect<string | undefined>;
   /**
    * A confined session's provider web search: marks the turn outside-read first, or says why it
    * may not run. Other seats decide web search through `refusal`.
@@ -300,6 +301,9 @@ export class KinSessions extends Context.Service<
             seat: "owner",
             abilities: "shellAndFiles",
             instructions: kinInstructions("owner", input.driver, yield* hostPlacement),
+            ...(policy.value.fileRead === undefined
+              ? {}
+              : { fileRead: policy.value.fileRead(thread) }),
             shell: yield* shellOf(policy.value, thread, input.path),
             refusal: policy.value.refusal(thread),
             webSearch: policy.value.refusal(thread),

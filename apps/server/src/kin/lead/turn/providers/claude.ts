@@ -332,6 +332,10 @@ const decisionHook = (plan: KinSessionPlan): HookCallbackMatcher => ({
       if (kinTool && plan.seat !== "delegated") return {};
       const reason = await Effect.runPromise(plan.refusal);
       if (reason !== undefined) return refused(reason);
+      if (input.tool_name === "Read" && plan.fileRead !== undefined) {
+        const marked = await Effect.runPromise(plan.fileRead);
+        return marked === undefined ? {} : refused(marked);
+      }
       if (!WEB_READS.has(input.tool_name)) return {};
       // What it reads is outside text: the turn is marked before the result reaches the model.
       const marked = await Effect.runPromise(plan.webRead(hostOf(input.tool_input)));

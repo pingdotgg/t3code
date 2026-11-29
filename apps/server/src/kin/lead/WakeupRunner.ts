@@ -103,7 +103,7 @@ import {
   withSessionChanges,
   type KinLeadPromptInput,
 } from "./LeadPrompt.ts";
-import { billPhotoMode, KinTurnContent } from "./turn/content.ts";
+import { billPhotoMode, KinTurnContent, shownAsPicture } from "./turn/content.ts";
 import {
   backgroundWake,
   chooseLeadModel,
@@ -167,7 +167,7 @@ import { claude } from "./turn/providers/claude.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { KinBoot, carryFacts, decideCarry, ulid, type PromptFingerprint } from "./sessionCarry.ts";
 import { closeQuietRunCards, postQuietRunCard } from "./quietRunCard.ts";
-import { inheritSession, outsideRead } from "./OutsideContent.ts";
+import { inheritSession, markFileRead, outsideRead } from "./OutsideContent.ts";
 import { turnSensitive } from "../work/sensitiveReads.ts";
 
 const isSteerRun = (wakeupId: KinWakeupId, run: { readonly userMessageId: string }) =>
@@ -1196,7 +1196,7 @@ const make = Effect.gen(function* () {
         const first = !steering.framed;
         steering.framed = true;
         const deliver = Effect.gen(function* () {
-          const { text, attachments } = yield* turnContent.prepare({
+          const { text, attachments, fileShown } = yield* turnContent.prepare({
             text: yield* prompt.steer({
               orgId,
               agentId,
@@ -1213,6 +1213,8 @@ const make = Effect.gen(function* () {
           });
           yield* holdFloor();
           if (yield* wasStopped(row)) return;
+          if (fileShown) yield* markFileRead(row, "file").pipe(provideSql);
+          if (attachments.some(shownAsPicture)) yield* markFileRead(row, "photo").pipe(provideSql);
           if (Option.isSome(bridge))
             yield* bridge.value.steered(orgId, wakeupId, {
               n,
@@ -2534,7 +2536,7 @@ const make = Effect.gen(function* () {
             );
             if (ownerClaude && built !== undefined && (taken === undefined || !send.freshContext))
               snapshot = { sections: built.sections, index: built.index };
-            const { text, attachments } =
+            const { text, attachments, fileShown } =
               legacyContent ??
               (yield* turnContent.prepare({
                 text: send.text,
@@ -2542,6 +2544,9 @@ const make = Effect.gen(function* () {
                 billPhotos,
                 offersBillsAdd: canAddBills,
               }));
+            if (fileShown) yield* markFileRead(row, "file").pipe(provideSql);
+            if (attachments.some(shownAsPicture))
+              yield* markFileRead(row, "photo").pipe(provideSql);
             // A finished task's run may already be this wake-up's (above).
             if (registry.lookup(threadId)?.wakeupId !== wakeupId)
               yield* registry.register(threadId, {

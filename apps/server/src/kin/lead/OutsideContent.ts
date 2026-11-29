@@ -40,6 +40,27 @@ export const REPO_READ_REFUSAL = (name: string | undefined) =>
     ? "This turn read a repo for this chat, so it can only answer here: do that. Anything else waits for the next message."
     : `This turn read a repo for ${name}, so it can only answer ${name} here: do that. Anything else waits for ${name}'s next message.`;
 
+const EXPENSE_FILE_REFUSAL = "This turn read a file or photo. Use bills_add to enter the expense.";
+
+export const markFileRead = Effect.fn("KinOutsideContent.markFileRead")(function* (
+  turn: Pick<Turn, "orgId" | "wakeupId">,
+  kind: "file" | "photo",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO kin_lead_tool_calls (org_id, wakeup_id, call_key, request_hash)
+    VALUES (${turn.orgId}, ${turn.wakeupId}, ${`shown:${kind}`}, ${kind})
+    ON CONFLICT DO NOTHING`;
+});
+
+export const expenseFileRefusal = Effect.fn("KinOutsideContent.expenseFileRefusal")(function* (
+  turn: Pick<Turn, "orgId" | "wakeupId">,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [read] = yield* sql`SELECT 1 FROM kin_lead_tool_calls WHERE org_id = ${turn.orgId}
+    AND wakeup_id = ${turn.wakeupId} AND call_key IN ('shown:file', 'shown:photo') LIMIT 1`;
+  return read === undefined ? undefined : EXPENSE_FILE_REFUSAL;
+});
+
 const field = (args: unknown, name: string) =>
   Predicate.hasProperty(args, name) ? args[name] : undefined;
 
