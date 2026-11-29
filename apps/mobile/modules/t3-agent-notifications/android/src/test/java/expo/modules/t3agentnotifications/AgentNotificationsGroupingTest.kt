@@ -1,14 +1,17 @@
 package expo.modules.t3agentnotifications
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -47,7 +50,7 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
     assertEquals(3, children.size)
     assertEquals(setOf("t3-agent-alert"), children.map { it.notification.group }.toSet())
     children.forEach { child ->
-      assertTrue(child.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+      assertFalse(child.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         assertEquals(
           NotificationCompat.GROUP_ALERT_CHILDREN,
@@ -73,7 +76,7 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
     assertNull(summary.notification.contentIntent)
     assertNull(summary.notification.sound)
     assertEquals(0, summary.notification.defaults)
-    assertTrue(summary.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+    assertFalse(summary.notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       assertEquals(
         NotificationCompat.GROUP_ALERT_CHILDREN,
@@ -134,6 +137,71 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
         .map { shadowOf(it.notification.contentIntent).savedIntent.dataString }
         .toSet()
     )
+  }
+
+  @Test
+  fun openingAnAlertKeepsLaterThreadsAndClearsTheSummaryAfterTheLastTap() {
+    AgentNotifications.receive(context, update("first", false))
+    val firstTap = alertChildren().single().notification.contentIntent
+    AgentNotifications.receive(
+      context,
+      update("second", false) + mapOf(
+        "alert_group" to "environment/other",
+        "alert_path" to "/threads/environment/other",
+      )
+    )
+
+    assertEquals("t3code-dev://threads/environment/thread", openAlert(firstTap))
+    assertEquals(1, alertSummaries().size)
+    val remainingTap = alertChildren().single().notification.contentIntent
+    assertEquals("t3code-dev://threads/environment/other", openAlert(remainingTap))
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
+  fun openingAnOldAlertKeepsItsReplacement() {
+    AgentNotifications.receive(context, update("first", false))
+    val firstTap = alertChildren().single().notification.contentIntent
+    AgentNotifications.receive(
+      context,
+      update("replacement", false) + ("alert_body" to "New alert")
+    )
+
+    assertEquals("t3code-dev://threads/environment/thread", openAlert(firstTap))
+    val remaining = alertChildren().single().notification
+    assertEquals("New alert", remaining.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    assertEquals(1, alertSummaries().size)
+  }
+
+  @Test
+  fun openingAnAlertSkipsCancellationWhileAReplacementIsStillQueued() {
+    AgentNotifications.receive(context, update("first", false))
+    val first = alertChildren().single()
+    val firstSummary = alertSummaries().single()
+    AgentNotifications.receive(context, update("queued", false))
+
+    // Model a snapshot taken before Android publishes the replacement.
+    manager.notify(first.tag, first.id, first.notification)
+    manager.notify(firstSummary.tag, firstSummary.id, firstSummary.notification)
+
+    assertEquals(
+      "t3code-dev://threads/environment/thread",
+      openAlert(first.notification.contentIntent)
+    )
+    assertEquals(
+      first.notification.contentIntent,
+      alertChildren().single().notification.contentIntent
+    )
+    assertEquals(1, alertSummaries().size)
+  }
+
+  private fun openAlert(pendingIntent: PendingIntent): String? {
+    val intent = shadowOf(pendingIntent).savedIntent
+    val activity = Robolectric.buildActivity(
+      AgentAlertOpenActivity::class.java,
+      intent
+    ).create().get()
+    return shadowOf(activity).nextStartedActivity?.dataString
   }
 
   @Test
