@@ -483,3 +483,76 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     }
   }),
 );
+
+it.effect("keeps a pull request's ended watch out of the HTTP shell and thread snapshot", () =>
+  Effect.gen(function* () {
+    const { services, eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+    const linkedId = ThreadId.make("linked-thread");
+    const watch = {
+      startedAt: "2026-09-28T00:00:00.000Z",
+      headSha: null,
+      failedChecks: [],
+      passed: true,
+      passedChecks: [],
+      remarksThrough: "2026-09-28T00:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("create-linked"),
+          type: "thread.created",
+          threadId: linkedId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            id: linkedId,
+            lineage: { ...thread.lineage, rootThreadId: linkedId },
+            pullRequests: [
+              {
+                host: "github.com",
+                repository: "t3/code",
+                number: 7,
+                url: "https://github.com/t3/code/pull/7",
+                source: "manual",
+                linkedAt: "2026-09-28T00:00:00.000Z",
+                snapshot: null,
+                stack: null,
+                endedWatch: watch,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const json = (path: string) =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request(`http://localhost/api/orchestration/${path}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        );
+        return (await response.json()) as unknown;
+      });
+
+    const shell = (yield* json("shell")) as {
+      readonly threads: ReadonlyArray<{ readonly id: string; readonly pullRequests?: unknown }>;
+    };
+    const row = shell.threads.find((candidate) => candidate.id === linkedId);
+    expect(row?.pullRequests).toEqual([expect.objectContaining({ number: 7 })]);
+    expect(JSON.stringify(shell)).not.toContain("endedWatch");
+    const detail = yield* json(`threads/${linkedId}`);
+    expect(detail).toMatchObject({
+      projection: { thread: { pullRequests: [expect.objectContaining({ number: 7 })] } },
+    });
+    expect(JSON.stringify(detail)).not.toContain("endedWatch");
+    // The server still resumes from it.
+    const stored = yield* Context.get(
+      services,
+      ThreadManagementService.ThreadManagementService,
+    ).getThreadSnapshot(linkedId);
+    expect(stored.projection.thread.pullRequests?.[0]?.endedWatch).toEqual(watch);
+  }),
+);

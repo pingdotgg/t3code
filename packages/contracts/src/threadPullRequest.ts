@@ -131,7 +131,8 @@ export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 export const PullRequestWatchUntil = Schema.Literals(["checks", "merged"]);
 export type PullRequestWatchUntil = typeof PullRequestWatchUntil.Type;
 
-export const ThreadPullRequestLink = Schema.Struct({
+/** A link as clients receive it, without the server's ended-watch resume state. */
+export const ThreadPullRequestWireLink = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   url: TrimmedNonEmptyString,
   /** An actual browser or clone URL; older agent display URLs may be synthesized. */
@@ -141,7 +142,12 @@ export const ThreadPullRequestLink = Schema.Struct({
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),
   stack: Schema.NullOr(ThreadPullRequestStack),
   watch: Schema.optional(ThreadPullRequestWatch),
-  /** Resume from the ended watch to avoid duplicate notifications. */
+});
+export type ThreadPullRequestWireLink = typeof ThreadPullRequestWireLink.Type;
+
+export const ThreadPullRequestLink = Schema.Struct({
+  ...ThreadPullRequestWireLink.fields,
+  /** Resume from the ended watch to avoid duplicate notifications. Never sent to clients. */
   endedWatch: Schema.optional(ThreadPullRequestWatch),
 });
 export type ThreadPullRequestLink = typeof ThreadPullRequestLink.Type;

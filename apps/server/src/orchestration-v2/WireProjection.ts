@@ -2,6 +2,7 @@ import type {
   CheckpointId,
   MessageId,
   NodeId,
+  OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
@@ -10,12 +11,14 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
+  ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import * as Predicate from "effect/Predicate";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -301,6 +304,29 @@ export function projectContextHandoffForWire(
   return { ...projected, summaryText: "" };
 }
 
+// `endedWatch` is the server's resume state for an ended watch, and no client reads it. Shells
+// leave it out through their wire link schema; threads share their schema with storage.
+function projectPullRequestLinkForWire(link: ThreadPullRequestLink): ThreadPullRequestLink {
+  if (link.endedWatch === undefined) return link;
+  const { endedWatch: _endedWatch, ...projected } = link;
+  return projected;
+}
+
+function projectThreadLinksForWire(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  const links = thread.pullRequests;
+  if (links === undefined || links.every((link) => link.endedWatch === undefined)) return thread;
+  return { ...thread, pullRequests: links.map(projectPullRequestLinkForWire) };
+}
+
+type ThreadPayloadEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly payload: OrchestrationV2AppThread }
+>;
+
+// Only a thread payload has `pullRequests`.
+const isThreadPayloadEvent = (event: OrchestrationV2DomainEvent): event is ThreadPayloadEvent =>
+  Predicate.hasProperty(event.payload, "pullRequests");
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
@@ -315,6 +341,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
+    thread: projectThreadLinksForWire(projection.thread),
     checkpoints: projection.checkpoints.map(capCheckpointFiles),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),
@@ -328,6 +355,14 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "thread.pull-request-link-updated") {
+    const payload = projectPullRequestLinkForWire(event.payload);
+    return payload === event.payload ? event : { ...event, payload };
+  }
+  if (isThreadPayloadEvent(event)) {
+    const payload = projectThreadLinksForWire(event.payload);
+    return payload === event.payload ? event : { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

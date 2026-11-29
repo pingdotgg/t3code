@@ -68,6 +68,7 @@ import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
+  ThreadPullRequestWireLink,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
   ThreadPullRequestSnapshot,
@@ -2446,7 +2447,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
-  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestWireLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),

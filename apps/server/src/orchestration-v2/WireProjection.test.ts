@@ -13,12 +13,15 @@ import {
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  OrchestrationV2ShellStreamItem,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   makeLiveBodyDeduper,
+  projectThreadProjectionForWire,
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
@@ -38,6 +42,7 @@ import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOu
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeTurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
+const encodeShellItemJson = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 
 const base = {
   id: TurnItemId.make("tool-1"),
@@ -388,6 +393,115 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(projected)).not.toContain("PRIVATE_BODY");
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
+  });
+
+  it("keeps a pull request's ended watch out of thread payloads and shell rows", () => {
+    const now = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
+    const threadId = ThreadId.make("thread-ended-watch");
+    const watch = {
+      startedAt: "2026-08-12T00:00:00.000Z",
+      headSha: null,
+      failedChecks: [],
+      passed: true,
+      passedChecks: ["lint"],
+      remarksThrough: "2026-08-12T00:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
+    const link: ThreadPullRequestLink = {
+      host: "github.com",
+      repository: "t3/code",
+      number: 7,
+      url: "https://github.com/t3/code/pull/7",
+      source: "manual",
+      linkedAt: "2026-08-12T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+      endedWatch: watch,
+    };
+    const { endedWatch: _endedWatch, ...wireLink } = link;
+    const thread: OrchestrationV2AppThread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: ProjectId.make("project-ended-watch"),
+      title: "Ended watch",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      pullRequests: [link],
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      activeProviderThreadId: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    const created: OrchestrationV2DomainEvent = {
+      id: EventId.make("ended-watch:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: thread,
+    };
+    const synced: OrchestrationV2DomainEvent = {
+      id: EventId.make("ended-watch:synced"),
+      type: "thread.pull-request-synced",
+      threadId,
+      occurredAt: now,
+      payload: thread,
+    };
+    for (const event of [created, synced]) {
+      expect(projectDomainEventForWire(event).payload).toMatchObject({
+        pullRequests: [wireLink],
+      });
+      expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain("endedWatch");
+    }
+    expect(
+      projectDomainEventForWire({
+        id: EventId.make("ended-watch:link"),
+        type: "thread.pull-request-link-updated",
+        threadId,
+        occurredAt: now,
+        payload: link,
+      }).payload,
+    ).toEqual(wireLink);
+    const projection = {
+      thread,
+      runs: [],
+      attempts: [],
+      runtimeRequests: [],
+      messages: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      providerSessions: [],
+      providerThreads: [],
+      turnItems: [],
+      visibleTurnItems: [],
+      plans: [],
+      updatedAt: now,
+    } as unknown as OrchestrationV2ThreadProjection;
+    expect(projectThreadProjectionForWire(projection).thread.pullRequests).toEqual([wireLink]);
+
+    // The server keeps the state; a shell row leaves it out as the socket encodes the row.
+    const shell = threadShellFromProjection(projection);
+    expect(shell.pullRequests).toEqual([link]);
+    const encoded = encodeShellItemJson({
+      kind: "thread.updated",
+      sequence: 1,
+      location: "active",
+      thread: shell,
+    });
+    expect(encoded).toMatchObject({ thread: { pullRequests: [wireLink] } });
+    expect(JSON.stringify(encoded)).not.toContain("endedWatch");
   });
 
   it("shares one wire projection per stored event", () => {
