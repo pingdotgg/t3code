@@ -1418,7 +1418,7 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        const now = yield* localNow;
+        const now = yield* DateTime.now;
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
@@ -1447,18 +1447,20 @@ export const layer = Layer.effect(
         const due = tasks.flatMap((task) =>
           task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
         );
+        if (due.length === 0) return;
+        const local = yield* DateTime.withCurrentZoneLocal(DateTime.setZoneCurrent(now));
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
             Effect.suspend(() => {
               // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
+              const slot = isMissedFixedTimeRun(task.schedule, dueAt, local)
+                ? currentFixedTimeSlot(task.schedule, local)
                 : dueAt;
               return slot === null
                 ? rescheduleMissedRun(
                     task,
-                    now,
+                    local,
                     "missed",
                     "Missed a scheduled run because the server was not running at that time.",
                   )
@@ -2757,7 +2759,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
-      const now = DateTime.toEpochMillis(yield* localNow);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
