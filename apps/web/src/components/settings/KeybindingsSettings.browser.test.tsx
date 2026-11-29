@@ -293,6 +293,12 @@ it("filters actions and allows additional shortcuts for assigned commands", asyn
   await expect
     .element(screen.getByRole("combobox", { name: "Command", exact: true }))
     .toHaveTextContent("Composer: Cycle Host");
+  await command.click();
+  await search.fill("workflows.open");
+  const workflows = page.getByRole("option", { name: "Open workflows" });
+  await expect.element(workflows).toBeVisible();
+  await workflows.click();
+  await expect.element(command).toHaveTextContent("Open workflows");
 });
 
 it.each([
