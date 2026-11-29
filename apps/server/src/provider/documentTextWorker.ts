@@ -2037,6 +2037,16 @@ function endsMidLine(text: string) {
   return index < 0 ? undefined : text[index] !== "\n";
 }
 
+const DESCRIPTION_QUOTE_PAIRS = new Map([
+  ['"', '"'],
+  ["„", "“"],
+  ["“", "”"],
+  ["‚", "‘"],
+  ["‘", "’"],
+  ["«", "»"],
+  ["»", "«"],
+]);
+
 export async function extractDocumentText(path: string, extension: string): Promise<string> {
   let result = "";
   let remaining = MAX_OUTPUT;
@@ -2047,6 +2057,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
+  const quoteClosers: string[] = [];
   // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
   const descriptionBoundaryEnd =
     extension === ".epub"
@@ -2077,6 +2088,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         if (cellDepth++ === 0) {
           started = false;
           space = false;
+          quoteClosers.length = 0;
         } else if (started) space = true;
         continue;
       }
@@ -2152,14 +2164,11 @@ export async function extractDocumentText(path: string, extension: string): Prom
       if (
         (isImageDescription || afterImageDescription) &&
         endsAtDescriptionBoundary &&
-        !(cellDepth > 0 && started && space) &&
-        (/^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw) ||
-          ([".odt", ".ods", ".odp"].includes(extension) &&
-            afterImageDescription &&
-            !isImageDescription &&
-            /^\u00ad*\p{Pi}/u.test(raw)))
-      )
-        raw = " " + raw;
+        !(cellDepth > 0 && started && space)
+      ) {
+        const start = /^\u00ad*([\p{L}\p{M}\p{N}_\p{Pi}\p{Ps}"])/u.exec(raw)?.[1];
+        if (start !== undefined && start !== quoteClosers.at(-1)) raw = " " + raw;
+      }
       if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
       let value = takeRaw(raw);
       if (cellDepth) {
@@ -2187,9 +2196,22 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
-            value.slice(Math.max(0, end - 3), end),
-          );
+          // Some quotes open in one convention and close in another. Match a pending closer first.
+          let endsWithOpeningQuote = false;
+          for (const match of value.matchAll(/[\p{Pi}\p{Pf}"„‚\n]/gu)) {
+            const mark = match[0];
+            if (mark === "\n") quoteClosers.length = 0;
+            else if (mark === quoteClosers.at(-1)) quoteClosers.pop();
+            else {
+              const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
+              if (closer === undefined) continue;
+              quoteClosers.push(closer);
+              endsWithOpeningQuote = match.index === end - 1;
+            }
+          }
+          endsAtDescriptionBoundary =
+            !endsWithOpeningQuote &&
+            descriptionBoundaryEnd.test(value.slice(Math.max(0, end - 3), end));
           afterImageDescription = isImageDescription;
         }
       }
