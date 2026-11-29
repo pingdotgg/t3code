@@ -1,5 +1,6 @@
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  type ComposerContextId,
   EnvironmentContextRecord,
   type OrchestrationMessageContext,
   ThreadContextRecord,
@@ -7,6 +8,8 @@ import {
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  formatComposerContextReference,
+  replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { Schema } from "effect";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
@@ -144,14 +147,26 @@ export function recallableComposerPrompt(
 /** A sent message's text as the composer can hold it, with the mention records its chips need. */
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  imageContextIds?: ReadonlyMap<ComposerContextId, ComposerContextId>,
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
-  const prompt = recallableComposerPrompt(
+  const recalled = recallableComposerPrompt(
     message.text,
-    new Set([...threadRecords, ...environmentRecords].map((record) => record.contextId)),
+    new Set([
+      ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+      ...(imageContextIds?.keys() ?? []),
+    ]),
   );
+  const prompt = imageContextIds?.size
+    ? replaceComposerContextReferences(recalled, (reference) => {
+        const contextId = reference.kind === "image" && imageContextIds.get(reference.contextId);
+        return contextId
+          ? formatComposerContextReference({ ...reference, contextId })
+          : reference.source;
+      })
+    : recalled;
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(
     collectComposerContextReferences(prompt).map((reference) => reference.contextId),
