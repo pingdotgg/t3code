@@ -20,7 +20,9 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
+import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
   getProviderModels,
@@ -32,7 +34,6 @@ import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
   deriveProviderInstanceEntries,
-  isProviderInstancePickerVisible,
   NO_PROVIDER_MODEL_SELECTION,
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
@@ -161,18 +162,73 @@ function normalizeCustomModelEntries(
   return normalizedModels;
 }
 
-export function getAppModelOptionsForInstance(
+function getAppModelOptions(
   settings: UnifiedSettings,
-  entry: Pick<ProviderInstanceEntry, "instanceId" | "driverKind" | "models">,
+  providers: ReadonlyArray<ServerProvider>,
+  provider: ProviderDriverKind,
   selectedModel?: string | null,
 ): AppModelOption[] {
-  // Server custom-model snapshots can lag removals; rebuild native custom rows from settings.
-  const serverModels = entry.models.filter((model) => !model.isCustom);
-  const options = serverModels.map((model) => toAppModelOption(model, entry.driverKind));
-  const builtInModelSlugs = new Set(options.map((option) => option.slug));
+  const rawModels = getProviderModels(providers, provider);
+  // Server custom-model snapshots can lag removals; rebuild custom rows from settings.
+  const options: AppModelOption[] = rawModels
+    .filter((model) => !model.isCustom)
+    .map((model) => toAppModelOption(model, provider));
+  const seen = new Set(options.map((option) => option.slug));
+  const builtInModelSlugs = new Set(
+    Arr.filterMap(getProviderModels(providers, provider), (model) =>
+      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
+    ),
+  );
+
+  const defaultInstanceId = defaultInstanceIdForDriver(provider);
+  const customModels = readInstanceCustomModels(settings, defaultInstanceId, provider);
+  for (const entry of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
+    if (seen.has(entry.slug)) {
+      continue;
+    }
+
+    seen.add(entry.slug);
+    const shortName = resolveModelShortName(entry, provider);
+    options.push({
+      slug: entry.slug,
+      name: entry.name,
+      isCustom: true,
+      ...(shortName ? { shortName } : {}),
+    });
+  }
+
+  const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
+  return appendUnavailableDynamicModelSelection(
+    applyInstanceModelPreferences(options, preferences),
+    rawModels,
+    provider,
+    selectedModel,
+    preferences.hiddenModels,
+  );
+}
+
+export function getAppModelOptionsForInstance(
+  settings: UnifiedSettings,
+  entry: ProviderInstanceEntry,
+  selectedModel?: string | null,
+): AppModelOption[] {
+  const options: AppModelOption[] = entry.models
+    .filter((model) => !model.isCustom)
+    .map((model) => toAppModelOption(model, entry.driverKind));
+  const seen = new Set(options.map((option) => option.slug));
+  const builtInModelSlugs = new Set(
+    Arr.filterMap(entry.models, (model) =>
+      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
+    ),
+  );
 
   const customModels = readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
   for (const custom of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
+    if (seen.has(custom.slug)) {
+      continue;
+    }
+
+    seen.add(custom.slug);
     const shortName = resolveModelShortName(custom, entry.driverKind);
     options.push({
       slug: custom.slug,
@@ -199,16 +255,7 @@ export function resolveAppModelSelection(
   selectedModel: string | null | undefined,
 ): string {
   const resolvedProvider = resolveSelectableProvider(providers, provider);
-  const instanceId = defaultInstanceIdForDriver(resolvedProvider);
-  const options = getAppModelOptionsForInstance(
-    settings,
-    {
-      instanceId,
-      driverKind: resolvedProvider,
-      models: getProviderModels(providers, resolvedProvider),
-    },
-    selectedModel,
-  );
+  const options = getAppModelOptions(settings, providers, resolvedProvider, selectedModel);
   return (
     resolveSelectableModel(resolvedProvider, selectedModel, options) ??
     getDefaultServerModel(providers, resolvedProvider)
@@ -371,15 +418,14 @@ export function resolveAppModelSelectionState(
   );
   const entries = deriveProviderInstanceEntries(supportedProviders);
   const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && isProviderInstancePickerVisible(entry),
+    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
   );
-  const entry = selectedEntry ?? entries.find(isProviderInstancePickerVisible);
+  const entry =
+    selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
-    const options = getTextGenerationModelOptionsForInstance(settings, entry).filter(
-      (option) => !option.isUnavailable || option.slug === selectedModel,
-    );
+    const options = getTextGenerationModelOptionsForInstance(settings, entry);
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(

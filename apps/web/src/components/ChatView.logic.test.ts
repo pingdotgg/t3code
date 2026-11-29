@@ -62,7 +62,7 @@ import { DraftId, hydrateImagesFromPersisted, useComposerDraftStore } from "../c
 import { derivePhase } from "../session-logic";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
-  getProviderModelSendBlockReason,
+  getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
@@ -639,14 +639,6 @@ describe("resolveComposerProviderSelection", () => {
     ])[0]!;
   }
 
-  const selectComposerProvider = (
-    input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "providers">,
-  ) =>
-    resolveComposerProviderSelection({
-      ...input,
-      providers: input.entries.map((candidate) => candidate.snapshot),
-    });
-
   function importedThread(instanceId: ProviderInstanceId) {
     return makeThread({
       modelSelection: { instanceId, model: "default" },
@@ -672,7 +664,7 @@ describe("resolveComposerProviderSelection", () => {
     expect(thread.runtime).toBeNull();
     expect(lockedProvider).toBe(driver);
     expect(
-      selectComposerProvider({
+      resolveComposerProviderSelection({
         entries,
         candidateInstanceIds: [thread.modelSelection.instanceId],
         lockedProvider,
@@ -703,12 +695,11 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe(sessionEntry.driverKind);
   });
 
-  it.each(["missing", "disabled", "offline"] as const)(
+  it.each(["missing", "disabled"] as const)(
     "does not move imported history to another driver when its instance is %s",
     (state) => {
       const imported = entry("claudeAgent", "claude_work", {
-        enabled: state !== "disabled",
-        ...(state === "offline" ? { status: "error" } : {}),
+        enabled: false,
       });
       const other = entry("codex");
       const entries = state === "missing" ? [other] : [other, imported];
@@ -722,7 +713,7 @@ describe("resolveComposerProviderSelection", () => {
 
       expect(lockedProvider).not.toBeNull();
       expect(
-        selectComposerProvider({
+        resolveComposerProviderSelection({
           entries,
           candidateInstanceIds: [other.instanceId, imported.instanceId],
           lockedProvider,
@@ -738,7 +729,7 @@ describe("resolveComposerProviderSelection", () => {
       auth: { status: "unauthenticated" },
       models: catalogModels,
     });
-    const selection = selectComposerProvider({
+    const selection = resolveComposerProviderSelection({
       entries: [entry("codex"), signedOutEntry],
       candidateInstanceIds: [signedOutEntry.instanceId],
       lockedProvider: null,
@@ -747,7 +738,7 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
     expect(
-      getProviderModelSendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
+      getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
     ).toBe("Sign in to Antigravity in provider settings before sending.");
   });
 
@@ -757,10 +748,10 @@ describe("resolveComposerProviderSelection", () => {
       models: catalogModels,
     }).snapshot;
 
-    expect(getProviderModelSendBlockReason(provider, "saved-model-not-in-current-catalog")).toBe(
+    expect(getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog")).toBe(
       "That Antigravity model is no longer available. Choose another model.",
     );
-    expect(getProviderModelSendBlockReason(provider, "gemini-pro")).toBeNull();
+    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBeNull();
   });
 
   it("allows a saved native model to retry after a provider error without changing it", () => {
@@ -770,13 +761,13 @@ describe("resolveComposerProviderSelection", () => {
     }).snapshot;
 
     expect(
-      getProviderModelSendBlockReason(provider, "saved-model-not-in-current-catalog"),
+      getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog"),
     ).toBeNull();
   });
 
   it("does not continue an existing Antigravity thread in another profile after deletion", () => {
     const missingInstanceId = ProviderInstanceId.make("google_work");
-    const selection = selectComposerProvider({
+    const selection = resolveComposerProviderSelection({
       entries: [entry("antigravity")],
       candidateInstanceIds: [missingInstanceId],
       lockedProvider: ProviderDriverKind.make("antigravity"),
@@ -795,7 +786,7 @@ describe("resolveComposerProviderSelection", () => {
     const anotherEntry = entry("antigravity", "google_personal", {
       continuation: { groupKey: "personal-profile" },
     });
-    const selection = selectComposerProvider({
+    const selection = resolveComposerProviderSelection({
       entries: [sessionEntry, anotherEntry],
       candidateInstanceIds: [anotherEntry.instanceId, sessionEntry.instanceId],
       lockedProvider: ProviderDriverKind.make("antigravity"),

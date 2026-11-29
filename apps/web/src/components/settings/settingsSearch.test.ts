@@ -491,5 +491,6 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
     expect(movedSettingsPath("/settings/threads", "default-model")).toBeNull();
     expect(movedSettingsPath("/settings/providers", "")).toBeNull();
+    expect(movedSettingsPath("/settings/providers", "pstack")).toBeNull();
   });
 });
