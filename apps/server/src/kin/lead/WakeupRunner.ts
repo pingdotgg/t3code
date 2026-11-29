@@ -174,7 +174,14 @@ import {
   type Cursor,
 } from "./sessionChanges.ts";
 import { readSessionDefinitions, type SessionDefinitions } from "./sessionDefinitions.ts";
-import { sessionAudience, singleChatWake } from "./sessionAudience.ts";
+import {
+  MIXED_WAKE_THREAD_PREFIX,
+  OWNER_CHAT_THREAD_PREFIX,
+  ownerSessionAudience,
+  ownerSessionWake,
+  sessionAudience,
+  singleChatWake,
+} from "./sessionAudience.ts";
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
 import { KinCacheSessions, recordTurn as recordCachePartTurn } from "../host/cacheSessions.ts";
@@ -978,7 +985,8 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("Kin carried turn context not read", { wakeupId: row.wakeupId });
       }
       const marked = snapshot !== undefined && (yield* outsideRead(row));
-      if (marked && snapshot?.audience !== undefined && shadow?.sent === "carried")
+      const ownerScoped = threadId.startsWith(OWNER_CHAT_THREAD_PREFIX);
+      if (marked && !ownerScoped && snapshot?.audience !== undefined && shadow?.sent === "carried")
         yield* sessionContext?.forget(threadId).pipe(provideSql) ?? Effect.void;
       if (shadow?.chatId != null && shadow.chatSeq !== null && shadow.chatChangeSeq !== null) {
         const cursor = yield* captureChatCursor(row, {
@@ -996,8 +1004,17 @@ const make = Effect.gen(function* () {
             completed &&
             !unread &&
             snapshot !== undefined &&
-            (snapshot.seen !== undefined ||
-              (snapshot.audience !== undefined && (yield* singleChatWake(row, shadow.chatId)))) &&
+            (ownerScoped
+              ? snapshot.seen !== undefined &&
+                (yield* ownerSessionAudience(row, shadow.chatId).pipe(
+                  Effect.flatMap((scope) =>
+                    scope !== undefined && scope.audience === (snapshot.audience ?? null)
+                      ? ownerSessionWake(row, shadow.chatId!, scope)
+                      : Effect.succeed(false),
+                  ),
+                  provideSql,
+                ))
+              : snapshot.audience !== undefined && (yield* singleChatWake(row, shadow.chatId))) &&
             sessionContext !== undefined &&
             last?.providerThreadId != null &&
             !marked
@@ -1229,7 +1246,16 @@ const make = Effect.gen(function* () {
         // wake-up, and this one stops taking more.
         if (
           (yield* isAborted(row)) ||
-          (yield* audienceChanged({ orgId, agentId, wakeupId }).pipe(provideSql))
+          (yield* audienceChanged({ orgId, agentId, wakeupId }).pipe(provideSql)) ||
+          (threadId.startsWith(OWNER_CHAT_THREAD_PREFIX) &&
+            !(yield* Effect.gen(function* () {
+              const [scope] = yield* sql<{ chatId: string }>`SELECT chat_id AS "chatId"
+                FROM kin_agent_threads WHERE org_id = ${orgId} AND thread_id = ${threadId}
+                  AND chat_id IS NOT NULL AND ended_at IS NULL`;
+              if (scope === undefined) return false;
+              const owner = yield* ownerSessionAudience(row, scope.chatId);
+              return owner !== undefined && (yield* ownerSessionWake(row, scope.chatId, owner));
+            }).pipe(provideSql)))
         ) {
           steering.open = false;
           yield* queue.release({
@@ -1725,10 +1751,12 @@ const make = Effect.gen(function* () {
   const ownerThreadOf = Effect.fn("WakeupRunner.ownerThreadOf")(function* (
     orgId: KinOrgId,
     agentId: KinAgentId,
+    chatId: string,
   ) {
     const [live] = yield* sql<{ threadId: ThreadId }>`SELECT thread_id AS "threadId"
       FROM kin_agent_threads WHERE org_id = ${orgId} AND agent_id = ${agentId}
-        AND ended_at IS NULL AND chat_id IS NULL AND substr(thread_id, 1, 4) = 'kin:'
+        AND ended_at IS NULL AND chat_id = ${chatId}
+        AND substr(thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}
       ORDER BY started_at DESC, thread_id DESC LIMIT 1`;
     return live?.threadId;
   });
@@ -1763,6 +1791,9 @@ const make = Effect.gen(function* () {
       agentId: row.agentId,
       chatId,
       sessionWakeupIds: facts.sessionWakeupIds,
+      ...(row.threadId?.startsWith(OWNER_CHAT_THREAD_PREFIX)
+        ? { ownerWakeupId: row.wakeupId }
+        : {}),
       from,
       to: cursor,
       now: cursor.at,
@@ -2236,12 +2267,26 @@ const make = Effect.gen(function* () {
               confinedCandidate && turnChatId !== null
                 ? yield* sessionAudience(orgId, turnChatId).pipe(provideSql)
                 : null;
-            const candidate =
-              claudeCarry &&
-              (yield* ownerAlone(row).pipe(provideSql)) &&
+            const bills = yield* billsOnly(row).pipe(provideSql);
+            const ownerReaders =
               initialAudience === "owner_only" &&
-              !(yield* billsOnly(row).pipe(provideSql));
-            const candidateThread = candidate ? yield* ownerThreadOf(orgId, agentId) : undefined;
+              !bills &&
+              turnChatId !== null &&
+              (yield* ownerAlone(row).pipe(provideSql))
+                ? yield* ownerSessionAudience(row, turnChatId).pipe(provideSql)
+                : undefined;
+            const ownerAtBuild =
+              ownerReaders !== undefined &&
+              turnChatId !== null &&
+              (lane === undefined || lane.chatId === turnChatId) &&
+              (yield* ownerSessionWake(row, turnChatId, ownerReaders).pipe(provideSql))
+                ? ownerReaders
+                : undefined;
+            const candidate = claudeCarry && ownerAtBuild !== undefined;
+            const candidateThread =
+              candidate && turnChatId !== null
+                ? yield* ownerThreadOf(orgId, agentId, turnChatId)
+                : undefined;
             const previous =
               candidateThread === undefined || sessionContext === undefined
                 ? undefined
@@ -2254,7 +2299,7 @@ const make = Effect.gen(function* () {
                 orgId,
                 chatId,
                 pinned.head,
-                confinedCandidate ? undefined : agentId,
+                candidate || confinedCandidate ? undefined : agentId,
               );
             }).pipe(
               provideSql,
@@ -2360,11 +2405,9 @@ const make = Effect.gen(function* () {
               orgName: record.orgName,
               name: record.name,
             });
-            // The owner's own turns share one thread; any other, a co-owner's included, runs on
-            // its chat's own, so no model context crosses chats. Ended threads can't be
-            // registered again.
-            const alone = !shared && (yield* ownerAlone(row).pipe(provideSql));
-            const chatId = alone ? null : ((yield* turnChat(row).pipe(provideSql))?.chatId ?? null);
+            const chatId = turnChatId;
+            const ownerScoped = !shared && ownerAtBuild !== undefined;
+            const mixed = !shared && ownerReaders !== undefined && !ownerScoped;
             // A stranger's pull request is reviewed, and bills are read, on a thread that lists
             // only that turn's tools.
             const review = shared && (yield* outsideReview(row).pipe(provideSql)) !== undefined;
@@ -2381,20 +2424,49 @@ const make = Effect.gen(function* () {
                 ? `${TRIAGE_THREAD_PREFIX}${issueHash}:`
                 : review
                   ? REVIEW_THREAD_PREFIX
-                  : (yield* billsOnly(row).pipe(provideSql))
+                  : bills
                     ? BILLS_THREAD_PREFIX
                     : undefined;
-            const prefix = confined ?? (shared ? SHARED_THREAD_PREFIX : "kin:");
+            const prefix =
+              confined ??
+              (shared
+                ? SHARED_THREAD_PREFIX
+                : ownerScoped
+                  ? OWNER_CHAT_THREAD_PREFIX
+                  : mixed
+                    ? MIXED_WAKE_THREAD_PREFIX
+                    : "kin:");
             const [live] = yield* sql<{ threadId: ThreadId }>`SELECT thread_id AS "threadId"
               FROM kin_agent_threads WHERE org_id = ${orgId} AND agent_id = ${agentId}
                 AND ended_at IS NULL AND chat_id IS ${chatId}
+                AND (${prefix !== "kin:"} OR (
+                  substr(thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) <> ${OWNER_CHAT_THREAD_PREFIX}
+                  AND substr(thread_id, 1, ${MIXED_WAKE_THREAD_PREFIX.length}) <> ${MIXED_WAKE_THREAD_PREFIX}))
                 AND substr(thread_id, 1, ${prefix.length}) = ${prefix}
                 AND (${confined === undefined ? 0 : 1} = 1
                   OR (substr(thread_id, 1, ${REVIEW_THREAD_PREFIX.length}) <> ${REVIEW_THREAD_PREFIX}
                     AND substr(thread_id, 1, ${BILLS_THREAD_PREFIX.length}) <> ${BILLS_THREAD_PREFIX}
                     AND substr(thread_id, 1, ${TRIAGE_THREAD_PREFIX.length}) <> ${TRIAGE_THREAD_PREFIX}))
               ORDER BY started_at DESC, thread_id DESC LIMIT 1`;
-            let existingThreadId = !alone && chatId === null ? null : (live?.threadId ?? null);
+            // A task a mixed wake delegated reports on that wake's one-shot thread, where T3 has
+            // started a run for it: taking that run over keeps one run per finished task.
+            const noticeThreads = [
+              ...new Set(
+                events.flatMap((event) => (event._tag === "task.finished" ? [event.threadId] : [])),
+              ),
+            ];
+            const noticeThread = noticeThreads.length === 1 ? noticeThreads[0] : undefined;
+            const [mixedNotice] =
+              mixed && noticeThread?.startsWith(MIXED_WAKE_THREAD_PREFIX) === true
+                ? yield* sql<{ threadId: ThreadId }>`SELECT thread_id AS "threadId"
+                    FROM kin_agent_threads WHERE org_id = ${orgId} AND agent_id = ${agentId}
+                      AND thread_id = ${noticeThread} AND ended_at IS NULL AND chat_id IS ${chatId}`
+                : [];
+            let existingThreadId = mixed
+              ? (mixedNotice?.threadId ?? null)
+              : chatId === null
+                ? null
+                : (live?.threadId ?? null);
             if (existingThreadId !== null) {
               const existing = yield* threads
                 .getThreadRecords(existingThreadId, [])
@@ -2471,7 +2543,7 @@ const make = Effect.gen(function* () {
               }),
             );
             row = claimed;
-            const ownerClaude = alone && confined === undefined && driver === claude.driver;
+            const ownerClaude = ownerScoped && driver === claude.driver;
             const confinedClaude =
               confinedCandidate &&
               shared &&
@@ -2486,7 +2558,7 @@ const make = Effect.gen(function* () {
                 sessionContext?.previous({ orgId, agentId, threadId }) ?? Effect.undefined
               );
               const chatSnapshot =
-                !claudeCarry || turnChatId === null || alone || confined !== undefined
+                !claudeCarry || turnChatId === null || mixed || confined !== undefined
                   ? undefined
                   : yield* (
                       sessionContext?.previous({
@@ -2495,10 +2567,19 @@ const make = Effect.gen(function* () {
                         chatId: KinChatId.make(turnChatId),
                       }) ?? Effect.undefined
                     );
+              const ownerNow =
+                ownerClaude && chatId !== null
+                  ? yield* ownerSessionAudience(row, chatId)
+                  : undefined;
+              const expectedAudience = ownerClaude
+                ? (ownerAtBuild?.audience ?? null)
+                : audienceAtBuild;
               const audienceNow =
-                confinedClaude && chatId !== null ? yield* sessionAudience(orgId, chatId) : null;
-              const scopedAudience = audienceAtBuild === audienceNow ? audienceNow : null;
-              if (confinedClaude && scopedAudience !== null) capturedAudience = scopedAudience;
+                confinedClaude && chatId !== null
+                  ? yield* sessionAudience(orgId, chatId)
+                  : (ownerNow?.audience ?? null);
+              const scopedAudience = expectedAudience === audienceNow ? audienceNow : null;
+              capturedAudience = scopedAudience;
               const liveToolList = agentSessions?.lastToolList(threadId) ?? null;
               const toolListSha =
                 liveToolList === null &&
@@ -2510,7 +2591,22 @@ const make = Effect.gen(function* () {
                   : liveToolList;
               const facts = yield* carryFacts(row, {
                 threadId,
-                ownerThread: alone && confined === undefined,
+                ownerThread: ownerScoped,
+                ...(ownerClaude && chatId !== null && ownerAtBuild !== undefined
+                  ? {
+                      ownerChat: {
+                        chatId,
+                        audience: scopedAudience,
+                        ...(stored?.audience === undefined
+                          ? {}
+                          : { seenAudience: stored.audience }),
+                        authorized:
+                          ownerNow !== undefined &&
+                          expectedAudience === audienceNow &&
+                          (yield* ownerSessionWake(row, chatId, ownerNow)),
+                      },
+                    }
+                  : {}),
                 ...(confinedClaude && chatId !== null
                   ? {
                       confined: {
@@ -2564,7 +2660,12 @@ const make = Effect.gen(function* () {
               const shadowDecision = hostSettings.kinSessionCarry
                 ? decision
                 : decideCarry({ ...facts.facts, enabled: true });
-              let reason: string | null = shadowDecision.carry ? null : shadowDecision.reason;
+              let reason: string | null =
+                mixed && claudeCarry
+                  ? "other_chat"
+                  : shadowDecision.carry
+                    ? null
+                    : shadowDecision.reason;
               let sent: "fresh" | "carried" | "refill" = "fresh";
               let summarized = false;
               let text = full;
@@ -2749,7 +2850,8 @@ const make = Effect.gen(function* () {
             );
             const standing = confinedClaude ? confinedStanding : promptFingerprint.standing;
             if (
-              (ownerClaude || (confinedClaude && capturedAudience !== null)) &&
+              ((ownerClaude && (ownerAtBuild?.direct || capturedAudience !== null)) ||
+                (confinedClaude && capturedAudience !== null)) &&
               built !== undefined &&
               (taken === undefined || !send.freshContext)
             )
@@ -2768,16 +2870,27 @@ const make = Effect.gen(function* () {
                 billPhotos,
                 offersBillsAdd: canAddBills,
               }));
-            if (
-              confinedClaude &&
-              !send.freshContext &&
-              chatId !== null &&
-              capturedAudience !== (yield* sessionAudience(orgId, chatId).pipe(provideSql))
-            ) {
-              yield* sql`UPDATE kin_wakeups SET carry_json =
-                json_set(carry_json, '$.carry', json('false'), '$.sent', 'fresh', '$.reason', 'members')
+            if (chatId !== null && (ownerClaude || (confinedClaude && !send.freshContext))) {
+              const changed = ownerClaude
+                ? yield* ownerSessionAudience(row, chatId).pipe(
+                    Effect.flatMap((audience) =>
+                      audience !== undefined && audience.audience === ownerAtBuild?.audience
+                        ? ownerSessionWake(row, chatId, audience).pipe(
+                            Effect.map((own) => (own ? null : "other_chat")),
+                          )
+                        : Effect.succeed("members"),
+                    ),
+                    provideSql,
+                  )
+                : capturedAudience === (yield* sessionAudience(orgId, chatId).pipe(provideSql))
+                  ? null
+                  : "members";
+              if (changed !== null) {
+                yield* sql`UPDATE kin_wakeups SET carry_json =
+                json_set(carry_json, '$.carry', json('false'), '$.sent', 'fresh', '$.reason', ${changed})
                 WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}`;
-              return yield* cleanup(row, "retry");
+                return yield* cleanup(row, "retry");
+              }
             }
             if (fileShown) yield* markFileRead(row, "file").pipe(provideSql);
             if (attachments.some(shownAsPicture))

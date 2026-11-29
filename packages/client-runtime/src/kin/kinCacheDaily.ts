@@ -1,5 +1,7 @@
 import type { KinCacheDailyResult } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 
 /** The Usage page's cache line for Kin: one set of words on web and phone. */
 export const KIN_CACHE_DAILY_COPY = {
@@ -12,13 +14,14 @@ export const KIN_CACHE_DAILY_COPY = {
  * Why a turn started a fresh session, by the code the host stores (`lead/sessionCarry.ts` and the
  * carry step in `WakeupRunner.ts`). A code missing here is counted as "other", never hidden.
  */
-const FRESH_REASON_LABELS: Readonly<Record<string, string>> = {
+type ReasonLabel = string | ((resolve: MFunctionType) => string);
+const FRESH_REASON_LABELS: Readonly<Record<string, ReasonLabel>> = {
   off: "carry turned off",
   provider: "other AI program",
-  thread: "not the owner's chat",
+  thread: (m) => m(msg("chat not eligible to continue")),
   chat: "new chat",
   marked: "read outside content",
-  ended: "last turn didn't finish",
+  ended: (m) => m(msg("no session to continue")),
   foreign_run: "another run in between",
   expired: "cache expired",
   size: "conversation too long",
@@ -27,8 +30,8 @@ const FRESH_REASON_LABELS: Readonly<Record<string, string>> = {
   instructions: "instructions changed",
   tool_list: "tools changed",
   lead: "agent changed",
-  members: "people changed",
-  other_chat: "another chat's text",
+  members: (m) => m(msg("chat access changed")),
+  other_chat: (m) => m(msg("cross-chat or unverified context")),
   lists: "lists changed",
   budgets: "budgets changed",
   recipes: "recipes changed",
@@ -62,13 +65,13 @@ const count = (n: number, one: string) =>
 const about = (amount: number) =>
   amount > 0 && amount < 0.001 ? usd(amount) : `about ${usd(amount)}`;
 
-function freshPart(figure: KinCacheDailyResult) {
+function freshPart(figure: KinCacheDailyResult, resolve: MFunctionType) {
   if (figure.fresh === 0) return "no fresh starts";
   const counts = new Map<string, number>();
   let recorded = 0;
   for (const [code, n] of Object.entries(figure.freshByReason)) {
-    const label =
-      (Object.hasOwn(FRESH_REASON_LABELS, code) ? FRESH_REASON_LABELS[code] : null) ?? OTHER;
+    const reason = Object.hasOwn(FRESH_REASON_LABELS, code) ? FRESH_REASON_LABELS[code] : undefined;
+    const label = typeof reason === "function" ? reason(resolve) : (reason ?? OTHER);
     counts.set(label, (counts.get(label) ?? 0) + n);
     recorded += n;
   }
@@ -93,7 +96,11 @@ export const kinCacheLabel = (day: KinCacheDay) =>
  * One day's line: whole parts, so a narrow screen wraps between them and never cuts a number.
  * Null is "not available", never 0% or $0; dollars are estimates at Usage's prices.
  */
-export function kinCacheDayLine(day: KinCacheDay, figure: KinCacheDailyResult) {
+export function kinCacheDayLine(
+  day: KinCacheDay,
+  figure: KinCacheDailyResult,
+  resolve: MFunctionType = mFallback,
+) {
   const label = kinCacheLabel(day);
   const parts: string[] = [];
   if (figure.turns === 0) parts.push(day === "today" ? "no turns yet" : "no turns");
@@ -107,7 +114,7 @@ export function kinCacheDayLine(day: KinCacheDay, figure: KinCacheDailyResult) {
         ? "cost per turn not available"
         : `${about(figure.costPerTurnUsd)} a turn`,
       count(figure.turns, "turn"),
-      freshPart(figure),
+      freshPart(figure, resolve),
     );
   }
   if (figure.upkeep.count > 0)

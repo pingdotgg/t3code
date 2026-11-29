@@ -38,6 +38,8 @@ import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { SHARED_REFUSAL, aborted } from "../lead/Audience.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
+import { finishPersonJoin, onPersonJoined } from "../lead/ChatSharing.ts";
+import { KinStop } from "../lead/KinStop.ts";
 import { outsideStamp, stampEvent } from "../lead/OutsideContent.ts";
 import { teamAgent } from "../lead/LeadAccess.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
@@ -240,6 +242,7 @@ const make = Effect.gen(function* () {
   const memory = yield* Effect.serviceOption(KinMemoryChanges);
   const hub = yield* KinChatHub;
   const queue = yield* KinEventQueue;
+  const stop = yield* Effect.serviceOption(KinStop);
   const access = Effect.provideService(SqlClient.SqlClient, sql);
   const lead = (scope: McpInvocationScope) =>
     resolveLead(scope).pipe(
@@ -313,12 +316,20 @@ const make = Effect.gen(function* () {
       present.add(identity.owner.personId);
     }
     for (const personId of yield* ownerLevelPeople(orgId).pipe(access))
-      if (!present.has(personId as KinPersonId))
+      if (!present.has(personId as KinPersonId)) {
         yield* join(
           { _tag: "person", personId: personId as KinPersonId },
           "member",
           TEAM_ROOM_MUTED,
         );
+        const joined = yield* onPersonJoined({ orgId, chatId: room.chatId, personId }).pipe(access);
+        yield* finishPersonJoin(room, joined, {
+          identity,
+          repo,
+          hub,
+          ...(Option.isSome(stop) ? { stop: stop.value } : {}),
+        }).pipe(access);
+      }
     for (const agent of all)
       if (
         !members.some((m) => m.principal._tag === "agent" && m.principal.agentId === agent.agentId)

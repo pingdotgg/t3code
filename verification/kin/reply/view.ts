@@ -241,6 +241,26 @@ export const variants = [
     what: "a chat reads a different chat's summary",
   },
   {
+    name: "owner-cross-chat",
+    breaks: "SessionOnlyToEntitled",
+    what: "a private group request retains words from the owner's direct chat",
+  },
+  {
+    name: "owner-join-retains-private",
+    breaks: "SessionOnlyToEntitled",
+    what: "a new group reader gains the owner's previously private words",
+  },
+  {
+    name: "return-without-abort",
+    breaks: "SessionOnlyToEntitled",
+    what: "a returning member reads the reply to a carried private turn that the return did not stop",
+  },
+  {
+    name: "owner-reuse-mixed",
+    breaks: "SessionOnlyToEntitled",
+    what: "an ordinary group request retains foreign text from an earlier mixed wake",
+  },
+  {
     name: "compact-marked",
     breaks: "SessionOnlyToEntitled",
     what: "a session that read outside text is compacted",
@@ -299,6 +319,8 @@ export const step = (action: string, from: Vars, to: Vars) => {
       return "The turn is aborted before it completes";
     case "JoinSessionChat":
       return `Ben joins ${String(sessionOf(to)["joinedChat"])}`;
+    case "ReturnSessionReader":
+      return "Ben is brought back and can read the private group again";
     case "DemoteSessionReader":
       return "Meera is made a member and loses owner-level access";
     case "RestartSessions":

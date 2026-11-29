@@ -16,15 +16,22 @@ const notOwnerSql = (org: string, chat: string, person: string) =>
 
 /**
  * In the transaction that makes a member active: a person besides the owner reads from the next
- * seq on, and their chat is shared from then, once and for good (`shared_at`). Everything before
+ * seq on (unless restoring the same reader's history), and the chat is shared once and for good.
+ * Everything before
  * `shared_from_seq` was written for the owner alone. Returns whether this join shared the chat.
  */
 export const recordJoin = Effect.fn("KinChatSharing.recordJoin")(function* (
   sql: SqlClient.SqlClient,
-  input: { readonly orgId: string; readonly chatId: string; readonly memberId: string },
+  input: {
+    readonly orgId: string;
+    readonly chatId: string;
+    readonly memberId: string;
+    readonly preserveHistory?: true;
+  },
 ) {
   const now = yield* Clock.currentTimeMillis;
-  yield* sql`UPDATE kin_chat_members AS m SET joined_seq = CASE
+  if (input.preserveHistory !== true)
+    yield* sql`UPDATE kin_chat_members AS m SET joined_seq = CASE
       WHEN m.principal_kind = 'person' AND ${sql.literal(notOwnerSql("m.org_id", "m.chat_id", "m.person_id"))}
       THEN (SELECT c.last_seq + 1 FROM kin_chats c WHERE c.org_id = m.org_id AND c.chat_id = m.chat_id)
       ELSE 0 END

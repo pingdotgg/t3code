@@ -38,7 +38,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
-import { freezeMovedCard, onPersonJoined, settleCards, tellStopped } from "../lead/ChatSharing.ts";
+import {
+  finishPersonJoin,
+  freezeMovedCard,
+  onPersonJoined,
+  settleCards,
+} from "../lead/ChatSharing.ts";
 import { KinStop } from "../lead/KinStop.ts";
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
@@ -313,41 +318,13 @@ const make = Effect.gen(function* () {
           SqlError: (cause) => Effect.fail(toPersistenceSqlError("KinGroups.freezeCard")(cause)),
         }),
       );
-    if (shared.expired.length > 0 && Option.isSome(presence)) {
-      const line = presence.value;
-      yield* sql.afterCommit(
-        Effect.forEach(
-          new Set(shared.expired.map((row) => row.agentId)),
-          (id) =>
-            syncQueued(line, chat.orgId, KinAgentId.make(id)).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-            ),
-          { discard: true },
-        ),
-      );
-    }
-    if (shared.stopped.length > 0)
-      yield* sql.afterCommit(
-        withChat(tellStopped({ ...chat, lines: shared.stopped })).pipe(
-          Effect.ignore({ log: "Warn", message: "KinGroups.tellStopped" }),
-        ),
-      );
-    if (shared.threads.length > 0)
-      yield* sql.afterCommit(
-        Effect.forEach(
-          shared.threads,
-          (threadId) =>
-            identity.endAgentThread({ orgId: chat.orgId, threadId }).pipe(Effect.ignore),
-          { discard: true },
-        ),
-      );
-    if (shared.turns.length === 0 || Option.isNone(stop)) return;
-    yield* sql.afterCommit(
-      stop.value.abortTurns(
-        chat.orgId,
-        shared.turns.map((turn) => KinWakeupId.make(turn.wakeupId)),
-      ),
-    );
+    yield* finishPersonJoin(chat, shared, {
+      identity,
+      repo,
+      hub,
+      ...(Option.isSome(stop) ? { stop: stop.value } : {}),
+      ...(Option.isSome(presence) ? { presence: presence.value } : {}),
+    }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
   });
 
   /** Tells everyone still in the chat that who is in it, its name or its lead changed. */
