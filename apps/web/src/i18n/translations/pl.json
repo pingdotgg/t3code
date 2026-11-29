@@ -13177,5 +13177,9 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
-  "c49a17fe2c9e1346": "Odrzuć powiadomienie"
+  "c49a17fe2c9e1346": "Odrzuć powiadomienie",
+  "61ef56dd7742b983": "Kliknięcie linku zgłoszenia otwiera je w T3 Code. Wyłącz, aby otwierać linki zgłoszeń jak każdy inny, w Twoim trackerze zgłoszeń.",
+  "98c72eda1dc9194a": "Resetuj otwieranie zgłoszeń w T3 Code do wartości domyślnej",
+  "be5df0e61e80beb5": "Otwieraj zgłoszenia w T3 Code",
+  "a7c271ab987c86c1": "zgłoszenie issue element roboczy ticket linki linear jira azure github przeglądarka zewnętrzny kliknięcie domyślne"
 }
