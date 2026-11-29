@@ -368,7 +368,7 @@ function extractEnvironmentValue(
   return value.length > 0 ? value : undefined;
 }
 
-/** Reads captured exports, skipping empty values unless requested. */
+/** Reads what `buildEnvironmentCaptureCommand` printed; omits unset names, and empty ones unless `preserveEmpty`. */
 export function extractEnvironmentValues(
   output: string,
   names: ReadonlyArray<string>,
