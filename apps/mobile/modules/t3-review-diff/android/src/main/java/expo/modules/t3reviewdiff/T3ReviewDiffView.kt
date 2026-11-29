@@ -17,7 +17,6 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.NumberFormat
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -190,22 +189,7 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
       if (isCancelled()) return@execute
       val decodedRows = parseRows(value, isCancelled)
       if (isCancelled()) return@execute
-      val codeLayouts = try {
-        prepareLayout(decodedRows)
-      } catch (error: RuntimeException) {
-        // Without an event, JS would keep its loading state over a surface that never fills.
-        post {
-          if (generation == rowsDecodeGeneration) {
-            onDebug(
-              mapOf(
-                "message" to "rows-decode-failed",
-                "error" to (error.message ?: "layout failed"),
-              ),
-            )
-          }
-        }
-        return@execute
-      }
+      val codeLayouts = prepareLayout(decodedRows)
       if (isCancelled()) return@execute
       post {
         if (generation != rowsDecodeGeneration) return@post
@@ -830,13 +814,13 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private var contentWidthPx = 0
   private val headerPathOffsetsByFileId = mutableMapOf<String, Int>()
-  private val fileHeaderCountsByRowId = HashMap<String, FileHeaderCounts>()
+  private val headerCounts = FileHeaderCountCache(FILE_HEADER_COUNT_GAP_DP * density)
   private var lastVisibleRange: Pair<Int, Int>? = null
   private var viewportEventsPaused = true
   var rows: List<DiffRow> = emptyList()
     set(value) {
       field = value
-      fileHeaderCountsByRowId.clear()
+      headerCounts.clear()
       fileHeaderIndices = indexFileHeaders(value)
       headerPathOffsetsByFileId.keys.retainAll(
         fileHeaderIndices.map { value[it].resolvedFileId }.toSet(),
@@ -888,7 +872,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   var style: DiffStyle = DiffStyle.defaults(density)
     set(value) {
       field = value
-      fileHeaderCountsByRowId.clear()
+      headerCounts.clear()
       drawing.applyFonts(value)
       rebuildOffsets()
     }
@@ -1190,10 +1174,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
   }
 
-  /**
-   * Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
-   * Leaves [boldTextPaint] configured for the counts. Measured once per row because this runs every frame.
-   */
+  /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
   private fun fileHeaderCounts(row: DiffRow): FileHeaderCounts {
     drawing.configureUiPaint(
       paint = boldTextPaint,
@@ -1201,21 +1182,7 @@ private class DiffCanvasView(context: Context) : View(context) {
       size = style.fileHeaderMetaFontSizePx,
       weight = style.fileHeaderMetaFontWeight,
     )
-    return fileHeaderCountsByRowId.getOrPut(row.id) {
-      val additions = if (row.additions > 0) "+${formatDiffCount(row.additions)}" else null
-      val deletions = if (row.deletions > 0) "\u2212${formatDiffCount(row.deletions)}" else null
-      val additionsWidth = additions?.let(boldTextPaint::measureText) ?: 0f
-      val deletionsWidth = deletions?.let(boldTextPaint::measureText) ?: 0f
-      val hasBothCounts = additions != null && deletions != null
-      val gap = if (hasBothCounts) FILE_HEADER_COUNT_GAP_DP * density else 0f
-      FileHeaderCounts(
-        additions,
-        additionsWidth,
-        deletions,
-        deletionsWidth,
-        additionsWidth + gap + deletionsWidth
-      )
-    }
+    return headerCounts.get(row, boldTextPaint)
   }
 
   private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
@@ -1493,14 +1460,6 @@ private class DiffCanvasView(context: Context) : View(context) {
     val bottom: Int
   )
 
-  private class FileHeaderCounts(
-    val additions: String?,
-    val additionsWidth: Float,
-    val deletions: String?,
-    val deletionsWidth: Float,
-    val width: Float
-  )
-
   private data class FileHeaderPathLayout(
     val displayPath: String,
     val rect: RectF
@@ -1515,11 +1474,6 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 // A single-line preview never shows this many characters, so longer text is cut before measuring.
 private const val ELLIPSIZE_MAX_CHARS = 500
 private const val FILE_HEADER_COUNT_GAP_DP = 4f
-
-// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale). Used on the UI thread only.
-private val diffCountFormat = NumberFormat.getIntegerInstance()
-
-private fun formatDiffCount(count: Int): String = diffCountFormat.format(count.toLong())
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val truncated = value.length > ELLIPSIZE_MAX_CHARS
