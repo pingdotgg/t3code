@@ -1,5 +1,6 @@
 import appCss from "../index.css?inline";
-import { DndContext, type DragEndEvent } from "@dnd-kit/core";
+import type { DndContext, DragEndEvent } from "@dnd-kit/core";
+import { memo } from "react";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -65,13 +66,17 @@ vi.mock(import("../hooks/useThreadActions"), async (original) => {
   const actual = await original();
   return { ...actual, useThreadActions: vi.fn(actual.useThreadActions) };
 });
+const dndContextRender = vi.hoisted(() =>
+  vi.fn<(props: Parameters<typeof DndContext>[0]) => void>(),
+);
 vi.mock(import("@dnd-kit/core"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    DndContext: vi.fn((props: Parameters<typeof actual.DndContext>[0]) => (
-      <actual.DndContext {...props} />
-    )),
+    DndContext: memo((props: Parameters<typeof actual.DndContext>[0]) => {
+      dndContextRender(props);
+      return <actual.DndContext {...props} />;
+    }),
   };
 });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
@@ -713,7 +718,7 @@ describe("sidebar deferred settle drop", () => {
         .mock.calls.findLast(([props]) => props.thread.id === other.id)![0];
     expect(row().sortableDisabled).toBe(false);
     await act(() =>
-      vi.mocked(DndContext).mock.lastCall![0].onDragEnd!({
+      dndContextRender.mock.lastCall![0].onDragEnd!({
         active: { id: threadKey },
         over: { id: sidebarMarkerId("settled-header") },
       } as DragEndEvent),

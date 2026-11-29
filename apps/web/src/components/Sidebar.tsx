@@ -2266,9 +2266,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (activeThread.settleWhenDone != null || activeThread.runtime?.activeRunId != null);
     if (!deferred) setOptimisticDrop(drop);
     void (async () => {
-      const run = async <A,>(operation: Promise<AtomCommandResult<A, unknown>>, title: string) => {
+      const run = async (
+        operation: Promise<AtomCommandResult<unknown, unknown>>,
+        title: string,
+      ) => {
         const result = await operation;
-        if (result._tag === "Success") return result;
+        if (result._tag === "Success") return true;
         setOptimisticDrop((current) => (current === drop ? null : current));
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
@@ -2280,22 +2283,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }),
           );
         }
-        return null;
+        return false;
       };
       switch (plan.kind) {
         case "settle": {
           settlingThreadKeysRef.current.add(activeKey);
           const navigateAfterSettle = deferred ? null : planForwardNavigation(activeKey);
           if (navigateAfterSettle) departRouteThread(activeKey);
-          const settled = await run(settleThread(threadRef), gt("Failed to settle thread")).finally(
-            () => settlingThreadKeysRef.current.delete(activeKey),
+          const settlement = settleThread(threadRef);
+          const settled = await run(settlement, gt("Failed to settle thread")).finally(() =>
+            settlingThreadKeysRef.current.delete(activeKey),
           );
-          if (settled?.value.deferred) {
-            setOptimisticDrop((current) => (current === drop ? null : current));
-          }
+          const receipt = await settlement;
+          const settleDeferred = receipt._tag === "Success" && receipt.value.deferred;
+          if (settleDeferred) setOptimisticDrop((current) => (current === drop ? null : current));
           if (
             settled &&
-            !settled.value.deferred &&
+            !settleDeferred &&
             shouldNavigateAfterThreadPark({
               threadKey: activeKey,
               currentThreadKey: readRouteThreadKey(router),
