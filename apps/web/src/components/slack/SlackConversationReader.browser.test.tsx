@@ -1,0 +1,476 @@
+import { RegistryContext } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  SlackChannelId,
+  SlackError,
+  SlackTeamId,
+  SlackTs,
+  SlackUserId,
+  type SlackActivityState,
+  type SlackConversation,
+  type SlackConversationRef,
+  type SlackMessage,
+  type SlackRow,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { act, fakeTimers, render } from "../../../test/render";
+
+type Result<A> = AsyncResult.AsyncResult<A, unknown>;
+
+const state = vi.hoisted(() => ({
+  canOperate: true,
+  conversation: null as unknown,
+  activity: null as unknown,
+  atoms: null as null | { conversation: unknown; activity: unknown },
+  read: null as unknown as ReturnType<typeof vi.fn>,
+  markSeen: null as unknown as ReturnType<typeof vi.fn>,
+  markUnseen: null as unknown as ReturnType<typeof vi.fn>,
+}));
+
+vi.mock(import("~/state/slack"), async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  const allowed = A.make(true).pipe(A.keepAlive);
+  const denied = A.make(false).pipe(A.keepAlive);
+  const permissionAtom = () => (state.canOperate ? allowed : denied);
+  const conversation = A.make(() => state.conversation as Result<SlackConversation>).pipe(
+    A.keepAlive,
+  );
+  const activity = A.make(() => state.activity as Result<SlackActivityState>).pipe(A.keepAlive);
+  state.atoms = { conversation, activity };
+  return {
+    slackEnvironment: {
+      activity: () => activity,
+      conversation: () => conversation,
+      markSeen: { label: "mark-seen", permissionAtom },
+      markUnseen: { label: "mark-unseen", permissionAtom },
+      refreshStatus: { label: "refresh-status", permissionAtom },
+    } as never,
+  };
+});
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: ((command: { readonly label: string }) =>
+    command.label === "mark-seen"
+      ? state.markSeen
+      : command.label === "mark-unseen"
+        ? state.markUnseen
+        : vi.fn()) as never,
+}));
+vi.mock(import("~/state/use-atom-query-runner"), async (original) => ({
+  ...(await original()),
+  useAtomQueryRunner: (() => state.read) as never,
+}));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  usePrimarySettings: ((select?: (settings: unknown) => unknown) => {
+    const settings = { timestampFormat: "24-hour" };
+    return select ? select(settings) : settings;
+  }) as never,
+}));
+
+import { SlackConversationReader } from "./SlackConversationReader";
+
+const environmentId = EnvironmentId.make("environment");
+const channelId = SlackChannelId.make("C0000000001");
+const teamId = SlackTeamId.make("T0000000001");
+const ts = (seconds: number) => SlackTs.make(`${1_700_000_000 + seconds}.000100`);
+const channelRef: SlackConversationRef = { channelId };
+const threadRef: SlackConversationRef = { channelId, threadTs: ts(1) };
+const permalink = "https://example.slack.com/archives/C0000000001";
+
+const message = (seconds: number, text = `Message ${seconds}`): SlackMessage => ({
+  ts: ts(seconds),
+  author: { id: SlackUserId.make("U0000000001"), name: "Ada Park", isBot: false },
+  text,
+  files: [],
+});
+
+const conversation = (overrides: Partial<SlackConversation> = {}): SlackConversation => ({
+  ref: channelRef,
+  conversation: { id: channelId, kind: "channel", name: "deploys", teamId },
+  messages: [message(1), message(2), message(3), message(4)],
+  unread: true,
+  slackLastReadTs: ts(2),
+  permalink,
+  ...overrides,
+});
+
+const row = (overrides: Partial<SlackRow> = {}): SlackRow => ({
+  key: `${channelId}@${ts(4)}`,
+  ref: channelRef,
+  conversation: { id: channelId, kind: "channel", name: "deploys", teamId },
+  author: { name: "Ada Park", isBot: false },
+  ts: ts(4),
+  preview: "Message 4",
+  unread: true,
+  unreadCount: null,
+  readable: true,
+  permalink,
+  ...overrides,
+});
+
+const activity = (rows: ReadonlyArray<SlackRow> = []): Result<SlackActivityState> =>
+  AsyncResult.success({
+    status: { _tag: "connected", userId: SlackUserId.make("U0000000002"), teamId },
+    rows,
+    listsVersion: { dms: 0, threads: 0, channels: 0 },
+  });
+
+const slackFailure = (reason: SlackError["reason"], retryAfterSeconds?: number) =>
+  AsyncResult.failure<SlackConversation, unknown>(
+    Cause.fail(
+      new SlackError({
+        reason,
+        message: reason,
+        ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+      }),
+    ),
+  );
+
+function setup(initial: Result<SlackConversation> = AsyncResult.success(conversation())) {
+  state.canOperate = true;
+  state.conversation = initial;
+  state.activity = activity();
+  state.read = vi.fn(async () => AsyncResult.success(conversation({ messages: [] })));
+  state.markSeen = vi.fn(async () => AsyncResult.success(undefined));
+  state.markUnseen = vi.fn(async () => AsyncResult.success(undefined));
+  const registry = AtomRegistry.make();
+  const atoms = state.atoms!;
+  return {
+    registry,
+    setConversation: (next: Result<SlackConversation>) =>
+      act(() => {
+        state.conversation = next;
+        registry.refresh(atoms.conversation as Atom.Atom<Result<SlackConversation>>);
+      }),
+    setActivity: (next: Result<SlackActivityState>) =>
+      act(() => {
+        state.activity = next;
+        registry.refresh(atoms.activity as Atom.Atom<Result<SlackActivityState>>);
+      }),
+  };
+}
+
+function reader(
+  registry: AtomRegistry.AtomRegistry,
+  props: Partial<Parameters<typeof SlackConversationReader>[0]> = {},
+) {
+  return (
+    <RegistryContext.Provider value={registry}>
+      <SlackConversationReader
+        environmentId={environmentId}
+        conversation={channelRef}
+        placement="panel"
+        {...props}
+      />
+    </RegistryContext.Provider>
+  );
+}
+
+const messageTexts = (container: HTMLElement) =>
+  [...container.querySelectorAll("article")].map(
+    (article) => article.querySelector(".chat-markdown")?.textContent,
+  );
+
+it("shows skeleton rows while loading, then the messages oldest first", async () => {
+  const { registry, setConversation } = setup(AsyncResult.initial(true));
+  await using screen = await render(reader(registry));
+  expect(screen.container.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
+  expect(screen.container.querySelectorAll("article")).toHaveLength(0);
+
+  await setConversation(
+    AsyncResult.success(conversation({ messages: [message(3), message(1), message(2)] })),
+  );
+  await expect.element(screen.getByText("Message 3")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-slot=skeleton]")).toHaveLength(0);
+  expect(messageTexts(screen.container)).toEqual(["Message 1", "Message 2", "Message 3"]);
+});
+
+it("renders Slack links as new-tab links and an unsafe URL as plain text", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        messages: [
+          message(1, "see <https://example.slack.com/docs|the docs> and <javascript:alert(1)|run>"),
+        ],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry));
+  const link = screen.getByRole("link", { name: "the docs" });
+  await expect.element(link).toHaveAttribute("href", "https://example.slack.com/docs");
+  await expect.element(link).toHaveAttribute("target", "_blank");
+  await expect.element(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect.element(screen.getByText("run", { exact: false })).toBeVisible();
+  expect(screen.container.querySelector("a[href^='javascript']")).toBeNull();
+});
+
+it("marks the newest message seen once, and the divider stays where it opened", async () => {
+  const { registry, setConversation } = setup();
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("2 new messages")).toBeVisible();
+  expect(state.markSeen).toHaveBeenCalledTimes(1);
+  expect(state.markSeen).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, ts: ts(4) },
+  });
+
+  const dividerBefore = (text: string) => {
+    const divider = screen.container.querySelector("[role=separator]");
+    return divider?.parentElement?.querySelector("article")?.textContent?.includes(text);
+  };
+  expect(dividerBefore("Message 3")).toBe(true);
+
+  await setConversation(AsyncResult.success(conversation({ seenTs: ts(4) })));
+  await expect.element(screen.getByText("2 new messages")).toBeVisible();
+  expect(dividerBefore("Message 3")).toBe(true);
+  expect(state.markSeen).toHaveBeenCalledTimes(1);
+});
+
+it("draws the divider after the later of Slack's read marker and RuCode's seen marker", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ slackLastReadTs: ts(1), seenTs: ts(3) })),
+  );
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("1 new message")).toBeVisible();
+  expect(state.markSeen).toHaveBeenCalledWith({ environmentId, input: { channelId, ts: ts(4) } });
+});
+
+it("does not mark seen when the newest message is already seen", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ seenTs: ts(4) })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(state.markSeen).not.toHaveBeenCalled();
+});
+
+it("never marks seen and hides Mark as unread under a read-only grant", async () => {
+  const { registry } = setup();
+  state.canOperate = false;
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(state.markSeen).not.toHaveBeenCalled();
+  expect(screen.container.querySelector("[aria-label='Mark as unread']")).toBeNull();
+});
+
+it("marks the conversation unread and returns to the list in the panel", async () => {
+  const { registry } = setup();
+  const onBack = vi.fn();
+  await using screen = await render(reader(registry, { onBack }));
+  await userEvent.click(screen.getByRole("button", { name: "Mark as unread" }));
+  expect(state.markUnseen).toHaveBeenCalledWith({ environmentId, input: channelRef });
+  expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+it("hides Mark as unread when Slack has already read the newest message", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ slackLastReadTs: ts(4) })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(screen.container.querySelector("[aria-label='Mark as unread']")).toBeNull();
+});
+
+it("keeps the conversation on screen when marking seen fails", async () => {
+  const { registry } = setup();
+  state.markSeen = vi.fn(async () => AsyncResult.failure(Cause.fail(new Error("offline"))));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(state.markSeen).toHaveBeenCalledTimes(1);
+  expect(messageTexts(screen.container)).toHaveLength(4);
+});
+
+it("calls back on Esc", async () => {
+  const { registry } = setup();
+  const onBack = vi.fn();
+  await using screen = await render(reader(registry, { onBack }));
+  await userEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(onBack).toHaveBeenCalledTimes(1);
+  screen.getByRole("button", { name: "Mark as unread" }).element().focus();
+  await userEvent.keyboard("{Escape}");
+  expect(onBack).toHaveBeenCalledTimes(2);
+});
+
+it("shows an empty conversation with Open in Slack", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ messages: [] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("No messages yet")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open in Slack" }).last())
+    .toHaveAttribute("href", permalink);
+  expect(state.markSeen).not.toHaveBeenCalled();
+});
+
+it("shows Can't show this here with only Open in Slack when the read is not found", async () => {
+  const { registry } = setup(slackFailure("not-found"));
+  await using screen = await render(reader(registry, { row: row({ readable: false }) }));
+  await expect.element(screen.getByText("Can't show this here")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open in Slack" }).last())
+    .toHaveAttribute("href", permalink);
+  expect(
+    [...screen.container.querySelectorAll("button")].map((button) => button.textContent),
+  ).toEqual([]);
+});
+
+it("links Not found to Slack from the status's team when no row is known", async () => {
+  const { registry } = setup(slackFailure("not-found"));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Can't show this here")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open in Slack" }).last())
+    .toHaveAttribute("href", `https://app.slack.com/client/${teamId}/${channelId}`);
+});
+
+it("shows the wait for a rate limit, and Try again settles on the messages", async () => {
+  const { registry } = setup(slackFailure("rate-limited", 12));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Slack is busy. Try again in 12 seconds.")).toBeVisible();
+  state.conversation = AsyncResult.success(conversation());
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+});
+
+it.each(["unavailable", "failed"] as const)(
+  "shows Couldn't load for %s, and Try again settles on the same error",
+  async (reason) => {
+    const { registry } = setup(slackFailure(reason));
+    await using screen = await render(reader(registry));
+    await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  },
+);
+
+it.each([
+  ["missing-tool", "Install the MCP gateway CLI"],
+  ["unauthenticated", "mcp-gateway auth login"],
+] as const)("shows the not-connected view for %s", async (reason, sentence) => {
+  const { registry } = setup(slackFailure(reason));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText(sentence, { exact: false })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Connect Slack" })).toBeVisible();
+});
+
+it("prepends earlier messages without duplicating any", async () => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ messages: [message(3), message(4)], nextCursor: "c1" })),
+  );
+  state.read = vi.fn(async () =>
+    AsyncResult.success(conversation({ messages: [message(1), message(2), message(3)] })),
+  );
+  await using screen = await render(reader(registry));
+  await userEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+  await expect.element(screen.getByText("Message 1")).toBeVisible();
+  expect(state.read).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, cursor: "c1" },
+  });
+  expect(messageTexts(screen.container)).toEqual([
+    "Message 1",
+    "Message 2",
+    "Message 3",
+    "Message 4",
+  ]);
+  expect(screen.container.querySelector("button[disabled]")).toBeNull();
+  await expect.element(screen.getByText("Show earlier messages")).not.toBeInTheDocument();
+});
+
+it("offers more replies at the bottom of a thread", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({ ref: threadRef, messages: [message(1), message(2)], nextCursor: "c1" }),
+    ),
+  );
+  state.read = vi.fn(async () =>
+    AsyncResult.success(conversation({ ref: threadRef, messages: [message(2), message(3)] })),
+  );
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await userEvent.click(screen.getByRole("button", { name: "Show more replies" }));
+  await expect.element(screen.getByText("Message 3")).toBeVisible();
+  expect(messageTexts(screen.container)).toEqual(["Message 1", "Message 2", "Message 3"]);
+});
+
+it("fetches newer channel messages every 30 seconds while the window is focused", async () => {
+  const { registry } = setup();
+  using _timers = fakeTimers();
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(29_999));
+  expect(state.read).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1));
+  expect(state.read).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4) },
+  });
+});
+
+it("runs no refresh timer while the window is not focused", async () => {
+  const { registry } = setup();
+  using _timers = fakeTimers();
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(vi.getTimerCount()).toBe(0);
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(state.read).not.toHaveBeenCalled();
+});
+
+it("stops the refresh timer when the window loses focus, and restarts it on focus", async () => {
+  const { registry } = setup();
+  using _timers = fakeTimers();
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  focus.mockReturnValue(false);
+  await act(() => window.dispatchEvent(new Event("blur")));
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(state.read).not.toHaveBeenCalled();
+
+  focus.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => vi.advanceTimersByTime(30_000));
+  expect(state.read).toHaveBeenCalledTimes(1);
+});
+
+it("does not poll a thread", async () => {
+  const { registry } = setup(AsyncResult.success(conversation({ ref: threadRef })));
+  using _timers = fakeTimers();
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(state.read).not.toHaveBeenCalled();
+});
+
+it("fetches newer messages once when an Activity row for it arrives", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi.fn(async () => AsyncResult.success(conversation({ messages: [message(5)] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(state.read).not.toHaveBeenCalled();
+
+  await setActivity(activity([row({ ts: ts(4) })]));
+  expect(state.read).not.toHaveBeenCalled();
+
+  await setActivity(activity([row({ ts: ts(5) })]));
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  expect(state.read).toHaveBeenCalledTimes(1);
+  expect(state.read).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4) },
+  });
+  await setActivity(activity([row({ ts: ts(5) })]));
+  expect(state.read).toHaveBeenCalledTimes(1);
+});
+
+it("ignores an Activity row for another conversation", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  await setActivity(activity([row({ ref: threadRef, ts: ts(9) })]));
+  expect(state.read).not.toHaveBeenCalled();
+});

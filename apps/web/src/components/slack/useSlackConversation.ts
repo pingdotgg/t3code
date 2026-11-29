@@ -1,0 +1,206 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  compareSlackTs,
+  slackConversationKey,
+  type EnvironmentId,
+  type SlackConversationRef,
+  type SlackErrorReason,
+  type SlackMessage,
+  type SlackTs,
+} from "@t3tools/contracts";
+import { useEffect, useRef, useState } from "react";
+
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { useEnvironmentQuery } from "~/state/query";
+import { slackEnvironment } from "~/state/slack";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+
+import {
+  canMarkSlackUnseen,
+  mergeSlackMessages,
+  newestSlackTs,
+  shouldMarkSlackSeen,
+  slackConversationRefreshes,
+  slackNewMessagesDivider,
+  slackReadMarker,
+} from "./slackPresentation.logic";
+import { useSlackActivity } from "./useSlackActivity";
+
+const SLACK_CONVERSATION_PAGE_SIZE = 50;
+const SLACK_CONVERSATION_REFRESH_MS = 30_000;
+
+export interface SlackConversationFailure {
+  readonly reason: SlackErrorReason;
+  readonly retryAfterSeconds: number | undefined;
+}
+
+function slackFailure(failure: unknown): SlackConversationFailure {
+  if (typeof failure === "object" && failure !== null && "_tag" in failure) {
+    const error = failure as {
+      readonly _tag: unknown;
+      readonly reason?: SlackErrorReason;
+      readonly retryAfterSeconds?: number;
+    };
+    if (error._tag === "SlackError" && error.reason !== undefined) {
+      return { reason: error.reason, retryAfterSeconds: error.retryAfterSeconds };
+    }
+  }
+  return { reason: "failed", retryAfterSeconds: undefined };
+}
+
+function windowIsActive(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+export function useSlackConversation(
+  environmentId: EnvironmentId,
+  conversationRef: SlackConversationRef,
+) {
+  const query = useEnvironmentQuery(
+    slackEnvironment.conversation({
+      environmentId,
+      input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE },
+    }),
+  );
+  const activity = useSlackActivity(environmentId);
+  const canMarkSeen = useAtomValue(slackEnvironment.markSeen.permissionAtom(environmentId));
+  const canMarkUnseenGrant = useAtomValue(
+    slackEnvironment.markUnseen.permissionAtom(environmentId),
+  );
+  const runRead = useAtomQueryRunner(slackEnvironment.conversation, {
+    reportFailure: false,
+    refresh: true,
+  });
+  const markSeen = useAtomCommand(slackEnvironment.markSeen, { reportFailure: false });
+  const markUnseen = useAtomCommand(slackEnvironment.markUnseen, { reportFailure: false });
+
+  const [loaded, setLoaded] = useState<{
+    readonly messages: ReadonlyArray<SlackMessage>;
+    readonly cursor: string | undefined | null;
+  }>({ messages: [], cursor: null });
+  const [loadingMore, setLoadingMore] = useState(false);
+  // The divider keeps the read marker from the first load, so marking seen does not move it.
+  const [openingMarker, setOpeningMarker] = useState<{ readonly ts: SlackTs | undefined } | null>(
+    null,
+  );
+
+  const conversation = query.data;
+  if (conversation !== null && openingMarker === null) {
+    setOpeningMarker({ ts: slackReadMarker(conversation) });
+  }
+
+  const messages = mergeSlackMessages(conversation?.messages ?? [], loaded.messages);
+  const newestTs = newestSlackTs(messages);
+  const nextCursor = loaded.cursor === null ? conversation?.nextCursor : loaded.cursor;
+  const divider =
+    openingMarker === null ? null : slackNewMessagesDivider(messages, openingMarker.ts);
+  const refreshes =
+    conversation !== null && slackConversationRefreshes(conversation.conversation, conversationRef);
+  const key = slackConversationKey(conversationRef);
+  const liveTs = activity.state?.rows.find((row) => slackConversationKey(row.ref) === key)?.ts;
+
+  const readingNewer = useRef(false);
+  const fetchNewer = useStableCallback(async () => {
+    if (readingNewer.current || conversation === null) return;
+    if (newestTs === undefined) {
+      query.refresh();
+      return;
+    }
+    readingNewer.current = true;
+    const result = await runRead({
+      environmentId,
+      input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, after: newestTs },
+    });
+    readingNewer.current = false;
+    if (result._tag === "Failure") return;
+    setLoaded((current) => ({
+      ...current,
+      messages: mergeSlackMessages(current.messages, result.value.messages),
+    }));
+  });
+
+  const loadMore = async () => {
+    if (loadingMore || nextCursor === undefined) return;
+    setLoadingMore(true);
+    const result = await runRead({
+      environmentId,
+      input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, cursor: nextCursor },
+    });
+    setLoadingMore(false);
+    if (result._tag === "Failure") return;
+    setLoaded((current) => ({
+      messages: mergeSlackMessages(current.messages, result.value.messages),
+      cursor: result.value.nextCursor,
+    }));
+  };
+
+  const markedTs = useRef<SlackTs | null>(null);
+  const markSeenOnce = useStableCallback((ts: SlackTs) => {
+    if (markedTs.current === ts) return;
+    markedTs.current = ts;
+    void markSeen({ environmentId, input: { ...conversationRef, ts } });
+  });
+  const seenTs = conversation?.seenTs;
+  const shouldMark =
+    canMarkSeen && conversation !== null && shouldMarkSlackSeen({ newestTs, seenTs });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server the user saw these messages
+  useEffect(() => {
+    if (shouldMark && newestTs !== undefined) markSeenOnce(newestTs);
+  }, [shouldMark, newestTs, markSeenOnce]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls Slack only while the window is visible and focused
+  useEffect(() => {
+    if (!refreshes) return;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const sync = () => {
+      if (windowIsActive() && interval === undefined) {
+        interval = setInterval(() => void fetchNewer(), SLACK_CONVERSATION_REFRESH_MS);
+      } else if (!windowIsActive() && interval !== undefined) {
+        clearInterval(interval);
+        interval = undefined;
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
+    };
+  }, [refreshes, fetchNewer]);
+
+  const fetchedForLiveTs = useRef<SlackTs | null>(null);
+  const fetchForLiveRow = useStableCallback((ts: SlackTs) => {
+    if (fetchedForLiveTs.current === ts) return;
+    fetchedForLiveTs.current = ts;
+    void fetchNewer();
+  });
+  const liveIsNewer =
+    liveTs !== undefined && newestTs !== undefined && compareSlackTs(liveTs, newestTs) > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an Activity row from the server stream says Slack has newer messages here
+  useEffect(() => {
+    if (liveIsNewer && liveTs !== undefined) fetchForLiveRow(liveTs);
+  }, [liveIsNewer, liveTs, fetchForLiveRow]);
+
+  return {
+    conversation,
+    messages,
+    divider,
+    nextCursor,
+    loadingMore,
+    loadMore,
+    isPending: query.isPending,
+    failure: conversation === null && query.error !== null ? slackFailure(query.failure) : null,
+    retry: query.refresh,
+    activity,
+    canMarkUnseen:
+      canMarkUnseenGrant &&
+      conversation !== null &&
+      canMarkSlackUnseen({ newestTs, slackLastReadTs: conversation.slackLastReadTs }),
+    markUnseen: () => markUnseen({ environmentId, input: conversationRef }),
+  };
+}
