@@ -290,8 +290,6 @@ const apply = (
         : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.
       ...(plan.seat === "delegated" ? {} : { MCP_CONNECTION_NONBLOCKING: "0" }),
-      // The roster-only upkeep lease accepts the stateful handshake, not stateless discovery.
-      ...(session.leadingInstructions === undefined ? {} : { MCP_PROTOCOL_NEGOTIATION: "legacy" }),
     },
   };
 };

@@ -13,7 +13,6 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -309,16 +308,6 @@ export class KinCacheSessions extends Context.Service<KinCacheSessions, ReturnTy
 ) {
   static readonly layer = Layer.sync(KinCacheSessions, make);
 }
-
-export const isCacheListRequest = (
-  method: string,
-  body: unknown,
-): body is { readonly method: "initialize" | "notifications/initialized" | "tools/list" } =>
-  method === "POST" &&
-  Predicate.isReadonlyObject(body) &&
-  (body.method === "initialize" ||
-    body.method === "notifications/initialized" ||
-    body.method === "tools/list");
 
 export const cacheSessionsOf = (kin: KinServer["Service"] | undefined) =>
   Option.getOrUndefined(

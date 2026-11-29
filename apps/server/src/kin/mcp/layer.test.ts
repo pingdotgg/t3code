@@ -371,7 +371,7 @@ it.effect.each([true, false])(
         const request = (
           path: string,
           token: string,
-          method: string,
+          method: string | ReadonlyArray<unknown>,
           params: unknown,
           session?: string,
           extra: Record<string, string> = {},
@@ -407,7 +407,18 @@ it.effect.each([true, false])(
                       ...extra,
                     },
                     ...(verb === "POST"
-                      ? { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }
+                      ? {
+                          body: JSON.stringify(
+                            typeof method !== "string"
+                              ? method
+                              : {
+                                  jsonrpc: "2.0",
+                                  ...(method.startsWith("notifications/") ? {} : { id: 1 }),
+                                  method,
+                                  params,
+                                },
+                          ),
+                        }
                       : {}),
                   }),
                 ),
@@ -650,36 +661,22 @@ it.effect.each([true, false])(
           bearer: string,
           ownSession: string | undefined,
         ) {
-          // Model Claude's stateless probe unless the actual Kin launch options pin legacy.
-          const args: {
-            session: string | undefined;
-            headers: Record<string, string>;
-            params: unknown;
-          } =
-            offered[0]?.env?.MCP_PROTOCOL_NEGOTIATION === "legacy"
-              ? { session: ownSession, headers: {}, params: {} }
-              : {
-                  session: undefined,
-                  headers: {
-                    "mcp-method": "tools/list",
-                    "mcp-protocol-version": "2026-07-28",
-                  },
-                  params: {
-                    _meta: {
-                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                      "io.modelcontextprotocol/clientCapabilities": {},
-                      "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-                    },
-                  },
-                };
-          const own = yield* request(
-            "/kin/mcp",
-            bearer,
-            "tools/list",
-            args.params,
-            args.session,
-            args.headers,
-          );
+          const params = {
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+            },
+          };
+          const stateless = (token: string, method: string, session?: string) =>
+            request("/kin/mcp", token, method, params, session, {
+              "mcp-method": method,
+              "mcp-protocol-version": "2026-07-28",
+            });
+          const ownDiscovery = yield* stateless(bearer, "server/discover");
+          assert.equal(ownDiscovery.status, 200);
+          const discovery = yield* bodyOf(ownDiscovery);
+          const own = yield* stateless(bearer, "tools/list");
           assert.equal(own.status, 200);
           const roster = yield* bodyOf(own);
           if (thread !== threadId)
@@ -700,38 +697,79 @@ it.effect.each([true, false])(
           const cacheToken = yield* Effect.gen(function* () {
             const lease = yield* cache.lease({ scope: scope!, sha: sha! });
             const credential = `Bearer ${lease.token}`;
-            assert.equal(
-              (yield* request("/kin/mcp", credential, "server/discover", {}, undefined, {
-                "mcp-method": "server/discover",
-                "mcp-protocol-version": "2026-07-28",
-              })).status,
-              403,
-            );
-            const init = yield* request("/kin/mcp", credential, "initialize", initialize);
-            assert.equal(init.status, 200);
-            const session = init.headers["mcp-session-id"];
-            const list = () => request("/kin/mcp", credential, "tools/list", {}, session);
+            const discover = yield* stateless(credential, "server/discover");
+            expect
+              .soft(discover.status, "lease negotiates the seat's stateless protocol")
+              .toBe(200);
+            if (discover.status === 200) {
+              assert.isUndefined(discover.headers["mcp-session-id"]);
+              assert.strictEqual(yield* bodyOf(discover), discovery);
+            }
+            const list = () => stateless(credential, "tools/list");
             const listed = yield* list();
             expect
               .soft(listed.status, thread === threadId ? "owner roster" : "confined roster")
               .toBe(200);
-            if (listed.status === 200) assert.strictEqual(yield* bodyOf(listed), roster);
-            expect.soft(yield* Deferred.await(lease.ready)).toBe(true);
-            const attempted = yield* request(
-              "/kin/mcp",
-              credential,
+            if (listed.status === 200) {
+              assert.strictEqual(yield* bodyOf(listed), roster);
+              assert.isTrue(yield* Deferred.await(lease.ready));
+            }
+            for (const method of [
               "tools/call",
-              { name: "kin_chat_read", arguments: {} },
-              session,
-            );
-            assert.equal(attempted.status, 403);
+              "ping",
+              "resources/list",
+              "prompts/list",
+              "events/subscribe",
+              "subscriptions/listen",
+            ])
+              assert.equal((yield* stateless(credential, method)).status, 403, method);
+            const batch = [{ jsonrpc: "2.0", id: 1, method: "tools/list", params }];
             assert.equal(
-              (yield* request("/mcp", credential, "initialize", initialize)).status,
+              (yield* request("/kin/mcp", credential, batch, {}, undefined, {
+                "mcp-method": "tools/list",
+                "mcp-protocol-version": "2026-07-28",
+              })).status,
+              403,
+            );
+            assert.equal(
+              (yield* request("/kin/mcp", credential, "", {}, undefined, {}, http, "GET")).status,
+              403,
+            );
+            assert.equal((yield* stateless(credential, "tools/list", ownSession)).status, 403);
+            assert.equal((yield* stateless(credential, "server/discover", ownSession)).status, 403);
+            assert.equal(
+              (yield* request("/kin/mcp", credential, "tools/list", {}, undefined, {
+                "mcp-protocol-version": "2026-07-28",
+                "mcp-method": "tools/call",
+              })).status,
+              403,
+            );
+            assert.equal(
+              (yield* request("/mcp", credential, "server/discover", params, undefined, {
+                "mcp-method": "server/discover",
+                "mcp-protocol-version": "2026-07-28",
+              })).status,
               401,
             );
             const terminate = (session: string | undefined) =>
               request("/kin/mcp", credential, "", {}, session, {}, http, "DELETE");
-            assert.equal((yield* terminate(initialized.headers["mcp-session-id"])).status, 403);
+            assert.equal((yield* terminate(ownSession)).status, 403);
+            assert.equal((yield* terminate(undefined)).status, 403);
+            const init = yield* request("/kin/mcp", credential, "initialize", initialize);
+            assert.equal(init.status, 200);
+            const session = init.headers["mcp-session-id"];
+            assert.isString(session);
+            assert.equal(
+              (yield* request("/kin/mcp", credential, "notifications/initialized", {}, session))
+                .status,
+              202,
+            );
+            const legacyList = () => request("/kin/mcp", credential, "tools/list", {}, session);
+            assert.equal(
+              (yield* legacyList()).status,
+              409,
+              "different protocol bytes still fail closed",
+            );
             if (thread === threadId) {
               yield* sql`UPDATE kin_agents SET paused_at = '1970-01-01T00:00:00.000Z'
                 WHERE org_id = ${person.orgId} AND agent_id = ${agentId}`;
@@ -750,7 +788,7 @@ it.effect.each([true, false])(
             } else {
               assert.equal((yield* terminate(session)).status, 204);
             }
-            assert.equal((yield* list()).status, 404);
+            assert.equal((yield* legacyList()).status, 404);
             return credential;
           }).pipe(Effect.scoped);
           assert.equal(

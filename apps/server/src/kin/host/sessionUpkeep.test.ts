@@ -427,7 +427,6 @@ it.effect("keeps the exact block and denies native, MCP, new tools and tool disc
           tools: ["Read"],
           permissionMode: "bypassPermissions",
           sessionId: "previous",
-          env: { MCP_PROTOCOL_NEGOTIATION: "legacy" },
         },
       },
       "new-session",
@@ -436,7 +435,6 @@ it.effect("keeps the exact block and denies native, MCP, new tools and tool disc
     assert.deepEqual(first, block);
     assert.isFalse(request.options.persistSession);
     assert.equal(request.options.maxTurns, 1);
-    assert.equal(request.options.env?.MCP_PROTOCOL_NEGOTIATION, "legacy");
     const matcher = request.options.hooks.PreToolUse[0]!;
     assert.equal(matcher.onFailure, "block");
     assert.notProperty(matcher, "matcher");

@@ -235,7 +235,6 @@ it.effect("every seat's options match Kin byte for byte", () =>
           ? "confined"
           : undefined;
       if (instructionSeat !== undefined) {
-        assert.strictEqual(options.env?.MCP_PROTOCOL_NEGOTIATION, "legacy", seat);
         // A fresh owner or confined session sends no Kin system text, with the marked rules first.
         assert.deepStrictEqual(options.systemPrompt, {
           type: "custom",
@@ -518,13 +517,11 @@ it.effect.each([
           ENABLE_TOOL_SEARCH: "true",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
           MCP_CONNECTION_NONBLOCKING: "0",
-          MCP_PROTOCOL_NEGOTIATION: "legacy",
         },
       } satisfies typeof leadRest;
       assert.deepStrictEqual(leadRest, confinedBaseline);
       const { hooks: sharedHooks, ...sharedRest } = sharedOpened ?? lead;
       assert.deepStrictEqual(sharedRest, confinedBaseline);
-      const { MCP_PROTOCOL_NEGOTIATION: _negotiation, ...shortSeatEnv } = confinedBaseline.env;
       for (const [seat, expectedPrompt] of [
         [reviewOpened, REVIEW_SEAT_INSTRUCTIONS],
         [billsOpened, BILLS_SEAT_INSTRUCTIONS],
@@ -532,7 +529,6 @@ it.effect.each([
         const { hooks, ...rest } = seat ?? lead;
         assert.deepStrictEqual(rest, {
           ...confinedBaseline,
-          env: shortSeatEnv,
           systemPrompt: { type: "custom", prompt: expectedPrompt, snapshot: false },
           tools: ["ToolSearch"],
           disallowedTools: [...(lead.disallowedTools ?? []), ...builtinTools],
@@ -781,7 +777,6 @@ it.effect(
         ENABLE_TOOL_SEARCH: "true",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         MCP_CONNECTION_NONBLOCKING: "0",
-        MCP_PROTOCOL_NEGOTIATION: "legacy",
         CLAUDE_CODE_PROMPT_CACHE_TTL: "1h",
       });
       assert.deepStrictEqual(fullSettings, {
