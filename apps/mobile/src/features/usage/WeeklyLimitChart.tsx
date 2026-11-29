@@ -5,7 +5,7 @@ import { weeklyLimitPlot, type weeklyLimitMembers } from "@t3tools/shared/usageL
 import { useGT, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { View, Pressable } from "react-native";
-import { Circle, Line, Polyline, Svg } from "react-native-svg";
+import { Circle, Line, Polygon, Polyline, Svg } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
@@ -103,6 +103,13 @@ function WeeklyLimitPlot({
   const plot = weeklyLimitPlot(member, reads.data ?? []);
   const x = (share: number) => INSET + share * (WIDTH - 2 * INSET);
   const y = (share: number) => INSET + (1 - share) * (HEIGHT - 2 * INSET);
+  const linePoints = plot.points.map((point) => `${x(point.x)},${y(point.y)}`).join(" ");
+  const first = plot.points[0];
+  const last = plot.points.at(-1);
+  const areaPoints =
+    first && last && plot.points.length > 1
+      ? `${x(first.x)},${y(0)} ${linePoints} ${x(last.x)},${y(0)}`
+      : null;
   const stamp = (time: number) =>
     formatDateTimeShort(new Date(time).toISOString(), undefined, false, locale);
   const summary = gt("{used}% used · {expected}% expected", {
@@ -135,6 +142,7 @@ function WeeklyLimitPlot({
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             preserveAspectRatio="none"
           >
+            {areaPoints && <Polygon points={areaPoints} fill={color} fillOpacity={0.12} />}
             {GRID.map((value) => (
               <ThemedLine
                 key={value}
@@ -153,16 +161,10 @@ function WeeklyLimitPlot({
               strokeClassName="text-foreground-muted"
               strokeDasharray="4 4"
             />
-            {plot.segments.map((segment) => (
-              <Polyline
-                key={segment[0]?.at}
-                points={segment.map((point) => `${x(point.x)},${y(point.y)}`).join(" ")}
-                stroke={color}
-                strokeWidth={2}
-                fill="none"
-              />
-            ))}
-            {plot.segments.flat().map((point) => (
+            {areaPoints && (
+              <Polyline points={linePoints} stroke={color} strokeWidth={2} fill="none" />
+            )}
+            {plot.points.map((point) => (
               <Circle key={point.at} cx={x(point.x)} cy={y(point.y)} r={2} fill={color} />
             ))}
           </Svg>
