@@ -41,6 +41,15 @@ describe("projectMonogram", () => {
     expect(projectMonogram("𠮷野家")).toBe("𠮷");
   });
 
+  it.each([
+    ["ক্\u200Dষেত্র পরিকল্পনা", "ক্\u200Dষেপ"],
+    ["নতুন ক্ষেত্র", "নক্ষে"],
+    ["ক্ষেত্র", "ক্ষেত্র"],
+    ["ক্ষেত্র2 পরিকল্পনা", "ক্ষে2"],
+  ])("keeps Bengali conjuncts intact in %s", (name, expected) => {
+    expect(projectMonogram(name)).toBe(expected);
+  });
+
   it("keys mixed names on their first letter or number", () => {
     expect(projectMonogram("健康App")).toBe("健");
     expect(projectMonogram("  健康 Paseo")).toBe("健");
