@@ -65,7 +65,7 @@ import {
 } from "./kinSettingsAddress";
 import { kinSettingsPageHolding } from "./kinSettingsSearch";
 import { KinTeamView } from "./KinTeamView";
-import { useKinHost } from "./useKinHost";
+import { kinHostKeptTarget, useKinHost } from "./useKinHost";
 import { useKinSectionOn } from "./useKinShell";
 import { useKinOwnerLevel, useKinPlaceReach, useKinSeesClients } from "./useKinOwnerLevel";
 import { KinAgentsPage } from "./settings/KinAgentsPage";
@@ -182,10 +182,14 @@ export function KinSettingsMoved(props: {
 const KIN_FOUND_MARK =
   "[&_[data-kin-setting-found]]:rounded-xl [&_[data-kin-setting-found]]:outline-none [&_[data-kin-setting-found]]:ring-2 [&_[data-kin-setting-found]]:ring-primary/60 [&_[data-kin-setting-found]]:ring-offset-4 [&_[data-kin-setting-found]]:ring-offset-background";
 
-/** Settings, open over the Kin page on screen while the address names a section. */
+/**
+ * Settings, open over the Kin page on screen while the address names a section. It stays open
+ * for the same company while its host is offline, so a dropped connection never closes what is
+ * being typed; each page says it is offline its own way.
+ */
 export function KinSettingsModalHost() {
   const section = useLocation({ select: (location) => kinSettingsSectionIn(location.searchStr) });
-  const target = kinNewLeadTarget(useKinHost());
+  const target = kinHostKeptTarget(useKinHost());
   if (section === null || target === null) return null;
   return <KinSettingsModal target={target} section={section} />;
 }
@@ -365,15 +369,15 @@ function KinSettingsPageBody(props: {
     case "agents":
       return <KinAgentsPage {...target} />;
     case "check-ins":
-      return <KinCheckInsPage />;
+      return <KinCheckInsPage {...target} />;
     case "watches":
       return <KinWatchLogPage key={target.orgId} {...target} />;
     case "connections":
       return <KinConnectionsPage />;
     case "sections":
-      return <KinSectionsPage />;
+      return <KinSectionsPage target={target} />;
     case "deals":
-      return <KinDealsPage />;
+      return <KinDealsPage {...target} />;
     case "memory":
       return <KinMemoryPage {...target} />;
     case "rules":

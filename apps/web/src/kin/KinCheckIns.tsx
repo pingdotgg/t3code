@@ -32,7 +32,6 @@ import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useAtomCommand } from "../state/use-atom-command";
 import { KinConfirm } from "./KinConfirm";
-import { kinNewLeadTarget } from "./KinNewLeadButton";
 import { kinClient, refreshKinBriefs } from "./kinClient";
 import {
   KinSettingsField,
@@ -48,16 +47,10 @@ import {
   KinSettingsSection,
   KinSettingsStatus,
 } from "./settings/KinSettingsLayout";
-import { useKinHost } from "./useKinHost";
 import type { KinWorkTarget } from "./useKinWork";
 
-/** Settings → Check-ins, for the owner or a co-owner; nothing shows where there is no Kin. */
-export function KinCheckInsPage() {
-  const target = kinNewLeadTarget(useKinHost());
-  return target === null ? null : <CheckIns {...target} />;
-}
-
-function CheckIns(props: KinWorkTarget) {
+/** Settings → Check-ins, for the owner or a co-owner. */
+export function KinCheckInsPage(props: KinWorkTarget) {
   const searchableSetting = useSearchableSetting();
   const query = { environmentId: props.environmentId, input: { orgId: props.orgId } };
   const result = useAtomValue(kinClient.checkIns(query));

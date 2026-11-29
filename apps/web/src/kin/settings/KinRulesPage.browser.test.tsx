@@ -6,6 +6,7 @@ import "~/index.css";
 import { KIN_RULES_COPY } from "@t3tools/client-runtime/kin/kinRules";
 
 import { render } from "../../../test/render";
+import { AppRouteModal, AppRouteModalClose } from "../../components/AppRouteModal";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { KinRulesPage } from "./KinRulesPage";
 
@@ -29,12 +30,39 @@ const host = vi.hoisted(() => ({
   /** The next save finds the rules changed to these. */
   changedTo: null as KinMemoryRules | null,
   show: () => {},
+  /** The page's minute clock, which the test moves on. */
+  minute: 0,
+  ticked: new Set<() => void>(),
 }));
+
+vi.mock("../../components/chat/GlobalVoiceInputIndicator", () => ({
+  GlobalVoiceInputIndicator: () => null,
+}));
+
+vi.mock(import("../useKinClock"), async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    host.ticked.add(listener);
+    return () => host.ticked.delete(listener);
+  };
+  return {
+    ...(await importOriginal()),
+    useNowMinuteMs: () => useSyncExternalStore(subscribe, () => host.minute),
+  };
+});
 
 vi.mock(import("../useKinHost"), async (importOriginal) => ({
   ...(await importOriginal()),
   kinHostConnected: () => true,
   useKinGate: () => null,
+  useKinHostAt: () =>
+    ({
+      _tag: "host",
+      probe: {
+        _tag: "ready",
+        orgs: { orgs: [], me: [{ orgId: "org-1", personId: "p-owner", displayName: "Mira Holt" }] },
+      },
+    }) as never,
 }));
 
 vi.mock(import("../kinClient"), async (importOriginal) => {
@@ -82,8 +110,27 @@ function setup() {
   host.rules = OPENED;
   host.saves.length = 0;
   host.changedTo = null;
+  host.minute = Date.parse(OPENED.lastSyncedAt!);
   host.show();
 }
+
+const tick = (minutes: number) => {
+  host.minute += minutes * 60_000;
+  for (const listener of host.ticked) listener();
+};
+
+/** The page as Settings shows it: inside the route modal, with its close button. */
+const inSettings = (onClose: () => void) => (
+  <AppAtomRegistryProvider>
+    <AppRouteModal label="Settings" onClose={onClose}>
+      <AppRouteModalClose />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <KinRulesPage environmentId={"env-1" as never} orgId={"org-1" as never} />
+      </div>
+    </AppRouteModal>
+  </AppAtomRegistryProvider>
+);
+const discardQuestion = () => page.getByRole("alertdialog", { name: "Discard what you typed?" });
 
 const rulesPage = () => (
   <AppAtomRegistryProvider>
@@ -157,5 +204,89 @@ describe("Settings → Standing rules", () => {
     await expect.element(page.getByText(KIN_RULES_COPY.saved)).toBeVisible();
     expect(host.saves.map((save) => save.revision)).toEqual([OPENED.revision, THEIRS.revision]);
     await expect.element(page.getByText(KIN_RULES_COPY.stale.title)).not.toBeInTheDocument();
+  });
+
+  it("asks before the close button or Esc closes Settings over a draft, and Keep editing keeps it", async () => {
+    setup();
+    const onClose = vi.fn();
+    await using _screen = await render(inSettings(onClose), { router: "/kin" });
+    await expect.element(editor()).toHaveValue(OPENED.text);
+    await userEvent.fill(editor().element(), "Invented rule: mine.\n");
+
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    await expect.element(discardQuestion()).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
+    await expect.element(discardQuestion()).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("dialog", { name: "Settings" }))
+      .toHaveAttribute("data-open");
+    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+
+    (editor().element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(discardQuestion()).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
+    await expect
+      .element(page.getByRole("dialog", { name: "Settings" }))
+      .toHaveAttribute("data-open");
+    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    await userEvent.click(page.getByRole("button", { name: "Discard" }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it("asks Keep editing or Discard before another route takes a draft away", async () => {
+    setup();
+    await using screen = await render(rulesPage(), { router: "/kin" });
+    await expect.element(editor()).toHaveValue(OPENED.text);
+    await userEvent.fill(editor().element(), "Invented rule: mine.\n");
+    void screen.router!.navigate({ to: "/settings/general" });
+    await expect.element(discardQuestion()).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
+    expect(screen.router!.state.location.pathname).toBe("/kin");
+    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    void screen.router!.navigate({ to: "/settings/general" });
+    await userEvent.click(page.getByRole("button", { name: "Discard" }));
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/settings/general"),
+    );
+  });
+
+  it("keeps Save in view at 1280×800 while the current rules show above the owner's text", async () => {
+    setup();
+    await page.viewport(1280, 800);
+    await using _screen = await render(inSettings(vi.fn()), { router: "/kin" });
+    await expect.element(editor()).toHaveValue(OPENED.text);
+    const text = editor().element();
+    await userEvent.fill(text, "Invented rule: mine.\n");
+    host.changedTo = THEIRS;
+    text.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }),
+    );
+    await expect.element(page.getByText(KIN_RULES_COPY.stale.title)).toBeVisible();
+    // As Settings opens the page: scrolled to its top.
+    for (let node = text.parentElement; node !== null; node = node.parentElement)
+      node.scrollTop = 0;
+    const save = saveButton().element().getBoundingClientRect();
+    const settings = page
+      .getByRole("dialog", { name: "Settings" })
+      .element()
+      .getBoundingClientRect();
+    expect(save.bottom).toBeLessThanOrEqual(Math.min(settings.bottom, window.innerHeight));
+  });
+
+  it("moves when Kin last checked on with the clock, and names the owner's own change as theirs", async () => {
+    setup();
+    await using _screen = await render(rulesPage());
+    await expect
+      .element(page.getByText("Kin checked your memory repository just now"))
+      .toBeVisible();
+    await expect.element(page.getByText(/^Changed .+ by you$/)).toBeVisible();
+    tick(3);
+    await expect
+      .element(page.getByText("Kin checked your memory repository 3 min ago"))
+      .toBeVisible();
   });
 });
