@@ -6,13 +6,14 @@ import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { SCAN_CACHE_FILE_NAME } from "./usage/usageScanCache.ts";
 import { TestClock } from "effect/testing";
@@ -806,6 +807,7 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
 
 const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
   days: number | null = 3,
+  rules: Partial<StorageCleanupSettings> = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
   const dispatched: OrchestrationV2ServerCommand[] = [];
@@ -834,7 +836,7 @@ const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const fixture = yield* cleanupFixture(
-    { ...DEFAULT_SERVER_SETTINGS.storageCleanup, subagentChatsAfterDays: days },
+    { ...DEFAULT_SERVER_SETTINGS.storageCleanup, ...rules, subagentChatsAfterDays: days },
     sql,
     0,
     dispatch,
@@ -894,6 +896,13 @@ const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
         payload_json: "{}",
       })}`;
   });
+  // A pass runs in its own fiber, so a sweep's report is final only once the pass has ended.
+  const settle = () =>
+    fixture.service.runNow.pipe(
+      Effect.andThen(fixture.service.drain),
+      Effect.andThen(fixture.service.latestReport),
+      Effect.map((report) => report!),
+    );
   const deletedIds = () =>
     sql<{ thread_id: string }>`
       SELECT thread_id FROM orchestration_v2_projection_threads
@@ -901,6 +910,7 @@ const subagentChatFixture = Effect.fn("test.subagentChatFixture")(function* (
     `.pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
   return {
     ...fixture,
+    settle,
     addThread,
     dispatched,
     events,
@@ -918,7 +928,7 @@ describe("subagent chat cleanup", () => {
   it.live("deletes an old finished subagent chat and keeps every chat that should stay", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("old-child", { parent: "root" });
         yield* addThread("old-grandchild", { parent: "old-child" });
@@ -933,7 +943,7 @@ describe("subagent chat cleanup", () => {
         yield* addThread("child-of-open-root", { parent: "open-root" });
         yield* addThread("pinned-root", { pinned: true });
         yield* addThread("child-of-pinned-root", { parent: "pinned-root" });
-        const report = yield* service.runNow;
+        const report = yield* settle();
         expect(yield* deletedIds()).toEqual(["old-child", "old-completed-run", "old-grandchild"]);
         expect(
           dispatched.map((command) => command.commandId.split(":").slice(0, 3).join(":")).sort(),
@@ -956,10 +966,10 @@ describe("subagent chat cleanup", () => {
   it.live("deletes nothing while the setting is off", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture(null);
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture(null);
         yield* addThread("root");
         yield* addThread("old-child", { parent: "root" });
-        const report = yield* service.runNow;
+        const report = yield* settle();
         expect(dispatched).toEqual([]);
         expect(yield* deletedIds()).toEqual([]);
         expect(report.entries.some((entry) => entry.kind === "subagent-chats")).toBe(false);
@@ -970,12 +980,12 @@ describe("subagent chat cleanup", () => {
   it.live("finds nothing to do the second time", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, dispatched } = yield* subagentChatFixture();
+        const { settle, addThread, dispatched } = yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("old-child", { parent: "root" });
-        yield* service.runNow;
+        yield* settle();
         expect(dispatched).toHaveLength(1);
-        const second = yield* service.runNow;
+        const second = yield* settle();
         expect(dispatched).toHaveLength(1);
         expect(second.entries).toContainEqual(
           expect.objectContaining({ kind: "subagent-chats", outcome: "kept" }),
@@ -987,12 +997,12 @@ describe("subagent chat cleanup", () => {
   it.live("skips a delete the orchestrator refuses and still deletes the rest", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, deletedIds, refuse } = yield* subagentChatFixture();
+        const { settle, addThread, deletedIds, refuse } = yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("a-refused", { parent: "root", updatedDaysAgo: 20 });
         yield* addThread("b-deleted", { parent: "root" });
         refuse("a-refused");
-        const report = yield* service.runNow;
+        const report = yield* settle();
         expect(yield* deletedIds()).toEqual(["b-deleted"]);
         expect(report.entries).toContainEqual(
           expect.objectContaining({
@@ -1008,7 +1018,7 @@ describe("subagent chat cleanup", () => {
   it.live("keeps a subagent of a fork whose source chat is finished while the fork is live", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, deletedIds } = yield* subagentChatFixture();
+        const { settle, addThread, deletedIds } = yield* subagentChatFixture();
         yield* addThread("source");
         yield* addThread("pinned-fork", { parent: "source", relationship: "fork", pinned: true });
         yield* addThread("sub-of-pinned-fork", { parent: "pinned-fork" });
@@ -1030,7 +1040,7 @@ describe("subagent chat cleanup", () => {
         yield* addThread("open-source", { settled: false });
         yield* addThread("settled-fork", { parent: "open-source", relationship: "fork" });
         yield* addThread("sub-of-settled-fork", { parent: "settled-fork" });
-        yield* service.runNow;
+        yield* settle();
         expect(yield* deletedIds()).toEqual(["sub-of-settled-fork"]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
@@ -1039,11 +1049,11 @@ describe("subagent chat cleanup", () => {
   it.live("waits for each delete's purge before the next delete", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, events } = yield* subagentChatFixture();
+        const { settle, addThread, events } = yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
         yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
-        yield* service.runNow;
+        yield* settle();
         const commandIds = events.flatMap((event) =>
           event.startsWith("dispatch:") ? [event.slice("dispatch:".length)] : [],
         );
@@ -1061,13 +1071,13 @@ describe("subagent chat cleanup", () => {
   it.live("ends the pass when a purge cannot be watched and leaves the rest for the next one", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, deletedIds, onPurge, advanceClock } =
+        const { settle, addThread, deletedIds, onPurge, advanceClock } =
           yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
         yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
         onPurge(() => Effect.fail("outbox unavailable"));
-        const stopped = yield* service.runNow;
+        const stopped = yield* settle();
         expect(yield* deletedIds()).toEqual(["a-child"]);
         expect(stopped.entries).toContainEqual(
           expect.objectContaining({
@@ -1077,7 +1087,7 @@ describe("subagent chat cleanup", () => {
         );
         onPurge(() => Effect.void);
         advanceClock(1_000);
-        yield* service.runNow;
+        yield* settle();
         expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
@@ -1086,17 +1096,117 @@ describe("subagent chat cleanup", () => {
   it.live("retries a delete the orchestrator refused on the next pass", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, deletedIds, refuse, advanceClock } =
+        const { settle, addThread, deletedIds, refuse, advanceClock } =
           yield* subagentChatFixture();
         yield* addThread("root");
         yield* addThread("child", { parent: "root" });
         refuse("child");
-        yield* service.runNow;
+        yield* settle();
         expect(yield* deletedIds()).toEqual([]);
         refuse();
         advanceClock(1_000);
-        yield* service.runNow;
+        yield* settle();
         expect(yield* deletedIds()).toEqual(["child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("finishes the sweep's other rules while a subagent pass is still running", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, onPurge, events, deletedIds, fs, worktree } =
+          yield* subagentChatFixture(3, { worktreeAfterDays: 8 });
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        const purgeMayFinish = yield* Deferred.make<void>();
+        onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(purgeMayFinish)),
+          ),
+        );
+        const report = yield* service.runNow;
+        yield* Deferred.await(purgeStarted);
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({ kind: "worktree", outcome: "removed" }),
+        );
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            reason: "Looking for finished subagent chats to delete",
+          }),
+        );
+        // The pass is parked on its first purge.
+        expect(events.filter((event) => event.startsWith("dispatch:"))).toHaveLength(1);
+        yield* Deferred.succeed(purgeMayFinish, undefined);
+        yield* service.drain;
+        expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
+        // The rule's last result replaces the in-progress line once the pass ends.
+        expect((yield* service.latestReport)?.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "subagent-chats",
+            outcome: "removed",
+            reason: "Deleted 2 finished subagent chats",
+          }),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("does not start a second pass while one is running", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, onPurge, dispatched, deletedIds } =
+          yield* subagentChatFixture();
+        yield* addThread("root");
+        yield* addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        const purgeMayFinish = yield* Deferred.make<void>();
+        onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(purgeMayFinish)),
+          ),
+        );
+        yield* service.runNow;
+        yield* Deferred.await(purgeStarted);
+        // A manual run and a settings-style request both arrive mid-pass.
+        const again = yield* service.runNow;
+        expect(again.entries).toContainEqual(
+          expect.objectContaining({ kind: "subagent-chats", outcome: "removed" }),
+        );
+        expect(dispatched).toHaveLength(1);
+        yield* Deferred.succeed(purgeMayFinish, undefined);
+        yield* service.drain;
+        // One pass handled both chats, once each, and nothing queued a repeat after it.
+        expect(dispatched.map((command) => command.commandId.split(":")[2])).toEqual([
+          "a-child",
+          "b-child",
+        ]);
+        expect(yield* deletedIds()).toEqual(["a-child", "b-child"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("stops a running pass when the server shuts down", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const fixture = yield* subagentChatFixture().pipe(Scope.provide(scope));
+        yield* fixture.addThread("root");
+        yield* fixture.addThread("a-child", { parent: "root", updatedDaysAgo: 20 });
+        yield* fixture.addThread("b-child", { parent: "root", updatedDaysAgo: 15 });
+        const purgeStarted = yield* Deferred.make<void>();
+        fixture.onPurge(() =>
+          Deferred.succeed(purgeStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        );
+        yield* fixture.service.runNow;
+        yield* Deferred.await(purgeStarted);
+        yield* Scope.close(scope, Exit.void);
+        expect(fixture.dispatched).toHaveLength(1);
+        expect(yield* fixture.deletedIds()).toEqual(["a-child"]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
@@ -1104,7 +1214,7 @@ describe("subagent chat cleanup", () => {
   it.live("pages past candidates it keeps and deletes at most 2,000 per pass", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
+        const { settle, addThread, dispatched, deletedIds } = yield* subagentChatFixture();
         yield* addThread("open-root", { settled: false });
         yield* addThread("root");
         // The oldest candidates sit under an open root, so the first page has nothing to delete.
@@ -1115,10 +1225,10 @@ describe("subagent chat cleanup", () => {
           });
         for (let i = 0; i < 2_010; i++)
           yield* addThread(`gone-${String(i).padStart(4, "0")}`, { parent: "root" });
-        yield* service.runNow;
+        yield* settle();
         expect(dispatched).toHaveLength(2_000);
         expect(yield* deletedIds()).toHaveLength(2_000);
-        yield* service.runNow;
+        yield* settle();
         expect(dispatched).toHaveLength(2_010);
         expect(dispatched.some((command) => command.commandId.includes(":kept-"))).toBe(false);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
