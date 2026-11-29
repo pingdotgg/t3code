@@ -602,10 +602,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly port: number;
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
-    readonly hostTailscaleServe?: Pick<
-      DesktopServerExposure.DesktopServerExposureBackendConfig,
-      "tailscaleServeEnabled" | "tailscaleServePort"
-    >;
+    readonly hostTailscaleServe?: DesktopBackendManager.DesktopBackendStartConfig["hostTailscaleServe"];
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
