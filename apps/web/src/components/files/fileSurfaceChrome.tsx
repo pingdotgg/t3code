@@ -151,14 +151,6 @@ export function FileSurfaceFailure(props: {
   );
 }
 
-const NON_TEXT_INPUT_TYPE = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
-
-function isTextEntryTarget(target: EventTarget | null | undefined): boolean {
-  if (target instanceof HTMLTextAreaElement) return true;
-  if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPE.test(target.type);
-  return target instanceof HTMLElement && target.isContentEditable;
-}
-
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   const mac = isMacPlatform(navigator.platform);
@@ -168,11 +160,14 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
     !event.shiftKey &&
     !event.altKey;
   // React bubbles keys from portaled children (the image dialog) through this surface.
+  // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
+  const origin = event.nativeEvent.composedPath()[0];
   if (
     !selectAll ||
     !(event.target instanceof Node) ||
     !event.currentTarget.contains(event.target) ||
-    isTextEntryTarget(event.nativeEvent.composedPath()[0])
+    origin instanceof HTMLInputElement ||
+    origin instanceof HTMLTextAreaElement
   ) {
     return;
   }
