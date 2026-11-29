@@ -25,11 +25,19 @@ export function safeLinkUrl(raw: string): string | null {
   }
 }
 
-function controlSequence(body: string): SlackMrkdwnNode {
+export type SlackMentionNames = ReadonlyMap<string, string>;
+
+function controlSequence(
+  body: string,
+  mentionNames: SlackMentionNames | undefined,
+): SlackMrkdwnNode {
   const bar = body.indexOf("|");
   const target = bar === -1 ? body : body.slice(0, bar);
   const label = bar === -1 ? "" : decodeEntities(body.slice(bar + 1));
-  if (target.startsWith("@")) return { type: "text", text: `@${label || target.slice(1)}` };
+  if (target.startsWith("@")) {
+    const id = target.slice(1);
+    return { type: "text", text: `@${label || mentionNames?.get(id) || id}` };
+  }
   if (target.startsWith("#")) return { type: "text", text: `#${label || target.slice(1)}` };
   if (target.startsWith("!")) {
     return { type: "text", text: label || `@${target.slice(1).split("^")[0]}` };
@@ -94,7 +102,11 @@ function findEmphasisClose(
   return null;
 }
 
-function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
+function parseInline(
+  text: string,
+  allowBlocks: boolean,
+  mentionNames: SlackMentionNames | undefined,
+): SlackMrkdwnNode[] {
   const nodes: SlackMrkdwnNode[] = [];
   let buffer = "";
   const flush = () => {
@@ -126,7 +138,9 @@ function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
       flush();
       const body = text.slice(index + 1, spanEnd - 1);
       nodes.push(
-        character === "`" ? { type: "code", text: decodeEntities(body) } : controlSequence(body),
+        character === "`"
+          ? { type: "code", text: decodeEntities(body) }
+          : controlSequence(body, mentionNames),
       );
       index = spanEnd;
       continue;
@@ -146,7 +160,7 @@ function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
         flush();
         nodes.push({
           type: EMPHASIS[marker],
-          children: parseInline(text.slice(index + 1, close), false),
+          children: parseInline(text.slice(index + 1, close), false, mentionNames),
         });
         index = close + 1;
         continue;
@@ -163,8 +177,12 @@ function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
 /**
  * Slack mrkdwn is not Markdown: `*x*` is bold, `<url|label>` is a link, and `&`, `<`, `>` arrive
  * as entities. Markers that never close stay literal text, and only http, https and mailto
- * URLs become links.
+ * URLs become links. A user mention without a label takes its name from `mentionNames`, else
+ * shows its id.
  */
-export function parseSlackMrkdwn(text: string): SlackMrkdwnNode[] {
-  return parseInline(text, true);
+export function parseSlackMrkdwn(
+  text: string,
+  mentionNames?: SlackMentionNames,
+): SlackMrkdwnNode[] {
+  return parseInline(text, true, mentionNames);
 }

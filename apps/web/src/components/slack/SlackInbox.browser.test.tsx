@@ -141,7 +141,7 @@ const sam = row(
   "Sam Whitaker",
   { id: SlackChannelId.make("G0000000006"), kind: "group-dm", name: null, teamId },
   180,
-  { unread: false },
+  { reason: "dm", unread: false },
 );
 const inbox = [dana, marcus, slackbot, elena, priya, sam];
 
@@ -273,7 +273,9 @@ it("shows author, where, time, preview and the reason line on each row", async (
   expect(marcusRow).toContain("2 new messages");
   expect(marcusRow).toContain("Marcus Lindqvist wrote this");
 
-  expect(listItem(screen.container, "Sam Whitaker").textContent).toContain("Group message");
+  const samRow = listItem(screen.container, "Sam Whitaker").textContent;
+  expect(samRow).toContain("Group message");
+  expect(samRow).not.toContain("Direct message");
 });
 
 it("hides Replied in your thread rows under Needs you and shows them under All", async () => {

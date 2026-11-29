@@ -35,7 +35,11 @@ export function SlackNotConnectedState({
           <SlackIcon aria-hidden className="size-6 text-muted-foreground" />
         </EmptyMedia>
         <EmptyDescription>
-          <SlackNotConnectedSentence reason={status.reason} command={status.command} />
+          <SlackNotConnectedSentence
+            reason={status.reason}
+            command={status.command}
+            pointsToSettings
+          />
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>

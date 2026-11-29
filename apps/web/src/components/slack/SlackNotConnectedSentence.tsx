@@ -6,18 +6,22 @@ const COMMAND_SLOT = "\uE000";
 export function SlackNotConnectedSentence({
   reason,
   command,
+  pointsToSettings = false,
 }: {
   readonly reason: SlackNotConnectedReason;
   readonly command: string;
+  readonly pointsToSettings?: boolean;
 }) {
   const gt = useGT();
   switch (reason) {
     case "missing-tool":
       return (
         <>
-          {gt(
-            "Install the MCP gateway CLI on the server's machine, or set its command in Settings.",
-          )}
+          {pointsToSettings
+            ? gt(
+                "Install the MCP gateway CLI on the server's machine, or set its command in Settings.",
+              )
+            : gt("Install the MCP gateway CLI on the server's machine, or set its command.")}
         </>
       );
     case "unauthenticated": {

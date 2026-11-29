@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { parseSlackMrkdwn, type SlackMrkdwnNode } from "./slackMrkdwn";
+import { parseSlackMrkdwn, type SlackMentionNames, type SlackMrkdwnNode } from "./slackMrkdwn";
 
 function renderInline(nodes: ReadonlyArray<SlackMrkdwnNode>, keyPrefix: string): ReactNode[] {
   return nodes.map((node, index) => {
@@ -55,8 +55,14 @@ function toBlocks(nodes: ReadonlyArray<SlackMrkdwnNode>): Block[] {
   return blocks;
 }
 
-export function SlackMessageText({ text }: { readonly text: string }) {
-  const blocks = toBlocks(parseSlackMrkdwn(text));
+export function SlackMessageText({
+  text,
+  mentionNames,
+}: {
+  readonly text: string;
+  readonly mentionNames?: SlackMentionNames;
+}) {
+  const blocks = toBlocks(parseSlackMrkdwn(text, mentionNames));
   return (
     <div className="chat-markdown w-full min-w-0 [overflow-wrap:anywhere] [word-break:break-word] text-sm leading-relaxed text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]">
       {blocks.map((block) =>

@@ -209,6 +209,18 @@ it("renders Slack links as new-tab links and an unsafe URL as plain text", async
   expect(screen.container.querySelector("a[href^='javascript']")).toBeNull();
 });
 
+it("names an unlabelled mention from the loaded authors and the viewer, and keeps an unknown id", async () => {
+  const { registry } = setup(
+    AsyncResult.success(
+      conversation({
+        messages: [message(1, "<@U0000000001> and <@U0000000002> and <@U0000000009>")],
+      }),
+    ),
+  );
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("@Ada Park and @you and @U0000000009")).toBeVisible();
+});
+
 it.each([
   ["panel", "javascript:alert(1)"],
   ["panel", "data:text/html,<b>x</b>"],

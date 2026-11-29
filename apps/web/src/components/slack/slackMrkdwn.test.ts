@@ -55,6 +55,22 @@ describe("parseSlackMrkdwn", () => {
     ]);
   });
 
+  it.each([
+    ["a known user", "<@U0000000001>", "@Ada Park"],
+    ["a label over the lookup", "<@U0000000001|ada>", "@ada"],
+    ["an unknown user", "<@U0000000009>", "@U0000000009"],
+    ["a known user inside emphasis", "*<@U0000000001>*", "@Ada Park"],
+  ])("names %s in a mention", (_name, text, expected) => {
+    const names = new Map([["U0000000001", "Ada Park"]]);
+    const flat = (nodes: ReturnType<typeof parseSlackMrkdwn>): string =>
+      nodes
+        .map((node) =>
+          node.type === "text" ? node.text : "children" in node ? flat(node.children) : "",
+        )
+        .join("");
+    expect(flat(parseSlackMrkdwn(text, names))).toBe(expected);
+  });
+
   it("reads inline code without formatting inside it", () => {
     expect(parseSlackMrkdwn("run `*not bold*` now")).toEqual([
       { type: "text", text: "run " },

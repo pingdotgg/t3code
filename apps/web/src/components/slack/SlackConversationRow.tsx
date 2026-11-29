@@ -35,12 +35,12 @@ function where(gt: Gt, conversation: SlackConversationSummary): string {
   }
 }
 
-function reasonLabel(gt: Gt, reason: SlackRow["reason"]): string | null {
-  switch (reason) {
+function reasonLabel(gt: Gt, row: SlackRow): string | null {
+  switch (row.reason) {
     case "mention":
       return gt("Mentioned you");
     case "dm":
-      return gt("Direct message");
+      return row.conversation.kind === "group-dm" ? gt("Group message") : gt("Direct message");
     case "thread":
       return gt("Replied in your thread");
     case undefined:
@@ -53,7 +53,7 @@ function metaParts(
   row: SlackRow,
 ): ReadonlyArray<{ readonly key: string; readonly node: ReactNode }> {
   const parts: Array<{ readonly key: string; readonly node: ReactNode }> = [];
-  const reason = reasonLabel(gt, row.reason);
+  const reason = reasonLabel(gt, row);
   if (reason !== null) parts.push({ key: "reason", node: reason });
   if (row.unreadCount !== null && row.unreadCount > 0) {
     parts.push({
@@ -160,7 +160,7 @@ function SlackConversationRowImpl({
       data-slack-row-key={row.key}
       className={cn(
         "group/slack-row relative flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:78px]",
-        selected ? "bg-accent" : "hover:bg-accent/60",
+        selected ? "bg-accent" : "hover:bg-accent/60 has-[:focus-visible]:bg-accent/60",
       )}
     >
       {row.readable ? (
@@ -178,7 +178,7 @@ function SlackConversationRowImpl({
       ) : (
         <div className={mainClassName}>{body}</div>
       )}
-      <span className="pointer-events-none absolute top-2 right-1 flex items-center gap-0.5 rounded-md bg-background ps-5 opacity-0 [mask-image:linear-gradient(to_right,transparent,black_1rem)] group-focus-within/slack-row:pointer-events-auto group-focus-within/slack-row:opacity-100 group-hover/slack-row:pointer-events-auto group-hover/slack-row:opacity-100">
+      <span className="pointer-events-none absolute top-2 right-1 flex items-center gap-0.5 rounded-md bg-background ps-5 opacity-0 [mask-image:linear-gradient(to_right,transparent,black_1rem)] group-has-[:focus-visible]/slack-row:pointer-events-auto group-has-[:focus-visible]/slack-row:opacity-100 group-hover/slack-row:pointer-events-auto group-hover/slack-row:opacity-100">
         <span
           aria-hidden
           className={cn("absolute inset-0", selected ? "bg-accent" : "bg-accent/60")}

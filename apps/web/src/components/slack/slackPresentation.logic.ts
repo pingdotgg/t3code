@@ -99,3 +99,17 @@ export function slackPersonInitials(name: string | null): string {
       : words.slice(0, 2).map((word) => [...word][0]!);
   return letters.join("").toUpperCase();
 }
+
+export function slackMentionNames(
+  messages: ReadonlyArray<SlackMessage>,
+  viewer: { readonly id: string; readonly label: string } | undefined,
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  if (viewer !== undefined) names.set(viewer.id, viewer.label);
+  for (const { author } of messages) {
+    if (author?.id !== undefined && author.name !== null && author.name !== "") {
+      names.set(author.id, author.name);
+    }
+  }
+  return names;
+}

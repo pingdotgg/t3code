@@ -23,7 +23,7 @@ import { SlackConversationActions } from "./SlackConversationActions";
 import { SlackNotConnectedState, SlackReconnectingBanner } from "./SlackConnectionStates";
 import { SlackMessageText } from "./SlackMessageText";
 import { safeLinkUrl } from "./slackMrkdwn";
-import { slackPersonInitials, slackTsToIso } from "./slackPresentation.logic";
+import { slackMentionNames, slackPersonInitials, slackTsToIso } from "./slackPresentation.logic";
 import { useSlackConversation, type SlackConversationFailure } from "./useSlackConversation";
 
 interface SlackConversationReaderProps {
@@ -106,7 +106,13 @@ function IconAction({
   );
 }
 
-function MessageRow({ message }: { readonly message: SlackMessage }) {
+function MessageRow({
+  message,
+  mentionNames,
+}: {
+  readonly message: SlackMessage;
+  readonly mentionNames: ReadonlyMap<string, string>;
+}) {
   const gt = useGT();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const name = message.author?.name ?? null;
@@ -130,7 +136,7 @@ function MessageRow({ message }: { readonly message: SlackMessage }) {
             {formatShortTimestamp(slackTsToIso(message.ts), timestampFormat)}
           </time>
         </div>
-        <SlackMessageText text={message.text} />
+        <SlackMessageText text={message.text} mentionNames={mentionNames} />
         {message.files.length > 0 ? (
           <ul className="mt-1 flex flex-col gap-0.5">
             {message.files.map((file) => (
@@ -269,6 +275,12 @@ function SlackConversationReaderBody({
   const title = conversationTitle(gt, summary, row);
   const kind = conversationKindLabel(gt, conversationRef, summary);
   const reconnecting = status?._tag === "reconnecting" && status.userId !== undefined;
+  const viewerId =
+    status !== undefined && status._tag !== "not-connected" ? status.userId : undefined;
+  const mentionNames = slackMentionNames(
+    messages,
+    viewerId === undefined ? undefined : { id: viewerId, label: gt("you") },
+  );
 
   const markUnseen = () => {
     void reader.markUnseen();
@@ -360,7 +372,7 @@ function SlackConversationReaderBody({
             {divider?.index === index ? (
               <NewMessagesDivider count={divider.count} thread={isThread} />
             ) : null}
-            <MessageRow message={message} />
+            <MessageRow message={message} mentionNames={mentionNames} />
           </div>
         ))}
         {isThread ? more : null}
