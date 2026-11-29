@@ -27,7 +27,10 @@ export function NoProjectMachineSettings({
   const offering = environments.filter(
     (environment) => (environment.serverConfig?.scratchWorkspaceRoot ?? null) !== null,
   );
-  if (offering.length < 2) return null;
+  // A saved choice keeps the row visible so it can still be reset after its machine goes away.
+  if (offering.length < 2 && preferred === null) return null;
+  const sharesLabel = (label: string) =>
+    offering.filter((environment) => environment.label === label).length > 1;
 
   const items: ReadonlyArray<{ value: Choice; label: string }> = [
     {
@@ -36,7 +39,10 @@ export function NoProjectMachineSettings({
     },
     ...offering.map((environment) => ({
       value: environment.environmentId,
-      label: environment.label,
+      label:
+        sharesLabel(environment.label) && environment.displayUrl !== null
+          ? `${environment.label} (${environment.displayUrl})`
+          : environment.label,
     })),
     ...(preferred !== null && !offering.some((entry) => entry.environmentId === preferred)
       ? [{ value: preferred, label: gt("Unavailable machine") }]
