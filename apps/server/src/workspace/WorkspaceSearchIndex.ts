@@ -261,7 +261,8 @@ function mapMixedSearchResult(
   };
 }
 
-const WORD_CHARACTER = /[\p{Letter}\p{Mark}\p{Number}_]/u;
+const WORD_CHARS = String.raw`\p{L}\p{M}\p{N}_`;
+const WORD_CHARACTER = new RegExp(`[${WORD_CHARS}]`, "u");
 
 function codePointAt(line: string, index: number): string | undefined {
   const codePoint = line.codePointAt(index);
@@ -289,12 +290,15 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 const ASCII_WORD = /^\w+$/;
+const UNICODE_WORD = new RegExp(`^[${WORD_CHARS}]+$`, "u");
 
-// A whole-word search for an ASCII word asks fff for the word itself, so substring hits are dropped
+// A whole-word search for a bare word asks fff for the word itself, so substring hits are dropped
 // natively instead of filling pages with lines the JS check then discards. `-u` keeps `\b` and `i`
-// to ASCII: plain search does not fold `ſ` or `K`, and any non-ASCII neighbour stays a candidate.
+// to ASCII (matching plain search), and `\x0a` avoids `\n` switching fff to its multiline matcher.
 function buildWholeWordPattern(query: string, caseSensitive: boolean): string {
-  return `(?${caseSensitive ? "" : "i"}-u)\\b${query}\\b`;
+  if (ASCII_WORD.test(query)) return `(?${caseSensitive ? "" : "i"}-u)\\b${query}\\b`;
+  const sep = `[^${WORD_CHARS}\\x0a]`;
+  return `(?u)(?:^|${sep})${caseSensitive ? query : `(?i-u:${query.toLowerCase()})`}(?:$|${sep})`;
 }
 
 // fff's ranges for that pattern are not used: the JS word check decides, on every hit in the line.
@@ -303,8 +307,10 @@ function findWordRanges(
   word: string,
   caseSensitive: boolean,
 ): Array<{ readonly start: number; readonly end: number }> {
-  // No `u` flag: with it, `i` would fold `ſ` and `K` onto ASCII letters.
-  return Array.from(line.matchAll(new RegExp(word, caseSensitive ? "g" : "gi")), (match) => ({
+  const pattern = caseSensitive
+    ? word
+    : word.toLowerCase().replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+  return Array.from(line.matchAll(new RegExp(pattern, "g")), (match) => ({
     start: match.index,
     end: match.index + match[0].length,
   }));
@@ -865,7 +871,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode });
+    const unicodeWord =
+      input.wholeWord && !regexMode && !options.wholeWord && UNICODE_WORD.test(input.query);
+    let result = yield* runGitGrep(
+      unicodeWord ? `(*UTF)(?<![${WORD_CHARS}])${input.query}(?![${WORD_CHARS}])` : input.query,
+      { ...options, regexMode: regexMode || unicodeWord },
+    );
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
@@ -1428,7 +1439,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       contentIndexPending = false;
     }
     // fff reads glob and path syntax out of a query even in regex mode, so only a bare word qualifies.
-    const wholeWordPrefilter = input.wholeWord && !input.useRegex && ASCII_WORD.test(input.query);
+    const wholeWordPrefilter = input.wholeWord && !input.useRegex && UNICODE_WORD.test(input.query);
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? { searchQuery: buildWholeWordPattern(input.query, input.caseSensitive), regexMode: true }
       : buildContentSearchQuery(input);

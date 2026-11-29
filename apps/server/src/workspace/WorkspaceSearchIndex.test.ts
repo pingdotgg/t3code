@@ -620,8 +620,13 @@ it.live(
         path.join(cwd, "a.ts"),
         `${Array.from({ length: 150 }, (_, index) => `const needleSuffix${index} = 1;`).join("\n")}\nneedle();\n`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "unicode.txt"),
+        `${"wörlds\n".repeat(60)}${"öwörld\n".repeat(150)}wörld\n${"мирный\n".repeat(150)}мир\n${"日本語\n".repeat(150)}日本\n`,
+      );
       const grep = vi.fn();
-      vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      const createFinder = FileFinder.create.bind(FileFinder);
+      const createSpy = vi.spyOn(FileFinder, "create").mockReturnValueOnce({
         ok: true,
         value: {
           destroy: vi.fn(),
@@ -652,7 +657,98 @@ it.live(
           matchRanges: [{ start: 0, end: 6 }],
         },
       ]);
+      for (const [query, lineNumber, end] of [
+        ["wörld", 211, 5],
+        ["мир", 362, 3],
+        ["日本", 513, 2],
+      ] as const) {
+        const unicodeResult = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: true,
+          useRegex: false,
+        });
+        expect(unicodeResult.matches).toEqual([
+          {
+            path: "unicode.txt",
+            lineNumber,
+            lineContent: query,
+            matchRanges: [{ start: 0, end }],
+          },
+        ]);
+      }
       expect(grep).not.toHaveBeenCalled();
+
+      const fallbackWait = vi.fn();
+      const fallbackGrep = vi.fn();
+      createSpy.mockImplementationOnce((options) => {
+        const created = createFinder(options);
+        if (!created.ok) return created;
+        const real = created.value;
+        fallbackWait.mockImplementation((timeoutMs: number) => real.waitForIndexReady(timeoutMs));
+        fallbackGrep.mockImplementation((...args: Parameters<FileFinder["grepAsync"]>) =>
+          real.grepAsync(...args),
+        );
+        return {
+          ok: true,
+          value: {
+            destroy: () => real.destroy(),
+            waitForIndexReady: fallbackWait,
+            getScanProgressAsync: async () => ({
+              ok: true as const,
+              value: { isScanning: true, isWarmupComplete: false },
+            }),
+            watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+            grepAsync: fallbackGrep,
+          } as unknown as FileFinder,
+        };
+      });
+      const noPcreGrepRuns: Array<ReadonlyArray<string>> = [];
+      const noPcreIndex = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+        Effect.provideService(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              if (input.args.includes("grep")) noPcreGrepRuns.push(input.args);
+              return input.args.includes("-P")
+                ? Effect.succeed({
+                    exitCode: ChildProcessSpawner.ExitCode(128),
+                    stdout: "",
+                    stderr:
+                      "fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE\n",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  })
+                : vcsProcess.run(input);
+            },
+          }),
+        ),
+      );
+      expect(
+        (yield* noPcreIndex.searchContents({
+          query: "wörld",
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: true,
+          useRegex: false,
+        })).matches,
+      ).toEqual([
+        {
+          path: "unicode.txt",
+          lineNumber: 211,
+          lineContent: "wörld",
+          matchRanges: [{ start: 0, end: 5 }],
+        },
+      ]);
+      expect(noPcreGrepRuns).toHaveLength(1);
+      expect(noPcreGrepRuns[0]).toContain("-P");
+      expect(fallbackWait).toHaveBeenCalledTimes(1);
+      expect(fallbackGrep).toHaveBeenCalledTimes(1);
+      expect(fallbackGrep).toHaveBeenCalledWith(
+        String.raw`(?u)(?:^|[^\p{L}\p{M}\p{N}_\x0a])(?i-u:wörld)(?:$|[^\p{L}\p{M}\p{N}_\x0a])`,
+        expect.objectContaining({ mode: "regex" }),
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -1045,6 +1141,25 @@ it.live.each([
   // Plain search folds ASCII case only: `ſ` is not an `s`, and the Kelvin sign is not a `k`.
   { query: "s", caseSensitive: false, expected: ["fold.txt:2:0-1"] },
   { query: "k", caseSensitive: false, expected: ["fold.txt:4:0-1"] },
+  {
+    query: "wörld",
+    caseSensitive: false,
+    expected: [
+      "unicode.txt:151:0-5",
+      "unicode.txt:152:0-5",
+      "unicode.txt:154:6-11",
+      "unicode.txt:156:0-5",
+    ],
+  },
+  {
+    query: "wörld",
+    caseSensitive: true,
+    expected: ["unicode.txt:151:0-5", "unicode.txt:154:6-11", "unicode.txt:156:0-5"],
+  },
+  { query: "SCHLIEẞEN", caseSensitive: false, expected: ["unicode.txt:157:0-9"] },
+  { query: "\u{10400}", caseSensitive: false, expected: ["unicode.txt:158:0-2"] },
+  { query: "über", caseSensitive: false, expected: ["unicode.txt:309:0-4"] },
+  { query: "übers", caseSensitive: false, expected: ["unicode.txt:311:0-5"] },
 ])("matches whole words in a real workspace for $query", ({ query, caseSensitive, expected }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1056,6 +1171,10 @@ it.live.each([
     );
     yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), "needle *.ts\n");
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "unicode.txt"),
+      `${"wörlds\n".repeat(150)}wörld\nWöRLD\nWÖRLD\nWÖRLD wörld\nöwörld\nwörld\u203ffoo\nschließen\n\u{10428}\n${"überall\n".repeat(150)}über\nxüber\nübers\nüber\u017f\n`,
+    );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const result = yield* searchIndex.searchContents({
