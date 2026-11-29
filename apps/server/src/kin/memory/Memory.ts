@@ -309,6 +309,10 @@ export class Memory extends Context.Service<
       },
       MemoryFailure
     >;
+    readonly standingChange: (
+      orgId: KinOrgId,
+      head: string,
+    ) => Effect.Effect<{ readonly at: number; readonly who?: string } | undefined, MemoryFailure>;
     readonly readIndex: (orgId: KinOrgId) => Effect.Effect<string, MemoryFailure>;
     readonly readRules: (orgId: KinOrgId) => Effect.Effect<string, MemoryFailure>;
     /**
@@ -2325,6 +2329,35 @@ const make = Effect.gen(function* () {
             items,
             bodies: new Map(snapshot.items.map((item) => [item.head.path, item.body])),
           };
+        }),
+      ),
+    ),
+    standingChange: Effect.fn("Memory.standingChange")((orgId, head) =>
+      locked(
+        orgId,
+        Effect.gen(function* () {
+          if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(head))
+            return yield* new MemoryError({
+              orgId,
+              operation: "standingChange",
+              reason: "Invalid memory head",
+            });
+          const { writer } = yield* pathsFor(orgId);
+          const [stamp, who] = (yield* git(orgId, writer, [
+            "log",
+            "-1",
+            "--first-parent",
+            "--format=%ct%x00%an",
+            head,
+            "--",
+            "rules.md",
+          ]))
+            .trimEnd()
+            .split("\0");
+          if (stamp === undefined || stamp === "") return undefined;
+          const at = Number(stamp) * 1_000;
+          if (!Number.isFinite(at)) return undefined;
+          return { at, ...(who === undefined || who === "" ? {} : { who }) };
         }),
       ),
     ),

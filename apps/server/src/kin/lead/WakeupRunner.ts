@@ -98,6 +98,8 @@ import { leadListsTool } from "./seatHome.ts";
 import {
   KinLeadPrompt,
   renderSessionChanges,
+  renderStandingRuleChanges,
+  SESSION_CONTEXT_CHARS,
   STEER_CLOSING,
   stillJoined,
   withSessionChanges,
@@ -161,7 +163,14 @@ import * as WorkFor from "./workFor.ts";
 import { noticeRecords, runsFrom, turnRecords } from "./wakeupRuns.ts";
 import { RUN_SILENCE_MS, activityAt, waitAsking } from "./runSilence.ts";
 import { KinAgentSessions } from "../mcp/KinAgentSessions.ts";
-import { captureChatCursor, readCursor, sessionChanges, type Cursor } from "./sessionChanges.ts";
+import {
+  captureChatCursor,
+  readCursor,
+  sessionChanges,
+  standingRuleChanges,
+  type Cursor,
+} from "./sessionChanges.ts";
+import { readSessionDefinitions, type SessionDefinitions } from "./sessionDefinitions.ts";
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
@@ -229,7 +238,7 @@ const RunningRow = Schema.Struct({
   startedAt: Schema.Number,
 });
 const encodeShadowJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-type PendingSnapshot = Pick<SessionSnapshot, "sections" | "index">;
+type PendingSnapshot = Pick<SessionSnapshot, "sections" | "index" | "seen">;
 const decodeLead = Schema.decodeUnknownEffect(LeadRow);
 const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
@@ -1687,10 +1696,27 @@ const make = Effect.gen(function* () {
     cursor: Cursor,
     chatId: string,
     workChanges?: ReadonlyMap<string, ReadonlySet<number>>,
+    definitions?: { readonly before: SessionDefinitions; readonly after: SessionDefinitions },
   ) {
     const from = facts.previousCursor;
     if (from === undefined) return undefined;
-    const zone = yield* ownerZone(row.orgId).pipe(provideSql);
+    const zone = definitions?.after.zone ?? (yield* ownerZone(row.orgId).pipe(provideSql));
+    const was = definitions?.before.standingRules;
+    const current = definitions?.after.standingRules;
+    const ruleChanged = was !== undefined && current !== undefined && was !== current;
+    const ruleStamp =
+      ruleChanged && cursor.memoryHead !== null
+        ? yield* memory
+            .standingChange(row.orgId, cursor.memoryHead)
+            .pipe(Effect.catch(() => Effect.undefined))
+        : undefined;
+    if (ruleChanged && ruleStamp?.who === undefined) return { _tag: "unseen" } as const;
+    const standing = renderStandingRuleChanges(
+      standingRuleChanges(was, current, ruleStamp),
+      cursor.at,
+      zone,
+    );
+    if (standing._tag === "overflow") return { _tag: "rules_overflow" } as const;
     const list = yield* sessionChanges({
       orgId: row.orgId,
       agentId: row.agentId,
@@ -1701,6 +1727,9 @@ const make = Effect.gen(function* () {
       now: cursor.at,
       zone,
       ...(workChanges === undefined ? {} : { workChanges }),
+      ...(definitions === undefined
+        ? {}
+        : { definitions: { ...definitions, standingCount: standing.count } }),
     }).pipe(
       Effect.provideService(Memory.Memory, memory),
       provideSql,
@@ -1720,13 +1749,14 @@ const make = Effect.gen(function* () {
     return list === undefined
       ? undefined
       : {
-          rendered: renderSessionChanges(list.lines, list.overflow),
-          lines: list.shown,
+          _tag: "ready" as const,
+          rendered: renderSessionChanges(list.lines, list.overflow, standing.text),
+          lines: list.shown + standing.count,
           overflow: list.overflow.length > 0,
         };
   });
   const deltaStats = (
-    changes: NonNullable<Effect.Success<ReturnType<typeof changesFor>>>,
+    changes: Extract<Effect.Success<ReturnType<typeof changesFor>>, { _tag: "ready" }>,
     beside: boolean,
   ) =>
     encodeShadowJson({
@@ -2383,7 +2413,7 @@ const make = Effect.gen(function* () {
             const ownerClaude = alone && confined === undefined && driver === claude.driver;
             const send = yield* Effect.gen(function* () {
               const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
-              const factsEffect = carryFacts(row, {
+              const facts = yield* carryFacts(row, {
                 threadId,
                 ownerThread: alone && confined === undefined,
                 driver,
@@ -2402,15 +2432,23 @@ const make = Effect.gen(function* () {
                         .digest("hex"),
                 bootId,
                 toolListSha,
-                prompt: promptFingerprint,
                 enabled: hostSettings.kinSessionCarry,
                 ...(yield* carryClocks),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
                 compactAtTokens: hostSettings.kinSessionCompactAtTokens,
               });
-              const facts = yield* workspace === undefined
-                ? factsEffect
-                : factsEffect.pipe(Effect.provideService(KinWorkspace, workspace));
+              const seen =
+                ownerClaude && built?.standingRules !== undefined && workspace !== undefined
+                  ? yield* readSessionDefinitions(orgId, built.standingRules).pipe(
+                      Effect.provideService(KinWorkspace, workspace),
+                      Effect.catch((error) =>
+                        Effect.logWarning("Kin session definitions unavailable", {
+                          wakeupId,
+                          source: error._tag,
+                        }).pipe(Effect.as(undefined)),
+                      ),
+                    )
+                  : undefined;
               const decision = decideCarry(facts.facts);
               const shadowDecision = hostSettings.kinSessionCarry
                 ? decision
@@ -2434,10 +2472,11 @@ const make = Effect.gen(function* () {
                   built.sections.header === undefined ||
                   sessionContext === undefined ||
                   candidateThread !== threadId ||
-                  previous === undefined ||
-                  previous.wakeupId !== facts.previousWakeupId
+                  previous?.seen === undefined ||
+                  previous.wakeupId !== facts.previousWakeupId ||
+                  seen === undefined
                 ) {
-                  reason = "snapshot";
+                  reason = "unseen";
                 } else if (!hasCursor) {
                   reason = "changes";
                 } else {
@@ -2447,8 +2486,10 @@ const make = Effect.gen(function* () {
                     cursor,
                     cursorChat,
                     decision.refill ? built.fullWorkChanges : built.workChanges,
+                    { before: previous.seen, after: seen },
                   );
                   if (changes === undefined) reason = "changes";
+                  else if (changes._tag !== "ready") reason = changes._tag;
                   else {
                     if (decision.refill) {
                       sent = "refill";
@@ -2460,7 +2501,7 @@ const make = Effect.gen(function* () {
                       if (
                         taken === undefined &&
                         claude.turnContextBeside &&
-                        delta.length <= 9_000
+                        delta.length <= SESSION_CONTEXT_CHARS
                       ) {
                         beside = delta;
                         text = built.message;
@@ -2496,7 +2537,10 @@ const make = Effect.gen(function* () {
                 cursor,
                 cursorCaptured: false,
               });
-              const fingerprint = yield* encodeShadowJson(facts.fingerprint);
+              const fingerprint = yield* encodeShadowJson({
+                ...facts.fingerprint,
+                standing: promptFingerprint.standing,
+              });
               const index =
                 promptFingerprint.index === null
                   ? null
@@ -2507,7 +2551,7 @@ const make = Effect.gen(function* () {
               if (!hostSettings.kinSessionCarry && shadowDecision.carry && hasCursor)
                 yield* changesFor(claimed, facts, cursor, cursorChat).pipe(
                   Effect.flatMap((changes) =>
-                    changes === undefined
+                    changes?._tag !== "ready"
                       ? Effect.void
                       : deltaStats(changes, false).pipe(
                           Effect.flatMap(
@@ -2524,18 +2568,24 @@ const make = Effect.gen(function* () {
                   ),
                   Effect.forkIn(scope),
                 );
-              return { text, freshContext: sent === "fresh", beside };
+              return { text, freshContext: sent === "fresh", beside, seen };
             }).pipe(
               provideSql,
               Effect.catchCause((cause) =>
                 Effect.logWarning("Kin session carry shadow recording failed", {
                   wakeupId,
                   cause,
-                }).pipe(Effect.as({ text: full, freshContext: true, beside: undefined })),
+                }).pipe(
+                  Effect.as({ text: full, freshContext: true, beside: undefined, seen: undefined }),
+                ),
               ),
             );
             if (ownerClaude && built !== undefined && (taken === undefined || !send.freshContext))
-              snapshot = { sections: built.sections, index: built.index };
+              snapshot = {
+                sections: built.sections,
+                index: built.index,
+                ...(send.seen === undefined ? {} : { seen: send.seen }),
+              };
             const { text, attachments, fileShown } =
               legacyContent ??
               (yield* turnContent.prepare({

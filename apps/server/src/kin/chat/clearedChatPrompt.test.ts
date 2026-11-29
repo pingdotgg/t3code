@@ -42,6 +42,7 @@ const memory = Layer.succeed(
     historyGeneration: () => Effect.die("Unused"),
     items: () => Effect.die("Unused"),
     snapshotItems: () => Effect.die("Unused"),
+    standingChange: () => Effect.die("Unused"),
     readPromptSnapshot: () =>
       Effect.succeed({
         rules: "Invented rules",

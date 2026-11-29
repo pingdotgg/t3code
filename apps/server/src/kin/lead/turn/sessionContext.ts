@@ -2,6 +2,7 @@ import type { KinWakeupId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { SessionDefinitions } from "../sessionDefinitions.ts";
 
 type PreparedContext = {
   readonly standing?: string;
@@ -11,6 +12,7 @@ type PreparedContext = {
 export interface SessionSnapshot {
   readonly wakeupId: KinWakeupId;
   readonly sections: Readonly<Record<string, string>>;
+  readonly seen?: SessionDefinitions;
   readonly index: string;
   readonly chatSeq: number;
   readonly chatChangeSeq: number;

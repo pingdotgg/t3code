@@ -5,13 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  CARRY_LIFETIME_MS,
-  type CarryFacts,
-  carryFacts,
-  decideCarry,
-  fingerprintPrompt,
-} from "./sessionCarry.ts";
+import { CARRY_LIFETIME_MS, type CarryFacts, carryFacts, decideCarry } from "./sessionCarry.ts";
 import { agentId, harness, orgId, seedCarry, selection, wake } from "./WakeupRunner.testkit.ts";
 import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
 
@@ -31,13 +25,7 @@ const clean: CarryFacts = {
   sameToolList: true,
   sameLead: true,
   sameMembers: true,
-  sameLists: true,
-  sameBudgets: true,
-  sameRecipes: true,
-  sameZone: true,
   paused: false,
-  sameStanding: true,
-  indexLinesChanged: 40,
   missed: false,
 };
 
@@ -59,11 +47,8 @@ describe("decides carry only when every condition holds", () => {
     ["instructions", { sameInstructions: false, sameToolList: false }],
     ["tool_list", { sameToolList: false, sameLead: false }],
     ["lead", { sameLead: false, sameMembers: false }],
-    ["members", { sameMembers: false, sameLists: false }],
-    ["lists", { sameLists: false, paused: true }],
-    ["paused", { paused: true, sameStanding: false }],
-    ["standing", { sameStanding: false, indexLinesChanged: 41 }],
-    ["index", { indexLinesChanged: 41, missed: true }],
+    ["members", { sameMembers: false, paused: true }],
+    ["paused", { paused: true, missed: true }],
     ["missed", { missed: true }],
   ] satisfies ReadonlyArray<readonly [string, Partial<CarryFacts>]>)(
     "%s wins over later failures",
@@ -105,19 +90,6 @@ describe("decides carry only when every condition holds", () => {
     expect(decideCarry(clean)).toEqual({ carry: true });
   });
 });
-
-effectIt.effect("starts fresh when budgets, recipes or the owner time zone changes", () =>
-  Effect.sync(() => {
-    const unchanged = { ...clean, sameBudgets: true, sameRecipes: true, sameZone: true };
-    for (const [key, reason] of [
-      ["sameBudgets", "budgets"],
-      ["sameRecipes", "recipes"],
-      ["sameZone", "zone"],
-    ] as const) {
-      expect(decideCarry({ ...unchanged, [key]: false })).toEqual({ carry: false, reason });
-    }
-  }),
-);
 
 effectIt.effect("size wins over boot and accepts the inclusive limit", () =>
   Effect.sync(() => {
@@ -164,7 +136,6 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
       instructionsSha: null,
       bootId: "fixture",
       toolListSha: null,
-      prompt: fingerprintPrompt([], undefined),
       enabled: false,
       now,
       wallNow: now,

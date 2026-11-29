@@ -16,8 +16,6 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { KinWorkspace } from "../gendocs/workspace.ts";
-import { unsetOwnerZone } from "../work/recordRows.ts";
 import { SHARED_THREAD_PREFIX, turnChat } from "./Audience.ts";
 import { outsideRead } from "./OutsideContent.ts";
 import { BILLS_THREAD_PREFIX } from "./billsOnly.ts";
@@ -43,19 +41,12 @@ export interface CarryFacts {
   readonly sameToolList: boolean;
   readonly sameLead: boolean;
   readonly sameMembers: boolean;
-  readonly sameLists: boolean;
-  readonly sameBudgets: boolean;
-  readonly sameRecipes: boolean;
-  readonly sameZone: boolean;
   readonly paused: boolean;
-  readonly sameStanding: boolean;
-  readonly indexLinesChanged: number;
   readonly missed: boolean;
 }
 
 // Queue 80: the longest gap with at least 97.5% cache reads, minus five minutes, capped at 55.
 export const CARRY_LIFETIME_MS = 49 * 60_000;
-const CARRY_INDEX_LINES = 40;
 
 const expired = (gap: number | null) =>
   gap === null || !Number.isFinite(gap) || gap < 0 || gap > CARRY_LIFETIME_MS;
@@ -93,23 +84,11 @@ export function decideCarry(facts: CarryFacts) {
                               ? "lead"
                               : !facts.sameMembers
                                 ? "members"
-                                : !facts.sameLists
-                                  ? "lists"
-                                  : !facts.sameBudgets
-                                    ? "budgets"
-                                    : !facts.sameRecipes
-                                      ? "recipes"
-                                      : !facts.sameZone
-                                        ? "zone"
-                                        : facts.paused
-                                          ? "paused"
-                                          : !facts.sameStanding
-                                            ? "standing"
-                                            : facts.indexLinesChanged > CARRY_INDEX_LINES
-                                              ? "index"
-                                              : facts.missed
-                                                ? "missed"
-                                                : undefined;
+                                : facts.paused
+                                  ? "paused"
+                                  : facts.missed
+                                    ? "missed"
+                                    : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   return facts.compactedSince
     ? { carry: true as const, refill: true as const }
@@ -143,15 +122,9 @@ const Fingerprint = Schema.Struct({
   instructions: Schema.NullOr(Schema.String),
   lead: Schema.String,
   members: Schema.String,
-  lists: Schema.optional(Schema.NullOr(Schema.String)),
-  budgets: Schema.optional(Schema.NullOr(Schema.String)),
-  recipes: Schema.optional(Schema.NullOr(Schema.String)),
-  zone: Schema.optional(Schema.String),
-  standing: Schema.NullOr(Schema.String),
   stop: Schema.Number,
 });
 const decodeFingerprint = Schema.decodeUnknownOption(Schema.fromJsonString(Fingerprint));
-const decodeIndex = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CarryStamp = Schema.Struct({
   ageClock: Schema.optional(Schema.Number),
   bootId: Schema.String,
@@ -200,13 +173,6 @@ export const fingerprintPrompt = (
           .map(digest),
 });
 
-function changedLines(before: ReadonlyArray<string>, after: ReadonlyArray<string>) {
-  const counts = new Map<string, number>();
-  for (const line of before) counts.set(line, (counts.get(line) ?? 0) + 1);
-  for (const line of after) counts.set(line, (counts.get(line) ?? 0) - 1);
-  return Iterator.from(counts.values()).reduce((total, count) => total + Math.abs(count), 0);
-}
-
 interface Wakeup {
   readonly orgId: KinOrgId;
   readonly agentId: KinAgentId;
@@ -216,29 +182,6 @@ interface Wakeup {
 
 const FINGERPRINT_ROWS_LIMIT = 1_000;
 const SESSION_HISTORY_LIMIT = 1_000;
-
-const recipeFingerprint = Effect.fn("KinSessionCarry.recipeFingerprint")(function* (
-  orgId: KinOrgId,
-  enabled: boolean,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const defaults = yield* sql`SELECT * FROM kin_recipe_defaults WHERE org_id = ${orgId}
-    ORDER BY list LIMIT ${FINGERPRINT_ROWS_LIMIT + 1}`;
-  const labels = yield* sql`SELECT * FROM kin_recipe_labels WHERE org_id = ${orgId}
-    ORDER BY recipe, commit_sha LIMIT ${FINGERPRINT_ROWS_LIMIT + 1}`;
-  const baselines =
-    yield* sql`SELECT * FROM kin_recipe_label_baselines WHERE org_id = ${orgId} LIMIT 1`;
-  if (defaults.length > FINGERPRINT_ROWS_LIMIT || labels.length > FINGERPRINT_ROWS_LIMIT)
-    return null;
-  // Opening the document workspace can seed it. While carry is off, stamp only the SQL metadata.
-  if (!enabled) return fingerprintJson([null, defaults, labels, baselines]);
-  const workspace = yield* Effect.serviceOption(KinWorkspace);
-  if (Option.isNone(workspace)) return null;
-  const catalog = yield* workspace.value.recipes(orgId).pipe(Effect.option);
-  return Option.isNone(catalog)
-    ? null
-    : fingerprintJson([catalog.value, defaults, labels, baselines]);
-});
 
 export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   wakeup: Wakeup,
@@ -250,7 +193,6 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly instructionsSha: string | null;
     readonly bootId: string;
     readonly toolListSha: string | null;
-    readonly prompt: PromptFingerprint;
     readonly enabled: boolean;
     readonly now: number;
     readonly wallNow: number;
@@ -283,18 +225,6 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     SELECT member_id, principal_kind, person_id, agent_id, role, joined_at
     FROM kin_chat_members WHERE org_id = ${orgId} AND chat_id = ${chat} AND left_at IS NULL
     ORDER BY member_id LIMIT ${FINGERPRINT_ROWS_LIMIT + 1}`;
-  const lists = yield* sql`
-    SELECT register_id, name, definition_json, archived_at FROM kin_registers
-    WHERE org_id = ${orgId} ORDER BY register_id LIMIT ${FINGERPRINT_ROWS_LIMIT + 1}`;
-  const budgets = yield* sql`SELECT * FROM kin_money_budgets
-    WHERE org_id = ${orgId} ORDER BY budget_id LIMIT ${FINGERPRINT_ROWS_LIMIT + 1}`;
-  const recipes = yield* recipeFingerprint(
-    orgId,
-    input.enabled && input.ownerThread && input.driver === "claudeAgent",
-  );
-  // oxlint-disable-next-line t3code/kin-zoned-time -- fingerprint the stored owner-zone setting
-  const [zone] = yield* sql<{ zone: string }>`SELECT time_zone AS zone FROM kin_trigger_settings
-    WHERE org_id = ${orgId} LIMIT 1`;
   const [stop] = yield* sql<{ paused: number }>`
     SELECT paused FROM kin_org_state WHERE org_id = ${orgId} LIMIT 1`;
   const fingerprint = {
@@ -303,11 +233,6 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     instructions: input.instructionsSha,
     lead: fingerprintJson(lead ?? null),
     members: fingerprintJson(members),
-    lists: lists.length > FINGERPRINT_ROWS_LIMIT ? null : fingerprintJson(lists),
-    budgets: budgets.length > FINGERPRINT_ROWS_LIMIT ? null : fingerprintJson(budgets),
-    recipes,
-    zone: fingerprintJson(zone?.zone ?? unsetOwnerZone()),
-    standing: input.prompt.standing,
     stop: input.stopRevision,
   };
   // Even a released or unstamped wake may already have sent text to the provider.
@@ -318,13 +243,12 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     startedAt: number;
     stamp: string | null;
     fingerprint: string | null;
-    promptIndex: string | null;
     providerThreadId: string | null;
     aborted: number;
     ended: number;
   }>`
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
-      w.standing_key AS fingerprint, w.prompt_index AS "promptIndex", w.started_at AS "startedAt",
+      w.standing_key AS fingerprint, w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
       w.aborted_at IS NOT NULL AS aborted,
       CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT NULL
@@ -346,7 +270,6 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       ? cursor
       : undefined;
   const priorFingerprint = Option.getOrUndefined(decodeFingerprint(previous?.fingerprint));
-  const priorIndex = Option.getOrUndefined(decodeIndex(previous?.promptIndex));
   const sessionStart = prior?.sessionStart;
   const [adoptedInSession] =
     wakeup.runId == null || previous?.providerThreadId == null
@@ -484,17 +407,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     sameLead: lead !== undefined && fingerprint.lead === priorFingerprint?.lead,
     sameMembers:
       members.length <= FINGERPRINT_ROWS_LIMIT && fingerprint.members === priorFingerprint?.members,
-    sameLists: fingerprint.lists !== null && fingerprint.lists === priorFingerprint?.lists,
-    sameBudgets: fingerprint.budgets !== null && fingerprint.budgets === priorFingerprint?.budgets,
-    sameRecipes: fingerprint.recipes !== null && fingerprint.recipes === priorFingerprint?.recipes,
-    sameZone: fingerprint.zone === priorFingerprint?.zone,
     paused: stop?.paused === 1 || fingerprint.stop !== priorFingerprint?.stop,
-    sameStanding:
-      fingerprint.standing !== null && fingerprint.standing === priorFingerprint?.standing,
-    indexLinesChanged:
-      input.prompt.index === null || priorIndex === undefined
-        ? CARRY_INDEX_LINES + 1
-        : changedLines(priorIndex, input.prompt.index),
     missed: prior?.missed === true,
   } satisfies CarryFacts;
   return {
