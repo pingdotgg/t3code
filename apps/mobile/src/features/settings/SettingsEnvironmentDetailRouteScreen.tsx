@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -19,11 +20,14 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { useDeadlinePassed } from "../../lib/clock";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m } from "../../i18n/messages";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -453,6 +457,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   );
 }
 
+const COPY_FEEDBACK_DURATION_MS = 1200;
+
 function ProviderInstallCommand({
   provider,
   platform,
@@ -460,10 +466,43 @@ function ProviderInstallCommand({
   readonly provider: ServerProvider;
   readonly platform: ExecutionEnvironmentPlatformOs;
 }) {
+  const gt = useGT();
+  const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
+  const copyFeedbackEnded = useDeadlinePassed(
+    copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
+  );
+  const copied = copiedAtMs !== null && !copyFeedbackEnded;
   const command = resolveProviderInstallCommand(provider, platform);
-  return command ? (
-    <Text selectable className="font-mono text-sm text-foreground">
-      {command}
-    </Text>
-  ) : null;
+  if (!command) return null;
+  const providerName = resolveProviderInstanceDisplayName(provider);
+
+  return (
+    <View className="mt-1 flex-row items-center gap-2 rounded-xl border border-input-border bg-input py-1.5 pr-1 pl-3">
+      <Text selectable className="min-w-0 flex-1 font-mono text-sm text-foreground">
+        {command}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          copied
+            ? gt("Copied install command for {provider}", { provider: providerName })
+            : gt("Copy install command for {provider}", { provider: providerName })
+        }
+        className="items-center justify-center rounded-lg active:bg-subtle"
+        style={{ width: 48, height: 48 }}
+        onPress={() => {
+          void tryCopyTextWithHaptic(command, { target: "command" }).then((ok) => {
+            if (ok) setCopiedAtMs(Date.now());
+          });
+        }}
+      >
+        <SymbolView
+          name={copied ? "checkmark" : "doc.on.doc"}
+          size={18}
+          tintColorClassName={copied ? "accent-foreground" : "accent-icon-muted"}
+          type="monochrome"
+        />
+      </Pressable>
+    </View>
+  );
 }

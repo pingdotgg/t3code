@@ -5818,5 +5818,7 @@
   "7385ca17ce898a69": "Subagentes en ejecución",
   "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "0d42104c6921fb4a": "Una línea",
-  "c799f2ecb8c6429a": "Ajustar a dos líneas"
+  "c799f2ecb8c6429a": "Ajustar a dos líneas",
+  "1871fc45c9444d0a": "Copiar comando de instalación de {provider}",
+  "d1a750ab347d7816": "Comando de instalación de {provider} copiado"
 }
