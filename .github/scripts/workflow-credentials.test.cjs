@@ -35,7 +35,10 @@ const runsProjectCode = (block) =>
 test("npm publishing uses provenance without checking out project code", () => {
   const publish = jobs("workflows/release.yml").publish_npm;
   assert.match(publish, /^ {6}id-token: write$/m);
-  assert.match(publish, /NPM_TOKEN: \$\{\{ secrets\.NPM_TOKEN \}\}/);
+  assert.match(publish, /actions\/setup-node@/);
+  assert.match(publish, /node-version: "24"/);
+  assert.match(publish, /package-manager-cache: false/);
+  assert.doesNotMatch(publish, /NPM_TOKEN|secrets\./);
   assert.doesNotMatch(publish, /actions\/checkout/);
 });
 

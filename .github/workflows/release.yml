@@ -321,18 +321,19 @@ jobs:
           name: npm-launcher
           path: npm-packages
 
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
       - name: Publish launcher
         shell: bash
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ -z "$NPM_TOKEN" ]]; then
-            echo "NPM_TOKEN is missing. Add a granular npm token with publish permission and 2FA bypass." >&2
-            exit 1
-          fi
-          npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          npm --version
           if npm view simplycode@"$VERSION" version >/dev/null 2>&1; then
             echo "simplycode@$VERSION is already published; skipping npm publish."
           elif ! npm publish --access public --tag latest --provenance ./npm-packages/simplycode.tgz; then

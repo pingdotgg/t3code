@@ -31,12 +31,13 @@ release pipeline yet.
 
 ## npm credentials
 
-Until npm Trusted Publishing is configured for the existing package, the workflow
-needs an `NPM_TOKEN` repository secret. Use a granular npm access token with
-**Read and write (publish and stage)** permission, permission to create the
-`simplycode` package, and **Bypass 2FA** enabled. Use a short expiration. After
-the first successful publish, configure npm Trusted Publishing for
-`.github/workflows/release.yml` and remove the token.
+npm publishing uses Trusted Publishing (OIDC): the `publish_npm` job of
+`.github/workflows/release.yml` in `kodji7202-code/simplycode` holds
+`id-token: write` and runs `npm publish --provenance` without any long-lived
+token, so no `NPM_TOKEN` repository secret is required (or read). This requires
+`npm publish` to be enabled in the `simplycode` package's Trusted Publisher
+configuration on npmjs.com, naming the `kodji7202-code/simplycode` repository
+and the `.github/workflows/release.yml` workflow file.
 
 ## Cloud configuration
 

@@ -431,8 +431,8 @@ describe("pullRequestProjectChoices", () => {
 
   it("lists each repository once per environment that serves pull requests", () => {
     expect(choices(() => true)).toEqual([
-      { id: "main", environmentId: desktop, title: "t3code · desktop" },
-      { id: "main", environmentId: laptop, title: "t3code · laptop" },
+      { id: "main", environmentId: desktop, title: "simplycode · desktop" },
+      { id: "main", environmentId: laptop, title: "simplycode · laptop" },
     ]);
     expect(choices((environmentId) => environmentId === desktop)).toEqual([
       { id: "main", environmentId: desktop, title: "simplycode" },
@@ -442,8 +442,8 @@ describe("pullRequestProjectChoices", () => {
   it("keeps the saved scope when its environment stops serving or has not loaded", () => {
     const scope = { projectId: "worktree", projectEnvironmentId: laptop };
     expect(choices((environmentId) => environmentId === desktop, scope)).toEqual([
-      { id: "main", environmentId: desktop, title: "t3code · desktop" },
-      { id: "worktree", environmentId: laptop, title: "t3code · laptop" },
+      { id: "main", environmentId: desktop, title: "simplycode · desktop" },
+      { id: "worktree", environmentId: laptop, title: "simplycode · laptop" },
     ]);
     expect(choices(() => false, scope)).toEqual([
       { id: "worktree", environmentId: laptop, title: "simplycode" },

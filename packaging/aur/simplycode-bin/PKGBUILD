@@ -5,7 +5,7 @@ pkgver=0.1.7
 pkgrel=1
 pkgdesc='Desktop control surface for local coding agents'
 arch=('x86_64' 'aarch64')
-url='https://github.com/pingdotgg/simplycode'
+url='https://github.com/kodji7202-code/simplycode'
 license=('MIT')
 depends=(
   'alsa-lib'
@@ -46,11 +46,11 @@ options=('!debug' '!strip')
 _appimage="SimplyCode-${pkgver}-${CARCH/aarch64/arm64}.AppImage"
 _asset_x86_64="SimplyCode-0.1.7-x86_64.AppImage"
 _asset_aarch64="SimplyCode-0.1.7-arm64.AppImage"
-source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/pingdotgg/simplycode/v${pkgver}/LICENSE")
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/kodji7202-code/simplycode/v${pkgver}/LICENSE")
 sha256sums=('935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43') # upstream license
-source_x86_64=("SimplyCode-${pkgver}-x86_64.AppImage::https://github.com/pingdotgg/simplycode/releases/download/v${pkgver}/$_asset_x86_64")
+source_x86_64=("SimplyCode-${pkgver}-x86_64.AppImage::https://github.com/kodji7202-code/simplycode/releases/download/v${pkgver}/$_asset_x86_64")
 sha256sums_x86_64=('faaee4094dca1276057840a1a45a6b2d00d7418afbf5735f75a7503b774e63d1')
-source_aarch64=("SimplyCode-${pkgver}-arm64.AppImage::https://github.com/pingdotgg/simplycode/releases/download/v${pkgver}/$_asset_aarch64")
+source_aarch64=("SimplyCode-${pkgver}-arm64.AppImage::https://github.com/kodji7202-code/simplycode/releases/download/v${pkgver}/$_asset_aarch64")
 sha256sums_aarch64=('4445beffacf96da3be2c81c280222020e3b2623579e3364b10f44e84bfd1e3c2')
 
 prepare() {

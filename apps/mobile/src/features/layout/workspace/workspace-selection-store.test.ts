@@ -69,7 +69,7 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
   const url = await launchWorkspaceURL();
   expect(url).not.toBeNull();
 
-  const state = getStateFromPath(url!.replace(/^t3code-dev:\/\//, ""), {
+  const state = getStateFromPath(url!.replace(/^simplycode-dev:\/\//, ""), {
     screens: { Thread: "threads/:environmentId/:threadId" },
   });
 
