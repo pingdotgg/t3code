@@ -115,6 +115,8 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
     const mac = isMacPlatform(navigator.platform);
     if (event.key.toLowerCase() !== "s" || !(mac ? event.metaKey : event.ctrlKey)) return;
     event.preventDefault();
+    // A held key repeats; only a fresh press is the owner's Save, never one over unseen rules.
+    if (event.repeat) return;
     void save();
   };
   return (

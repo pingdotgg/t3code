@@ -125,7 +125,20 @@ describe("Settings → Standing rules", () => {
     await expect
       .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.yours }))
       .toHaveValue("Invented rule: mine.\n");
-    // Nothing went again on its own.
+    // Nothing went again on its own, not even a held Cmd/Ctrl+S repeating over the current rules.
+    expect(host.saves).toHaveLength(1);
+    page
+      .getByRole("textbox", { name: KIN_RULES_COPY.stale.yours })
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "s",
+          metaKey: true,
+          ctrlKey: true,
+          repeat: true,
+          bubbles: true,
+        }),
+      );
     expect(host.saves).toHaveLength(1);
     await userEvent.click(saveButton());
     await expect.element(page.getByText(KIN_RULES_COPY.saved)).toBeVisible();
