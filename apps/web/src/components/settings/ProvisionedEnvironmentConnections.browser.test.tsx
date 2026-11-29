@@ -17,8 +17,22 @@ const state = vi.hoisted(() => ({
   restore: vi.fn(),
   confirm: vi.fn(),
   forget: vi.fn(),
+  removeSaved: vi.fn(),
+  saved: new Map<string, unknown>(),
+  forgotten: new Set<string>(),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ environmentControl: true }) }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => ({ environmentControl: true, entries: state.saved }),
+}));
+vi.mock("../../cloud/forgottenProvisions", () => ({
+  forgottenProvisions: {
+    ids: () => state.forgotten,
+    forget: (requestId: string) => (state.forgotten = new Set(state.forgotten).add(requestId)),
+  },
+}));
+vi.mock("../../connection/catalog", () => ({
+  environmentCatalog: { remove: "removeSaved", catalogValueAtom: "catalog" },
+}));
 vi.mock("../../cloud/provisionedSandboxLeases", () => ({
   forgetProvisionedSandbox: (...args: unknown[]) => state.forget(...args),
 }));
@@ -55,7 +69,9 @@ vi.mock("../../state/use-atom-command", () => ({
         ? state.keep
         : command === "restore"
           ? state.restore
-          : state.dispose,
+          : command === "removeSaved"
+            ? state.removeSaved
+            : state.dispose,
 }));
 vi.mock("../ui/button", () => ({
   Button: (props: ComponentProps<"button">) => <button {...props} />,
@@ -81,6 +97,9 @@ function setup() {
   vi.clearAllMocks();
   state.rows = [machine("active")];
   state.title = null;
+  state.saved = new Map();
+  state.forgotten = new Set();
+  state.removeSaved.mockResolvedValue(AsyncResult.success(undefined));
   state.resume.mockResolvedValue(AsyncResult.success({ kind: "resumed" }));
   state.dispose.mockResolvedValue(AsyncResult.success({ kind: "disposed" }));
   state.keep.mockResolvedValue(AsyncResult.success({ kind: "updated" }));
@@ -213,11 +232,29 @@ it("shows until when a deleted machine can be restored, and restores it through 
   await using screen = await mount();
   const view = screen.container;
   expect(paragraphs(view)).toContain("proof/repo · E2B · Deleted · Restorable until Mar 31");
-  expect(buttons(view)).toEqual(["Refresh", "Restore"]);
+  expect(buttons(view)).toEqual(["Refresh", "Restore", "Remove"]);
   await click(view, "Restore");
   expect(state.restore).toHaveBeenCalledWith({
     environmentId: "host",
     input: { leaseId: "11111111-1111-4111-a111-111111111112" },
   });
   expect(state.refresh).toHaveBeenCalledTimes(2);
+});
+
+it("removes a deleted machine from this device once confirmed, and keeps it gone", async () => {
+  setup();
+  state.rows = [machine("disposed")];
+  state.saved = new Map([["box", {}]]);
+  state.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await using screen = await mount();
+  const view = screen.container;
+  expect(buttons(view)).toEqual(["Refresh", "Remove"]);
+  await click(view, "Remove");
+  expect(state.removeSaved).not.toHaveBeenCalled();
+  await click(view, "Remove");
+  expect(state.removeSaved).toHaveBeenCalledWith("box");
+  expect(state.forget).toHaveBeenCalledWith({ environmentId: "box", threadId: "existing-thread" });
+  expect(state.forgotten.has("11111111-1111-4111-a111-111111111111")).toBe(true);
+  expect(buttons(view)).toEqual([]);
+  expect(state.dispose).not.toHaveBeenCalled();
 });

@@ -38,6 +38,7 @@ describe("presentProvisionedEnvironment", () => {
       tone: "muted",
       cleanupAction: null,
       restorable: false,
+      forgettable: false,
     });
   });
 
@@ -117,10 +118,12 @@ describe("presentProvisionedEnvironment", () => {
     expect(deleted("2026-03-31T12:00:00.000Z")).toMatchObject({
       status: "Deleted · Restorable until Mar 31",
       restorable: true,
+      forgettable: true,
     });
     expect(deleted("2026-03-01T11:00:00.000Z")).toMatchObject({
       status: "Deleted",
       restorable: false,
+      forgettable: true,
     });
   });
 });

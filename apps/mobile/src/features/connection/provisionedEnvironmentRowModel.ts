@@ -20,6 +20,8 @@ export interface ProvisionedEnvironmentPresentation {
   readonly cleanupAction: "keep" | "allow" | null;
   /** A deleted machine its host can still bring back. */
   readonly restorable: boolean;
+  /** A deleted machine this device can stop listing. */
+  readonly forgettable: boolean;
 }
 
 const LIFECYCLE_LABELS: Record<DiscoveredProvisionedEnvironment["lifecycle"], string> = {
@@ -53,5 +55,6 @@ export function presentProvisionedEnvironment(input: {
     tone: action.kind === "failed" ? "danger" : "muted",
     cleanupAction: cleanup?.action ?? null,
     restorable: restorable !== null,
+    forgettable: environment.lifecycle === "disposed",
   };
 }
