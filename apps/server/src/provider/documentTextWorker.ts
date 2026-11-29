@@ -6,6 +6,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputStripHyperlinks } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -1301,12 +1302,13 @@ function* notebook(source: string): Generator<TextPart, void> {
         if (typeof line === "string") yield line;
       }
   }
+  // Node's VT stripper leaves part of an OSC 8 URL that contains parentheses.
+  const plainText = (text: string) =>
+    NodeUtil.stripVTControlCharacters(terminalOutputStripHyperlinks(text));
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
     const text = [...lines(value)].join("");
-    return stream
-      ? notebookStreamText(text, NodeUtil.stripVTControlCharacters)
-      : NodeUtil.stripVTControlCharacters(text);
+    return stream ? notebookStreamText(text, plainText) : plainText(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
@@ -1341,7 +1343,7 @@ function* notebook(source: string): Generator<TextPart, void> {
         yield "\n";
         if ("traceback" in output)
           for (const line of lines(output.traceback)) {
-            yield NodeUtil.stripVTControlCharacters(line);
+            yield plainText(line);
             yield "\n";
           }
       }

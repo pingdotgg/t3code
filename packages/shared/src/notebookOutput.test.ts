@@ -40,3 +40,18 @@ it("bounds cursor padding across many short notebook lines", () => {
       .map((line) => line.trimStart()),
   ).toEqual(Array.from({ length: 200 }, () => ["b", "c"]).flat());
 });
+
+it.each([
+  ["\u001b]8;;https://example.com\u001b\\visible label\u001b]8;;\u001b\\", "visible label"],
+  ["a \u001b]8;id=1;https://example.com\u0007link\u001b]8;;\u0007 b\nnext", "a link b\nnext"],
+])("hides OSC 8 hyperlink wrappers in a notebook stream (%#)", (input, expected) => {
+  expect(notebookStreamText(input)).toBe(expected);
+});
+
+it("keeps text after an OSC 8 opener cancelled before its terminator", () => {
+  const output = notebookStreamText(
+    "\u001b]8;;https://a.test\u0018label\u001b]8;;\u001b\\\n\u001b]8;;https://b.test\nnext\u0007",
+  );
+  expect(output).toContain("label");
+  expect(output).toContain("next");
+});
