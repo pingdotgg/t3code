@@ -391,7 +391,7 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.effect("delegates every agent scope so rootless containers can manage their cgroups", () =>
+  it.effect("delegates every agent scope and launches it without a polkit agent", () =>
     withFakeSystemd(({ scope }) =>
       Effect.gen(function* () {
         const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
@@ -404,6 +404,7 @@ describe("AgentScope service", () => {
         });
         for (const launch of [agent, codex, terminal]) {
           expect(launch.args).toContain("--property=Delegate=yes");
+          expect(launch.args).toContain("--no-ask-password");
         }
       }),
     ),
