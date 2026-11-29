@@ -416,4 +416,20 @@ export const make = Effect.gen(function* () {
   return AnalyticsService.of({ record, flush, recordOwners });
 });
 
-export const layer = Layer.effect(AnalyticsService, make);
+/**
+ * The upstream implementation. Not wired into the server in rocc; kept so the diff
+ * against upstream stays small and the original tests still exercise it.
+ */
+export const liveLayer = Layer.effect(AnalyticsService, make);
+
+// ROCC_TELEMETRY_STUB: rocc never sends product analytics. The server provides this no-op
+// layer: no network, no file writes, no install/anonymous id. Do not remove (see
+// scripts/rocc-telemetry-guard.sh).
+export const layer = Layer.succeed(
+  AnalyticsService,
+  AnalyticsService.of({
+    record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
+    flush: Effect.void,
+    recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
+  }),
+);
