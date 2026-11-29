@@ -70,7 +70,10 @@ export const definition = defineSourceControl({
   repositoryPathHint: "owner/repo",
   // Escaped and plain spellings of one remote must select, and list, the same repository.
   repositorySelector: ({ displayName, owner, name }) =>
-    decodeGitCafePath(displayName || (owner && name ? `${owner}/${name}` : "")) || null,
+    decodeGitCafePath(displayName || (owner && name ? `${owner}/${name}` : ""))?.replace(
+      /\.git$/u,
+      "",
+    ) || null,
   publicHost: "git.cafe",
   publishDescription: "git.cafe",
   publishHost: () => "git.cafe",
