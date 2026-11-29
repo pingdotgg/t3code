@@ -9,11 +9,16 @@ export const NativeWorkspaceModeContext = createContext(false);
  * slot (by route key) instead of on the shared route: a slot's header then never shows options
  * another slot set, and switching tabs has nothing left to update.
  */
+export type WorkspaceSlotOptionsWriter = (routeKey: string, options: object) => void;
 export interface WorkspaceSlotOptions {
   readonly byRoute: ReadonlyMap<string, object>;
-  readonly set: (routeKey: string, options: object) => void;
+  readonly set: WorkspaceSlotOptionsWriter;
 }
 export const WorkspaceSlotOptionsContext = createContext<WorkspaceSlotOptions | null>(null);
+/** Stable writer callback so NativeStackScreenOptions doesn't re-render on every header update. */
+export const WorkspaceSlotOptionsWriterContext = createContext<WorkspaceSlotOptionsWriter | null>(
+  null,
+);
 
 /** A route's options with whatever its screens set within this slot on top. */
 export function slotScreenOptions<Options extends object>(

@@ -7,7 +7,10 @@ import { PaneContext } from "../../components/ui/Pane";
 import { GLASS_HEADER_OPTIONS } from "../../native/glass-header-options";
 import { NativeColumnContent } from "../../native/NativeColumnContent.ios";
 import { V5StackHeader } from "../../native/V5StackHeader.ios";
-import { WorkspaceSlotOptionsContext } from "../../native/v5-workspace-context";
+import {
+  WorkspaceSlotOptionsContext,
+  WorkspaceSlotOptionsWriterContext,
+} from "../../native/v5-workspace-context";
 import {
   InspectorCloseContext,
   useInspectorBarSlot,
@@ -42,16 +45,18 @@ function PaneScreenContent(props: {
   const gt = useGT();
   const { store, slot } = useInspectorBarSlot();
   const content = (
-    <WorkspaceSlotOptionsContext value={slot}>
-      <RenderErrorBoundary
-        resetKeys={props.resetKeys}
-        renderFallback={(fallback) => (
-          <RenderFailureView {...fallback} title={gt("The inspector couldn't be displayed")} />
-        )}
-      >
-        {props.pane.render()}
-      </RenderErrorBoundary>
-    </WorkspaceSlotOptionsContext>
+    <WorkspaceSlotOptionsWriterContext value={slot.set}>
+      <WorkspaceSlotOptionsContext value={slot}>
+        <RenderErrorBoundary
+          resetKeys={props.resetKeys}
+          renderFallback={(fallback) => (
+            <RenderFailureView {...fallback} title={gt("The inspector couldn't be displayed")} />
+          )}
+        >
+          {props.pane.render()}
+        </RenderErrorBoundary>
+      </WorkspaceSlotOptionsContext>
+    </WorkspaceSlotOptionsWriterContext>
   );
   return (
     <InspectorCloseContext value={props.onClose}>
@@ -70,11 +75,12 @@ function PaneScreenContent(props: {
  */
 export function InspectorColumnScreens(props: {
   readonly content: InspectorContent | undefined;
+  readonly visible?: boolean;
   readonly onClose: () => void;
   /** Drawn over the active pane. */
   readonly overlay?: ReactNode;
 }) {
-  const panes = useMountedInspectorPanes(props.content);
+  const panes = useMountedInspectorPanes(props.content, { visible: props.visible });
   return (
     <Split.Inspector>
       <Stack.Host>

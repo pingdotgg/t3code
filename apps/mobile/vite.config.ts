@@ -53,6 +53,7 @@ const reactTests = [
   "src/components/ComposerEditor.ios.test.tsx",
   "src/native/V5StackHeader.ios.test.tsx",
   "src/native/createV5StackNavigator.ios.test.tsx",
+  "src/features/layout/inspector-panes.test.tsx",
   "src/features/layout/useCollapsedSplitColumn.test.tsx",
   "src/native/useRetryingImageSource.test.tsx",
   "src/state/queries.debounce.test.tsx",

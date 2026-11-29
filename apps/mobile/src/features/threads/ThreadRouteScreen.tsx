@@ -620,49 +620,24 @@ function ThreadRouteContent(
     };
     navigation.navigate("ThreadFile", params);
   };
-  const renderGitInspector = () => (
-    <GitOverviewSheet
-      presentation="inspector"
-      route={{ params: { environmentId: environmentId!, threadId: threadId! } }}
-    />
+  const handleSelectInspectorFileEvent = useEffectEvent((path: string) =>
+    handleSelectInspectorFile(path),
   );
-  const renderFilesInspector = () =>
-    selectedThread !== null && selectedThreadCwd !== null ? (
-      <InspectorSheetContext.Consumer>
-        {(closeInspectorSheet) => (
-          <ThreadFileNavigatorPane
-            cwd={selectedThreadCwd}
-            environmentId={selectedThread.environmentId}
-            projectName={selectedThreadProject?.title ?? gt("Files")}
-            selectedPath={null}
-            onSelectFile={(path) =>
-              closeInspectorSheet
-                ? closeInspectorSheet(() => handleSelectInspectorFile(path))
-                : handleSelectInspectorFile(path)
-            }
-          />
-        )}
-      </InspectorSheetContext.Consumer>
-    ) : null;
-  const renderPreviewInspector = () =>
-    previewTarget ? (
-      <ThreadInspectorPreviewWhileVisible
-        target={previewTarget}
-        renderThread={(screen) => <ThreadRouteScreen {...screen} />}
-        onClose={toggleAuxiliaryPane}
-        onOpen={(inspector) => {
-          if (
-            inspector.type === "thread" &&
-            inspector.environmentId === environmentId &&
-            inspector.threadId === threadId
-          ) {
-            toggleAuxiliaryPane();
-            return;
-          }
-          navigation.setParams({ inspector });
-        }}
-      />
-    ) : null;
+  const handleOpenPreviewInspectorEvent = useEffectEvent((inspector: ThreadInspectorTarget) => {
+    if (
+      inspector.type === "thread" &&
+      inspector.environmentId === environmentId &&
+      inspector.threadId === threadId
+    ) {
+      toggleAuxiliaryPane();
+      return;
+    }
+    navigation.setParams({ inspector });
+  });
+  const selectedThreadEnvironmentId = selectedThread?.environmentId ?? null;
+  const selectedProjectTitle = selectedThreadProject?.title ?? null;
+  const { renderInspector: renderRouteInspector } = props;
+  const filesTitleFallback = gt("Files");
   const inspectorContent: InspectorContent | null =
     inspectorMode === null
       ? null
@@ -674,13 +649,53 @@ function ThreadRouteContent(
               ? [
                   {
                     key: "preview",
-                    render: renderPreviewInspector,
+                    render: () =>
+                      previewTarget ? (
+                        <ThreadInspectorPreviewWhileVisible
+                          target={previewTarget}
+                          renderThread={(screen) => <ThreadRouteScreen {...screen} />}
+                          onClose={toggleAuxiliaryPane}
+                          onOpen={handleOpenPreviewInspectorEvent}
+                        />
+                      ) : null,
                   },
                 ]
               : []),
-            { key: "files", render: renderFilesInspector, prewarm: true },
-            { key: "git", render: renderGitInspector, prewarm: true },
-            ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
+            {
+              key: "files",
+              prewarm: true,
+              render: () =>
+                selectedThreadEnvironmentId !== null && selectedThreadCwd !== null ? (
+                  <InspectorSheetContext.Consumer>
+                    {(closeInspectorSheet) => (
+                      <ThreadFileNavigatorPane
+                        cwd={selectedThreadCwd}
+                        environmentId={selectedThreadEnvironmentId}
+                        projectName={selectedProjectTitle ?? filesTitleFallback}
+                        selectedPath={null}
+                        onSelectFile={(path) =>
+                          closeInspectorSheet
+                            ? closeInspectorSheet(() => handleSelectInspectorFileEvent(path))
+                            : handleSelectInspectorFileEvent(path)
+                        }
+                      />
+                    )}
+                  </InspectorSheetContext.Consumer>
+                ) : null,
+            },
+            {
+              key: "git",
+              prewarm: true,
+              render: () => (
+                <GitOverviewSheet
+                  presentation="inspector"
+                  route={{ params: { environmentId: environmentId!, threadId: threadId! } }}
+                />
+              ),
+            },
+            ...(renderRouteInspector !== undefined
+              ? [{ key: "route", render: () => renderRouteInspector() }]
+              : []),
           ],
         };
 

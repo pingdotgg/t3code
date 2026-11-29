@@ -449,6 +449,7 @@ function WorkspaceColumns(
       </Split.Column>
       <InspectorColumnScreens
         content={inspector.content}
+        visible={inspector.visible}
         onClose={hideInspector}
         overlay={
           inspector.visible ? (

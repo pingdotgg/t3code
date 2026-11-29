@@ -1,9 +1,9 @@
-import { act, type ReactNode } from "react";
+import { act, Profiler, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
-import { ThreadScreenBinding, ThreadScreenHost } from "./ThreadScreenHost";
+import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 
 const screen = vi.hoisted(() => ({
   renders: 0,
@@ -100,5 +100,40 @@ describe("ThreadScreenHost", () => {
     expect(sendOnA()).toBe("from a");
     const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
+  });
+
+  it("skips publishing identical fallback content and header", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    const onRender = vi.fn();
+    const header = <h1>Header</h1>;
+    const body = (
+      <Profiler id="fallback" onRender={onRender}>
+        <p>Loading</p>
+      </Profiler>
+    );
+
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <ThreadScreenFallback header={header}>{body}</ThreadScreenFallback>
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(onRender).toHaveBeenCalledTimes(1);
+
+    // Re-rendering the host with the same fallback elements does not republish to the outlet.
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <ThreadScreenFallback header={header}>{body}</ThreadScreenFallback>
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(onRender).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe("HeaderLoading");
   });
 });

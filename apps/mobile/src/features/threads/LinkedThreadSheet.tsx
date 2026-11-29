@@ -16,16 +16,18 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
-import { AppState, Pressable, ScrollView, View } from "react-native";
+import { AppState, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
 import {
@@ -287,12 +289,9 @@ export function LinkedThreadView(props: {
           resolve: m,
           locale,
         });
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  // Follows new items only while the reader is already at the end.
-  const atEnd = useRef(true);
+  const listRef = useRef<LegendListRef>(null);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
-  const lastLayoutHadHistoryError = useRef(false);
   const working = projection !== null && isLinkedThreadWorking(projection);
   const connection = useConnectLinkedEnvironment(target);
   const connectState = connection.state;
@@ -320,6 +319,67 @@ export function LinkedThreadView(props: {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
     }
   };
+  const listData = view === null || projection === null ? [] : feed;
+  const listKey = `${target.viaEnvironmentId}:${target.environmentId}:${target.threadId}`;
+  const renderEntry = useCallback(
+    ({ item }: { readonly item: ThreadFeedEntry }) => (
+      <View className="pb-3">
+        <LinkedThreadEntry entry={item} target={target} />
+      </View>
+    ),
+    [target],
+  );
+  const keyExtractor = useCallback((entry: ThreadFeedEntry) => entry.id, []);
+  const listHeader = useMemo(() => {
+    if (view === null || projection === null || view.thread.historyCursor === null) return null;
+    return (
+      <View className="flex-row flex-wrap justify-center pb-3">
+        <Button
+          size="compact"
+          tone="text"
+          label={gt("Load earlier")}
+          loading={view.history.loading}
+          disabled={view.history.loading}
+          onPress={view.loadEarlier}
+        />
+        {showHistoryError ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            accessibilityRole="alert"
+            className="w-full text-center text-xs text-danger-foreground"
+          >
+            {gt("Could not load earlier turns. Try again.")}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }, [gt, projection, showHistoryError, view]);
+  const listEmpty = useMemo(() => {
+    if (view === null || projection === null) {
+      return failure === null ? (
+        <View className="flex-row items-center gap-2 pt-6">
+          <AppActivityIndicator size="small" />
+          <Text className="text-sm text-foreground-muted">
+            {gt("Reading from {label}…", { label })}
+          </Text>
+        </View>
+      ) : (
+        <FailureCard failure={failure} stale={false} onRetry={retry} />
+      );
+    }
+    return (
+      <Text className="text-sm text-foreground-muted">
+        <T>Nothing in this thread yet.</T>
+      </Text>
+    );
+  }, [failure, gt, label, projection, retry, view]);
+  const listFooter = useMemo(
+    () =>
+      view !== null && projection !== null && failure !== null ? (
+        <FailureCard failure={failure} stale onRetry={retry} />
+      ) : null,
+    [failure, projection, retry, view],
+  );
   return (
     <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
       <ThreadInspectorHeader
@@ -327,74 +387,27 @@ export function LinkedThreadView(props: {
         title={projection?.thread.title || target.title || gt("Thread on {label}", { label })}
       />
       <ScreenContent>
-        <ScrollView
-          ref={scroll}
+        <LegendList
+          ref={listRef}
+          dataKey={listKey}
+          data={listData}
+          renderItem={renderEntry}
+          keyExtractor={keyExtractor}
+          renderScrollComponent={NativeScrollView}
           nestedScrollEnabled
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="gap-3 px-5 pb-3 pt-3"
-          // An earlier page lands above what is being read without moving it.
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          scrollEventThrottle={64}
-          onScroll={({ nativeEvent }) => {
-            const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-            atEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 80;
-          }}
-          onContentSizeChange={() => {
-            // A page error can resize the top of a short feed whose reader is also near the end.
-            const historyErrorChanged = lastLayoutHadHistoryError.current !== showHistoryError;
-            lastLayoutHadHistoryError.current = showHistoryError;
-            if (atEnd.current && !historyErrorChanged) {
-              scroll.current?.scrollToEnd({ animated: false });
-            }
-          }}
-        >
-          {view === null || projection === null ? (
-            failure === null ? (
-              <View className="flex-row items-center gap-2 pt-6">
-                <AppActivityIndicator size="small" />
-                <Text className="text-sm text-foreground-muted">
-                  {gt("Reading from {label}…", { label })}
-                </Text>
-              </View>
-            ) : (
-              <FailureCard failure={failure} stale={false} onRetry={retry} />
-            )
-          ) : (
-            <>
-              {view.thread.historyCursor !== null ? (
-                <View className="flex-row flex-wrap justify-center">
-                  <Button
-                    size="compact"
-                    tone="text"
-                    label={gt("Load earlier")}
-                    loading={view.history.loading}
-                    disabled={view.history.loading}
-                    onPress={view.loadEarlier}
-                  />
-                  {showHistoryError ? (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      accessibilityRole="alert"
-                      className="w-full text-center text-xs text-danger-foreground"
-                    >
-                      {gt("Could not load earlier turns. Try again.")}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-              {feed.length === 0 ? (
-                <Text className="text-sm text-foreground-muted">
-                  <T>Nothing in this thread yet.</T>
-                </Text>
-              ) : null}
-              {feed.map((entry) => (
-                <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
-              ))}
-              {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
-            </>
-          )}
-        </ScrollView>
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12 }}
+          maintainVisibleContentPosition
+          maintainScrollAtEnd
+          alignItemsAtEnd
+          initialScrollAtEnd
+          drawDistance={300}
+          estimatedItemSize={120}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={listEmpty}
+          ListFooterComponent={listFooter}
+        />
         <View
           className="gap-2 px-3 pt-1.5"
           style={{ paddingBottom: Math.max(insets.bottom, 10) + 6 }}

@@ -10,7 +10,7 @@ import type {
 import { isValidElement, use, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   NativeWorkspaceTabActivityContext,
-  WorkspaceSlotOptionsContext,
+  WorkspaceSlotOptionsWriterContext,
 } from "./v5-workspace-context";
 import type { ColorValue } from "react-native";
 
@@ -170,7 +170,7 @@ function stabilizeOptionFunctions(
  */
 export function useScreenOptionsWriter() {
   const navigation = useNativeStackNavigation();
-  const setSlotOptions = use(WorkspaceSlotOptionsContext)?.set;
+  const setSlotOptions = use(WorkspaceSlotOptionsWriterContext);
   const routeKey = use(NavigationRouteContext)?.key;
   return useMemo(() => {
     if (setSlotOptions && routeKey !== undefined)

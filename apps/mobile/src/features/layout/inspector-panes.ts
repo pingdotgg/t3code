@@ -18,19 +18,32 @@ export interface InspectorContent {
 const PREWARM_DELAY_MS = 350;
 
 /**
- * The panes to keep mounted: every pane opened since the inspector appeared, plus prewarmed ones.
- * A mounted pane keeps its state and scroll position while another is on screen.
+ * The panes to keep mounted: active pane plus prewarmed sibling panes while the inspector is open.
+ * When the inspector closes or switches to a heavy preview (such as a side chat), inactive panes
+ * unmount so hidden files/git trees don't retain subscriptions and shadow nodes.
  */
-export function useMountedInspectorPanes(content: InspectorContent | undefined) {
+export function useMountedInspectorPanes(
+  content: InspectorContent | undefined,
+  options?: { readonly visible?: boolean },
+) {
+  const visible = options?.visible ?? true;
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-  const active = content?.active;
-  const prewarms = content?.panes.filter((pane) => pane.prewarm) ?? [];
-  const prewarmSignature = prewarms.some((pane) => pane.key === active)
-    ? prewarms.map((pane) => pane.key).join("\n")
-    : "";
+  const active = visible ? content?.active : undefined;
+  const prewarms = visible ? (content?.panes.filter((pane) => pane.prewarm) ?? []) : [];
+  const activeIsPrewarmed = prewarms.some((pane) => pane.key === active);
+  const prewarmSignature = activeIsPrewarmed ? prewarms.map((pane) => pane.key).join("\n") : "";
 
-  if (active !== undefined && !opened.has(active)) {
-    setOpened(new Set([...opened, active]));
+  if (!visible) {
+    if (opened.size > 0) setOpened(new Set());
+  } else if (active !== undefined) {
+    if (!activeIsPrewarmed) {
+      // Heavy previews (e.g. side chats) release previously prewarmed files/git subtrees.
+      if (opened.size !== 1 || !opened.has(active)) {
+        setOpened(new Set([active]));
+      }
+    } else if (!opened.has(active)) {
+      setOpened(new Set([...opened, active]));
+    }
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prewarms the other panes on a timer after one opens
@@ -45,5 +58,6 @@ export function useMountedInspectorPanes(content: InspectorContent | undefined) 
     return () => clearTimeout(timeout);
   }, [prewarmSignature]);
 
+  if (!visible) return [];
   return content?.panes.filter((pane) => opened.has(pane.key)) ?? [];
 }

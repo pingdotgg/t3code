@@ -402,15 +402,14 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
 
-// Anchors, the submitted message, follow state and pending scrolls belong to
-// one thread, so the body remounts when the thread changes.
+// Per-thread state resets in place on thread switch so LegendList (via dataKey), ThreadComposer,
+// GlassSurface, and measured column dimensions stay mounted instead of tearing down native trees.
 export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
   return (
     <ThreadDetailBody
-      key={scopedThreadKey(props.environmentId, props.selectedThread.id)}
       {...props}
       statusRequests={statusRequests}
       setStatusRequests={setStatusRequests}
@@ -830,6 +829,14 @@ function ThreadDetailBody(
     };
   })();
   const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const [activeThreadKey, setActiveThreadKey] = useState(selectedThreadKey);
+  if (activeThreadKey !== selectedThreadKey) {
+    setActiveThreadKey(selectedThreadKey);
+    if (anchorMessageId !== null) setAnchorMessageId(null);
+    if (!isAtEnd) setIsAtEnd(true);
+    if (sendingWithKeyboard) setSendingWithKeyboard(false);
+    if (goalCommandPending) setGoalCommandPending(false);
+  }
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -1228,6 +1235,7 @@ function ThreadDetailBody(
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
+    feedTouchStartRef.current = null;
     if (threadScope.current.signal.aborted) threadScope.current = new AbortController();
     const scope = threadScope.current;
     return () => {
@@ -1540,8 +1548,7 @@ function ThreadDetailBody(
             }
           />
           <RenderErrorBoundary
-            key={selectedThreadKey}
-            resetKeys={[props.threadCwd]}
+            resetKeys={[selectedThreadKey, props.threadCwd]}
             renderFallback={(fallback) => (
               <RenderFailureView
                 {...fallback}

@@ -3838,10 +3838,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
+  const [activeFeedThreadKey, setActiveFeedThreadKey] = useState(feedThreadKey);
+  if (activeFeedThreadKey !== feedThreadKey) {
+    setActiveFeedThreadKey(feedThreadKey);
+    if (loadedListKey !== null) setLoadedListKey(null);
+    if (landedListKey !== null) setLandedListKey(null);
+    if (retainedMediaRowId !== null) setRetainedMediaRowId(null);
+    if (disclosureLayout !== null) setDisclosureLayout(null);
+    setInteractionState({
+      copiedRowId: null,
+      expandedWorkGroups: {},
+      expandedWorkRows: {},
+      expandedTurnIds: new Set(),
+      revealedMessageId: null,
+    });
+  }
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const markLanded = (key: string) => {
+    if (landingFallback.current !== null) {
+      clearTimeout(landingFallback.current);
+      landingFallback.current = null;
+    }
+    setLandedListKey(key);
+  };
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -3850,7 +3872,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ready &&
       (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
     ) {
-      setLandedListKey(feedThreadKey);
+      markLanded(feedThreadKey);
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
@@ -3879,16 +3901,37 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       for (const stop of stops) stop();
     };
   }, [listRef, handleMetricsChange]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
-  useEffect(
-    () => () => {
-      if (landingFallback.current !== null) clearTimeout(landingFallback.current);
-    },
-    [],
-  );
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
+  const resetThreadKeyRef = useRef(feedThreadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears per-thread refs and timers when switching threads or unmounting
+  useEffect(() => {
+    if (resetThreadKeyRef.current !== feedThreadKey) {
+      resetThreadKeyRef.current = feedThreadKey;
+      workGroupScrollPositions.clear();
+      headerMaterialVisibleRef.current = false;
+      disclosureMotionRef.current = null;
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
+      if (disclosureMotionTimer.current !== null) {
+        clearTimeout(disclosureMotionTimer.current);
+        disclosureMotionTimer.current = null;
+      }
+      if (copyFeedbackTimeoutRef.current !== null) {
+        clearTimeout(copyFeedbackTimeoutRef.current);
+        copyFeedbackTimeoutRef.current = null;
+      }
+    }
+    return () => {
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
+    };
+  }, [feedThreadKey, workGroupScrollPositions]);
 
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
@@ -3995,11 +4038,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     return new Set(terminalIdsByTurn.values());
   })();
   // An interrupted run unfolds; a run that is no longer latest folds back.
-  const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
-  if (previousLatestRun !== props.latestRun) {
-    setPreviousLatestRun(props.latestRun);
+  const [previousRunThread, setPreviousRunThread] = useState({
+    key: feedThreadKey,
+    run: props.latestRun,
+  });
+  if (previousRunThread.key !== feedThreadKey) {
+    setPreviousRunThread({ key: feedThreadKey, run: props.latestRun });
+  } else if (previousRunThread.run !== props.latestRun) {
+    const previous = previousRunThread.run;
+    setPreviousRunThread({ key: feedThreadKey, run: props.latestRun });
     const latest = props.latestRun;
-    const previous = previousLatestRun;
     if (latest && previous) {
       if (latest.runId !== previous.runId) {
         if (expandedTurnIds.has(previous.runId)) {
@@ -4435,7 +4483,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              if (landingFallback.current !== null) clearTimeout(landingFallback.current);
+              landingFallback.current = setTimeout(() => markLanded(feedThreadKey), 1000);
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}

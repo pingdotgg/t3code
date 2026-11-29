@@ -316,6 +316,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
+  const [activeComposerOwnerKey, setActiveComposerOwnerKey] = useState(composerOwnerKey);
+  if (activeComposerOwnerKey !== composerOwnerKey) {
+    setActiveComposerOwnerKey(composerOwnerKey);
+    if (previewFile !== null) setPreviewFile(null);
+    if (previewVideo !== null) setPreviewVideo(null);
+    if (resumingQueue) setResumingQueue(false);
+  }
   const showResumeAction =
     !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
   const handleResumeQueue = async () => {
