@@ -20,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { PendingUploadOwner } from "../../assets/AttachmentUpload.ts";
 import { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
+import { OUTSIDE_REFUSAL, outsideToolAllowed } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { alsoOnPeople, type AssignNotice, tellPeople } from "./assignNotices.ts";
@@ -387,6 +388,8 @@ export const NoteResult = Schema.Struct({
 /** A lead sets or clears a project's note for every task, as its owner level may. */
 const runNote = Effect.fnUntraced(function* (lead: Lead, input: typeof NoteInput.Type) {
   yield* admitted(lead, "project_note", input);
+  if (!(yield* outsideToolAllowed(lead, "project_note", input)))
+    return yield* new KinChatError({ reason: "not_allowed", message: OUTSIDE_REFUSAL });
   const body = input.note ?? "";
   const written = yield* projectNoteBy(yield* actingFor(lead), {
     orgId: lead.orgId,

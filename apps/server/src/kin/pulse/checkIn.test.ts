@@ -2,6 +2,7 @@ import { assert, describe, expect, it, vi } from "@effect/vitest";
 import {
   KinAgentId,
   KinChatId,
+  KinEvent,
   KinMemoryItemId,
   KinOrgId,
   KinPersonId,
@@ -22,6 +23,7 @@ import * as ArrivalStore from "../arrivals/ArrivalStore.ts";
 import { classify, type ArrivalHeaders } from "../arrivals/classify.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
+import { markOutside, snapshotSource, storedStamp } from "../lead/OutsideContent.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { coveredToday, looseOffsetMs, queueCheckIn } from "./checkIn.ts";
 import { toolAdmitted } from "../lead/SharedTools.ts";
@@ -58,6 +60,7 @@ const MONDAY = Date.UTC(2026, 10, 16);
 const SLOT = MONDAY + 15 * HOUR + 25 * MINUTE;
 const stamp = "2026-10-01T00:00:00.000Z";
 const afternoon = KinMemoryItemId.make("checkin-afternoon");
+const decodeEventJson = Schema.decodeUnknownSync(Schema.fromJsonString(KinEvent));
 
 const layer = KinEventQueue.layer.pipe(
   Layer.provideMerge(KinPersistence.layer),
@@ -522,6 +525,32 @@ describe("pulse check-ins", () => {
       assert.strictEqual(tuesday._tag, "queued");
       assert.notStrictEqual(looseOffsetMs(afternoon, "2026-11-17"), offset);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "a check-in made after reading mail is queued with that read even without new mail",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* record({
+          key: "W-1",
+          list: "work",
+          title: "Invented site copy",
+          dueAt: MONDAY - DAY,
+        });
+        const making = { orgId, wakeupId: "check-in-owner-turn" };
+        yield* markOutside(making, "invented-mail", [{ k: "mail" }]);
+        yield* snapshotSource(making, afternoon);
+        assert.equal((yield* checkIn(SLOT))._tag, "queued");
+        const [event] = yield* pulseEvents;
+        const pulse = decodeEventJson(event!.json);
+        assert(pulse._tag === "pulse");
+        assert.isUndefined(pulse.outside);
+        assert.equal(
+          yield* storedStamp(orgId, pulse.eventId),
+          yield* storedStamp(orgId, `memory-item:${afternoon}`),
+        );
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect.each([

@@ -719,6 +719,8 @@ describe("WakeupRunner", () => {
       const writer = Layer.succeed(
         Writer.MemoryWriter,
         Writer.MemoryWriter.of({
+          stagedDeferral: () => Effect.die("unused"),
+          dropStagedDeferral: () => Effect.die("unused"),
           dreamBase: () => Effect.die("unused"),
           commitDream: () => Effect.die("unused"),
           landDream: () => Effect.die("unused"),
@@ -1432,6 +1434,8 @@ describe("WakeupRunner", () => {
       const writer = Layer.succeed(
         Writer.MemoryWriter,
         Writer.MemoryWriter.of({
+          stagedDeferral: () => Effect.die("unused"),
+          dropStagedDeferral: () => Effect.die("unused"),
           dreamBase: () => Effect.die("unused"),
           commitDream: () => Effect.die("unused"),
           landDream: () => Effect.die("unused"),
@@ -1696,6 +1700,8 @@ describe("WakeupRunner", () => {
               Effect.gen(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 return Writer.MemoryWriter.of({
+                  stagedDeferral: () => Effect.die("unused"),
+                  dropStagedDeferral: () => Effect.die("unused"),
                   stage: () => Effect.die("unused"),
                   dreamBase: () => Effect.die("unused"),
                   commitDream: () => Effect.die("unused"),
