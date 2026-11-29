@@ -60,33 +60,21 @@ const childPath = ({ env, extendEnv }: ChildProcess.CommandOptions) => {
   return value === undefined || !Redacted.isRedacted(value) ? value : Redacted.value(value);
 };
 
-// Linux spawn errnos and their Effect error reasons.
-const spawnErrors = {
-  ENOENT: { reason: "NotFound", errno: -2 },
-  EACCES: { reason: "PermissionDenied", errno: -13 },
-  ENOTDIR: { reason: "BadResource", errno: -20 },
-} as const;
-
-const spawnFailure = (command: ChildProcess.StandardCommand, code: keyof typeof spawnErrors) => {
-  const { reason, errno } = spawnErrors[code];
-  // Node throws ENOTDIR synchronously, without attaching command details to the errno.
-  const syscall = code === "ENOTDIR" ? "spawn" : `spawn ${command.command}`;
+// The spawn error Effect's Node spawner reports when execvp fails with `code`.
+const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "EACCES") => {
+  const syscall = `spawn ${command.command}`;
   return PlatformError.systemError({
-    _tag: reason,
+    _tag: code === "ENOENT" ? "NotFound" : "PermissionDenied",
     module: "ChildProcess",
     method: "spawn",
     pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
     syscall,
     cause: Object.assign(new Error(`${syscall} ${code}`), {
-      errno,
+      errno: code === "ENOENT" ? -2 : -13,
       code,
       syscall,
-      ...(code === "ENOTDIR"
-        ? {}
-        : {
-            path: command.command,
-            spawnargs: command.args.map((arg) => (Redacted.isRedacted(arg) ? "<redacted>" : arg)),
-          }),
+      path: command.command,
+      spawnargs: command.args.map((arg) => (Redacted.isRedacted(arg) ? "<redacted>" : arg)),
     }),
   });
 };
@@ -121,13 +109,12 @@ const findExecutable = Effect.fnUntraced(function* (
   // Joined as text: the kernel resolves `..` after a symlink differently from a normalized path.
   const fromCwd = (path: string) =>
     cwd === undefined || path.startsWith("/") ? path : `${cwd}/${path}`;
-  const explicitPath = command.command.includes("/");
-  const candidates = explicitPath
+  const candidates = command.command.includes("/")
     ? [fromCwd(command.command)]
     : (childPath(command.options) ?? DEFAULT_PATH)
         .split(":")
         .map((entry) => `${fromCwd(entry || ".")}/${command.command}`);
-  let failure: keyof typeof spawnErrors = "ENOENT";
+  let failure: "ENOENT" | "EACCES" | "ENOTDIR" = "ENOENT";
   for (const candidate of candidates) {
     const error = yield* check(
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
@@ -135,9 +122,15 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
     );
     const code = error?.code;
-    // Other errors, including ENOTDIR for explicit paths, are left for env to report.
-    if (code !== "ENOENT" && code !== "EACCES" && (code !== "ENOTDIR" || explicitPath)) return;
+    // Other errors are left for env to report through its exit code.
+    if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
+  }
+  if (failure === "ENOTDIR") {
+    // Node throws synchronously here, and callers recognize ENOTDIR on the defect itself.
+    return yield* Effect.die(
+      Object.assign(new Error("spawn ENOTDIR"), { errno: -20, code: "ENOTDIR", syscall: "spawn" }),
+    );
   }
   return yield* spawnFailure(command, failure);
 });
