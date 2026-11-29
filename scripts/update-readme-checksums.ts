@@ -70,6 +70,9 @@ export function renderChecksumSection(
   entries: ReadonlyArray<ChecksumEntry>,
 ): string {
   const installer = entries.find((entry) => entry.file.endsWith(".exe"));
+  const macDmg =
+    entries.find((entry) => entry.file.endsWith("-arm64.dmg")) ??
+    entries.find((entry) => entry.file.endsWith(".dmg"));
   const rows = entries.map((entry) => `| \`${entry.file}\` | \`${entry.sha256}\` |`).join("\n");
   const lines = [
     `### v${version}`,
@@ -86,6 +89,16 @@ export function renderChecksumSection(
       : "Get-FileHash .\\<downloaded-file> -Algorithm SHA256",
     "```",
     "",
+    ...(macDmg
+      ? [
+          "macOS:",
+          "",
+          "```bash",
+          `grep '${macDmg.file}' SHA256SUMS | shasum -a 256 -c -`,
+          "```",
+          "",
+        ]
+      : []),
     "Linux:",
     "",
     "```bash",

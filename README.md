@@ -10,9 +10,14 @@ SimplyCode is an **unofficial community fork** of [T3 Code](https://github.com/p
 
 ## Public preview install
 
-The first public preview ships a Windows x64 desktop installer and the `simplycode`
-CLI for Windows x64 and Linux x64. macOS, signed installers, and the mobile apps are
-not part of this preview yet.
+The public preview ships a Windows x64 desktop installer, macOS DMGs for Apple
+Silicon (`arm64`) and Intel (`x64`), and the `simplycode` CLI for Windows x64 and
+Linux x64. Signed installers and the mobile apps are not part of this preview yet.
+
+macOS: download the `arm64` DMG for Apple Silicon or the `x64` DMG for Intel from
+[GitHub Releases](https://github.com/kodji7202-code/simplycode/releases), then drag
+SimplyCode to Applications. Because the DMGs are ad-hoc signed rather than notarized,
+the first launch can require **System Settings → Privacy & Security → Open Anyway**.
 
 Windows PowerShell:
 

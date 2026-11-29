@@ -193,12 +193,22 @@ test("the fork release does not deploy hosted web surfaces", () => {
   assert.doesNotMatch(read("workflows/release.yml"), /VERCEL_TOKEN/);
 });
 
+test("the release refuses a version tag that points at another commit", () => {
+  const prepare = jobs("workflows/release.yml").prepare;
+  assert.ok(prepare.includes('gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag"'));
+  assert.ok(prepare.includes('if [[ "$tag_commit" != "$ref" ]]; then'));
+  assert.ok(prepare.includes("Refusing to release $tag"));
+  assert.ok(prepare.includes("Could not verify whether $tag already exists"));
+});
+
 test("macOS release builds use standard runners without signing secrets", () => {
   const mac = jobs("workflows/release.yml").desktop_mac;
   assert.match(mac, /runner: macos-26/);
   assert.match(mac, /target: dmg/);
   assert.match(mac, /arch: \$\{\{ matrix\.arch \}\}/);
   assert.match(mac, /cli_archive: false/);
+  assert.match(mac, /launch_check: \$\{\{ matrix\.launch_check \}\}/);
+  assert.match(mac, /launch_check: true/);
   assert.doesNotMatch(mac, /^ {4}secrets:/m);
   assert.doesNotMatch(mac, /CSC_LINK|APPLE_API|MACOS_PROVISIONING_PROFILE/);
 });

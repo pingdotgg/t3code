@@ -39,6 +39,7 @@ jobs:
         shell: bash
         env:
           RAW_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="${RAW_VERSION#v}"
@@ -46,9 +47,40 @@ jobs:
             echo "SimplyCode preview releases use a plain stable semver (for example 0.1.0); got: $RAW_VERSION" >&2
             exit 1
           fi
+
+          tag="v$version"
+          ref="$GITHUB_SHA"
+          tag_ref_error="$(mktemp)"
+          trap 'rm -f "$tag_ref_error"' EXIT
+          set +e
+          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>"$tag_ref_error")"
+          tag_ref_status=$?
+          set -e
+          if [[ "$tag_ref_status" -ne 0 ]]; then
+            if ! grep -q '(HTTP 404)' "$tag_ref_error"; then
+              cat "$tag_ref_error" >&2
+              echo "Could not verify whether $tag already exists; refusing to release." >&2
+              exit 1
+            fi
+            echo "Tag $tag does not exist yet; it will be created at $ref."
+          else
+            tag_object_sha="$(jq -r '.object.sha' <<<"$tag_ref_json")"
+            tag_object_type="$(jq -r '.object.type' <<<"$tag_ref_json")"
+            tag_commit="$tag_object_sha"
+            if [[ "$tag_object_type" == "tag" ]]; then
+              tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
+            fi
+            if [[ "$tag_commit" != "$ref" ]]; then
+              echo "Refusing to release $tag: the tag already exists at $tag_commit, but this run builds $ref." >&2
+              echo "Choose a version whose tag does not exist yet, or move the tag deliberately before releasing." >&2
+              exit 1
+            fi
+            echo "Tag $tag already exists at this run's commit."
+          fi
+
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   build_bundle:
     name: Build JS bundle
@@ -187,13 +219,15 @@ jobs:
             rust_target: aarch64-apple-darwin
             resource_key: darwin-arm64
             save_pnpm_store: false
+            launch_check: true
           - arch: x64
             rust_target: x86_64-apple-darwin
             resource_key: darwin-x64
             save_pnpm_store: true
+            launch_check: false
     uses: ./.github/workflows/release-desktop.yml
-    # No secrets block: release-desktop receives no Apple signing or notarization
-    # credentials, so its unsigned path also scrubs CSC/APPLE variables.
+    # No secrets block: release-desktop receives no Apple Developer ID signing or
+    # notarization credentials, so its ad-hoc-signed path also scrubs CSC/APPLE variables.
     with:
       version: ${{ needs.prepare.outputs.version }}
       ref: ${{ needs.prepare.outputs.ref }}
@@ -211,6 +245,7 @@ jobs:
       resource_key: ${{ matrix.resource_key }}
       cli_archive: false
       save_pnpm_store: ${{ matrix.save_pnpm_store }}
+      launch_check: ${{ matrix.launch_check }}
 
   desktop_win_x64:
     name: Desktop Windows x64
@@ -309,12 +344,12 @@ jobs:
           cat > release-notes.md <<EOF
           ## SimplyCode v${VERSION} - public preview
 
-          This is the first public preview of SimplyCode, an unofficial community fork of T3 Code.
+          Public preview release of SimplyCode, an unofficial community fork of T3 Code.
 
           ### Included
 
           - Windows x64 desktop installer (unsigned)
-          - macOS arm64 and x64 DMGs (unsigned and not notarized)
+          - macOS arm64 and x64 DMGs (ad-hoc signed, without Developer ID signing or notarization)
           - Self-contained SimplyCode CLI archives for Windows x64 and Linux x64
           - The npm \`simplycode\` launcher
           - Bots, bot delegation, memory, import/export, teams, pipelines, Usage, and Telegram notifications from the fork
@@ -327,7 +362,7 @@ jobs:
           irm https://raw.githubusercontent.com/kodji7202-code/simplycode/main/scripts/install.ps1 | iex
           \`\`\`
 
-          macOS: download \`SimplyCode-${VERSION}-arm64.dmg\` for Apple Silicon or \`SimplyCode-${VERSION}-x64.dmg\` for an Intel Mac from the release assets.
+          macOS: download \`SimplyCode-${VERSION}-arm64.dmg\` for Apple Silicon or \`SimplyCode-${VERSION}-x64.dmg\` for an Intel Mac from the release assets. Drag SimplyCode to Applications. Because the app is not notarized, the first launch can require **System Settings → Privacy & Security → Open Anyway** (or right-click → **Open** on older macOS versions).
 
           Linux shell or npm (on a supported Windows x64 or Linux x64 machine):
 
@@ -339,7 +374,8 @@ jobs:
           ### Known preview limitations
 
           - The Windows installer is unsigned, so SmartScreen may warn before running it.
-          - The macOS DMGs are unsigned and not notarized, so Gatekeeper may warn before opening them. No macOS updater feed is published yet.
+          - Upgrading on Windows from \`0.1.0\` or \`0.1.1\` resets local desktop window preferences once because SimplyCode now uses its own \`%APPDATA%\simplycode\` Electron profile; projects, threads, and bots in \`.simplycode\` remain untouched.
+          - The macOS DMGs are ad-hoc signed rather than Developer ID signed and are not notarized, so Gatekeeper will warn before opening them. No macOS updater feed is published yet.
           - Signed installers and the mobile apps are not part of this preview.
           - **Stay in project** does not stop commands already running in a terminal.
           - Bots with **Full** access can modify any file on the computer.

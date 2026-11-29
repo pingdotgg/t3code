@@ -681,6 +681,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("ad hoc signs unsigned macOS builds instead of skipping signing", () =>
+    Effect.gen(function* () {
+      const unsigned = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.0",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const signed = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.0",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+
+      const unsignedMac = unsigned.mac as Record<string, unknown>;
+      assert.strictEqual(unsignedMac.identity, "-");
+      assert.strictEqual(unsignedMac.hardenedRuntime, false);
+      assert.strictEqual(unsignedMac.timestamp, "none");
+      assert.isString(unsignedMac.sign);
+      assert.include(String(unsignedMac.sign).replaceAll("\\", "/"), "scripts/sign-macos.ts");
+
+      const signedMac = signed.mac as Record<string, unknown>;
+      assert.isString(signedMac.sign);
+      assert.include(String(signedMac.sign).replaceAll("\\", "/"), "scripts/sign-macos.ts");
+      assert.notProperty(signedMac, "identity");
+      assert.notProperty(signedMac, "hardenedRuntime");
+      assert.notProperty(signedMac, "timestamp");
+    }),
+  );
+
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a
   // tarball changes. pnpm ignores them, but the release build decode rejects them.
   it.effect("decodes the repo allowBuilds and every file: tarball it names exists", () =>

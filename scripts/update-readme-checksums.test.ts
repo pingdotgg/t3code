@@ -22,6 +22,13 @@ const SUMS = [
   "b8d8f213ceeb39d82e990ee581405ce14d7cb4b6090e994b6e38940e99e8856b  t3-0.1.1-linux-x64.tar.gz",
 ].join("\n");
 
+const MAC_SUMS = [
+  `${"a".repeat(64)}  SimplyCode-0.1.2-x64.exe`,
+  `${"b".repeat(64)}  SimplyCode-0.1.2-arm64.dmg`,
+  `${"c".repeat(64)}  SimplyCode-0.1.2-x64.dmg`,
+  `${"d".repeat(64)}  t3-0.1.2-linux-x64.tar.gz`,
+].join("\n");
+
 const readmeWithMarkers = (inner: string) =>
   [
     "# SimplyCode",
@@ -59,6 +66,19 @@ it.effect("renders a table with the verify commands", () =>
     assert.include(section, "| `SimplyCode-0.1.1-x64.exe` | `08dd80e1");
     assert.include(section, "Get-FileHash .\\SimplyCode-0.1.1-x64.exe -Algorithm SHA256");
     assert.include(section, "sha256sum -c SHA256SUMS --ignore-missing");
+  }),
+);
+
+it.effect("renders macOS checksum verification when DMGs are present", () =>
+  Effect.sync(() => {
+    const section = renderChecksumSection("0.1.2", parseSha256Sums(MAC_SUMS));
+    assert.include(section, "| `SimplyCode-0.1.2-arm64.dmg` | `bbbb");
+    assert.include(section, "| `SimplyCode-0.1.2-x64.dmg` | `cccc");
+    assert.include(section, "grep 'SimplyCode-0.1.2-arm64.dmg' SHA256SUMS | shasum -a 256 -c -");
+    assert.isTrue(
+      section.indexOf("Windows PowerShell:") < section.indexOf("macOS:") &&
+        section.indexOf("macOS:") < section.indexOf("Linux:"),
+    );
   }),
 );
 
