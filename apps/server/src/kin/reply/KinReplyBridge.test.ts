@@ -2249,7 +2249,7 @@ it.effect.each([
     before: "a tool call",
     then: "completed",
     expected: [
-      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   {
@@ -2257,7 +2257,7 @@ it.effect.each([
     before: "a tool call",
     then: "failed",
     expected: [
-      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   {
@@ -2265,7 +2265,7 @@ it.effect.each([
     before: "a tool call",
     then: "restart",
     expected: [
-      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   {
@@ -2285,7 +2285,7 @@ it.effect.each([
     before: "a join during refusal",
     then: "completed",
     expected: [
-      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   // The join through Add says it, and the turn it aborted says nothing more.

@@ -43,7 +43,7 @@ const PERSON_ASK_TAGS = ["chat.message", "widget.action"] as const;
  */
 export const stoppedByJoinNotice = (partway: boolean) =>
   partway
-    ? "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer."
+    ? "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer."
     : "What was sent just before someone joined went unanswered. Send it again.";
 
 /** The fixed line a delegated task's card in a shared chat shows instead of its own. */

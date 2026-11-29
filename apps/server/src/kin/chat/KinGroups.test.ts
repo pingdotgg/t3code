@@ -898,7 +898,7 @@ it.effect.each([
     joiner: "member",
     before: "a tool call",
     lines: [
-      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   {
@@ -1007,7 +1007,7 @@ it.effect.each([
   {
     unanswered: true,
     lines: [
-      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
 ] as const)(
