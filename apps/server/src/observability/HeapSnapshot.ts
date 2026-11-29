@@ -46,7 +46,7 @@ export const writeHeapSnapshot = Effect.fn("server.heapSnapshot", { root: true }
     const snapshots = yield* Effect.forEach(
       (yield* fs.readDirectory(directory)).filter((name) => name.endsWith(SNAPSHOT_SUFFIX)),
       (name) =>
-        fs.stat(NodePath.join(directory, name)).pipe(
+        fs.lstat(NodePath.join(directory, name)).pipe(
           Effect.map((info) =>
             info.type === "File"
               ? Option.some({

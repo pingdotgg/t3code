@@ -13,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { writeHeapSnapshot } from "./HeapSnapshot.ts";
 
 describe("HeapSnapshot", () => {
-  it.effect.each(["broken", "vanished", "directory"] as const)(
+  it.effect.each(["broken", "vanished", "directory", "linked-file"] as const)(
     "writes owner-only snapshots and retains the latest two with a %s entry",
     (entry) =>
       Effect.gen(function* () {
@@ -30,13 +30,29 @@ describe("HeapSnapshot", () => {
         }
         const broken = path.join(directory, "broken.heapsnapshot");
         if (entry === "broken") NodeFS.symlinkSync(path.join(root, "missing"), broken, "junction");
+        const linked = path.join(directory, "alias.heapsnapshot");
+        const target = path.join(root, "ordinary.txt");
+        if (entry === "linked-file") {
+          yield* fs.writeFileString(target, "ordinary");
+          yield* fs.utimes(target, 4_102_444_800, 4_102_444_800);
+          NodeFS.symlinkSync(
+            target,
+            linked,
+            HostProcess.Platform.defaultValue() === "win32" ? "junction" : "file",
+          );
+        }
         const vanished = path.join(directory, "vanished.heapsnapshot");
         const retentionFs = {
           ...fs,
+          // Windows file symlinks require privileges; model their stat through a junction fixture.
           stat: (file) =>
-            file === vanished
-              ? fs.remove(file, { force: true }).pipe(Effect.andThen(fs.stat(file)))
+            file === linked && HostProcess.Platform.defaultValue() === "win32"
+              ? fs.stat(target)
               : fs.stat(file),
+          lstat: (file) =>
+            file === vanished
+              ? fs.remove(file, { force: true }).pipe(Effect.andThen(fs.lstat(file)))
+              : fs.lstat(file),
         } satisfies FileSystem.FileSystem;
         const written: Array<string> = [];
         const write = (file: string) => {
@@ -52,12 +68,17 @@ describe("HeapSnapshot", () => {
           yield* TestClock.adjust("1 second");
         }
 
+        if (entry === "linked-file") expect(yield* fs.readFileString(target)).toBe("ordinary");
         expect(written.every((file) => path.dirname(file) === directory)).toBe(true);
         expect((yield* fs.readDirectory(directory)).toSorted()).toEqual(
           [
             ...(entry === "vanished"
               ? []
-              : [path.basename(entry === "broken" ? broken : nonRegular)]),
+              : [
+                  path.basename(
+                    entry === "broken" ? broken : entry === "linked-file" ? linked : nonRegular,
+                  ),
+                ]),
             ...written.slice(1).map((file) => path.basename(file)),
           ].toSorted(),
         );
