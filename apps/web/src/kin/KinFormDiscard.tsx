@@ -10,8 +10,8 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
-import { useAppRouteModalCloseGuard } from "../components/AppRouteModal";
 import { Button } from "../components/ui/button";
+import { useKinModalCloseGuard } from "./KinRouteModalGuard";
 
 /**
  * Closing a form that holds unsaved typing asks "Discard what you typed?" first; an untouched
@@ -67,7 +67,7 @@ export function useKinLeaveGuard(typed: boolean) {
   const [askBeforeClose] = useState(
     () => () => new Promise<boolean>((resolve) => setClosing(() => resolve)),
   );
-  useAppRouteModalCloseGuard(typed ? askBeforeClose : null);
+  useKinModalCloseGuard(typed ? askBeforeClose : null);
   const answer = (leave: boolean) => {
     if (leave) released.current = true;
     closing?.(leave);

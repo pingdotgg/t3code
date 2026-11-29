@@ -1,17 +1,10 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { T, useGT } from "gt-react";
 import { XIcon } from "lucide-react";
-import {
-  createContext,
-  use,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
+import { useKinModalCloseGuardHost } from "../kin/KinRouteModalGuard";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
@@ -19,26 +12,6 @@ import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-
-/** Answers whether the modal may close now: false keeps it open, as it was. */
-type AppRouteModalCloseGuard = () => boolean | Promise<boolean>;
-const AppRouteModalGuard = createContext<((guard: AppRouteModalCloseGuard | null) => void) | null>(
-  null,
-);
-
-/**
- * Lets a page inside the modal veto its close (Esc, the close button, a backdrop press) while it
- * holds unsaved work. The route's own blocker answers too late: the popup is gone by then.
- */
-export function useAppRouteModalCloseGuard(guard: AppRouteModalCloseGuard | null) {
-  const register = use(AppRouteModalGuard);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this page's guard with the modal that owns the close, and takes it back on unmount
-  useEffect(() => {
-    if (register === null || guard === null) return;
-    register(guard);
-    return () => register(null);
-  }, [register, guard]);
-}
 
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
@@ -57,31 +30,13 @@ export function AppRouteModal({
 }) {
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
-  // A page's veto on closing; none by default, so the modal closes as it always has.
-  const guardRef = useRef<AppRouteModalCloseGuard | null>(null);
-  const [registerGuard] = useState(() => (guard: AppRouteModalCloseGuard | null) => {
-    guardRef.current = guard;
-  });
-  const close = () => {
-    const guard = guardRef.current;
-    if (guard === null) return closeNow();
-    void Promise.resolve(guard()).then((may) => {
-      if (may) closeNow();
-    });
-  };
-  const closeNow = () => {
-    // Closing unmounts a focused field without a blur, so commit-on-blur rows would
-    // drop what was typed. Blur first so they commit.
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && popupRef.current?.contains(focused)) focused.blur();
-    setOpen(false);
-  };
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
   // On close, return focus to the opener only after a keyboard close; after a pointer close it
   // would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
+  const kinGuard = useKinModalCloseGuardHost(popupRef, setOpen);
   const [opener] = useState(
     () =>
       getCommandPaletteOpener() ??
@@ -109,9 +64,12 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
-        if (guardRef.current === null) return closeNow();
-        eventDetails.cancel();
-        close();
+        if (kinGuard.holds(eventDetails)) return;
+        // Closing unmounts a focused field without a blur, so commit-on-blur rows would
+        // drop what was typed. Blur first so they commit.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && popupRef.current?.contains(focused)) focused.blur();
+        setOpen(false);
       }}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) void (onClose ?? closeAppModal)();
@@ -134,7 +92,7 @@ export function AppRouteModal({
             backdropPressRef.current = event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) close();
+            if (backdropPressRef.current && event.target === event.currentTarget) kinGuard.close();
             backdropPressRef.current = false;
           }}
         >
@@ -161,7 +119,7 @@ export function AppRouteModal({
               aria-hidden
               className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
             />
-            <AppRouteModalGuard value={registerGuard}>{children}</AppRouteModalGuard>
+            {kinGuard.provide(children)}
             <GlobalVoiceInputIndicator />
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>
