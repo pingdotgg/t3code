@@ -687,10 +687,53 @@ const projectMoveCommand = Command.make("move", {
   ),
 );
 
+const ProjectListEntry = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  workspaceRoot: Schema.String,
+  archived: Schema.Boolean,
+});
+const encodeProjectList = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(ProjectListEntry)),
+);
+
+const projectListCommand = Command.make("list", {
+  ...projectLocationFlags,
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print a JSON array of { id, title, workspaceRoot, archived }."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription("List the active projects with their workspace roots."),
+  Command.withHandler((flags) =>
+    runProjectMutation(
+      flags,
+      Effect.fn("projectList")(function* ({ snapshot }: { readonly snapshot: ProjectSnapshot }) {
+        const projects = snapshot.projects
+          .filter((project) => project.deletedAt === null)
+          .map((project) => ({
+            id: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            archived: (project.archivedAt ?? null) !== null,
+          }));
+        if (flags.json) return yield* encodeProjectList(projects);
+        return projects
+          .map(
+            (project) =>
+              `${project.id}\t${project.title}\t${project.workspaceRoot}${project.archived ? "\t(archived)" : ""}`,
+          )
+          .join("\n");
+      }),
+    ),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
   Command.withSubcommands([
     projectAddCommand,
+    projectListCommand,
     projectRemoveCommand,
     projectRenameCommand,
     projectMoveCommand,
