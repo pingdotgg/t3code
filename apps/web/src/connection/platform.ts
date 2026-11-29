@@ -229,7 +229,10 @@ const ensureDesktopSshEnvironment = (
         return pending.promise;
       }
       const setup = {
-        promise: bridge.ensureSshEnvironment(target, { issuePairingToken: true, claimTunnel }),
+        promise: bridge.ensureSshEnvironment(target, {
+          issuePairingToken: true,
+          ...(claimTunnel ? { claimTunnel } : {}),
+        }),
         signal,
       };
       pendingSshSetups.set(key, setup);
