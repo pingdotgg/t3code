@@ -3,9 +3,6 @@ import type { SourceControlMediaUrl } from "@t3tools/source-control-core/shared/
 // A phone or a browser off the GitLab network cannot load this URL; the T3 server can.
 const USER_AVATAR_PATH = /^\/uploads\/-\/system\/user\/avatar\/\d+\/([^/]+)$/u;
 
-export const isGitLabHostname = (hostname: string) =>
-  hostname === "gitlab.com" || hostname.split(".").includes("gitlab");
-
 export const isBlockedGitLabMediaHostname = (hostname: string) => {
   const host = hostname.toLowerCase();
   if (host === "localhost" || host.endsWith(".localhost")) return true;

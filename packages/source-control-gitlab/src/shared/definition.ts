@@ -12,7 +12,7 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
-import { gitLabMediaUrl, isGitLabHostname } from "./gitLabMedia.ts";
+import { gitLabMediaUrl } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
@@ -114,7 +114,7 @@ export const definition = defineSourceControl({
   recognizeRemote: ({ host, hostname }) =>
     hostname === "altssh.gitlab.com"
       ? { kind: KIND, name: "GitLab", baseUrl: "https://gitlab.com" }
-      : isGitLabHostname(hostname)
+      : hostname === "gitlab.com" || hostname.split(".").includes("gitlab")
         ? {
             kind: KIND,
             name: hostname === "gitlab.com" ? "GitLab" : "GitLab Self-Hosted",

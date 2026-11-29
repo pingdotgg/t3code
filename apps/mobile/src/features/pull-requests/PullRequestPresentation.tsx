@@ -60,12 +60,11 @@ export function PullRequestAvatar(props: {
   const media = useContext(PullRequestMediaContext);
   const avatarUrl = props.actor?.avatarUrl;
   const source = avatarUrl ? pullRequestMediaSource(avatarUrl, media) : null;
-  const resource = source && "resource" in source ? (source.resource ?? null) : null;
-  if (media !== null && resource !== null) {
+  if (source?.environmentId !== undefined && source.resource !== undefined) {
     return (
       <HostAvatar
-        environmentId={media.environmentId}
-        resource={resource}
+        environmentId={source.environmentId}
+        resource={source.resource}
         actor={props.actor}
         size={size}
       />

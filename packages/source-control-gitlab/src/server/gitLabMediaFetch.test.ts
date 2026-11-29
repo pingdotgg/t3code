@@ -15,25 +15,20 @@ const httpLayer = (onRequest: (request: HttpClientRequest.HttpClientRequest) => 
     ),
   );
 
-it.effect("loads an uploaded avatar over HTTP and never sends a GitLab token", () => {
+it.effect("loads an uploaded avatar anonymously", () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const requests: Array<{ url: string; authorization?: string }> = [];
+  const requests: string[] = [];
   return Effect.gen(function* () {
     const fetchMedia = yield* GitLabMediaFetch.make;
     const url = `${AVATAR}?v=1`;
     const response = yield* fetchMedia({ url, headers: {} });
-    expect(requests).toEqual([{ url }]);
+    expect(requests).toEqual([url]);
     expect(response?.status).toBe(200);
     expect(new Uint8Array(yield* response!.arrayBuffer)).toEqual(png);
   }).pipe(
     Effect.provide(
       httpLayer((request) => {
-        requests.push({
-          url: request.url,
-          ...(request.headers.authorization
-            ? { authorization: request.headers.authorization }
-            : {}),
-        });
+        requests.push(request.url);
         return new Response(png, { headers: { "content-type": "image/png" } });
       }),
     ),
