@@ -45,6 +45,7 @@ import { environmentThreadDetails, environmentThreadShells } from "../../state/t
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { timelineGapDevApi } from "./TimelineGapRecorder";
+import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
@@ -1432,6 +1433,49 @@ describe("MessagesTimeline messages", () => {
     expect(report!.durationMs).toBeGreaterThanOrEqual(100);
     expect(report!.durationMs).toBeLessThan(2000);
     expect(report!.missingRows).toHaveLength(slots.length);
+  });
+
+  it("re-measures rows its hidden pane sized at another width once the pane shows again", async () => {
+    const props = baseProps();
+    const entries = Array.from({ length: 4 }, (_, index) =>
+      message(
+        `Reply ${index}: ${"wrapping words ".repeat(120)}`,
+        { role: "assistant" },
+        `wrap-${index}`,
+      ),
+    );
+    const pane = (visible: boolean): LayoutPaneState => ({
+      tabId: "tab-1",
+      paneId: "pane-1",
+      split: false,
+      narrow: false,
+      leadingEdge: true,
+      trailingEdge: true,
+      focused: visible,
+      related: false,
+      visible,
+    });
+    const timeline = (visible: boolean, resolvedTheme: "light" | "dark") => (
+      <LayoutPaneContext value={pane(visible)}>
+        <MessagesTimeline {...props} timelineEntries={entries} resolvedTheme={resolvedTheme} />
+      </LayoutPaneContext>
+    );
+    await using screen = await renderElement(timeline(true, "light"));
+    const first = () => screen.container.querySelector<HTMLElement>("[data-timeline-row-id]")!;
+    const shownHeight = () => Math.round(first().getBoundingClientRect().height);
+    const stored = () => props.listRef.current!.getState().sizeAtIndex(0);
+    await vi.waitFor(() => expect(stored()).toBe(shownHeight()));
+    const wide = shownHeight();
+    // Like a kept pane off screen while the window narrows: not drawn, and a re-render sizes its rows.
+    screen.container.style.contentVisibility = "hidden";
+    screen.container.style.width = "400px";
+    await screen.rerender(timeline(false, "dark"));
+    await vi.waitFor(() => expect(stored()).toBeGreaterThan(wide));
+    screen.container.style.width = "900px";
+    screen.container.style.contentVisibility = "";
+    await screen.rerender(timeline(true, "dark"));
+    await vi.waitFor(() => expect(stored()).toBe(shownHeight()));
+    expect(shownHeight()).toBe(wide);
   });
 
   it("scrolls from the keyboard once F6 moves into the conversation", async () => {

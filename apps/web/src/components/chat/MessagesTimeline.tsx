@@ -1310,10 +1310,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (paneVisible) remeasureRowsSizedWhileHidden();
   }, [paneVisible, remeasureRowsSizedWhileHidden]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the window coming back to re-measure rows sized while it was hidden
-  useEffect(
-    () => subscribeDocumentReturn(remeasureRowsSizedWhileHidden),
-    [remeasureRowsSizedWhileHidden],
-  );
+  useEffect(() => {
+    let frame = 0;
+    // The first frame after the window shows lays it out at its shown size.
+    const stop = subscribeDocumentReturn(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(remeasureRowsSizedWhileHidden);
+    });
+    return () => {
+      stop();
+      cancelAnimationFrame(frame);
+    };
+  }, [remeasureRowsSizedWhileHidden]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
