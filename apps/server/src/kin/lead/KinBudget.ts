@@ -327,7 +327,9 @@ const make = Effect.gen(function* () {
             COALESCE(SUM(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens')), 0)
               AS "cachedInputTokens"
           FROM kin_budget_charges c, json_each(c.tokens_json) u
-          WHERE c.org_id = ${orgId} AND c.day = ${day}`
+          WHERE c.org_id = ${orgId} AND c.day = ${day}
+            AND NOT EXISTS (SELECT 1 FROM kin_wakeups w
+              WHERE w.org_id = c.org_id AND w.wakeup_id = c.wakeup_id AND w.kind = 'upkeep')`
       : [];
     return {
       orgId,
@@ -727,7 +729,9 @@ const make = Effect.gen(function* () {
             Math.max(0, before.leadUnits - before.teammates) + delta * (1 - teammate);
           if (limit !== null && limit > 0 && teammate === 0 && ownerSpent >= WARN_AT * limit)
             yield* ownerNotice(input.orgId, "warning");
-          yield* sql`UPDATE kin_wakeups SET tokens_json = ${tokensJson} WHERE org_id = ${input.orgId} AND wakeup_id = ${input.wakeupId}`;
+          // Upkeep keeps its raw SDK price sample; this charge owns the accounting ledger.
+          yield* sql`UPDATE kin_wakeups SET tokens_json = ${tokensJson} WHERE org_id = ${input.orgId}
+            AND wakeup_id = ${input.wakeupId} AND kind = 'turn'`;
           return {
             orgId: input.orgId,
             wakeupId: input.wakeupId,

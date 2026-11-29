@@ -112,6 +112,8 @@ export class KinIdentity extends Context.Service<
     readonly resolveAgent: (
       scope: McpInvocationScope,
     ) => Effect.Effect<AgentIdentity, IdentityError>;
+    /** Only the MCP roster lease can use an idle thread, never a tool caller. */
+    readonly admitUpkeep: (scope: McpInvocationScope) => Effect.Effect<void, IdentityError>;
     /**
      * The server's own identity for a running wake-up's lead, read from stored rows only: the
      * running `kin_wakeups` row, its active agent thread and an unretired agent.
@@ -166,6 +168,29 @@ export class KinIdentity extends Context.Service<
                 ).pipe(Effect.as(false)),
               ),
             );
+      const activeAgent = Effect.fn("KinIdentity.activeAgent")(function* (
+        scope: McpInvocationScope,
+      ) {
+        const caller = scope.thread;
+        if (caller === undefined || caller.subagent === true)
+          return yield* new KinChatError({
+            reason: "not_allowed",
+            message: "Kin agent identity required.",
+          });
+        const row = yield* repository.findAgentThread(caller.threadId);
+        if (Option.isNone(row) || row.value.endedAt !== null)
+          return yield* new KinChatError({
+            reason: "not_allowed",
+            message: "Kin agent thread is not active.",
+          });
+        const agent = yield* repository.getAgent(row.value);
+        if (Option.isNone(agent) || agent.value.retiredAt !== null)
+          return yield* new KinChatError({
+            reason: "not_allowed",
+            message: "Kin agent identity required.",
+          });
+        return { caller, thread: row.value, agent: agent.value };
+      });
       return KinIdentity.of({
         owner: { _tag: "person", orgId: owner.orgId, personId: owner.personId },
         resolve: Effect.fn("KinIdentity.resolve")(function* (session) {
@@ -211,38 +236,28 @@ export class KinIdentity extends Context.Service<
           return [{ _tag: "person", orgId: owner.orgId, personId: owner.personId }];
         }),
         resolveAgent: Effect.fn("KinIdentity.resolveAgent")(function* (scope) {
-          const caller = scope.thread;
-          if (caller === undefined || caller.subagent === true)
-            return yield* new KinChatError({
-              reason: "not_allowed",
-              message: "Kin agent identity required.",
-            });
-          const row = yield* repository.findAgentThread(caller.threadId);
-          if (Option.isNone(row) || row.value.endedAt !== null) {
-            return yield* new KinChatError({
-              reason: "not_allowed",
-              message: "Kin agent thread is not active.",
-            });
-          }
-          if (!(yield* repository.hasRunningWakeup({ ...row.value, caller })))
+          const { caller, thread, agent } = yield* activeAgent(scope);
+          if (!(yield* repository.hasRunningWakeup({ ...thread, caller })))
             return yield* new KinChatError({
               reason: "not_allowed",
               message: "Kin wake-up is not running.",
             });
-          const agent = yield* repository.getAgent(row.value);
-          if (Option.isNone(agent) || agent.value.retiredAt !== null)
-            return yield* new KinChatError({
-              reason: "not_allowed",
-              message: "Kin agent identity required.",
-            });
           return {
             _tag: "agent",
             caller,
-            orgId: row.value.orgId,
-            agentId: agent.value.agentId,
-            ownerPersonId: agent.value.ownerPersonId,
+            orgId: thread.orgId,
+            agentId: agent.agentId,
+            ownerPersonId: agent.ownerPersonId,
             threadId: caller.threadId,
           };
+        }),
+        admitUpkeep: Effect.fn("KinIdentity.admitUpkeep")(function* (scope) {
+          const { agent } = yield* activeAgent(scope);
+          if (agent.pausedAt !== null)
+            return yield* new KinChatError({
+              reason: "not_allowed",
+              message: "Kin agent is paused.",
+            });
         }),
         agentForWakeup: Effect.fn("KinIdentity.agentForWakeup")(
           function* (input) {

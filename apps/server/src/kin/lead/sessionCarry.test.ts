@@ -172,6 +172,15 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
     };
     const wakeup = { orgId, agentId, wakeupId };
     const compare = carryFacts(wakeup, input);
+    const withoutUpkeep = yield* compare;
+    yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, kind,
+      started_at, ended_at, last_request_at, last_request_kin_at, status, event_ids)
+      VALUES (${orgId}, ${agentId}, 'tidewater-upkeep', ${selection.model}, 'upkeep',
+        ${now}, ${now}, ${now}, ${now}, 'completed', '[]')`;
+    const withUpkeep = yield* compare;
+    expect(withUpkeep.previousWakeupId).toBe(prior!.wakeupId);
+    expect(withUpkeep.facts.gapMs).toBe(withoutUpkeep.facts.gapMs);
+    expect(withUpkeep.facts.companyGapMs).toBe(withoutUpkeep.facts.companyGapMs);
     for (const lane of ["bills", "review", "triage"] as const) {
       const confined = yield* carryFacts(wakeup, {
         ...input,
