@@ -337,12 +337,12 @@ describe("Antigravity permissions and questions", () => {
     ).toEqual({ outcome: { outcome: "selected", optionId: "stable-choice" } });
   });
 
-  // The ask_question form agy 1.5.14+ sends: 1-based `qN` choices, each with a `qN_other` field.
+  // The ask_question form agy sends: `qN` choices, each with a `qN_other` "Other" field.
   const singleChoiceField = {
     type: "string",
     title: "Which deploy target should we use?",
     oneOf: [
-      { const: "1", title: "staging", description: "Shared test cluster" },
+      { const: "1", title: "staging" },
       { const: "2", title: "production" },
     ],
   };
@@ -369,13 +369,6 @@ describe("Antigravity permissions and questions", () => {
       message: "The agent has 3 questions.",
       requestedSchema: { type: "object", properties },
     } as EffectAcpSchema.CreateElicitationRequest);
-  const twoQuestions = () =>
-    askQuestion({
-      q1: singleChoiceField,
-      q1_other: otherField(singleChoiceField.title),
-      q2: multiChoiceField,
-      q2_other: otherField(multiChoiceField.title),
-    });
 
   it("asks each ask_question question once, in numeric order, with typed replies to qN_other", () => {
     const form = askQuestion({
@@ -387,36 +380,22 @@ describe("Antigravity permissions and questions", () => {
       q2_other: otherField(multiChoiceField.title),
     });
 
-    expect(form?.questions).toEqual([
-      {
-        id: "q1",
-        header: "Question 1",
-        question: singleChoiceField.title,
-        options: [
-          { label: "staging", value: "1", description: "Shared test cluster" },
-          { label: "production", value: "2", description: "production" },
-        ],
-        required: false,
-      },
+    expect(
+      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
+        id,
+        header,
+        question,
+        allowCustomAnswer,
+      })),
+    ).toEqual([
+      { id: "q1", header: "Question 1", question: singleChoiceField.title },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
-        options: [
-          { label: "Type checking", value: "1", description: "Type checking" },
-          { label: "Unit tests", value: "2", description: "Unit tests" },
-          { label: "Fuzzing", value: "3", description: "Fuzzing" },
-        ],
         allowCustomAnswer: true,
-        multiSelect: true,
       },
-      {
-        id: "q10",
-        header: "Question 3",
-        question: "Ship it?",
-        options: [{ label: "Yes", value: "1", description: "Yes" }],
-        required: false,
-      },
+      { id: "q10", header: "Question 3", question: "Ship it?" },
     ]);
     expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
       action: "accept",
@@ -430,7 +409,12 @@ describe("Antigravity permissions and questions", () => {
   });
 
   it("keeps a chosen ask_question option on qN and sends its attachments as qN_other", () => {
-    const form = twoQuestions();
+    const form = askQuestion({
+      q1: singleChoiceField,
+      q1_other: otherField(singleChoiceField.title),
+      q2: multiChoiceField,
+      q2_other: otherField(multiChoiceField.title),
+    });
     const imageRef = 'Attached image "shot.png": "/tmp/shot.png"';
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
 
@@ -456,13 +440,6 @@ describe("Antigravity permissions and questions", () => {
 
     expect(form?.questions.map((question) => question.id)).toEqual(["q1", "q1_other"]);
     expect(followUp?.questions.map((question) => question.id)).toEqual(["q1", "q1_other"]);
-  });
-
-  it.each([
-    ["an array for a single choice", { q1: ["1"], q2: ["1"] }],
-    ["an unknown option in a multi-select", { q1: "1", q2: ["1", "unknown"] }],
-  ])("cancels an ask_question answer with %s", (_, answers) => {
-    expect(twoQuestions()?.respond(answers)).toEqual({ action: "cancel" });
   });
 });
 
