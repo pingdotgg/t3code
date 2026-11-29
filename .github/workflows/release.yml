@@ -58,6 +58,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ref: ${{ steps.resolve.outputs.ref }}
+      nightly_tag: ${{ steps.resolve.outputs.nightly_tag }}
       nightly_version: ${{ steps.resolve.outputs.nightly_version }}
       has_changes: ${{ steps.resolve.outputs.has_changes }}
     steps:
@@ -99,6 +100,7 @@ jobs:
               await assertCommitOnDefaultBranch({ github, context, sha });
               core.notice(`Stable release builds ${sha}, the commit shipped by ${tag}.`);
               core.setOutput('ref', sha);
+              core.setOutput('nightly_tag', tag);
               core.setOutput('nightly_version', version);
             } else {
               core.setOutput('ref', context.sha);
@@ -123,6 +125,7 @@ jobs:
       is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
       make_latest: ${{ steps.release_meta.outputs.make_latest }}
       ref: ${{ needs.resolve_commit.outputs.ref }}
+      nightly_tag: ${{ needs.resolve_commit.outputs.nightly_tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -800,6 +803,225 @@ jobs:
       resource_key: win32-arm64
       cli_archive: true
 
+  # Signs one multi-subject Sigstore provenance attestation covering all
+  # workflow-built desktop installers/packages and CLI archives on public
+  # stable and nightly releases. Runs on GitHub-hosted ubuntu-24.04 in
+  # `production` with no checkout, project code, or secrets so signing
+  # credentials never share a job with preview branches or workspace code.
+  attest_release:
+    name: Attest release assets
+    needs:
+      [
+        preflight,
+        relay_public_config,
+        quality,
+        test,
+        test_web,
+        test_server,
+        desktop_mac_arm64,
+        desktop_mac_x64,
+        desktop_linux_x64,
+        desktop_linux_arm64,
+        desktop_win_x64,
+        desktop_win_arm64,
+      ]
+    if: >-
+      ${{
+        !failure() && !cancelled() &&
+        github.event.repository.private != true &&
+        (
+          (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.channel == 'stable' || inputs.channel == 'nightly')) ||
+          (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))
+        ) &&
+        needs.preflight.result == 'success' &&
+        (needs.preflight.outputs.release_channel == 'stable' || needs.preflight.outputs.release_channel == 'nightly') &&
+        needs.relay_public_config.result == 'success' &&
+        needs.quality.result == 'success' &&
+        needs.test.result == 'success' &&
+        needs.test_web.result == 'success' &&
+        needs.test_server.result == 'success' &&
+        needs.desktop_mac_arm64.result == 'success' &&
+        needs.desktop_mac_x64.result == 'success' &&
+        needs.desktop_linux_x64.result == 'success' &&
+        needs.desktop_linux_arm64.result == 'success' &&
+        needs.desktop_win_x64.result == 'success' &&
+        needs.desktop_win_arm64.result == 'success'
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact_id: ${{ steps.attestation_artifact.outputs.artifact-id }}
+    steps:
+      # Bind to the exact 6 desktop + 5 CLI artifact IDs uploaded by the target
+      # build jobs so no stray desktop-* or cli-* upload can enter the attestation.
+      - id: artifact_ids
+        name: Validate release artifact IDs
+        shell: bash
+        env:
+          IDS: >-
+            ${{ needs.desktop_mac_arm64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_mac_x64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_linux_x64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_linux_arm64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_win_x64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_win_arm64.outputs.desktop_artifact_id }}
+            ${{ needs.desktop_mac_arm64.outputs.cli_artifact_id }}
+            ${{ needs.desktop_linux_x64.outputs.cli_artifact_id }}
+            ${{ needs.desktop_linux_arm64.outputs.cli_artifact_id }}
+            ${{ needs.desktop_win_x64.outputs.cli_artifact_id }}
+            ${{ needs.desktop_win_arm64.outputs.cli_artifact_id }}
+        run: |
+          set -euo pipefail
+          read -r -a ids <<< "$IDS"
+          if [[ ${#ids[@]} -ne 11 ]]; then
+            echo "::error::Expected 11 release artifact IDs (6 desktop + 5 CLI), got ${#ids[@]}." >&2
+            exit 1
+          fi
+          for id in "${ids[@]}"; do
+            [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid release artifact ID: '$id'." >&2; exit 1; }
+          done
+          if [[ "$(printf '%s\n' "${ids[@]}" | sort -u | wc -l | tr -d ' ')" -ne 11 ]]; then
+            echo "::error::Duplicate release artifact IDs detected." >&2
+            exit 1
+          fi
+          IFS=,; echo "ids=${ids[*]}" >> "$GITHUB_OUTPUT"
+
+      - name: Download release artifacts by ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.artifact_ids.outputs.ids }}
+          path: release-artifacts
+          digest-mismatch: error
+
+      - id: inventory
+        name: Build signed asset checksum inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          shopt -s nullglob dotglob
+
+          specs=(
+            "desktop-mac-arm64:*.dmg *.zip"
+            "desktop-mac-x64:*.dmg *.zip"
+            "desktop-linux-x64:*.AppImage *.deb"
+            "desktop-linux-arm64:*.AppImage *.deb"
+            "desktop-win-x64:*.exe"
+            "desktop-win-arm64:*.exe"
+            "cli-mac-arm64:*.tar.gz"
+            "cli-linux-x64:*.tar.gz"
+            "cli-linux-arm64:*.tar.gz"
+            "cli-win-x64:*.zip"
+            "cli-win-arm64:*.zip"
+          )
+
+          mkdir -p release-assets "$RUNNER_TEMP/release-attestation"
+          actual_dirs=(release-artifacts/*)
+          if [[ ${#actual_dirs[@]} -ne ${#specs[@]} ]]; then
+            echo "::error::Expected ${#specs[@]} downloaded release artifact directories, found ${#actual_dirs[@]}." >&2
+            exit 1
+          fi
+
+          for spec in "${specs[@]}"; do
+            artifact="${spec%%:*}"
+            dir="release-artifacts/$artifact"
+            [[ -d "$dir" ]] || { echo "::error::Missing downloaded artifact directory: $artifact" >&2; exit 1; }
+            read -r -a required <<< "${spec#*:}"
+            for pattern in "${required[@]}"; do
+              # shellcheck disable=SC2206
+              matched=("$dir"/$pattern)
+              (( ${#matched[@]} > 0 )) || { echo "::error::Missing $pattern in artifact: $artifact" >&2; exit 1; }
+            done
+            for pattern in '*.dmg' '*.zip' '*.AppImage' '*.deb' '*.exe' '*.tar.gz'; do
+              for file in "$dir"/$pattern; do
+                [[ -f "$file" && ! -L "$file" ]] || { echo "::error::Expected regular file: $file" >&2; exit 1; }
+                base="$(basename "$file")"
+                [[ "$base" != .* ]] || { echo "::error::Unexpected hidden release asset: $base" >&2; exit 1; }
+                [[ ! -e "release-assets/$base" ]] || { echo "::error::Duplicate release asset filename: $base" >&2; exit 1; }
+                mv "$file" "release-assets/$base"
+              done
+            done
+          done
+
+          (
+            cd release-assets
+            sha256sum -- * | sort -k2 > "$RUNNER_TEMP/release-attestation/checksums.txt"
+          )
+
+      # Promoted stable releases build an earlier nightly commit while dispatched
+      # from main HEAD; record both source and workflow commits in SLSA v1.
+      - id: provenance_predicate
+        name: Build promoted-stable provenance predicate
+        if: needs.preflight.outputs.ref != '' && needs.preflight.outputs.ref != github.sha
+        shell: bash
+        env:
+          NIGHTLY_TAG: ${{ needs.preflight.outputs.nightly_tag }}
+          RELEASE_REF: ${{ needs.preflight.outputs.ref }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid promoted commit: $RELEASE_REF" >&2; exit 1; }
+          [[ -z "$NIGHTLY_TAG" || "$NIGHTLY_TAG" =~ ^(nightly-)?v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] || { echo "::error::Invalid nightly tag: $NIGHTLY_TAG" >&2; exit 1; }
+          predicate_path="$RUNNER_TEMP/slsa-provenance.json"
+          workflow_path="${GITHUB_WORKFLOW_REF#"${GITHUB_REPOSITORY}/"}"
+          workflow_path="${workflow_path%%@*}"
+          source_ref="${NIGHTLY_TAG:+refs/tags/$NIGHTLY_TAG}"
+          source_uri="git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}@${source_ref:-$RELEASE_REF}"
+          jq -n --arg workflow_path "$workflow_path" --arg source_uri "$source_uri" '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: { workflow: { ref: env.GITHUB_REF, repository: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)", path: $workflow_path } },
+              internalParameters: { github: { event_name: env.GITHUB_EVENT_NAME, repository_id: env.REPOSITORY_ID, repository_owner_id: env.REPOSITORY_OWNER_ID, runner_environment: (env.RUNNER_ENVIRONMENT | if length > 0 then . else "github-hosted" end) } },
+              resolvedDependencies: [
+                { name: "source", uri: $source_uri, digest: { gitCommit: env.RELEASE_REF } },
+                { name: "workflow", uri: "git+\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)@\(env.GITHUB_REF)", digest: { gitCommit: env.GITHUB_SHA } }
+              ]
+            },
+            runDetails: {
+              builder: { id: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_WORKFLOW_REF)" },
+              metadata: { invocationId: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)/actions/runs/\(env.GITHUB_RUN_ID)/attempts/\(env.GITHUB_RUN_ATTEMPT)" }
+            }
+          }' > "$predicate_path"
+          printf 'type=https://slsa.dev/provenance/v1\npath=%s\n' "$predicate_path" >> "$GITHUB_OUTPUT"
+
+      - id: attest
+        name: Attest release assets
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/release-attestation/checksums.txt
+          predicate-type: ${{ steps.provenance_predicate.outputs.type }}
+          predicate-path: ${{ steps.provenance_predicate.outputs.path }}
+
+      - name: Stage release attestation bundle
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -s "$BUNDLE_PATH"
+          cp "$BUNDLE_PATH" "$RUNNER_TEMP/release-attestation/release.sigstore.json"
+
+      - id: attestation_artifact
+        name: Upload release attestation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-attestation
+          path: |
+            ${{ runner.temp }}/release-attestation/checksums.txt
+            ${{ runner.temp }}/release-attestation/release.sigstore.json
+          if-no-files-found: error
+          # Match npm-launcher so a failed-jobs rerun of `release` up to 30 days
+          # later can still download this exact artifact ID.
+          retention-days: 30
+
   release:
     name: Publish GitHub Release
     needs:
@@ -816,8 +1038,28 @@ jobs:
         desktop_linux_arm64,
         desktop_win_x64,
         desktop_win_arm64,
+        attest_release,
       ]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' }}
+    if: >-
+      ${{
+        !failure() && !cancelled() &&
+        needs.preflight.result == 'success' &&
+        needs.relay_public_config.result == 'success' &&
+        needs.quality.result == 'success' &&
+        needs.test.result == 'success' &&
+        needs.test_web.result == 'success' &&
+        needs.test_server.result == 'success' &&
+        needs.desktop_mac_arm64.result == 'success' &&
+        needs.desktop_mac_x64.result == 'success' &&
+        needs.desktop_linux_x64.result == 'success' &&
+        needs.desktop_linux_arm64.result == 'success' &&
+        needs.desktop_win_x64.result == 'success' &&
+        needs.desktop_win_arm64.result == 'success' &&
+        (
+          needs.attest_release.result == 'success' ||
+          (needs.attest_release.result == 'skipped' && (needs.preflight.outputs.release_channel == 'preview' || github.event.repository.private == true))
+        )
+      }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     permissions:
@@ -919,11 +1161,45 @@ jobs:
         if: needs.preflight.outputs.release_channel != 'preview'
         run: node scripts/merge-release-update-manifests.ts release-assets
 
+      # Bind to attest_release's exact upload ID and verify the downloaded binaries
+      # match the signed inventory 1-to-1 before attaching release.sigstore.json.
+      - name: Check release attestation artifact ID
+        if: needs.attest_release.result == 'success'
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.attest_release.outputs.artifact_id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid release-attestation artifact ID: '$ARTIFACT_ID'." >&2; exit 1; }
+
+      - name: Download release attestation
+        if: needs.attest_release.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.attest_release.outputs.artifact_id }}
+          path: ${{ runner.temp }}/release-attestation
+          digest-mismatch: error
+
+      # Always run the workflow's own verifier (github.sha), even when promoting
+      # an older nightly commit checked out into the workspace above.
+      - name: Checkout attestation verifier
+        if: needs.attest_release.result == 'success'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .release-verifier
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Verify release assets match signed inventory
+        if: needs.attest_release.result == 'success'
+        run: node .release-verifier/.github/scripts/verify-release-attestation.cjs inventory release-assets "${{ runner.temp }}/release-attestation"
+
       # Updater manifests and blockmaps are what electron-updater consumes.
       # They are only listed for channels an updater is meant to follow.
       - id: release_files
         name: Resolve release asset list
         shell: bash
+        env:
+          ATTESTED: ${{ needs.attest_release.result == 'success' }}
         run: |
           {
             echo 'files<<EOF'
@@ -945,6 +1221,9 @@ jobs:
               done
             fi
             echo 'release-assets/SHA256SUMS'
+            if [[ "$ATTESTED" == "true" ]]; then
+              echo 'release-assets/release.sigstore.json'
+            fi
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
@@ -986,6 +1265,24 @@ jobs:
 
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
+
+      # softprops/action-gh-release overwrites matching asset names but leaves
+      # other attachments in place when updating an existing release.
+      - name: Reject stale binaries on existing release
+        if: needs.attest_release.result == 'success'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNoStaleReleaseBinaries } = require('./.release-verifier/.github/scripts/verify-release-attestation.cjs');
+            await assertNoStaleReleaseBinaries({
+              github,
+              context,
+              tag: process.env.RELEASE_TAG,
+              checksumsPath: `${process.env.RUNNER_TEMP}/release-attestation/checksums.txt`,
+            });
 
       - name: Publish release
         if: needs.preflight.outputs.previous_tag != ''
