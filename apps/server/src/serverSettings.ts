@@ -466,8 +466,6 @@ const retiredCliHomePath =
   (driver, instanceId) =>
     path.join(stateDir, "providers", driver, instanceId, "cli");
 
-const isSet = (value: unknown) => typeof value === "string" && value.trim().length > 0;
-
 function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePath) {
   const secretNames: string[] = [];
   if (!isSettingsRecord(raw) || !isSettingsRecord(raw.providerInstances)) {
@@ -508,10 +506,8 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
     if (retiredCliMode) {
       delete nativeConfig.setupMode;
       if (instance.driver === "codex") {
-        if (!isSet(nativeConfig.shadowHomePath)) {
-          nativeConfig.shadowHomePath = retiredCliHomePath("codex", id);
-        }
-      } else if (!isSet(nativeConfig.homePath)) {
+        nativeConfig.shadowHomePath = retiredCliHomePath("codex", id);
+      } else {
         nativeConfig.homePath = retiredCliHomePath("claude", id);
       }
     }
