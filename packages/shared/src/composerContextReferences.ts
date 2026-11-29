@@ -485,7 +485,7 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
-const ENVELOPE_OPEN = `<${CONTEXT_ENVELOPE_TAG} version="1">`;
+const ENVELOPE_CLOSE_LINE = `\n${ENVELOPE_CLOSE}`;
 
 /**
  * Spans of `projectComposerContextForProvider` output that T3 wrote rather than the user:
@@ -498,12 +498,20 @@ export function composerContextProviderGeneratedSpans(
     start: match.index,
     end: match.index + match[0].length,
   }));
-  for (let start = text.indexOf(ENVELOPE_OPEN); start !== -1;) {
-    const closeAt = text.indexOf(ENVELOPE_CLOSE, start + ENVELOPE_OPEN.length);
-    if (closeAt === -1) break;
-    const end = closeAt + ENVELOPE_CLOSE.length;
+  // Payloads escape the opener, so the last opener before a close is the generated one;
+  // earlier openers are text the user typed.
+  let close = -1;
+  for (let start = text.indexOf(MARKER_ENVELOPE_PREFIX); start !== -1;) {
+    if (close < start) close = text.indexOf(ENVELOPE_CLOSE_LINE, start);
+    if (close === -1) break;
+    const next = text.indexOf(MARKER_ENVELOPE_PREFIX, start + 1);
+    if (next !== -1 && next < close) {
+      start = next;
+      continue;
+    }
+    const end = close + ENVELOPE_CLOSE_LINE.length;
     spans.push({ start, end });
-    start = text.indexOf(ENVELOPE_OPEN, end);
+    start = text.indexOf(MARKER_ENVELOPE_PREFIX, end);
   }
   return spans;
 }
