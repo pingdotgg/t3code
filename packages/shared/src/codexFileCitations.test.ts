@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
 import { sanitizeChatHast } from "./markdownHast.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   extractMarkdownLinkHrefs,
   isMarkdownFileLinkLabel,
@@ -176,5 +177,16 @@ describe("codexFileCitationMarkdown", () => {
     expect(citation && codexFileCitationMarkdown(citation)).toBe(
       "[\\*draft\\*\\_\\[copy\\]\\`\\~\\<\\&\\|.txt](<./reports/*draft*_[copy]`~%3C%26%7C.txt>)",
     );
+  });
+
+  it("keeps dollar-delimited filename text literal when math is enabled", () => {
+    const citation = resolveCodexFileCitationLink({ path: "/tmp/$x$.txt" });
+    const tree = parseMarkdownWithMath(citation ? codexFileCitationMarkdown(citation) : "");
+    const link = tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+    expect(link).toMatchObject({
+      type: "link",
+      url: "/tmp/$x$.txt",
+      children: [{ type: "text", value: "$x$.txt" }],
+    });
   });
 });
