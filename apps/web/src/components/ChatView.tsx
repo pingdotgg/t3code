@@ -2712,6 +2712,7 @@ export default function ChatView(props: ChatViewProps) {
     shouldOfferResumeCompaction({
       provider: selectedProvider,
       usedTokens: activeContextWindow.usedTokens,
+      autoCompactThreshold: activeContextWindow.autoCompactThreshold,
       updatedAt: activeContextWindow.updatedAt,
       promptCacheTtlMs: activeThreadLiveTokenUsage?.promptCacheTtlMs,
       now: `${nowMinute}:00.000Z`,

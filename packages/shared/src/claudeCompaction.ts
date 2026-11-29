@@ -38,9 +38,15 @@ export function claudeResumeCompactionAge(questionAnswer: {
   return null;
 }
 
+// Claude Code's idleCompaction defaults to 200K. Below that a cold re-read is cheap, so compacting
+// mostly loses context for little saving.
+const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
 /**
- * Context size below which T3 does not suggest or run a Claude compaction:
- * the stale-thread Compact chip and idle compaction. Matches Claude Code's
- * idleCompaction default of 200K.
+ * Context size below which T3 does not suggest or run a Claude compaction: the stale-thread
+ * Compact chip and idle compaction. A thread Claude auto-compacts before 200K never gets that
+ * large, so there the minimum is half its auto-compact point.
  */
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+export function compactionSuggestionMinTokens(autoCompactThreshold?: number | null): number {
+  return Math.min(COMPACTION_SUGGESTION_MIN_TOKENS, (autoCompactThreshold ?? Infinity) / 2);
+}

@@ -28,6 +28,7 @@ const returnedAt = "2026-10-30T23:03:21.000Z";
 function sendInput(
   overrides: {
     readonly usedTokens?: number;
+    readonly autoCompactThreshold?: number;
     readonly promptCacheTtlMs?: number;
     readonly now?: string;
     readonly settings?: Partial<ServerSettings>;
@@ -103,6 +104,9 @@ function sendInput(
         tokenUsage: {
           usedTokens: overrides.usedTokens ?? 293_611,
           updatedAt: lastTurnAt,
+          ...(overrides.autoCompactThreshold === undefined
+            ? {}
+            : { autoCompactThreshold: overrides.autoCompactThreshold }),
           ...(overrides.promptCacheTtlMs === undefined
             ? {}
             : { promptCacheTtlMs: overrides.promptCacheTtlMs }),
@@ -260,5 +264,11 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+
+  it("compacts under 200K when Claude auto-compacts before 200K", () => {
+    expect(
+      compactBeforeSendTokens(sendInput({ usedTokens: 150_000, autoCompactThreshold: 170_000 })),
+    ).toBe(150_000);
   });
 });
