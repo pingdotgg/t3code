@@ -607,6 +607,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   },
 );
 
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project icon", (it) => {
+  it.effect("shows an image file instead of a chosen symbol, and is a no-op again", () =>
+    Effect.gen(function* () {
+      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+      yield* withProjectService(baseDir, (projects) =>
+        projects.update({
+          commandId: CommandId.make("project-cli-icon-symbol"),
+          projectId: project.id,
+          projectIcon: { kind: "lucide", name: "ship", color: "sky" },
+        }),
+      );
+      const icon = NodePath.join(baseDir, "..", "icons", "fleet.svg");
+
+      yield* runCli(["project", "icon", workspaceRoot, icon, "--base-dir", baseDir]);
+      const shown = (yield* readProjects(baseDir)).projects[0];
+      assert.equal(shown?.faviconPath, icon);
+      assert.isNull(shown?.projectIcon);
+
+      yield* runCli(["project", "icon", project.id, icon, "--base-dir", baseDir]);
+      assert.deepEqual((yield* readProjects(baseDir)).projects[0], shown);
+    }),
+  );
+
+  it.effect("refuses a file that is no image and changes nothing", () =>
+    Effect.gen(function* () {
+      const { baseDir, workspaceRoot } = yield* makeProjectLookupFixture();
+      const before = (yield* readProjects(baseDir)).projects;
+      yield* runCli(["project", "icon", workspaceRoot, ".env", "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+      assert.deepEqual((yield* readProjects(baseDir)).projects, before);
+    }),
+  );
+});
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("project move", (it) => {
   it.effect("moves a project to its folder's new place, keeping its id, and is a no-op again", () =>
     Effect.gen(function* () {
