@@ -505,8 +505,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       configInfo?.type === "File"
         ? yield* readIfPresent(fileSystem.readFileString(configPath), configPath)
         : undefined;
-    const preferences =
-      config === undefined ? undefined : decodePluginPreferences(config.replace(/^\uFEFF/, ""));
+    const preferences = config === undefined ? undefined : decodePluginPreferences(config);
     const disabled = new Set(
       Object.entries(
         (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
