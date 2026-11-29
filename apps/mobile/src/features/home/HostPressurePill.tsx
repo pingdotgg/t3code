@@ -107,6 +107,8 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
   };
   return (
     <Toast
+      // A swipe leaves the toast parked off screen until the hide saves; other warnings start afresh.
+      key={strained.map((entry) => `${entry.environmentId}:${entry.kinds.join()}`).join(" ")}
       message={title}
       tone="warning"
       singleLine
