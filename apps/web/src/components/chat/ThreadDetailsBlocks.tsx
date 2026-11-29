@@ -17,6 +17,7 @@ import { createPortal } from "react-dom";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
@@ -173,7 +174,7 @@ export function ThreadDetailsBlocks(props: {
               <div
                 key={block.id}
                 data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+                className="group/block relative has-[>div:last-child:empty]:hidden has-[>span>button[data-dragging]]:opacity-40"
               >
                 <BlockGrip
                   block={block}
@@ -273,27 +274,33 @@ const BlockGrip = memo(function BlockGrip(props: {
           )}
         />
       ) : null}
-      <button
-        type="button"
-        ref={(node) => {
-          setActivatorNodeRef(node);
-          // The block moves as a whole, so the sortable node is the block around the grip.
-          setNodeRef(node?.parentElement ?? null);
-        }}
-        data-dragging={isDragging || undefined}
+      <span
         // Inline: the grip must stay out of flow even without styles, or it skews the card's measured height.
         style={{ position: "absolute" }}
-        {...attributes}
-        {...listeners}
-        aria-label={gt("Move {name}", { name: m(props.block.label) })}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-badge text-dim-foreground opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
-          props.inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          "z-10 opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
+          props.inset === "section" ? "start-0.5 top-1" : "-start-2.5 top-1",
           isDragging && "opacity-100",
         )}
       >
-        <GripVerticalIcon className="size-3" aria-hidden />
-      </button>
+        <Button
+          type="button"
+          size="icon-micro"
+          variant="ghost-muted"
+          ref={(node) => {
+            setActivatorNodeRef(node);
+            // The block moves as a whole, so the sortable node is the block around the grip.
+            setNodeRef(node?.parentElement?.parentElement ?? null);
+          }}
+          data-dragging={isDragging || undefined}
+          {...attributes}
+          {...listeners}
+          aria-label={gt("Move {name}", { name: m(props.block.label) })}
+          className="cursor-grab touch-none active:cursor-grabbing"
+        >
+          <GripVerticalIcon aria-hidden />
+        </Button>
+      </span>
     </>
   );
 });

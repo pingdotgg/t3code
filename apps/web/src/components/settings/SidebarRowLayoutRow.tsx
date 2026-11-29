@@ -351,7 +351,7 @@ function SidebarRowLayoutEditor() {
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-meta text-muted-foreground">
-              <T>Layout · drag items to move them</T>
+              <T context="arrangement of items in a thread row">Layout</T>
             </span>
             <Button
               type="button"
@@ -877,10 +877,11 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
             variant="selection-card"
             aria-pressed={(choice === "same") === fixed}
             onClick={() => setFixed(choice === "same")}
-            className="flex items-center gap-3 p-2.5 text-label text-foreground"
           >
-            <HeightSketch same={choice === "same"} />
-            {choice === "same" ? gt("Same height") : gt("Fit each thread")}
+            <span className="flex items-center gap-3 p-2.5 text-label text-foreground">
+              <HeightSketch same={choice === "same"} />
+              {choice === "same" ? gt("Same height") : gt("Fit each thread")}
+            </span>
           </ContentButton>
         ))}
       </div>

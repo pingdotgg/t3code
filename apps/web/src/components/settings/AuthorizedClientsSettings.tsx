@@ -529,7 +529,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
           time: formatAccessTimestamp(lastConnectedAt, timestampFormat),
         })
       : gt("Not connected yet.");
-  const lastSeen = lastConnectedAt ? formatAccessTimestamp(lastConnectedAt) : null;
+  const lastSeen = lastConnectedAt ? formatAccessTimestamp(lastConnectedAt, timestampFormat) : null;
   const deviceInfoBits = [
     clientSession.client.deviceType !== "unknown"
       ? clientSession.client.deviceType[0]?.toUpperCase() + clientSession.client.deviceType.slice(1)
