@@ -14,7 +14,7 @@ const HELP: &str = "t3-agent-lease <list|claim|renew|release> --repo owner/repos
            [--host name] [--worktree path] [--ttl 900]
   renew:   --owner id --lease UUID --generation N [--ttl 900]
   release: --owner id --lease UUID --generation N
-  --local  Connect directly to J's Unix-socket Postgres (automatic on host j).
+  --local  Connect directly to R's Unix-socket Postgres (automatic on host r).
 Prints JSON. Exit 2: conflict; exit 3: lease lost; exit 1: request/service error.
 Claim before editing; renew at checkpoints before expiry; release when finished.
 On conflict, lost lease or service failure, stop edits to the claimed scope.";
@@ -150,7 +150,7 @@ fn query(request: &Value, local: bool) -> Result<Value> {
             "ServerAliveInterval=10",
             "-o",
             "ServerAliveCountMax=2",
-            "j",
+            "r",
             "psql -XqAt -v ON_ERROR_STOP=1 -h /var/run/postgresql -d t3_agent_coordination",
         ]);
         command
@@ -184,7 +184,7 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     let (request, local) = request(&args)?;
-    let result = query(&request, local || output("hostname", &["-s"])? == "j")?;
+    let result = query(&request, local || output("hostname", &["-s"])? == "r")?;
     println!("{}", serde_json::to_string_pretty(&result)?);
     match result["status"].as_str() {
         Some("listed" | "claimed" | "renewed" | "released") => Ok(0),

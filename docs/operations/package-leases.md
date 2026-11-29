@@ -1,6 +1,6 @@
 # Shared package leases
 
-The fleet uses one advisory registry in J's dedicated `t3_agent_coordination`
+The fleet uses one advisory registry in R's dedicated `t3_agent_coordination`
 Postgres database. It is independent of product databases and T3's per-host
 SQLite stores. T3 orchestrator v2 manages runs and delegation but does not
 currently offer package ownership. Agents use this CLI through their shell
@@ -24,7 +24,7 @@ does not provide a globally unique ID.
   --lease UUID_FROM_CLAIM --generation NUMBER_FROM_CLAIM
 ```
 
-On host `j`, the CLI connects locally; M5 and M3 use existing `ssh j` authentication.
+On host `r`, the CLI connects locally; M5, M3, J and K use existing `ssh r` authentication.
 Use the full executable path above: noninteractive agents do not all include
 `~/.local/bin` in PATH.
 The source launcher is `scripts/agent-lease`; the installed executable works

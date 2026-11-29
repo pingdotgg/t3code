@@ -78,7 +78,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 ## Verifying
 
 Before editing a package, use `~/.local/bin/t3-agent-lease` to claim its repository-relative path
-in J's shared registry; renew before expiry and release on completion. Conflicts,
+in R's shared registry; renew before expiry and release on completion. Conflicts,
 lost leases and registry errors stop writes to that scope. See
 [package leases](docs/operations/package-leases.md) for commands and standalone-agent access.
 
