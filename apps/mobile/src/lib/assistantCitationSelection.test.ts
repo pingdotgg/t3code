@@ -108,7 +108,12 @@ it("uses the web math representation around a selected passage", () => {
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });
 
-it("cites from a later piece of a long reply that renders in several views", () => {
+it("keeps an ordinary long reply in one selectable view", () => {
+  const markdown = "A normal paragraph with some words.\n\n".repeat(500);
+  expect(splitAssistantMarkdownSegments(markdown)).toHaveLength(1);
+});
+
+it("cites from a later piece of a runaway reply that renders in several views", () => {
   const markdown = `${"Filler paragraph.\n\n---\n\n".repeat(1_500)}Final **quote** here.`;
   const pieces = splitAssistantMarkdownSegments(markdown);
   expect(pieces.length).toBeGreaterThan(1);
