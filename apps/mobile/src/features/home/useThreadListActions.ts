@@ -370,7 +370,9 @@ export function useThreadListActions(): {
     });
   const settleThread = async (thread: EnvironmentThreadShell) => {
     if (settlingStopsPullRequestWatch(thread)) {
-      if (!checkThreadOperationPermission(thread, m(msg("Could not settle thread")))) return false;
+      if (!checkThreadOperationPermission(thread, m(msg("Could not settle thread")), true)) {
+        return false;
+      }
       const confirmed = await new Promise<boolean>((resolve) => {
         Dialog.confirm({
           title: m(msg("Settling will stop active pull request watches. Continue?")),

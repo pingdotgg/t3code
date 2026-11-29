@@ -291,8 +291,13 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
-function threadOperationFailure(target: ScopedThreadRef) {
-  return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
+// Module scope: React Compiler cannot reorder an inline arrow used as a parameter default.
+function hasOperateGrant(environmentId: ScopedThreadRef["environmentId"]): boolean {
+  return readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+}
+
+function threadOperationFailure(target: ScopedThreadRef, permitted = hasOperateGrant) {
+  return permitted(target.environmentId)
     ? null
     : AsyncResult.failure(
         Cause.fail(
@@ -863,7 +868,7 @@ export function useThreadActions() {
   };
 
   const settleThread = async (target: ScopedThreadRef, watchConfirmed = false) => {
-    const permissionFailure = threadOperationFailure(target);
+    const permissionFailure = threadOperationFailure(target, threadTriagePermitted);
     if (permissionFailure) return permissionFailure;
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -878,7 +883,7 @@ export function useThreadActions() {
     if (!watchConfirmed && settlingStopsPullRequestWatch(readThreadShell(target))) {
       const confirmation = await confirmThreadSettlement();
       if (confirmation._tag === "Failure") return confirmation;
-      const revoked = threadOperationFailure(target);
+      const revoked = threadOperationFailure(target, threadTriagePermitted);
       if (revoked) return revoked;
     }
     const resolved = resolveThreadTarget(target);

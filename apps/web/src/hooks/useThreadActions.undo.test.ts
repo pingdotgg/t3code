@@ -42,9 +42,11 @@ const router = vi.hoisted(() => {
   };
 });
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
+const scope = vi.hoisted(() => ({ granted: true, denied: false }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
-  readEnvironmentScope: () => true,
+  readEnvironmentScope: () => scope.granted,
+  readEnvironmentScopeDenied: () => scope.denied,
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -141,6 +143,8 @@ beforeEach(() => {
   threadShell.archivedAt = null;
   threadShell.settledAt = null;
   threadShell.pullRequests = [];
+  scope.granted = true;
+  scope.denied = false;
   confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
@@ -171,6 +175,35 @@ describe("settling a thread with an active PR watch", () => {
     expect(confirm).toHaveBeenCalledOnce();
     expect(result._tag).toBe("Success");
     expect(commands.settle).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["an unwatched", [], 0],
+    ["a watched", [{ watch: {} }], 1],
+  ])(
+    "settles %s thread while the host has not answered about the scope",
+    async (_, pullRequests, confirmations) => {
+      threadShell.pullRequests = pullRequests;
+      scope.granted = false;
+
+      const result = await useThreadActions().settleThread(target);
+
+      expect(confirm).toHaveBeenCalledTimes(confirmations);
+      expect(result._tag).toBe("Success");
+      expect(commands.settle).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("refuses without asking when the host answered without the scope", async () => {
+    threadShell.pullRequests = [{ watch: {} }];
+    scope.granted = false;
+    scope.denied = true;
+
+    const result = await useThreadActions().settleThread(target);
+
+    expect(result._tag).toBe("Failure");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(commands.settle).not.toHaveBeenCalled();
   });
 });
 
