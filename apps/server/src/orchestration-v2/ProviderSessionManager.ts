@@ -492,28 +492,23 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-      // Variables found in the login shell, which a desktop launch never inherited.
-      const shellVariables = new Map<string, string>();
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
         const names = environmentReferenceNames(tools.servers);
         if (names.length === 0) return tools;
         const environment = yield* HostProcess.Environment;
-        const unread = names.filter(
-          (name) => environment[name] === undefined && !shellVariables.has(name),
-        );
-        if (unread.length > 0 && Option.isSome(spawner)) {
-          const read = yield* readLoginShellVariables(unread).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-          );
-          for (const [name, value] of Object.entries(read)) {
-            if (value !== undefined) shellVariables.set(name, value);
-          }
-        }
+        // Read each time, so a token rotated in the shell profile reaches the next session.
+        const unset = names.filter((name) => environment[name] === undefined);
+        const shell: Partial<Record<string, string>> =
+          unset.length === 0 || Option.isNone(spawner)
+            ? {}
+            : yield* readLoginShellVariables(unset).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+              );
         const expanded = expandEnvironmentReferences(
           tools.servers,
-          (name) => environment[name] ?? shellVariables.get(name),
+          (name) => environment[name] ?? shell[name],
         );
         if (expanded.missing.length > 0) {
           yield* Effect.logWarning("Left out MCP servers whose environment variables aren't set.", {

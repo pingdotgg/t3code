@@ -2360,7 +2360,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             docs: {
               command: "npx",
               args: ["-y", "docs-mcp"],
-              env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
+              env: { DOCS_TOKEN: "${DOCS_TOKEN}", DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}" },
             },
           },
           projectSettingsOverrides: {
@@ -2396,7 +2396,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             type: "stdio",
             command: "npx",
             args: ["-y", "docs-mcp"],
-            env: [{ name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false }],
+            env: [
+              { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
+              // A default is literal text, which may be a secret.
+              {
+                name: "DOCS_KEY",
+                value: "${DOCS_KEY:-docs-fallback-key}",
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
           },
         },
       });
@@ -2408,6 +2417,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
       assert.notInclude(persisted, "hand-edited");
       assert.include(persisted, "${DOCS_TOKEN}");
+      assert.notInclude(persisted, "docs-fallback-key");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
