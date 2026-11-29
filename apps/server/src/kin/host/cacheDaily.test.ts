@@ -1,0 +1,310 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import { KinOrgId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as UsageService from "../../usage/UsageService.ts";
+import { runKinMigrations } from "../persistence/KinMigrations.ts";
+import * as CacheDaily from "./cacheDaily.ts";
+
+const orgId = KinOrgId.make("tidewater");
+const localDate = "2026-11-28";
+const at = Date.parse("2026-11-28T12:00:00Z");
+const ledger = (input = 100, cacheRead = 9800, cacheWrite = 100, output = 40) =>
+  JSON.stringify([
+    {
+      providerTurnId: "test-ledger",
+      turnTokenUsage: {
+        usageStatus: "complete",
+        inputTokens: input + cacheRead + cacheWrite,
+        cachedInputTokens: cacheRead,
+        cacheCreationTokens: cacheWrite,
+        outputTokens: output,
+        models: ["fixture-native"],
+      },
+    },
+  ]);
+
+const seed = Effect.gen(function* () {
+  yield* runKinMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Tidewater Freight', '2026-11-15T00:00:00.000Z')`;
+  yield* sql`INSERT INTO kin_trigger_settings VALUES (${orgId}, 'Asia/Kolkata', '08:00', '18:00',
+    '02:00', 0, 1, '09:00', '{}')`;
+  yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, access, created_at)
+      VALUES ('rhea', ${orgId}, 'rhea', 'Rhea', 'owner', '2026-11-15T00:00:00.000Z')`;
+  yield* sql`INSERT INTO kin_agents (agent_id, org_id, display_name, role, owner_person_id, created_at)
+    VALUES ('dispatch', ${orgId}, 'Dispatch', 'lead', 'rhea', '2026-11-15T00:00:00.000Z')`;
+  yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+    VALUES ('rhea-dispatch', ${orgId}, 'direct', 'rhea-dispatch', 0, '2026-11-15T00:00:00.000Z')`;
+  yield* sql`INSERT INTO kin_leads (agent_id, org_id, name, level_since, models_json, worker_projects_json, owner_chat_id)
+    VALUES ('dispatch', ${orgId}, 'Dispatch', 0, '{}', '[]', 'rhea-dispatch')`;
+});
+
+const wake = Effect.fn("CacheDailyTest.wake")(function* (
+  id: string,
+  options: {
+    readonly at?: number;
+    readonly kind?: string;
+    readonly status?: string;
+    readonly tokens?: string | null;
+    readonly sent?: "fresh" | "carried" | "refill";
+    readonly reason?: string;
+    readonly units?: number;
+  } = {},
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const start = options.at ?? at;
+  const status = options.status ?? "completed";
+  const carry =
+    options.sent === undefined
+      ? null
+      : JSON.stringify({ sent: options.sent, reason: options.reason });
+  yield* sql`INSERT INTO kin_wakeups (org_id, wakeup_id, agent_id, model, started_at, ended_at,
+    status, event_ids, kind, tokens_json, carry_json)
+    VALUES (${orgId}, ${id}, 'dispatch', 'fixture', ${start}, ${status === "running" ? null : start + 1000},
+      ${status}, '[]', ${options.kind ?? "turn"}, ${options.tokens === undefined ? ledger() : options.tokens}, ${carry})`;
+  if (options.units !== undefined) {
+    yield* sql`INSERT INTO kin_budget (org_id, day) VALUES (${orgId}, ${localDate}) ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO kin_budget_charges (org_id, wakeup_id, day, units, tokens_json)
+      VALUES (${orgId}, ${id}, ${localDate}, ${options.units}, '[]')`;
+  }
+});
+
+const services = CacheDaily.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provide(
+    Layer.mock(UsageService.UsageService)({
+      priceAggregatedUsage: (rows) =>
+        Effect.succeed(
+          rows.map(
+            ({ totals, reportedCostUsd }) =>
+              reportedCostUsd ??
+              (totals.uncachedInputTokens +
+                totals.cacheCreationTokens +
+                totals.outputTokens +
+                totals.cachedInputTokens * 0.1) /
+                100_000,
+          ),
+        ),
+    }),
+  ),
+);
+
+const figure = CacheDaily.KinCacheDaily.pipe(
+  Effect.flatMap((cache) => cache.day({ orgId, localDate })),
+);
+const withFixture = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  seed.pipe(Effect.andThen(effect), Effect.provide(services));
+
+it.effect("read share, carried and fresh counts and reasons for a fixed day of rows", () =>
+  withFixture(
+    Effect.gen(function* () {
+      yield* wake("carried", { sent: "carried", units: 100 });
+      yield* wake("refill", { sent: "refill" });
+      yield* wake("outside", { sent: "fresh", reason: "outside_read" });
+      yield* wake("first", { sent: "fresh", reason: "new_chat" });
+      yield* wake("new-reason", { sent: "fresh", reason: "a_future_reason" });
+      yield* wake("outside-again", { sent: "fresh", reason: "outside_read" });
+      yield* wake("shadow-mode", { sent: "fresh" });
+      yield* wake("before-stamps");
+      yield* wake("failed-turn", { status: "failed", sent: "fresh", units: 999 });
+      yield* wake("running", { status: "running", tokens: null });
+      const day = yield* figure;
+      assert.strictEqual(day.turns, 8);
+      assert.deepStrictEqual(day.tokens, {
+        input: 800,
+        cacheRead: 78400,
+        cacheWrite: 800,
+        output: 320,
+      });
+      assert.strictEqual(day.readShare, 0.98);
+      assert.strictEqual(day.carried, 2);
+      assert.strictEqual(day.fresh, 5);
+      assert.deepStrictEqual(day.freshByReason, {
+        outside_read: 2,
+        new_chat: 1,
+        a_future_reason: 1,
+      });
+      assert.strictEqual(day.turnBudgetUnits, 100);
+      assert.closeTo(day.costPerTurnUsd!, 0.0122, 1e-12);
+    }),
+  ),
+);
+
+it.effect("a keep-warm row is not a turn and its spend is counted once", () =>
+  withFixture(
+    Effect.gen(function* () {
+      yield* wake("turn", { units: 100 });
+      yield* wake("ping", {
+        kind: "upkeep",
+        units: 25,
+        tokens: '{"input":10,"read":500,"written":50,"output":1,"cost":0.005}',
+      });
+      yield* wake("failed", {
+        kind: "upkeep",
+        status: "failed",
+        tokens: '{"input":0,"read":100,"written":0,"output":1,"cost":0.001}',
+      });
+      yield* wake("no-usage", { kind: "upkeep", tokens: null });
+      const day = yield* figure;
+      assert.strictEqual(day.turns, 1);
+      assert.strictEqual(day.turnBudgetUnits, 100);
+      assert.deepStrictEqual(day.upkeep.tokens, {
+        input: 10,
+        cacheRead: 600,
+        cacheWrite: 50,
+        output: 2,
+      });
+      assert.strictEqual(day.upkeep.count, 3);
+      assert.strictEqual(day.upkeep.failedOrWithoutUsage, 2);
+      assert.strictEqual(day.upkeep.budgetUnits, 25);
+      assert.strictEqual(day.upkeep.costUsd, 0.006);
+      assert.closeTo(day.costPerTurnUsd!, 0.0182, 1e-12);
+    }),
+  ),
+);
+
+it.effect("an unknown kind is counted under its own name", () =>
+  withFixture(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The next kind needs its own migration; only this fixture admits it on K245.
+      yield* sql`PRAGMA ignore_check_constraints = ON`;
+
+      yield* wake("compact", { kind: "a_future_kind", units: 50, tokens: ledger(7, 9, 11, 4) });
+      yield* sql`PRAGMA ignore_check_constraints = OFF`;
+
+      const day = yield* figure;
+      assert.strictEqual(day.turns, 0);
+      assert.strictEqual(day.upkeep.count, 1);
+      assert.closeTo(day.upkeep.byKind[0]?.costUsd ?? -1, 0.000229, 1e-12);
+      assert.deepStrictEqual(
+        day.upkeep.byKind.map(({ costUsd: _, ...row }) => row),
+        [
+          {
+            kind: "a_future_kind",
+            count: 1,
+            failedOrWithoutUsage: 0,
+            budgetUnits: 50,
+            tokens: { input: 7, cacheRead: 9, cacheWrite: 11, output: 4 },
+          },
+        ],
+      );
+      assert.isNull(day.costPerTurnUsd);
+    }),
+  ),
+);
+
+it.effect(
+  "the day's bounds follow the owner's zone, including a zone change and both DST transitions",
+  () =>
+    withFixture(
+      Effect.gen(function* () {
+        const cache = yield* CacheDaily.KinCacheDaily;
+        const sql = yield* SqlClient.SqlClient;
+        yield* wake("23:59", { at: Date.parse("2026-11-28T18:29:00Z") });
+        yield* wake("00:01", { at: Date.parse("2026-11-28T18:31:00Z") });
+        assert.strictEqual((yield* figure).turns, 1);
+        yield* TestClock.setTime(Date.parse("2026-11-28T18:35:00Z"));
+        const today = yield* cache.day({ orgId });
+        assert.strictEqual(today.localDate, "2026-11-29");
+        assert.strictEqual(today.turns, 1);
+        yield* sql`UPDATE kin_trigger_settings SET time_zone = 'America/New_York' WHERE org_id = ${orgId}`;
+        assert.strictEqual((yield* cache.day({ orgId })).turns, 2);
+        yield* wake("fall-last", { at: Date.parse("2026-11-02T04:59:59Z") });
+        yield* wake("fall-next", { at: Date.parse("2026-11-02T05:00:00Z") });
+        assert.strictEqual((yield* cache.day({ orgId, localDate: "2026-11-01" })).turns, 1);
+        yield* wake("spring-last", { at: Date.parse("2026-03-09T03:59:59Z") });
+        yield* wake("spring-next", { at: Date.parse("2026-03-09T04:00:00Z") });
+        assert.strictEqual((yield* cache.day({ orgId, localDate: "2026-03-08" })).turns, 1);
+      }),
+    ),
+);
+
+it.effect("an empty day returns zeros and a null read share", () =>
+  withFixture(
+    Effect.gen(function* () {
+      const zero = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+      assert.deepStrictEqual(yield* figure, {
+        localDate,
+        turns: 0,
+        turnsWithoutUsage: 0,
+        tokens: zero,
+        readShare: null,
+        carried: 0,
+        fresh: 0,
+        freshByReason: {},
+        turnBudgetUnits: 0,
+        turnCostUsd: 0,
+        costPerTurnUsd: null,
+        upkeep: {
+          count: 0,
+          failedOrWithoutUsage: 0,
+          budgetUnits: 0,
+          tokens: zero,
+          costUsd: 0,
+          byKind: [],
+        },
+      });
+    }),
+  ),
+);
+
+it.effect("the daily log line carries yesterday's figure, once, even when paused", () =>
+  withFixture(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_org_state (org_id, paused, paused_at, paused_by)
+      VALUES (${orgId}, 1, ${at}, 'rhea')`;
+      yield* wake("yesterday");
+      yield* wake("today", { at: Date.parse("2026-11-28T18:31:00Z") });
+      const logs: unknown[] = [];
+      const logger = Logger.make(({ message }) => {
+        if (Array.isArray(message) && message[0] === "kin.cache.daily") logs.push(message[1]);
+      });
+      const jobs: Effect.Effect<void>[] = [];
+      const scheduler = Scheduler.Scheduler.of({
+        register: <E, R>(_name: string, run: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                jobs.push(run.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+            ),
+            Effect.asVoid,
+          ),
+      });
+      const store = yield* KeyValueStore.KeyValueStore;
+      const tick = Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(CacheDaily.job);
+          const run = jobs.pop();
+          if (run === undefined) return yield* Effect.die("The daily figure was not registered");
+          yield* run;
+        }),
+      ).pipe(
+        Effect.provideService(Scheduler.Scheduler, scheduler),
+        Effect.provideService(KeyValueStore.KeyValueStore, store),
+        Effect.provide(Logger.layer([logger])),
+      );
+      yield* TestClock.setTime(Date.parse("2026-11-28T18:34:59Z"));
+      yield* tick;
+      assert.deepStrictEqual(logs, []);
+      yield* TestClock.adjust(1000);
+      yield* tick;
+      yield* tick; // Rebuilds the job with the same marker, as on a restart.
+      assert.deepStrictEqual(logs, [yield* figure]);
+      yield* TestClock.adjust(24 * 3_600_000);
+      yield* tick;
+      yield* TestClock.adjust(24 * 3_600_000);
+      yield* tick;
+      assert.include(logs[2], { localDate: "2026-11-30", turns: 0, turnBudgetUnits: 0 });
+    }).pipe(Effect.provide(KeyValueStore.layerMemory)),
+  ),
+);

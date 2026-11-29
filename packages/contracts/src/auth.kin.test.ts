@@ -1,6 +1,8 @@
 import { expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
 
 import {
+  AuthDiagnosticsReadScope,
   AuthEnvironmentScope,
   AuthKinChatScope,
   AuthKinTasksScope,
@@ -9,6 +11,7 @@ import {
   sessionIsChatOnly,
 } from "./auth.ts";
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
+import { KinCacheDailyInput } from "./kinHostCare.ts";
 import { KinBankSenderRpcs } from "./kinBankSenders.ts";
 import { KIN_RPC_AGGREGATES, KIN_RPC_SCOPES, kinRpcAccess } from "./kinRpcs.ts";
 
@@ -50,4 +53,15 @@ it.each(billSenderRpcs)("guards billing sender %s for owners and co-owners", (me
   const tag = `kin.billSenders.${method}`;
   expect(clientRpcRequiredScopes(tag, undefined)).toEqual([AuthKinChatScope]);
   expect(kinRpcAccess(tag as Parameters<typeof kinRpcAccess>[0])).toBe("owner_level");
+});
+
+it("requires the Usage grant and the org owner for daily cache figures, with a real local date", () => {
+  const tag = "kin.host.cacheDaily";
+  expect(clientRpcRequiredScopes(tag, {})).toEqual([AuthDiagnosticsReadScope]);
+  expect(kinRpcAccess(tag)).toBe("org_owner");
+  const accepts = Schema.is(KinCacheDailyInput);
+  expect(accepts({})).toBe(true);
+  expect(accepts({ localDate: "2028-02-29" })).toBe(true);
+  for (const localDate of ["2026-02-29", "2026-02-30", "2026-13-01", "2026-11-28T00:00:00Z", null])
+    expect(accepts({ localDate })).toBe(false);
 });

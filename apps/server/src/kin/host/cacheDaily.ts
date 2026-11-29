@@ -1,0 +1,297 @@
+import type { KinCacheDailyInput, KinCacheDailyResult, KinOrgId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { ServerConfig } from "../../config.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as UsageService from "../../usage/UsageService.ts";
+import { dayIn } from "../work/money.ts";
+import { endOfDay, ownerZone, startOfDay } from "../work/recordRows.ts";
+
+type Tokens = KinCacheDailyResult["tokens"];
+type UsageByKind = Omit<KinCacheDailyResult["upkeep"], "byKind">;
+type Counts = {
+  readonly kind: string;
+  readonly sent: string | null;
+  readonly reason: string | null;
+  readonly count: number;
+  readonly withoutUsage: number;
+  readonly failedOrWithoutUsage: number;
+  readonly budgetUnits: number;
+};
+type Metered = Tokens & {
+  readonly kind: string;
+  readonly model: string;
+  readonly reportedCostUsd: number | null;
+};
+
+export class KinCacheDaily extends Context.Service<
+  KinCacheDaily,
+  {
+    readonly day: (
+      input: KinCacheDailyInput & { readonly orgId: KinOrgId },
+    ) => Effect.Effect<KinCacheDailyResult, SqlError>;
+  }
+>()("t3/kin/host/cacheDaily/KinCacheDaily") {}
+
+const empty = (): UsageByKind => ({
+  count: 0,
+  failedOrWithoutUsage: 0,
+  tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+  budgetUnits: 0,
+  costUsd: 0,
+});
+const addTokens = (a: Tokens, b: Tokens): Tokens => ({
+  input: a.input + b.input,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  output: a.output + b.output,
+});
+const addCost = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
+// The wake-up writer's provider ledger includes cache reads and writes in input; the upkeep SDK
+// writes the four disjoint counts directly. Local commands and context-size fallbacks aren't usage.
+const meteredLedger = `CASE WHEN u.type = 'object' THEN
+  json_extract(u.value, '$.turnTokenUsage.usageStatus') IN ('complete', 'partial')
+  AND COALESCE(json_extract(u.value, '$.turnTokenUsage.localCommand'), 0) = 0
+  AND COALESCE(json_extract(u.value, '$.turnTokenUsage.inputTokens'),
+    json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'),
+    json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'),
+    json_extract(u.value, '$.turnTokenUsage.outputTokens')) IS NOT NULL ELSE 0 END`;
+const meteredRaw = `json_type(w.tokens_json, '$.input') IN ('integer', 'real') AND w.kind <> 'turn'`;
+
+const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
+  orgId: KinOrgId,
+  requested: string | undefined,
+  now: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const zone = yield* ownerZone(orgId);
+  const localDate = requested ?? dayIn(now, zone);
+  const from = startOfDay(localDate, zone);
+  const until = endOfDay(localDate, zone) + 1;
+  const inDay = sql`w.org_id = ${orgId} AND w.started_at >= ${from} AND w.started_at < ${until}
+    AND (w.kind <> 'turn' OR w.status = 'completed')`;
+
+  const counts = yield* sql<Counts>`
+    WITH activity AS (
+      SELECT w.kind, w.status, w.ended_at, c.units,
+        CASE WHEN w.kind = 'turn' THEN json_extract(w.carry_json, '$.sent') END AS sent,
+        CASE WHEN w.kind = 'turn' AND json_extract(w.carry_json, '$.sent') = 'fresh'
+          AND json_type(w.carry_json, '$.reason') = 'text' THEN json_extract(w.carry_json, '$.reason')
+        END AS reason,
+        CASE WHEN ${sql.literal(meteredRaw)} OR EXISTS (
+          SELECT 1 FROM json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u
+          WHERE ${sql.literal(meteredLedger)}
+        ) THEN 1 ELSE 0 END AS metered
+      FROM kin_wakeups w
+      LEFT JOIN kin_budget_charges c ON c.org_id = w.org_id AND c.wakeup_id = w.wakeup_id
+      WHERE ${inDay}
+    )
+    SELECT kind, sent, reason, COUNT(*) AS count, SUM(1 - metered) AS "withoutUsage",
+      SUM(CASE WHEN status NOT IN ('running', 'completed')
+        OR (ended_at IS NOT NULL AND metered = 0) THEN 1 ELSE 0 END) AS "failedOrWithoutUsage",
+      COALESCE(SUM(units), 0) AS "budgetUnits"
+    FROM activity GROUP BY kind, sent, reason ORDER BY kind, sent, reason`;
+
+  const metered = yield* sql<Metered>`
+    WITH wakeups AS MATERIALIZED (
+      SELECT w.kind, w.model, w.tokens_json FROM kin_wakeups w WHERE ${inDay}
+    ), usage AS (
+      SELECT w.kind, w.model,
+        json_extract(w.tokens_json, '$.input') AS input,
+        COALESCE(json_extract(w.tokens_json, '$.read'), 0) AS cached,
+        COALESCE(json_extract(w.tokens_json, '$.written'), 0) AS written,
+        COALESCE(json_extract(w.tokens_json, '$.output'), 0) AS output,
+        json_extract(w.tokens_json, '$.cost') AS reported
+      FROM wakeups w WHERE ${sql.literal(meteredRaw)}
+      UNION ALL
+      SELECT w.kind,
+        CASE WHEN json_array_length(u.value, '$.turnTokenUsage.models') = 1
+          THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.models[0]'), w.model)
+          ELSE w.model END AS model,
+        MAX(0, COALESCE(json_extract(u.value, '$.turnTokenUsage.inputTokens'), 0)
+          - COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0)
+          - COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)) AS input,
+        COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0) AS cached,
+        COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0) AS written,
+        COALESCE(json_extract(u.value, '$.turnTokenUsage.outputTokens'), 0) AS output,
+        NULL AS reported
+      FROM wakeups w, json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u
+      WHERE ${sql.literal(meteredLedger)}
+    )
+    SELECT kind, model, SUM(input) AS input, SUM(cached) AS "cacheRead",
+      SUM(written) AS "cacheWrite", SUM(output) AS output, SUM(reported) AS "reportedCostUsd"
+    FROM usage GROUP BY kind, model, reported IS NOT NULL ORDER BY kind, model, reported IS NOT NULL`;
+  return { localDate, counts, metered };
+});
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const usage = yield* UsageService.UsageService;
+  const day: KinCacheDaily["Service"]["day"] = Effect.fn("KinCacheDaily.day")(function* ({
+    orgId,
+    localDate: requested,
+  }) {
+    const now = yield* Clock.currentTimeMillis;
+    const { localDate, counts, metered } = yield* NodeSqliteClient.readOnly(
+      sql.withTransaction(
+        readDay(orgId, requested, now).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      ),
+    );
+    const prices = yield* usage
+      .priceAggregatedUsage(
+        metered.map(({ model, input, cacheRead, cacheWrite, output, reportedCostUsd }) => ({
+          model,
+          totals: {
+            uncachedInputTokens: input,
+            cachedInputTokens: cacheRead,
+            cacheCreationTokens: cacheWrite,
+            outputTokens: output,
+            reasoningTokens: 0,
+          },
+          reportedCostUsd,
+        })),
+      )
+      .pipe(Effect.orElseSucceed(() => metered.map(() => null)));
+
+    const byKind = new Map<string, UsageByKind>([["turn", empty()]]);
+    const reasons = new Map<string, number>();
+    let carried = 0;
+    let fresh = 0;
+    let turnsWithoutUsage = 0;
+    for (const row of counts) {
+      const prior = byKind.get(row.kind) ?? empty();
+      byKind.set(row.kind, {
+        ...prior,
+        count: prior.count + row.count,
+        failedOrWithoutUsage: prior.failedOrWithoutUsage + row.failedOrWithoutUsage,
+        budgetUnits: prior.budgetUnits + row.budgetUnits,
+      });
+      if (row.kind !== "turn") continue;
+      turnsWithoutUsage += row.withoutUsage;
+      if (row.sent === "carried" || row.sent === "refill") carried += row.count;
+      if (row.sent !== "fresh") continue;
+      fresh += row.count;
+      if (row.reason !== null) reasons.set(row.reason, (reasons.get(row.reason) ?? 0) + row.count);
+    }
+    for (const [index, row] of metered.entries()) {
+      const prior = byKind.get(row.kind) ?? empty();
+      byKind.set(row.kind, {
+        ...prior,
+        tokens: addTokens(prior.tokens, row),
+        costUsd: addCost(prior.costUsd, prices[index] ?? null),
+      });
+    }
+    const turn = byKind.get("turn") ?? empty();
+    byKind.delete("turn");
+    const kinds = Array.from(byKind, ([kind, totals]) => ({ kind, ...totals }));
+    const upkeep = kinds.reduce<UsageByKind>(
+      (acc, row) => ({
+        count: acc.count + row.count,
+        failedOrWithoutUsage: acc.failedOrWithoutUsage + row.failedOrWithoutUsage,
+        budgetUnits: acc.budgetUnits + row.budgetUnits,
+        tokens: addTokens(acc.tokens, row.tokens),
+        costUsd: addCost(acc.costUsd, row.costUsd),
+      }),
+      empty(),
+    );
+    const { input, cacheRead, cacheWrite } = turn.tokens;
+    const incoming = input + cacheRead + cacheWrite;
+    const turnCostUsd = turnsWithoutUsage > 0 ? null : turn.costUsd;
+    const combined = addCost(turnCostUsd, upkeep.costUsd);
+    return {
+      localDate,
+      turns: turn.count,
+      turnsWithoutUsage,
+      tokens: turn.tokens,
+      readShare: incoming === 0 ? null : cacheRead / incoming,
+      carried,
+      fresh,
+      freshByReason: Object.fromEntries(reasons),
+      turnBudgetUnits: turn.budgetUnits,
+      turnCostUsd,
+      costPerTurnUsd: turn.count === 0 || combined === null ? null : combined / turn.count,
+      upkeep: { ...upkeep, byKind: kinds },
+    };
+  });
+  return KinCacheDaily.of({ day });
+});
+
+export const layer = Layer.effect(KinCacheDaily, make);
+
+const LOG_DELAY_MS = 5 * 60_000;
+
+export const job = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const cache = yield* KinCacheDaily;
+    const marks = yield* KeyValueStore.KeyValueStore;
+    const scheduler = yield* Scheduler.Scheduler;
+    const seen = new Map<KinOrgId, string>();
+    let nextCheck = 0;
+    const logOrg = Effect.fn("KinCacheDaily.logOrg")(function* (orgId: KinOrgId, now: number) {
+      const zone = yield* ownerZone(orgId);
+      const today = dayIn(now, zone);
+      const midnight = startOfDay(today, zone);
+      if (now < midnight + LOG_DELAY_MS) return;
+      const yesterday = DateTime.formatIsoDate(
+        DateTime.subtract(DateTime.makeUnsafe(today), { days: 1 }),
+      );
+      const logged = seen.get(orgId) ?? (yield* marks.get(orgId));
+      if (logged !== undefined && logged >= yesterday) {
+        seen.set(orgId, logged);
+        return;
+      }
+      const figure = yield* cache.day({ orgId, localDate: yesterday });
+      // The scheduler serializes this source. Remember the day before emitting so restarts don't replay it.
+      yield* marks
+        .set(orgId, yesterday)
+        .pipe(
+          Effect.andThen(
+            Effect.logInfo("kin.cache.daily", figure).pipe(Effect.annotateLogs({ orgId })),
+          ),
+          Effect.uninterruptible,
+        );
+    });
+    yield* scheduler.register(
+      "kin-cache-daily",
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        if (now < nextCheck) return;
+        nextCheck = now + 60_000;
+        const orgs = yield* sql<{
+          orgId: KinOrgId;
+        }>`SELECT org_id AS "orgId" FROM kin_orgs ORDER BY org_id`;
+        for (const { orgId } of orgs) {
+          yield* logOrg(orgId, now).pipe(
+            Effect.catch(() => Effect.logWarning("Kin daily cache figure failed", { orgId })),
+          );
+        }
+      }),
+    );
+  }),
+);
+
+export const jobLayer = job.pipe(
+  Layer.provide(layer),
+  Layer.provide(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig;
+        const path = yield* Path.Path;
+        return KeyValueStore.layerFileSystem(path.join(stateDir, "kin-cache-daily"));
+      }),
+    ),
+  ),
+  Layer.catch(() =>
+    Layer.effectDiscard(Effect.logWarning("Kin daily cache figure could not be scheduled")),
+  ),
+);

@@ -1,3 +1,4 @@
+import * as UsageService from "../../usage/UsageService.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -252,6 +253,7 @@ const toolHandlerServices = Layer.mergeAll(
   serverSettings,
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(UsageService.UsageService)({}),
   Layer.mock(ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
   }),

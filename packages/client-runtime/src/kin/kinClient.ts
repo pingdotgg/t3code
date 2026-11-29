@@ -1531,6 +1531,10 @@ export function makeKinClient<R, ER>(
       staleTimeMs: 30_000,
       refreshTrigger: kinRefreshOn("budget"),
     }),
+    cacheDaily: createKinRpcCommand(runtime, {
+      label: "kin:host:cache-daily",
+      tag: "kin.host.cacheDaily",
+    }),
     budgetSet: createKinRpcCommand(runtime, {
       label: "kin:budget:set",
       tag: "kin.budget.set",

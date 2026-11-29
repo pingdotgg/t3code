@@ -8,6 +8,7 @@ import * as ScheduledTasks from "../triggers/scheduledTasks.ts";
 import * as KinSchedules from "../triggers/kinSchedules.ts";
 import * as Watchdogs from "../triggers/watchdogs.ts";
 import * as HostBackupCheck from "../host/backupCheck.ts";
+import * as CacheDaily from "../host/cacheDaily.ts";
 import * as RunningSpend from "../host/runningSpend.ts";
 import * as SessionUpkeep from "../host/sessionUpkeep.ts";
 import * as OfflineCatchUp from "../host/offlineCatchUp.ts";
@@ -124,6 +125,7 @@ const routineRuntime = Layer.mergeAll(
   Watchdogs.layer,
   HostBackupCheck.layer,
   RunningSpend.layer,
+  CacheDaily.jobLayer,
   SessionUpkeep.layer,
   KinPulse.layer,
   ArrivalFeed.liveLayer,
