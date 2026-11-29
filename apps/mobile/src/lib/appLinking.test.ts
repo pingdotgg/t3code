@@ -1,3 +1,4 @@
+import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
@@ -5,9 +6,22 @@ import {
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
+  rootLinkResetAction,
   shouldHandleAppLink,
   updateLinkedRoute,
 } from "./appLinking";
+
+const requireFromNative = NodeModule.createRequire(
+  NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+);
+const { getStateFromPath } = requireFromNative("@react-navigation/core") as {
+  readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+};
+const { StackRouter } = NodeModule.createRequire(
+  requireFromNative.resolve("@react-navigation/core/package.json"),
+)("@react-navigation/routers") as {
+  readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
+};
 
 describe("shouldHandleAppLink", () => {
   it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(
@@ -189,5 +203,33 @@ describe("findStackRoute", () => {
     ]);
     expect(findStackRoute(root, "NewTaskProject")?.routeKey).toBe("second");
     expect(findStackRoute(root, "Thread")).toBeUndefined();
+  });
+});
+
+describe("rootLinkResetAction", () => {
+  it("opens a draft page link sent to the running app without rebuilding the root stack", () => {
+    const screens = {
+      Home: "",
+      Settings: "settings",
+      Thread: "new/draft",
+      NewTaskFiles: "new/draft/files",
+    };
+    const router = StackRouter({});
+    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
+    const open = router.getRehydratedState(
+      { index: 1, routes: [{ name: "Home" }, { name: "Settings" }] },
+      options,
+    );
+    const path = "/new/draft/files?projectId=project-1";
+    const link = restoreDraftLinkState(
+      getStateFromPath(path, { initialRouteName: "Home", screens }),
+      path,
+    )!;
+    const next = router.getStateForAction(open, rootLinkResetAction(link, open)!, options)!;
+
+    expect(next.routes.map((route) => route.name)).toEqual(["Home", "Thread", "NewTaskFiles"]);
+    expect(next.index).toBe(2);
+    expect(next.key).toBe(open.key);
+    expect(next.routes[0]!.key).toBe(open.routes[0]!.key);
   });
 });

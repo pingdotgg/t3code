@@ -52,6 +52,22 @@ export function restoreDraftLinkState(
 type LinkState = PartialState<NavigationState>;
 type LinkRoute = LinkState["routes"][number];
 
+/**
+ * A link that opens more than one route above Home, such as a draft's page, resets the root
+ * stack. React Navigation's reset rebuilds it under new keys, which remounts the workspace (keyed
+ * by the stack) and hangs a collapsed iOS split view. Keep the open stack and its Home route.
+ */
+export function rootLinkResetAction(link: LinkState, current: NavigationState | undefined) {
+  const home = current?.routes.find((route) => route.name === "Home");
+  if (!current || !home || link.routes[0]?.name !== "Home") return undefined;
+  const routes = [home, ...link.routes.slice(1)];
+  return {
+    type: "RESET" as const,
+    payload: { ...current, index: link.index ?? routes.length - 1, routes },
+    target: current.key,
+  };
+}
+
 function isLinkState(value: unknown): value is LinkState {
   return typeof value === "object" && value !== null && Array.isArray((value as LinkState).routes);
 }
