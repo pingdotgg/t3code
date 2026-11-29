@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react-native";
 import { Component, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
+import { useHasAmbientBackdrop } from "./ui/AmbientSurfaceContext";
 import { AppText as Text } from "./ui/AppText";
 import { Button } from "./ui/Button";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
@@ -97,10 +98,11 @@ export function RenderFailureView(
   },
 ) {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   const title = props.title ?? gt("This screen couldn't be displayed");
   return (
     <ScrollView
-      className="flex-1 bg-screen"
+      className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}
       contentContainerClassName="flex-grow items-center justify-center gap-5 px-6 py-8"
       contentContainerStyle={
         props.bottomInset ? { paddingBottom: 32 + props.bottomInset } : undefined

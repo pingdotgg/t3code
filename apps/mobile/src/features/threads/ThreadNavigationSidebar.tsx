@@ -22,6 +22,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -124,6 +125,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const hasAmbient = useHasAmbientBackdrop();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const drawerColor = materialTheme["--color-drawer"];
 
@@ -654,13 +656,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   // Android: the bar floats below the list.
   return (
-    <View testID="thread-navigation-sidebar" className="flex-1 bg-header">
+    <View testID="thread-navigation-sidebar" className={hasAmbient ? "flex-1" : "flex-1 bg-header"}>
       <View
         className="flex-1"
         style={{
           marginHorizontal: 4,
           paddingBottom: insets.bottom,
-          backgroundColor: drawerColor,
+          backgroundColor: hasAmbient ? "transparent" : drawerColor,
           borderTopLeftRadius: 28,
           borderTopRightRadius: 28,
           overflow: "hidden",

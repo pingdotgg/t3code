@@ -19,6 +19,7 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -414,8 +415,9 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
     groups === null
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === route.params.runId);
+  const hasAmbient = useHasAmbientBackdrop();
   return (
-    <View className="flex-1 bg-screen">
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
       <AppBar
         title={
           node?.run.workflow ?? gt("Run", { $context: "noun, page title for one workflow run" })

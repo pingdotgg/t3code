@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
+import { useHasAmbientBackdrop } from "./components/ui/AmbientSurfaceContext";
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -517,6 +518,7 @@ function RootStackLayout(props: {
 
 function NotFoundScreen() {
   const navigation = useNavigation();
+  const hasAmbient = useHasAmbientBackdrop();
   const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
   const primaryBgStyle = StyleSheet.flatten(useResolveClassNames("bg-primary"));
   const returnHomeButtonStyle = StyleSheet.flatten([
@@ -539,7 +541,7 @@ function NotFoundScreen() {
         paddingHorizontal: 24,
         paddingVertical: 32,
       }}
-      style={[{ flex: 1 }, screenBgStyle]}
+      style={hasAmbient ? { flex: 1 } : [{ flex: 1 }, screenBgStyle]}
     >
       <Text className="text-3xl font-t3-bold text-foreground" selectable>
         <T>Route not found</T>

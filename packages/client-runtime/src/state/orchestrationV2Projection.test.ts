@@ -7,6 +7,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   MessageId,
+  EventId,
+  PlanId,
   ProjectId,
   ProviderInstanceId,
   NodeId,
@@ -18,7 +20,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  deriveThreadActiveSteps,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -40,6 +45,35 @@ const run = {
   checkpointId: null,
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
+
+it("restores the latest full TodoList from the projection without loading older chat rows", () => {
+  const plan = {
+    kind: "todo_list",
+    id: PlanId.make("codey-todo"),
+    threadId,
+    runId,
+    nodeId: NodeId.make("codey-todo-node"),
+    status: "active",
+    steps: [{ id: "step-1", text: "Verify", status: "running" }],
+  } as const;
+  const projection = { ...emptyProjection, runs: [run] };
+  const base = {
+    id: EventId.make("restore-todo"),
+    type: "plan.updated",
+    threadId,
+    runId,
+    occurredAt: now,
+  } as const;
+  const live = applyOrchestrationV2ProjectionEvent(projection, { ...base, payload: plan });
+  expect(live?.visibleTurnItems).toEqual([]);
+  expect(deriveThreadActiveSteps(live!, runId)?.activeStep?.text).toBe("Verify");
+  const cleared = applyOrchestrationV2ProjectionEvent(live!, {
+    ...base,
+    id: EventId.make("clear-todo"),
+    payload: { ...plan, steps: [] },
+  });
+  expect(deriveThreadActiveSteps(cleared!, null)).toBeNull();
+});
 
 function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
   return {

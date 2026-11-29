@@ -21,6 +21,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -604,6 +605,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
   const url = issue?.url;
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -614,7 +616,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       }}
       changeRequest={detail ? { provider: detail.tracker, url: detail.url } : null}
     >
-      <View className="flex-1 bg-screen">
+      <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
           subtitle={connected ? params.scope : gt("{scope} · Offline", { scope: params.scope })}

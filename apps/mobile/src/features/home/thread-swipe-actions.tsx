@@ -835,52 +835,70 @@ function ThreadSwipeActions(props: {
     [fullSwipeThreshold, onFullSwipeArmedChange, translation],
   );
 
+  const clipStyle = useAnimatedStyle(() => {
+    const reveal = Math.max(-translation.value, 0);
+    if (reveal >= actionsWidth) {
+      return {
+        width: actionsWidth,
+        overflow: "visible" as const,
+      };
+    }
+    return {
+      width: reveal,
+      overflow: "hidden" as const,
+    };
+  });
+
   return (
     <View
       style={{
         backgroundColor: props.backgroundColor,
-        flexDirection: "row",
         height: "100%",
         width: actionsWidth,
+        alignItems: "flex-end",
       }}
     >
-      <SwipeActionButton
-        accessibilityLabel={props.primaryAction.accessibilityLabel}
-        actionsWidth={actionsWidth}
-        tone={props.primaryAction.destructive === true ? "danger" : "primary"}
-        compact={props.compact}
-        entryRange={
-          secondaryAction === null
-            ? [8, ACTION_ITEM_WIDTH * 0.72]
-            : [ACTION_ITEM_WIDTH * 0.55, THREAD_SWIPE_ACTIONS_WIDTH * 0.85]
-        }
-        fullSwipeThreshold={props.fullSwipeThreshold}
-        icon={props.primaryAction.icon}
-        label={props.primaryAction.label}
-        onPress={props.primaryAction.onPress}
-        rowHeight={props.rowHeight}
-        slidesUnderStretch={false}
-        stretchesOnFullSwipe={fullSwipeIsPrimary}
-        translation={props.translation}
-      />
-      {secondaryAction === null ? null : (
-        <SwipeActionButton
-          accessibilityLabel={secondaryAction.accessibilityLabel}
-          actionsWidth={actionsWidth}
-          tone={secondaryAction.tone}
-          compact={props.compact}
-          entryRange={[8, ACTION_ITEM_WIDTH * 0.72]}
-          fullSwipeThreshold={props.fullSwipeThreshold}
-          icon={secondaryAction.icon}
-          label={secondaryAction.label}
-          menu={secondaryAction.menu}
-          onPress={secondaryAction.onPress}
-          rowHeight={props.rowHeight}
-          slidesUnderStretch={fullSwipeIsPrimary}
-          stretchesOnFullSwipe={!fullSwipeIsPrimary}
-          translation={props.translation}
-        />
-      )}
+      <Animated.View style={[{ height: "100%", alignItems: "flex-end" }, clipStyle]}>
+        <View style={{ flexDirection: "row", height: "100%", width: actionsWidth }}>
+          <SwipeActionButton
+            accessibilityLabel={props.primaryAction.accessibilityLabel}
+            actionsWidth={actionsWidth}
+            tone={props.primaryAction.destructive === true ? "danger" : "primary"}
+            compact={props.compact}
+            entryRange={
+              secondaryAction === null
+                ? [8, ACTION_ITEM_WIDTH * 0.72]
+                : [ACTION_ITEM_WIDTH * 0.55, THREAD_SWIPE_ACTIONS_WIDTH * 0.85]
+            }
+            fullSwipeThreshold={props.fullSwipeThreshold}
+            icon={props.primaryAction.icon}
+            label={props.primaryAction.label}
+            onPress={props.primaryAction.onPress}
+            rowHeight={props.rowHeight}
+            slidesUnderStretch={false}
+            stretchesOnFullSwipe={fullSwipeIsPrimary}
+            translation={props.translation}
+          />
+          {secondaryAction === null ? null : (
+            <SwipeActionButton
+              accessibilityLabel={secondaryAction.accessibilityLabel}
+              actionsWidth={actionsWidth}
+              tone={secondaryAction.tone}
+              compact={props.compact}
+              entryRange={[8, ACTION_ITEM_WIDTH * 0.72]}
+              fullSwipeThreshold={props.fullSwipeThreshold}
+              icon={secondaryAction.icon}
+              label={secondaryAction.label}
+              menu={secondaryAction.menu}
+              onPress={secondaryAction.onPress}
+              rowHeight={props.rowHeight}
+              slidesUnderStretch={fullSwipeIsPrimary}
+              stretchesOnFullSwipe={!fullSwipeIsPrimary}
+              translation={props.translation}
+            />
+          )}
+        </View>
+      </Animated.View>
     </View>
   );
 }

@@ -2,6 +2,7 @@ import { useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { StandaloneStack } from "../nested-stacks";
 import { pageRoute } from "../route-options";
 import { getCompactBrandHeaderOptions } from "./brand-header-options";
@@ -12,6 +13,7 @@ export function WorkspaceSidebarColumn(props: {
   readonly children: ReactNode;
 }) {
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
   const options = {
     ...pageRoute(),
     ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
@@ -19,7 +21,9 @@ export function WorkspaceSidebarColumn(props: {
   return (
     <View
       testID="thread-navigation-sidebar"
-      className="flex-1 border-border bg-drawer"
+      className={
+        themeAppearance === "dark" ? "flex-1 border-border" : "flex-1 border-border bg-drawer"
+      }
       style={{ borderRightWidth: StyleSheet.hairlineWidth, width: props.width }}
     >
       <StandaloneStack surface="sidebar" options={options}>

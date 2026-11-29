@@ -3,6 +3,7 @@ import { NavigationRouteContext } from "@react-navigation/native";
 import { Activity, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
+import { AppAmbientSurface } from "../../components/ui/AppAmbientBackground";
 import { AppText } from "../../components/ui/AppText";
 import { PaneContext } from "../../components/ui/Pane";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
@@ -29,7 +30,9 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
           <View style={{ width: layout.listPaneWidth ?? 0, marginRight: layout.listPaneGap ?? 0 }}>
             <PaneContext value="sidebar">
               <NavigationRouteContext value={route}>
-                <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />
+                <AppAmbientSurface surface="drawer">
+                  <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />
+                </AppAmbientSurface>
               </NavigationRouteContext>
             </PaneContext>
           </View>
@@ -49,13 +52,15 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
         {emptyDetail ? (
           <View className="absolute inset-0">
             <NavigationRouteContext value={route}>
-              <SettingsScreen title={gt("Settings")} workspaceRoot>
-                <View className="flex-1 items-center justify-center p-6">
-                  <AppText className="text-foreground-muted">
-                    <T>Select a setting</T>
-                  </AppText>
-                </View>
-              </SettingsScreen>
+              <AppAmbientSurface surface="screen">
+                <SettingsScreen title={gt("Settings")} workspaceRoot>
+                  <View className="flex-1 items-center justify-center p-6">
+                    <AppText className="text-foreground-muted">
+                      <T>Select a setting</T>
+                    </AppText>
+                  </View>
+                </SettingsScreen>
+              </AppAmbientSurface>
             </NavigationRouteContext>
           </View>
         ) : null}

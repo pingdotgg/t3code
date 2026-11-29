@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -168,6 +169,7 @@ function HomeTopContentSpacer() {
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  const hasAmbient = useHasAmbientBackdrop();
   if (Platform.OS !== "ios") return <ScrollView {...props} />;
 
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
@@ -181,8 +183,11 @@ function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
     >
       <ScrollView
         {...props}
-        // UIKit's scroll-edge material needs the scroll view's own surface color.
-        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-screen")}
+        // UIKit's scroll-edge material needs the scroll view's own surface color in light mode.
+        className={cn(
+          props.className,
+          hasAmbient ? undefined : sidebarSurface ? "bg-drawer" : "bg-screen",
+        )}
       />
     </ScrollViewMarker>
   );
@@ -201,10 +206,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
-  const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
+  const hasAmbient = useHasAmbientBackdrop();
+  const contentBackground = hasAmbient ? undefined : sidebarSurface ? "bg-drawer" : "bg-screen";
   const containerClassName = cn(
     "flex-1",
-    Platform.OS === "android" ? "bg-header" : contentBackground,
+    hasAmbient ? undefined : Platform.OS === "android" ? "bg-header" : contentBackground,
   );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();

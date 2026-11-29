@@ -79,6 +79,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -814,9 +815,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       />
     </View>
   );
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
-      <View className="flex-1 android:bg-header ios:bg-screen">
+      <View className={hasAmbient ? "flex-1" : "flex-1 android:bg-header ios:bg-screen"}>
         <AppBar
           title={`#${params.number}`}
           subtitle={
@@ -1022,10 +1024,11 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
     useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList, "PullRequestFile">>();
   const ready = usePullRequestDiffEntry(navigation);
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   if (ready) return <PullRequestFileRouteContent {...props} />;
   const title = props.route.params.commit ? gt("Commit changes") : gt("Changes");
   return (
-    <View className="flex-1 bg-screen">
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
       <AppBar title={title} onBack={() => navigation.goBack()} />
       <View className="flex-1 items-center justify-center">
         <AppActivityIndicator accessibilityLabel={gt("Loading changes")} />
@@ -1347,8 +1350,9 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         : []),
     ],
   };
+  const hasAmbient = useHasAmbientBackdrop();
   return (
-    <View className="flex-1 android:bg-header ios:bg-screen">
+    <View className={hasAmbient ? "flex-1" : "flex-1 android:bg-header ios:bg-screen"}>
       <AppBar
         title={title}
         subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt(

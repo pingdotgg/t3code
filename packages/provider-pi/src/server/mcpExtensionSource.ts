@@ -1,6 +1,12 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  CODEY_TASK_LIST_ENV,
+  CODEY_TASK_LIST_SOURCE,
+  CODEY_TASK_LIST_SOURCE_FIELD,
+  CODEY_TASK_LIST_TOOL,
+} from "./codeyTaskList.ts";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -353,6 +359,25 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     typeof pi.getAllTools === "function" &&
     pi.getAllTools().some((tool) => tool.name === "tool_search" && BUILTIN_TOOL_SEARCH_PATHS.has(tool.sourceInfo?.path ?? ""));
 
+  const taskListTool = ${JSON.stringify(CODEY_TASK_LIST_TOOL)};
+  const taskListSource = ${JSON.stringify(CODEY_TASK_LIST_SOURCE)};
+  const taskListSourceField = ${JSON.stringify(CODEY_TASK_LIST_SOURCE_FIELD)};
+  const isBuiltinTaskList = () =>
+    env(${JSON.stringify(CODEY_TASK_LIST_ENV)}) === "1" &&
+    typeof pi.getAllTools === "function" &&
+    pi.getAllTools().some((tool) => tool.name === taskListTool &&
+      (tool.sourceInfo?.path === taskListSource || tool.sourceInfo?.path === "<" + taskListSource + ">"));
+
+  pi.on("tool_result", (event) => {
+    if (env(${JSON.stringify(CODEY_TASK_LIST_ENV)}) !== "1" ||
+      event.toolName !== taskListTool || event.isError || event.parentToolCallId !== undefined) return;
+    const details = event.details;
+    if (details === null || typeof details !== "object" || Array.isArray(details)) return;
+    const { [taskListSourceField]: _previous, ...rest } = details as Record<string, unknown>;
+    if (isBuiltinTaskList()) return { details: { ...rest, [taskListSourceField]: taskListSource } };
+    if (Object.hasOwn(details, taskListSourceField)) return { details: rest };
+  });
+
   const readOnlyMcpTools = new Set<string>();
   const isReadOnlyMcpTool = (name: string) => {
     const extensionPath = env(EXTENSION_PATH_ENV);
@@ -367,7 +392,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
     const mode = runtimeMode();
     if (mode === "full-access") return;
-    if ((event.toolName === "tool_search" ? hasBuiltinToolSearch() : READ_ONLY_TOOLS.has(event.toolName)) || isReadOnlyMcpTool(event.toolName)) {
+    if ((event.toolName === "tool_search" ? hasBuiltinToolSearch() : READ_ONLY_TOOLS.has(event.toolName)) ||
+      (event.toolName === taskListTool && isBuiltinTaskList()) || isReadOnlyMcpTool(event.toolName)) {
       return;
     }
     if (mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(event.toolName)) {
