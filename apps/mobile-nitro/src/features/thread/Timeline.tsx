@@ -78,6 +78,18 @@ export interface TimelineRow {
   readonly nowMs: number;
 }
 
+// toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
+let shortDateTime: Intl.DateTimeFormat | undefined;
+function shortDateTimeFormat(): Intl.DateTimeFormat {
+  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return shortDateTime;
+}
+
 export function formatMessageTime(iso: string): string {
   const date = new Date(iso);
   const hours = date.getHours();
@@ -606,7 +618,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${new Date(resetAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -628,12 +640,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {new Date(props.row.createdAt).toLocaleString(undefined, {
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })}
+          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
         </Text>
       </View>
       {warning ? null : (

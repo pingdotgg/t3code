@@ -56,6 +56,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
 
   var actions: [SwipeAction] = [] {
     didSet {
+      // Rows re-render often with the same actions; rebuilding their buttons costs a frame.
+      guard actions != oldValue else { return }
       pan.isEnabled = !actions.isEmpty
       rebuildButtons()
       if actions.isEmpty { reset() }

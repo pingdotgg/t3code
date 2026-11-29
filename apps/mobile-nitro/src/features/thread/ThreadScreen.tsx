@@ -61,8 +61,42 @@ import {
   type TimelineRow,
 } from "./Timeline.tsx";
 
-type Rows = {
-  entry: TimelineRow;
+// UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
+// message a cell that already holds a message tree, so React updates it instead of rebuilding
+// every native view (markdown text views included) on the main thread.
+const ENTRY_CELL_TYPES = [
+  "user-message",
+  "assistant-message",
+  "run-fold",
+  "thinking",
+  "work-toggle",
+  "activity-group",
+  "sent-message",
+  "embed",
+  "entry",
+] as const;
+type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
+
+function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
+  switch (entry.type) {
+    case "message":
+      return entry.message.role === "user" ? "user-message" : "assistant-message";
+    case "run-fold":
+    case "thinking":
+    case "work-toggle":
+    case "activity-group":
+    case "sent-message":
+      return entry.type;
+    case "viewed-images":
+    case "html-render":
+    case "mcp-app":
+      return "embed";
+    default:
+      return "entry";
+  }
+}
+
+type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
 };
 
@@ -71,18 +105,33 @@ function Upright(props: { readonly children: React.ReactNode }) {
   return <View style={{ scaleY: -1 }}>{props.children}</View>;
 }
 
-const renderers: ListRenderers<Rows> = {
-  entry: ({ item }) => (
-    <Upright>
-      <TimelineEntry row={item.data} />
-    </Upright>
-  ),
-  history: ({ item }) => (
+const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
+  <Upright>
+    <TimelineEntry row={item.data} />
+  </Upright>
+);
+
+const sameEntryRow = (
+  left: { readonly data: TimelineRow },
+  right: { readonly data: TimelineRow },
+) =>
+  left.data.entry === right.data.entry &&
+  left.data.showAssistantMeta === right.data.showAssistantMeta &&
+  left.data.compactionActive === right.data.compactionActive &&
+  left.data.nowMs === right.data.nowMs &&
+  sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
+
+const renderers = {
+  ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
+    EntryCellType,
+    typeof renderEntry
+  >),
+  history: ({ item }: { readonly item: { readonly data: Rows["history"] } }) => (
     <Upright>
       <LoadEarlier {...item.data} />
     </Upright>
   ),
-};
+} satisfies ListRenderers<Rows>;
 
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left.length === right.length && left.every((id, index) => id === right[index]);
@@ -121,12 +170,10 @@ export function ThreadScreen() {
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
-        entry: (left, right) =>
-          left.data.entry === right.data.entry &&
-          left.data.showAssistantMeta === right.data.showAssistantMeta &&
-          left.data.compactionActive === right.data.compactionActive &&
-          left.data.nowMs === right.data.nowMs &&
-          sameIds(left.data.expandedRowIds, right.data.expandedRowIds),
+        ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+          EntryCellType,
+          typeof sameEntryRow
+        >),
         history: (left, right) =>
           left.data.loading === right.data.loading &&
           left.data.error === right.data.error &&
@@ -210,7 +257,7 @@ export function ThreadScreen() {
             )
           : [];
       return {
-        type: "entry",
+        type: entryCellType(entry),
         key: entry.id,
         data: {
           entry,
