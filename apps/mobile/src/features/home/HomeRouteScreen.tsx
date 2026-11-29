@@ -234,7 +234,7 @@ export function HomeRouteScreen() {
           threads={threads}
           visible={visible}
         />
-        <ThreadUndoNotice visible={visible} onSelectThread={handleSelectThread} />
+        <ThreadUndoNotice visible={visible} onOpenThread={selectThreadRoute} />
       </>
     </AndroidHomeFabLayout>
   );

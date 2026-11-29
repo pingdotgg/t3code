@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -36,7 +35,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
 type GT = ReturnType<typeof useGT>;
-type SelectThread = (thread: EnvironmentThreadShell) => void;
+export type OpenThread = (target: {
+  readonly environmentId: string;
+  readonly threadId: string;
+}) => void;
 type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -51,7 +53,7 @@ type Strained = {
  * One pill however many machines are strained. It expands in place to explain and offer hide
  * options; swiping it away hides it until the problem clears.
  */
-export function HostPressurePill(props: { readonly onSelectThread: SelectThread }) {
+export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
   const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -122,9 +124,9 @@ export function HostPressurePill(props: { readonly onSelectThread: SelectThread 
           machineName={only !== null && configs.size > 1 ? only.label : null}
           canHideUntilClear={canHideUntilClear}
           onHide={hide}
-          onSelectThread={(thread) => {
+          onOpenThread={(target) => {
             setExpanded(false);
-            props.onSelectThread(thread);
+            props.onOpenThread(target);
           }}
         />
       ) : null}
@@ -137,7 +139,7 @@ function Details(props: {
   readonly machineName: string | null;
   readonly canHideUntilClear: boolean;
   readonly onHide: (choice: HostPressureHide) => void;
-  readonly onSelectThread: SelectThread;
+  readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const { height } = useWindowDimensions();
@@ -147,12 +149,12 @@ function Details(props: {
       {/* Several machines can outgrow the screen; the pill stays clear of the header. */}
       <ScrollView style={{ maxHeight: height * 0.45 }} contentContainerClassName="gap-3">
         {only === null ? (
-          <MachinesDetails strained={props.strained} onSelectThread={props.onSelectThread} />
+          <MachinesDetails strained={props.strained} onOpenThread={props.onOpenThread} />
         ) : (
           <SingleMachineDetails
             entry={only}
             machineName={props.machineName}
-            onSelectThread={props.onSelectThread}
+            onOpenThread={props.onOpenThread}
           />
         )}
       </ScrollView>
@@ -242,7 +244,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
 function SingleMachineDetails(props: {
   readonly entry: Strained;
   readonly machineName: string | null;
-  readonly onSelectThread: SelectThread;
+  readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const { pressure } = props.entry;
@@ -260,7 +262,7 @@ function SingleMachineDetails(props: {
           </AppText>
         </View>
       ))}
-      <AgentRows entry={props.entry} onSelectThread={props.onSelectThread} />
+      <AgentRows entry={props.entry} onOpenThread={props.onOpenThread} />
     </>
   );
 }
@@ -268,7 +270,7 @@ function SingleMachineDetails(props: {
 /** Each problem is explained once; each machine then lists its own problems and agents. */
 function MachinesDetails(props: {
   readonly strained: ReadonlyArray<Strained>;
-  readonly onSelectThread: SelectThread;
+  readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
@@ -300,14 +302,14 @@ function MachinesDetails(props: {
               </AppText>
             ) : null}
           </View>
-          <AgentRows entry={entry} onSelectThread={props.onSelectThread} />
+          <AgentRows entry={entry} onOpenThread={props.onOpenThread} />
         </View>
       ))}
     </>
   );
 }
 
-function AgentRows(props: { readonly entry: Strained; readonly onSelectThread: SelectThread }) {
+function AgentRows(props: { readonly entry: Strained; readonly onOpenThread: OpenThread }) {
   const rankedBy = hostPressureRanking(props.entry.pressure);
   return props.entry.pressure.heaviestAgents.map((agent, index) => (
     <HostPressureAgentRow
@@ -316,7 +318,7 @@ function AgentRows(props: { readonly entry: Strained; readonly onSelectThread: S
       agent={agent}
       rankedBy={rankedBy}
       canForceStop={props.entry.canForceStop}
-      onSelectThread={props.onSelectThread}
+      onOpenThread={props.onOpenThread}
     />
   ));
 }
@@ -326,7 +328,7 @@ function HostPressureAgentRow(props: {
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
   readonly canForceStop: boolean;
-  readonly onSelectThread: SelectThread;
+  readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const threadId = props.agent.threadId;
@@ -358,9 +360,13 @@ function HostPressureAgentRow(props: {
   return (
     <View className="flex-row items-center gap-3">
       <Pressable
-        accessibilityRole={thread === null ? undefined : "link"}
-        disabled={thread === null}
-        onPress={() => (thread === null ? undefined : props.onSelectThread(thread))}
+        accessibilityRole={threadId === null ? undefined : "link"}
+        disabled={threadId === null}
+        onPress={() =>
+          threadId === null
+            ? undefined
+            : props.onOpenThread({ environmentId: props.environmentId, threadId })
+        }
         className="min-w-0 flex-1 active:opacity-70"
       >
         <AppText textRole="footnote" numberOfLines={1} className="text-foreground">

@@ -2,7 +2,6 @@ import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePrefere
 import { use, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
@@ -15,7 +14,7 @@ import {
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { FabTopContext } from "./FabScrollContext";
-import { HostPressurePill } from "./HostPressurePill";
+import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
@@ -25,7 +24,7 @@ import {
 /** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
-  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -92,7 +91,7 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
     >
       {notice === null ? (
-        <HostPressurePill onSelectThread={props.onSelectThread} />
+        <HostPressurePill onOpenThread={props.onOpenThread} />
       ) : (
         <Toast
           message={
