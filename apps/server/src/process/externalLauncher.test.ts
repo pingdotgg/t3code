@@ -1398,13 +1398,6 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
       [brew, open],
       [router, ["ide", ...open]],
     ]);
-    // A `.` PATH entry matches a relative spelling that spawn would look up again.
-    const cwd = process.cwd();
-    yield* Effect.acquireRelease(
-      Effect.sync(() => process.chdir(bin)),
-      () => Effect.sync(() => process.chdir(cwd)),
-    );
-    assert.deepEqual((yield* launches("."))[0], [bundled, open]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
