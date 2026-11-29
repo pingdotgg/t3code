@@ -45,7 +45,7 @@ const forkBotsEnvironment = createForkBotsEnvironmentAtoms(
 const botsListAtom = (environmentId: EnvironmentId) =>
   forkBotsEnvironment.list({ environmentId, input: {} });
 
-function useForkBots(environmentId: EnvironmentId | null) {
+export function useForkBots(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(environmentId === null ? null : botsListAtom(environmentId)).data;
 }
 

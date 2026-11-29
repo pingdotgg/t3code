@@ -54,6 +54,27 @@ export function parseBotFile(contents: string): ParsedBotFile {
   };
 }
 
+/**
+ * The bots a brief links to: each `<folder>/<id>.md` naming another bot file in the same folder,
+ * whether the path around it is absolute, `~`-rooted, or relative.
+ */
+export function forkBotLinks(
+  brief: string,
+  input: { readonly folder: string; readonly self: string; readonly ids: ReadonlySet<string> },
+): string[] {
+  const folder = input.folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `(?:^|[^A-Za-z0-9._-])${folder}/([A-Za-z0-9][A-Za-z0-9._-]*)\\.md`,
+    "g",
+  );
+  const links = new Set<string>();
+  for (const match of brief.matchAll(pattern)) {
+    const id = match[1]!;
+    if (id !== input.self && input.ids.has(id)) links.add(id);
+  }
+  return [...links].toSorted();
+}
+
 export interface ForkBotsShape {
   readonly list: Effect.Effect<ForkBotsListResult>;
   /** The bot file's body, or undefined when bots are off, the file is missing, or the body is empty. */
@@ -105,7 +126,7 @@ const make = Effect.gen(function* () {
         ),
       );
     if (entries === null) return { directory: null, bots: [] };
-    const bots: Array<ForkBot> = [];
+    const files: Array<{ id: string; file: string; parsed: ParsedBotFile }> = [];
     for (const entry of entries.toSorted()) {
       if (!entry.endsWith(".md")) continue;
       const id = entry.slice(0, -".md".length);
@@ -113,17 +134,24 @@ const make = Effect.gen(function* () {
       const file = path.join(dir, entry);
       const contents = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (contents._tag === "None") continue;
-      const { name, icon, color, group, lead } = parseBotFile(contents.value);
-      bots.push({
+      files.push({ id, file, parsed: parseBotFile(contents.value) });
+    }
+    const ids = new Set(files.map(({ id }) => id));
+    const folder = path.basename(dir);
+    const bots = files.map(({ id, file, parsed }): ForkBot => {
+      const { name, icon, color, group, lead, brief } = parsed;
+      const links = forkBotLinks(brief, { folder, self: id, ids });
+      return {
         id,
         name: name ?? id,
         ...(icon ? { icon } : {}),
         ...(color ? { color } : {}),
         ...(group ? { group } : {}),
         ...(lead ? { lead } : {}),
+        ...(links.length > 0 ? { links } : {}),
         path: file,
-      });
-    }
+      };
+    });
     return { directory: dir, bots };
   });
 

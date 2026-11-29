@@ -40,6 +40,40 @@ const botsDirectory = Effect.gen(function* () {
   return { dir: yield* fs.realPath(dir), path };
 });
 
+it.describe("forkBotLinks", () => {
+  const ids = new Set(["cfo", "scheduler", "budget-keeper", "expense-organizer"]);
+  const links = (brief: string) =>
+    ForkBots.forkBotLinks(brief, { folder: "t3-bots", self: "cfo", ids });
+
+  it("finds absolute, home-rooted, and relative links to other bot files, once each", () => {
+    assert.deepEqual(
+      links(
+        [
+          "Book runs in [the Scheduler](/Users/me/ClaudeConfig/t3-bots/scheduler.md).",
+          "Ask ~/vault/t3-bots/budget-keeper.md, then t3-bots/expense-organizer.md.",
+          "Again: /Users/me/ClaudeConfig/t3-bots/scheduler.md",
+        ].join("\n"),
+      ),
+      ["budget-keeper", "expense-organizer", "scheduler"],
+    );
+  });
+
+  it("skips itself, unknown files, files in a bot's own folder, and other folders", () => {
+    assert.deepEqual(
+      links(
+        [
+          "t3-bots/cfo.md",
+          "t3-bots/retired.md",
+          "t3-bots/cfo/open-items.md",
+          "other-bots/scheduler.md",
+          "my-t3-bots/scheduler.md",
+        ].join(" "),
+      ),
+      [],
+    );
+  });
+});
+
 it.describe("parseBotFile", () => {
   it("reads frontmatter fields and the body after it", () => {
     assert.deepEqual(ForkBots.parseBotFile("---\nname: A\nicon: bot\n---\n\nBody\n"), {

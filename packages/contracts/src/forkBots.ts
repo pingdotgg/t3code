@@ -20,6 +20,8 @@ export const ForkBot = Schema.Struct({
   group: Schema.optional(Schema.String),
   /** This bot's thread is its group's row. */
   lead: Schema.optional(Schema.Boolean),
+  /** Bots this brief links to by file path, the map's edges. */
+  links: Schema.optional(Schema.Array(ForkBotId)),
   /** Absolute path, for the file viewer. */
   path: Schema.String,
 });

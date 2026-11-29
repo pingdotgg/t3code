@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { useRef } from "react";
 
 import { Input } from "../ui/input";
+import { ForkBotsMap } from "./ForkBotsMap";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -66,6 +67,7 @@ export function ForkBotsSettingsSection() {
           />
         }
       />
+      {scope.kind === "all" ? <ForkBotsMap /> : null}
     </SettingsSection>
   );
 }

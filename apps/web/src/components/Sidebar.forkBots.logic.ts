@@ -63,7 +63,7 @@ export interface BotGrouping {
 }
 
 /** The live count a bot keeps in its title, as in `Needs you · 81`. */
-function botTitleCount(title: string): number {
+export function botTitleCount(title: string): number {
   const match = /\s·\s*(\d+)\s*$/.exec(title);
   return match ? Number(match[1]) : 0;
 }
