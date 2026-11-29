@@ -201,6 +201,7 @@ import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
 import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
+import Presentation from "./office/Presentation";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
@@ -1385,6 +1386,56 @@ describe("Word document preview select all", () => {
   });
 });
 
+describe("PowerPoint preview select all", () => {
+  it("selects only the slides and speaker notes, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const RealWorker = globalThis.Worker;
+    class StubSlideWorker extends EventTarget {
+      postMessage(message: { id?: number; method?: string }) {
+        if (typeof message.id !== "number") return;
+        const value =
+          message.method === "open"
+            ? [{ width: 960, height: 540, hidden: false, notes: "Mention the hiring plan." }]
+            : { kind: "cancelled" };
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: { id: message.id, ok: true, value, transferred: [] },
+            }),
+          ),
+        );
+      }
+      terminate() {}
+    }
+    using _worker = stubGlobal(
+      "Worker",
+      function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+        if (String(scriptURL).includes("presentation.worker")) return new StubSlideWorker();
+        return new RealWorker(scriptURL, options);
+      },
+    );
+    const noop = () => {};
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<Presentation bytes={new ArrayBuffer(8)} onDetails={noop} onError={noop} />)}
+      </>,
+    );
+    await expect.element(screen.getByText("Mention the hiring plan.")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Mention the hiring plan."));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    window.getSelection()?.removeAllRanges();
+    expect(selection).toContain("Mention the hiring plan.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Slide 1 of 1");
+  });
+});
+
 describe("rendered Markdown relative images", () => {
   it.each([
     ["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"],
@@ -2057,4 +2108,120 @@ it("groups a truncated preview's byte count in the app language, not the browser
     // Restore the GT fallback locale for tests that render without an I18nProvider.
     initializeI18n(() => {});
   }
+});
+
+it("selects only notebook content on Cmd/Ctrl+A", async () => {
+  using _style = withAppCss();
+  const baseCells = [
+    { kind: "markdown" as const, source: "Quarterly analysis notes.", outputs: [] },
+    {
+      kind: "code" as const,
+      source: "total = 42",
+      outputs: [
+        {
+          kind: "text" as const,
+          text: Array.from({ length: 12 }, (_, index) => `Result: ${42 + index}`).join("\n"),
+        },
+      ],
+    },
+  ];
+  const selectAllKey = isMacPlatform(navigator.platform)
+    ? "{Meta>}a{/Meta}"
+    : "{Control>}a{/Control}";
+  const renderView = (
+    cells: typeof baseCells,
+    style: { width?: number; height: number } = { height: 240 },
+  ) => (
+    <>
+      <p>Transcript text from the chat thread.</p>
+      <button type="button">Before notebook</button>
+      <div style={{ display: "flex", flexDirection: "column", ...style }}>
+        <NotebookPreview
+          notebook={{ type: "notebook", language: "python", cells }}
+          sizeBytes={512}
+        />
+      </div>
+    </>
+  );
+  await using screen = await render(renderView(baseCells));
+  const scroller = screen.container
+    .querySelector<HTMLElement>("section")!
+    .closest<HTMLElement>(".overflow-auto")!;
+
+  const expectNotebookOnlySelection = () => {
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly analysis notes.");
+    expect(selection).toContain("Result: 42");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Saved outputs only. Code is never executed.");
+    expect(selection).not.toContain("cells · python");
+    expect(selection).not.toContain("Show more cells");
+  };
+
+  // Cmd/Ctrl+A inside a code cell's Find input still selects the search query, not the notebook.
+  const firstCodeLine = await vi.waitFor(() => {
+    const line = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>("[data-line]");
+    expect(line?.textContent).toContain("total = 42");
+    return line!;
+  });
+  await userEvent.click(firstCodeLine);
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+  );
+  const findInput = await vi.waitFor(() => {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    expect(active).toBeInstanceOf(HTMLInputElement);
+    return active as HTMLInputElement;
+  });
+  await userEvent.keyboard("total");
+  await userEvent.keyboard(selectAllKey);
+  expect(findInput.selectionStart).toBe(0);
+  expect(findInput.selectionEnd).toBe("total".length);
+  expect(window.getSelection()?.toString() ?? "").not.toContain("Quarterly analysis notes.");
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.click(screen.getByText("Quarterly analysis notes."));
+  await userEvent.keyboard(selectAllKey);
+  expectNotebookOnlySelection();
+
+  // Clicking blank side gutters or space below the last cell focuses the wrapper, not <body>.
+  await screen.rerender(renderView([baseCells[0]!], { width: 1100, height: 420 }));
+  const inner = scroller.firstElementChild as HTMLElement;
+  const firstCellRect = scroller.querySelector("section")!.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  expect(firstCellRect.left - scrollerRect.left).toBeGreaterThan(60);
+  expect(scrollerRect.bottom - firstCellRect.bottom).toBeGreaterThan(60);
+  for (const position of [
+    { x: 8, y: Math.round(firstCellRect.top - scrollerRect.top + 16) },
+    { x: 200, y: Math.round(scrollerRect.height - 16) },
+  ]) {
+    screen.getByRole("button", { name: "Before notebook" }).element().focus();
+    window.getSelection()?.removeAllRanges();
+    await userEvent.click(scroller, { position });
+    expect(document.activeElement).toBe(inner);
+    await userEvent.keyboard(selectAllKey);
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly analysis notes.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Saved outputs only. Code is never executed.");
+  }
+
+  // Show more cells pagination chrome stays excluded from notebook selection.
+  await screen.rerender(
+    renderView([
+      ...baseCells,
+      ...Array.from({ length: 19 }, (_, index) => ({
+        kind: "markdown" as const,
+        source: `Extra cell ${index + 3}.`,
+        outputs: [],
+      })),
+    ]),
+  );
+  await expect.element(screen.getByRole("button", { name: /Show more cells/ })).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Quarterly analysis notes."));
+  await userEvent.keyboard(selectAllKey);
+  expectNotebookOnlySelection();
 });
