@@ -131,7 +131,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     digests: new Map(),
     statusIncompatible: null,
   });
-  const threads = new Map<string, ThreadId | null>();
+  const threads = new Map<string, ThreadId>();
   const diskEvents = yield* Queue.sliding<void>(1);
   // The first subscriber may arrive while the live state is building its initial snapshot.
   const signals = yield* PubSub.sliding<void>({ capacity: 1, replay: 1 });
@@ -271,7 +271,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     const cached = threads.get(sessionId);
     if (cached !== undefined) return cached;
     const thread = yield* index.threadForClaudeSession(sessionId);
-    threads.set(sessionId, thread);
+    if (thread !== null) threads.set(sessionId, thread);
     return thread;
   });
 
@@ -455,6 +455,10 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
       for (const [slug, pair] of pairs) {
         const { record, registry, lastCheckIn } = pair;
         if (!isRetained(record, now)) continue;
+        for (const role of ["driver", "supervisor"] as const) {
+          const { sessionId } = record.roles[role];
+          if (sessionId !== null) yield* threadForSession(sessionId);
+        }
         runs.push(
           buildPluginRun({
             record,

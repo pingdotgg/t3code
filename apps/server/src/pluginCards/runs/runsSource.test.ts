@@ -22,6 +22,7 @@ const digest = (slug: string) => `pair\tdigest\t${slug}\t--json`;
 const DRIVER_THREAD = ThreadId.make("driver-thread");
 const SUPERVISOR_THREAD = ThreadId.make("supervisor-thread");
 const PREVIOUS_THREAD = ThreadId.make("previous-thread");
+const LATE_THREAD = ThreadId.make("late-thread");
 
 const pair = (slug: string, fields: Record<string, unknown> = {}) => ({
   initiative: slug,
@@ -222,6 +223,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
     ),
     nudges,
     lookups,
+    threads,
     watched,
     setReadiness: (value: PluginDispatchReadiness) =>
       Ref.set(readiness, value).pipe(Effect.andThen(Queue.offer(readinessEvents, undefined))),
@@ -806,7 +808,7 @@ it.layer(services)("runs source", (it) => {
   );
 
   it.effect(
-    "pages 202 unsorted incarnations newest first with an exclusive cursor and cached threads",
+    "pages 202 unsorted incarnations newest first with an exclusive cursor and caches found threads",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup();
@@ -867,9 +869,36 @@ it.layer(services)("runs source", (it) => {
           ],
           nextBeforeIncarnation: null,
         });
-        expect(fixture.lookups).toHaveLength(203);
-        expect(new Set(fixture.lookups).size).toBe(203);
+        for (const sessionId of ["driver", "supervisor", "session-1"]) {
+          expect(fixture.lookups.filter((id) => id === sessionId)).toHaveLength(1);
+        }
       }),
+  );
+
+  it.effect("looks a session up again until it has a thread, then keeps the thread", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      yield* fixture.reply(
+        statusReply(
+          pair("alpha", {
+            roles: {
+              driver: { session_id: "late-driver", incarnation: 1 },
+              supervisor: { session_id: "supervisor", incarnation: 1 },
+            },
+          }),
+        ),
+      );
+      yield* fixture.reply(digestReply());
+      const source = yield* fixture.source;
+      const roleThreads = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
+        runs[0] && [runs[0].roles.driver.threadId, runs[0].roles.supervisor.threadId];
+      expect(roleThreads(yield* source.snapshot)).toEqual([null, SUPERVISOR_THREAD]);
+      fixture.threads.set("late-driver", LATE_THREAD);
+      expect(roleThreads(yield* source.snapshot)).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
+      const lookedUp = fixture.lookups.length;
+      expect(roleThreads(yield* source.snapshot)).toEqual([LATE_THREAD, SUPERVISOR_THREAD]);
+      expect(fixture.lookups).toHaveLength(lookedUp);
+    }),
   );
 
   it.effect(
