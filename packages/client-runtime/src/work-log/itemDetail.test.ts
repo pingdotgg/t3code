@@ -154,6 +154,19 @@ describe("tool text output formatting", () => {
   });
 });
 
+describe("ACP tool call content output", () => {
+  it("shows the text of ACP content entries, not their JSON", () => {
+    // ACP agents report a tool's result as content entries; the adapter stores them when no rawOutput is sent.
+    const output = [
+      { type: "content", content: { type: "text", text: "Cloud config is up to date." } },
+      { type: "content", content: { type: "text", text: "2 profiles loaded." } },
+    ];
+    expect(turnItemOutputText(toolItem(output))).toBe(
+      "Cloud config is up to date.\n2 profiles loaded.",
+    );
+  });
+});
+
 describe("MCP app tool output", () => {
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";
