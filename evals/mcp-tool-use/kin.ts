@@ -37,6 +37,7 @@ import {
 import {
   BILLS_SEAT_INSTRUCTIONS,
   kinInstructions,
+  REVIEW_SEAT_INSTRUCTIONS,
 } from "../../apps/server/src/kin/lead/turn/session.ts";
 import { CODING_T3_TOOLS, LEAD_T3_TOOLS } from "../../apps/server/src/kin/lead/t3Tools.ts";
 import { alreadyOnIt, leftNote, passedFactBody } from "../../apps/server/src/kin/lead/Handoff.ts";
@@ -430,8 +431,9 @@ export const kinLeadBase = <M, E>(input: {
 }) => {
   const { options, t3 } = input;
   const outsideTriage = options.kinSeat === "outside-triage";
+  const outsideReview = options.kinSeat === "outside-review";
   const ownerSeat =
-    !outsideTriage &&
+    options.kinSeat === undefined &&
     options.kinSession === true &&
     options.kinShared !== true &&
     options.kinBills !== true;
@@ -451,14 +453,16 @@ export const kinLeadBase = <M, E>(input: {
     a.name === b.name ? 0 : a.name < b.name ? -1 : 1,
   );
   const kinPlacement =
-    outsideTriage || options.kinBills === true
+    options.kinSeat !== undefined || options.kinBills === true
       ? undefined
       : kinRunPlacement("claudeAgent", options.kinPlacement);
   const instructions = outsideTriage
     ? TRIAGE_SEAT_INSTRUCTIONS
-    : options.kinBills === true
-      ? BILLS_SEAT_INSTRUCTIONS
-      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent").text;
+    : outsideReview
+      ? REVIEW_SEAT_INSTRUCTIONS
+      : options.kinBills === true
+        ? BILLS_SEAT_INSTRUCTIONS
+        : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent").text;
   // Measure placement, not wording: both arms use the shipping first-block instruction bytes.
   return {
     model: input.model,
@@ -477,8 +481,8 @@ export const kinLeadBase = <M, E>(input: {
       ...(ownerSeat
         ? input.templateTools.filter((tool) => ownerNative.has(tool.name))
         : // A confined Claude session keeps the provider's own web search (`claude.ts`), but
-          // for bills and outside triage.
-          options.kinBills === true || outsideTriage
+          // for bills and the outside seats.
+          options.kinBills === true || options.kinSeat !== undefined
           ? []
           : [{ name: "WebSearch", ...input.nativeSchema("WebSearch") }]),
       ...(deferred.length > 0 ? toolSearch : []),

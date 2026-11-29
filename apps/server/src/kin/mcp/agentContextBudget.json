@@ -2,8 +2,8 @@
   "mcpToolListJsonBytes": 64826,
   "kinToolListJsonBytes": 3103,
   "kinInstructionsBytes": {
-    "owner": 47518,
-    "confined": 47466
+    "owner": 47631,
+    "confined": 47579
   },
   "kinSharedInstructionsHash": "01b8ba677ac144d0aac9bc9da3e1d4e42610f229eba94bf14a350a961eabc900",
   "kinLeadToolListJsonBytes": {
