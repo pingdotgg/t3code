@@ -1,4 +1,5 @@
 import {
+  createForgottenProvisionStore,
   createProvisionRequestStore,
   createProvisionedSandboxLeaseStore,
 } from "@t3tools/client-runtime/cloud";
@@ -21,3 +22,5 @@ export const provisionRequests = createProvisionRequestStore({
 });
 
 export const provisionedSandboxLeases = createProvisionedSandboxLeaseStore(mobileProvisionStorage);
+
+export const forgottenProvisions = createForgottenProvisionStore(mobileProvisionStorage);

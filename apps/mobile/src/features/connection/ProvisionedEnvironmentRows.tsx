@@ -10,9 +10,10 @@ import { ActivityIndicator, Alert, Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { provisionedSandboxLeases } from "../../state/provision-stores";
+import { forgottenProvisions, provisionedSandboxLeases } from "../../state/provision-stores";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -27,7 +28,7 @@ const IDLE: ProvisionedRowAction = { kind: "idle" };
 /**
  * "Cloud machines" section: every machine a connected manager runs for a chat. A machine belongs
  * to its chat, so it is opened through that chat; here it can be woken, kept from automatic
- * cleanup, deleted or restored once deleted, and the "+" starts a new cloud chat. Renders
+ * cleanup, deleted, restored or, once deleted, forgotten on this device, and the "+" starts a new cloud chat. Renders
  * nothing for an environment that is not a manager.
  */
 export function ProvisionedEnvironmentRows(props: {
@@ -55,9 +56,14 @@ export function ProvisionedEnvironmentRows(props: {
   const restore = useAtomCommand(serverEnvironment.restoreProvisionedEnvironment, {
     reportFailure: false,
   });
+  const removeSaved = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const saved = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const navigation = useNavigation();
   const [actions, setActions] = useState<Readonly<Record<string, ProvisionedRowAction>>>({});
-  const rows = query.data ?? [];
+  const [forgotten, setForgotten] = useState(forgottenProvisions.ids);
+  const rows = (query.data ?? []).filter(
+    ({ requestId, lifecycle }) => !(lifecycle === "disposed" && forgotten.has(requestId)),
+  );
   const { managerId } = props;
 
   async function act(
@@ -117,6 +123,37 @@ export function ProvisionedEnvironmentRows(props: {
                 provisionedSandboxLeases.forget(
                   scopeThreadRef(environment.environmentId, environment.threadId),
                 );
+              return null;
+            }),
+        },
+      ],
+    );
+  const forgetEnvironment = (environment: DiscoveredProvisionedEnvironment, title: string) =>
+    Alert.alert(
+      gt("Remove from this device?"),
+      gt(
+        'Forget "{title}" and its cached threads on this device. Its cloud machine stays as the host keeps it.',
+        { title },
+      ),
+      [
+        { text: gt("Cancel"), style: "cancel" },
+        {
+          text: gt("Remove", {
+            $context: "button, forgets a deleted cloud machine on this device",
+          }),
+          style: "destructive",
+          onPress: () =>
+            void act(environment, gt("Removing…"), async () => {
+              if (saved.has(environment.environmentId)) {
+                const result = await removeSaved(environment.environmentId);
+                if (result._tag === "Failure")
+                  return gt("This device could not remove it. Try again.");
+              }
+              if (environment.threadId !== null)
+                provisionedSandboxLeases.forget(
+                  scopeThreadRef(environment.environmentId, environment.threadId),
+                );
+              setForgotten(forgottenProvisions.forget(environment.requestId));
               return null;
             }),
         },
@@ -208,6 +245,7 @@ export function ProvisionedEnvironmentRows(props: {
               onResume={() => void resumeEnvironment(environment)}
               onKeep={(kept) => void keepEnvironment(environment, kept)}
               onDelete={(title) => deleteEnvironment(environment, title)}
+              onForget={(title) => forgetEnvironment(environment, title)}
               onRestore={() => void restoreEnvironment(environment)}
             />
           ))}
@@ -224,6 +262,7 @@ function ProvisionedEnvironmentRowView(props: {
   readonly onResume: () => void;
   readonly onKeep: (keep: boolean) => void;
   readonly onDelete: (title: string) => void;
+  readonly onForget: (title: string) => void;
   readonly onRestore: () => void;
 }) {
   const gt = useGT();
@@ -287,8 +326,15 @@ function ProvisionedEnvironmentRowView(props: {
           },
         ]
       : []),
-    ...(environment.lifecycle === "disposed"
-      ? []
+    ...(presentation.forgettable
+      ? [
+          {
+            label: gt("Remove", {
+              $context: "button, forgets a deleted cloud machine on this device",
+            }),
+            onPress: () => props.onForget(presentation.title),
+          },
+        ]
       : [
           {
             label: gt("Delete", { $context: "button, deletes a cloud machine" }),

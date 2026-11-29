@@ -10,7 +10,9 @@ import type { DiscoveredProvisionedEnvironment, EnvironmentId } from "@t3tools/c
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { forgottenProvisions } from "../../cloud/forgottenProvisions";
 import { forgetProvisionedSandbox } from "../../cloud/provisionedSandboxLeases";
+import { environmentCatalog } from "../../connection/catalog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { ensureLocalApi } from "../../localApi";
 import { useThreadShell } from "../../state/entities";
@@ -28,7 +30,8 @@ const LIFECYCLE_LABELS = {
 
 /**
  * One cloud machine the host runs for a chat. Its chat opens it, when that chat is on this
- * device; here it can only be woken, kept from cleanup, deleted, or restored once deleted.
+ * device; here it can only be woken, kept from cleanup, deleted, or, once deleted, restored or
+ * removed from this device.
  */
 function ProvisionedEnvironmentRow({
   environment,
@@ -36,6 +39,7 @@ function ProvisionedEnvironmentRow({
   onResume,
   onKeep,
   onDelete,
+  onForget,
   onRestore,
 }: {
   environment: DiscoveredProvisionedEnvironment;
@@ -43,6 +47,7 @@ function ProvisionedEnvironmentRow({
   onResume: () => void;
   onKeep: (keep: boolean) => void;
   onDelete: (title: string) => void;
+  onForget: (title: string) => void;
   onRestore: () => void;
 }) {
   const messages = useMessages();
@@ -97,11 +102,21 @@ function ProvisionedEnvironmentRow({
           </Button>
         ) : null}
         {environment.lifecycle === "disposed" ? (
-          restorable ? (
-            <Button size="xs" variant="outline" disabled={busy} onClick={onRestore}>
-              <T>Restore</T>
+          <>
+            {restorable ? (
+              <Button size="xs" variant="outline" disabled={busy} onClick={onRestore}>
+                <T>Restore</T>
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              disabled={busy}
+              onClick={() => onForget(title)}
+            >
+              <T>Remove</T>
             </Button>
-          ) : null
+          </>
         ) : (
           <Button
             size="xs"
@@ -144,6 +159,9 @@ export function ProvisionedEnvironmentConnections({
   const restore = useAtomCommand(serverEnvironment.restoreProvisionedEnvironment, {
     reportFailure: false,
   });
+  const removeSaved = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const saved = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const [forgotten, setForgotten] = useState(forgottenProvisions.ids);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const refresh = query.refresh;
@@ -215,6 +233,29 @@ export function ProvisionedEnvironmentConnections({
       return null;
     });
   };
+  const forgetEnvironment = async (
+    environment: DiscoveredProvisionedEnvironment,
+    title: string,
+  ) => {
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      [
+        gt('Remove "{title}" from this device?', { title }),
+        gt("This forgets its cached threads here. Its cloud machine stays as the host keeps it."),
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (!confirmed) return;
+    await act(environment, async () => {
+      if (saved.has(environment.environmentId)) {
+        const result = await removeSaved(environment.environmentId);
+        if (result._tag === "Failure") return gt("This device could not remove it. Try again.");
+      }
+      if (environment.threadId !== null)
+        forgetProvisionedSandbox(scopeThreadRef(environment.environmentId, environment.threadId));
+      setForgotten(forgottenProvisions.forget(environment.requestId));
+      return null;
+    });
+  };
   const restoreEnvironment = (environment: DiscoveredProvisionedEnvironment) =>
     act(environment, async () => {
       const result = await restore({
@@ -226,7 +267,10 @@ export function ProvisionedEnvironmentConnections({
       return result.value.kind === "restored" ? null : result.value.message;
     });
 
-  if (!supported || (!query.error && !query.data?.length)) return null;
+  const rows = query.data?.filter(
+    ({ requestId, lifecycle }) => !(lifecycle === "disposed" && forgotten.has(requestId)),
+  );
+  if (!supported || (!query.error && !rows?.length)) return null;
   return (
     <div className="space-y-3 border-t border-border px-4 py-3">
       <div className="flex items-center justify-between gap-3">
@@ -234,7 +278,7 @@ export function ProvisionedEnvironmentConnections({
           <T>
             Cloud machines · <Var>{managerLabel}</Var>
           </T>
-          {query.data ? ` (${query.data.length})` : ""}
+          {rows ? ` (${rows.length})` : ""}
         </p>
         <Button size="xs" variant="outline" disabled={query.isPending} onClick={query.refresh}>
           <T>Refresh</T>
@@ -245,7 +289,7 @@ export function ProvisionedEnvironmentConnections({
           <T>Cloud machines could not be loaded. Refresh to try again.</T>
         </p>
       ) : null}
-      {query.data?.map((environment) => (
+      {rows?.map((environment) => (
         <ProvisionedEnvironmentRow
           key={environment.requestId}
           environment={environment}
@@ -253,6 +297,7 @@ export function ProvisionedEnvironmentConnections({
           onResume={() => void resumeEnvironment(environment)}
           onKeep={(kept) => void keepEnvironment(environment, kept)}
           onDelete={(title) => void deleteEnvironment(environment, title)}
+          onForget={(title) => void forgetEnvironment(environment, title)}
           onRestore={() => void restoreEnvironment(environment)}
         />
       ))}
