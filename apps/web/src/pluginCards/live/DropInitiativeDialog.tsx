@@ -16,10 +16,18 @@ import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { runsAtoms } from "~/rpc/runs";
+import { useEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { DROP_REASON_MAX_CHARS, dropOutcome, dropReasonInput } from "./dropInitiative.logic";
+import { commandForEnvironment } from "../../components/chat/runs/runView.logic";
+import {
+  abandonPairCommand,
+  DROP_REASON_MAX_CHARS,
+  dropOutcome,
+  dropReasonInput,
+} from "./dropInitiative.logic";
 
 /** @public */
 export interface DropInitiativeRequest {
@@ -80,7 +88,37 @@ function DropInitiativeDialogPopup({
   const [notice, setNotice] = useState<Notice | null>(null);
   const drop = useAtomCommand(runsAtoms.dropInitiative, { reportFailure: false });
   const canDrop = useAtomValue(runsAtoms.dropInitiative.permissionAtom(environmentId));
+  const environment = useEnvironment(environmentId);
   const { reason, tooLong } = dropReasonInput(rawReason);
+
+  const handOverPairClose = async (dropReason: string) => {
+    const { command, runsOnThisMachine } =
+      environment === null
+        ? { command: abandonPairCommand(slug, dropReason), runsOnThisMachine: false }
+        : commandForEnvironment(abandonPairCommand(slug, dropReason), environment.entry);
+    const copied = await writeTextToClipboard(command, "command").then(
+      () => true,
+      () => false,
+    );
+    const where = environment?.label ?? environmentId;
+    toastManager.add({
+      type: copied ? "success" : "info",
+      title: copied
+        ? runsOnThisMachine
+          ? gt("Dropped {title} · copied the command that closes its pair", { title })
+          : gt("Dropped {title} · copied the command that closes its pair, for {environment}", {
+              title,
+              environment: where,
+            })
+        : runsOnThisMachine
+          ? gt("Dropped {title} · run this in a terminal to close its pair", { title })
+          : gt("Dropped {title} · run this in a terminal on {environment} to close its pair", {
+              title,
+              environment: where,
+            }),
+      description: command,
+    });
+  };
 
   const confirm = async () => {
     if (inFlight.current || reason === null || !canDrop) return;
@@ -93,9 +131,13 @@ function DropInitiativeDialogPopup({
     switch (outcome.kind) {
       case "dropped":
       case "already-closed":
-        toastManager.add(
-          stackedThreadToast({ type: "success", title: gt("Dropped {title}", { title }) }),
-        );
+        if (outcome.kind === "dropped" && outcome.pairOpen) {
+          void handOverPairClose(reason);
+        } else {
+          toastManager.add(
+            stackedThreadToast({ type: "success", title: gt("Dropped {title}", { title }) }),
+          );
+        }
         onClose();
         return;
       case "failed":

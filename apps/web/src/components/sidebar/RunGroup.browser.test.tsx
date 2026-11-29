@@ -10,11 +10,13 @@ import {
   type PluginRunRoleState,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { readLocalApi } from "../../localApi";
 import * as liveAtoms from "../../pluginCards/live/liveAtoms";
@@ -27,6 +29,7 @@ import { SidebarFoldedGroupRow } from "./SidebarFoldedGroupRow";
 import { SidebarInitiativeFolderHeader } from "./SidebarInitiativeFolderHeader";
 import { SidebarRunGroup } from "./SidebarRunGroup";
 
+vi.mock("../../hooks/useCopyToClipboard", { spy: true });
 vi.mock("../../hooks/useNowMinute", { spy: true });
 vi.mock("../../localApi", { spy: true });
 vi.mock("../../pluginCards/live/liveAtoms", { spy: true });
@@ -161,6 +164,7 @@ function setup(
       environmentId,
       label: "devbox",
       connection: { phase: "connected", error: null, traceId: null },
+      entry: { target: { _tag: "PrimaryConnectionTarget" }, profile: Option.none() },
     } as unknown as EnvironmentPresentation),
   );
   stack.use(vi.spyOn(liveAtoms, "useEnvironmentRuns").mockReturnValue(environmentRuns));
@@ -309,6 +313,38 @@ describe("SidebarRunGroup", () => {
     expect(driver.element().hasAttribute("href")).toBe(false);
     expect(driver.element().textContent).toContain("part beta, gate");
     expect(screen.getByRole("link", { name: "Supervisor" }).query()).not.toBeNull();
+  });
+
+  it("copies the attach command for a role that runs only in a terminal", async () => {
+    using stack = new DisposableStack();
+    const attachCommand = "tmux -S /tmp/tmux-1000/default attach -t %42";
+    const run = pair({
+      roles: {
+        driver: { ...role("driver", []), paneId: "%42", attachCommand },
+        supervisor: role("supervisor", ["supervisor-1"]),
+      },
+    });
+    const { group } = setup(stack, { run });
+    const copy = stack.use(vi.mocked(writeTextToClipboard).mockResolvedValue(true));
+    await using screen = await render(
+      <SidebarProvider>
+        <ul>
+          <SidebarRunGroup
+            group={group}
+            folded={false}
+            routeRole={null}
+            onDropInitiative={vi.fn()}
+          />
+        </ul>
+      </SidebarProvider>,
+    );
+    const driver = screen.getByRole("button", {
+      name: "Open driver in terminal, part beta, gate",
+    });
+    await expect.element(driver).toBeVisible();
+    expect(driver.element().hasAttribute("href")).toBe(false);
+    await userEvent.click(driver);
+    expect(copy).toHaveBeenCalledWith(attachCommand, "command");
   });
 
   it("drops the wave from the third line when the initiative is missing from live state", async () => {

@@ -58,7 +58,8 @@ is missing or too old there, Claude is signed out there, or the environment can'
 sessions or Claude Code.
 
 To end a run without dropping its initiative, choose **Close pair…** from the run's menu. It
-sends the supervisor a request, with an optional reason, because only the supervisor can close it.
+sends the supervisor a request, with an optional reason. The supervisor can close only a finished
+pair: one whose driver wrote its done file and whose parts are all recorded as merged.
 
 ## Drop an initiative
 
@@ -66,6 +67,10 @@ Choose **Drop initiative…** from the menu of a run or of its initiative folder
 dialog asks **Why drop it?** and **Drop initiative** stays off until you write a reason of up to
 500 characters. Dropping marks the initiative as dropped. RuCode can't reopen it, so drop it only
 when you are sure. Its threads and branches stay as they are.
+
+If the initiative's pair is still open afterwards, RuCode copies the `dp pair close … --abandon`
+command that closes it. dispatch accepts that command only from you at a terminal, so paste it into
+one on the machine that runs the pair.
 
 The menu item is turned off, with the reason beneath it, when dispatch is missing, too old or
 can't be checked on that environment, or when you don't have permission to drop initiatives there.

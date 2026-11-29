@@ -304,7 +304,17 @@ describe("dispatch runs through PluginCards", () => {
     Effect.gen(function* () {
       const reason = "Superseded by the r2 plan";
       const h = yield* setup({
-        writes: [{ out: JSON.stringify({ initiative: SLUG, closed: null }) }, { out: "" }],
+        writes: [
+          {
+            out: JSON.stringify({
+              initiative: { slug: SLUG, title: "Release cleanup", repos: null },
+              parts: null,
+              waves: null,
+              closed: false,
+            }),
+          },
+          { out: "" },
+        ],
       });
       const result = yield* h.cards.dropInitiative({ slug: SLUG, reason });
       expect([result.slug, result.pairOpen]).toEqual([SLUG, true]);

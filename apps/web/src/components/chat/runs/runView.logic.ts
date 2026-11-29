@@ -45,23 +45,23 @@ export function toRunConnection(
 
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
-export function runAttachCommand(
-  attachCommand: string,
+export function commandForEnvironment(
+  command: string,
   entry: ConnectionCatalogEntry,
 ): { readonly command: string; readonly runsOnThisMachine: boolean } {
   if (
     entry.target._tag === "PrimaryConnectionTarget" ||
     isDesktopLocalConnectionTarget(entry.target)
   ) {
-    return { command: attachCommand, runsOnThisMachine: true };
+    return { command, runsOnThisMachine: true };
   }
   if (Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile") {
     return {
-      command: `ssh -t ${entry.profile.value.target.alias} ${shellQuote(attachCommand)}`,
+      command: `ssh -t ${entry.profile.value.target.alias} ${shellQuote(command)}`,
       runsOnThisMachine: true,
     };
   }
-  return { command: attachCommand, runsOnThisMachine: false };
+  return { command, runsOnThisMachine: false };
 }
 
 export type RunMenuAction =

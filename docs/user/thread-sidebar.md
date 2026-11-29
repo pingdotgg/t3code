@@ -166,7 +166,8 @@ un-settle any of its threads to bring the folder back. To stop an initiative, ch
 
 A dispatch run shows as one group. Its top row reads **Pair**, with the initiative title and the
 run's status, and opens the driver's session; it opens nothing until the driver has a thread. Below
-it are one **Driver** row and one **Supervisor** row, each opening that role's current session. See
+it are one **Driver** row and one **Supervisor** row, each opening that role's current session. A
+role that runs only in a terminal copies the command that attaches to it instead. See
 [Dispatch runs](dispatch-runs.md) for what the status means and how to steer a run.
 
 ## Settle finished work

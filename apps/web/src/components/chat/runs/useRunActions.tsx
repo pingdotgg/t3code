@@ -25,7 +25,7 @@ import { Label } from "../../ui/label";
 import { Textarea } from "../../ui/textarea";
 import { toastManager } from "../../ui/toast";
 import {
-  runAttachCommand,
+  commandForEnvironment,
   runCommandOutcome,
   runMenuEntries,
   type RunMenuAction,
@@ -106,7 +106,7 @@ export function useRunActions(input: {
     const { command, runsOnThisMachine } =
       environment === null
         ? { command: attachCommand, runsOnThisMachine: false }
-        : runAttachCommand(attachCommand, environment.entry);
+        : commandForEnvironment(attachCommand, environment.entry);
     const copied = await writeTextToClipboard(command, "command").then(
       () => true,
       () => false,

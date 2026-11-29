@@ -26,7 +26,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   currentRoleThread,
-  runAttachCommand,
+  commandForEnvironment,
   runBudget,
   runCommandOutcome,
   runMenuEntries,
@@ -120,7 +120,7 @@ describe("toRunConnection", () => {
   });
 });
 
-describe("runAttachCommand", () => {
+describe("commandForEnvironment", () => {
   const entry = (
     target: ConnectionCatalogEntry["target"],
     profile: ConnectionCatalogEntry["profile"] = Option.none(),
@@ -146,7 +146,7 @@ describe("runAttachCommand", () => {
         wsBaseUrl: "ws://localhost:3000",
       }),
     );
-    expect(runAttachCommand("tmux attach -t main:rc-driver", primary)).toEqual({
+    expect(commandForEnvironment("tmux attach -t main:rc-driver", primary)).toEqual({
       command: "tmux attach -t main:rc-driver",
       runsOnThisMachine: true,
     });
@@ -156,21 +156,21 @@ describe("runAttachCommand", () => {
     const local = entry(
       new BearerConnectionTarget({ environmentId, label: "Local", connectionId: "local:b1" }),
     );
-    expect(runAttachCommand("tmux attach", local)).toEqual({
+    expect(commandForEnvironment("tmux attach", local)).toEqual({
       command: "tmux attach",
       runsOnThisMachine: true,
     });
   });
 
   it("wraps the command in ssh -t with the alias and single quotes", () => {
-    expect(runAttachCommand("tmux attach -t main:rc-driver", ssh)).toEqual({
+    expect(commandForEnvironment("tmux attach -t main:rc-driver", ssh)).toEqual({
       command: "ssh -t devbox 'tmux attach -t main:rc-driver'",
       runsOnThisMachine: true,
     });
   });
 
   it("escapes single quotes inside the quoted command", () => {
-    expect(runAttachCommand("tmux attach -t 'my pair'", ssh)).toEqual({
+    expect(commandForEnvironment("tmux attach -t 'my pair'", ssh)).toEqual({
       command: "ssh -t devbox 'tmux attach -t '\\''my pair'\\'''",
       runsOnThisMachine: true,
     });
@@ -178,7 +178,7 @@ describe("runAttachCommand", () => {
 
   it("copies verbatim and says it runs elsewhere for a relay environment", () => {
     const relay = entry(new RelayConnectionTarget({ environmentId, label: "devbox" }));
-    expect(runAttachCommand("tmux attach", relay)).toEqual({
+    expect(commandForEnvironment("tmux attach", relay)).toEqual({
       command: "tmux attach",
       runsOnThisMachine: false,
     });
@@ -197,7 +197,7 @@ describe("runAttachCommand", () => {
         }),
       ),
     );
-    expect(runAttachCommand("tmux attach", remote).runsOnThisMachine).toBe(false);
+    expect(commandForEnvironment("tmux attach", remote).runsOnThisMachine).toBe(false);
   });
 });
 
