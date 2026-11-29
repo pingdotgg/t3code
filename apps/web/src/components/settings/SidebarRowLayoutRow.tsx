@@ -16,6 +16,7 @@ import {
   GripVerticalIcon,
   LaptopIcon,
   PlusIcon,
+  ShuffleIcon,
   TerminalIcon,
 } from "lucide-react";
 import {
@@ -27,6 +28,19 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useAtomValue } from "@effect/atom-react";
+import { ProviderInstanceId } from "@t3tools/contracts";
+
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
+import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
+import { previewThreads } from "./sidebarRowPreviewThreads";
 
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -46,10 +60,10 @@ import {
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
-  resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   storedSidebarRowLayout,
+  withoutSidebarRowItem,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
 import {
@@ -317,20 +331,7 @@ function SidebarRowLayoutEditor() {
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              <T>Preview</T>
-            </span>
-            <span className="text-muted-foreground/70">
-              <T>Sample thread</T>
-            </span>
-          </div>
-          <div className="flex justify-center rounded-lg border border-border/60 bg-muted/60 px-4 py-5">
-            <ul role="presentation" className="flex w-80 max-w-full flex-col gap-1">
-              <SampleRow sample="full" layout={layout} />
-              <SampleRow sample="sparse" layout={layout} />
-            </ul>
-          </div>
+          <PreviewSidebar layout={layout} />
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -367,6 +368,12 @@ function SidebarRowLayoutEditor() {
             ))}
           </div>
         </section>
+        <p className="-mt-3 text-muted-foreground text-xs">
+          <T>
+            A thread's status, such as Working or Done, shows in place of its time. With the time
+            hidden, the status stays at the end of the top line.
+          </T>
+        </p>
         <RowHeightChoice layout={layout} />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it. */}
@@ -562,6 +569,142 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
   );
 }
 
+const noop = () => {};
+const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
+
+// Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
+function seededRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
+function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+  const gt = useGT();
+  const m = useMessages();
+  const environmentId = usePrimaryEnvironmentId();
+  const environments = useEnvironmentIdentities();
+  const machines = useEnvironmentMachines();
+  const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
+  const [several, setSeveral] = useState<boolean | null>(null);
+  const [seed, setSeed] = useState<number | null>(null);
+  const [now] = useState(() => Date.now());
+  if (environmentId === null) return null;
+  const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
+  const threads = previewThreads({
+    environmentId,
+    providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
+    resolve: m,
+    now,
+    random: seed === null ? null : seededRandom(seed),
+  });
+  const showsEnvironments = several ?? spansEnvironments;
+  // The sidebar hides Environment while every thread runs on one machine.
+  const layout = showsEnvironments
+    ? props.layout
+    : withoutSidebarRowItem(props.layout, "environment");
+  const localLabel =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>
+          <T>Preview</T>
+        </span>
+        <span className="flex items-center gap-1">
+          {[false, true].map((value) => (
+            <Button
+              key={String(value)}
+              type="button"
+              size="xs"
+              variant={showsEnvironments === value ? "secondary" : "ghost-muted"}
+              aria-pressed={showsEnvironments === value}
+              onClick={() => setSeveral(value)}
+            >
+              {value ? gt("Multiple environments") : gt("One environment")}
+            </Button>
+          ))}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+          >
+            <ShuffleIcon aria-hidden />
+            <T context="make a new random set of sample threads">Randomize</T>
+          </Button>
+        </span>
+      </div>
+      <div className="flex justify-center rounded-lg border border-border/60 bg-muted/60 px-4 py-3">
+        <div className="max-h-96 w-64 max-w-full overflow-y-auto rounded-md bg-sidebar text-sidebar-foreground">
+          {/* Inert: the rows are pictures of the sidebar, not threads to open. */}
+          <ul role="presentation" inert className="flex flex-col p-1">
+            {threads.map((sample) => (
+              <SidebarThreadRow
+                key={sample.thread.id}
+                preview
+                thread={sample.thread}
+                variant="card"
+                layout={layout}
+                variantAction="settle"
+                settlementSupported
+                snoozeSupported
+                pinningSupported={false}
+                isPinned={false}
+                dropVerb={null}
+                dragOverPinned={false}
+                sweepAction={null}
+                snoozeWakeLabelText={null}
+                wokeAt={sample.wokeAt}
+                isActive={false}
+                isRouteThread={false}
+                readOpensPullRequestsInRightPanel={() => false}
+                jumpLabel={null}
+                environmentLabel={
+                  sample.remote
+                    ? gt("Studio Mac", { $context: "sample computer name" })
+                    : localLabel
+                }
+                environmentMachine={
+                  sample.remote ? "laptop" : (machines.get(environmentId) ?? "server")
+                }
+                project={sample.project}
+                projectDisplayName={sample.project.title}
+                providerEntryByInstanceId={entries}
+                timestampFormat={timestampFormat}
+                onThreadClick={noop}
+                onThreadActivate={noop}
+                onStartRename={noop}
+                onRenameTitleChange={noop}
+                onCommitRename={noop}
+                onCancelRename={noop}
+                isRenaming={false}
+                renamingTitle=""
+                onContextMenu={noop}
+                onSettle={noop}
+                onActionSweepStart={noop}
+                onUnsettle={noop}
+                onSnooze={noop}
+                onUnsnooze={noop}
+                onPin={noop}
+                onUnpin={noop}
+                onAcknowledgeWoke={noop}
+              />
+            ))}
+          </ul>
+        </div>
+      </div>
+    </>
+  );
+}
+
 type Sample = "full" | "sparse";
 
 /** The sample thread's value for each item; the sparse thread has only its project and title. */
@@ -580,8 +723,10 @@ function SampleItem(props: { token: SidebarRowToken; sample: Sample }) {
         </span>
       );
     case "time":
+      // The chip says both, since a thread's status takes the time's place.
       return (
         <span className="shrink-0 text-secondary-label tabular-nums">
+          {gt("Working", { $context: "thread status" })} ·{" "}
           {full ? gt("3h", { $context: "3 hours ago" }) : gt("2d", { $context: "2 days ago" })}
         </span>
       );
@@ -638,46 +783,6 @@ function SampleItem(props: { token: SidebarRowToken; sample: Sample }) {
     case "spacer":
       return <span className="min-w-0 flex-1" />;
   }
-}
-
-/** One sample thread drawn with the current layout, folding lines the way a real row does. */
-function SampleRow(props: { sample: Sample; layout: SidebarRowLayout }) {
-  const { layout, sample } = props;
-  const titleLine =
-    (["top", "middle", "bottom"] as const).find((line) =>
-      layout[line].some((token) => token.id === "title"),
-    ) ?? "middle";
-  const lines = resolveSidebarRowLines({
-    lines: layout,
-    titleLine,
-    keepLines: layout.keepLines,
-    hasContent: (token) =>
-      sample === "full" || ["projectIcon", "projectName", "title", "time"].includes(token.id),
-  });
-  return (
-    <li
-      aria-hidden
-      className="list-none rounded-md border border-sidebar-border/60 bg-sidebar px-2.5 py-2 text-sidebar-foreground"
-    >
-      {(["top", "middle", "bottom"] as const).map((line) => {
-        const tokens = lines[line];
-        if (tokens === null) return null;
-        return (
-          <div
-            key={line}
-            className={cn(
-              "flex h-5 min-w-0 items-center gap-1.5 text-xs",
-              line !== "top" && "mt-0.5",
-            )}
-          >
-            {tokens.map((token) => (
-              <SampleItem key={token.key} token={token} sample={sample} />
-            ))}
-          </div>
-        );
-      })}
-    </li>
-  );
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */

@@ -13199,7 +13199,6 @@
   "df74c436e01b97ff": "Terminaler som körs",
   "df7ebb6a9956b51f": "Mellanrum",
   "9db2c6b4f5d086b4": "Härkomst och sidochattar",
-  "ab83c3fa2af56c0a": "Tid",
   "24a076fc68414476": "Dolt",
   "0fd9bcfc25e71f0d": "{item} har plockats upp.",
   "96ee10a741c1133d": "{item} har släppts.",
@@ -13215,7 +13214,6 @@
   "7d30d1a52baa9b9e": "Välj vad varje trådrad visar, och var.",
   "6d49999f19231b80": "Återställ",
   "fa7abddc6635a0c7": "Förhandsvisning",
-  "51d44c7ddb5322f4": "Exempeltråd",
   "5a0b65cefe9ba43f": "Layout · dra objekt för att flytta dem",
   "7a867ef413c4517b": "Mellanrum",
   "53943fffe1a49f5a": "Släpp ett objekt här för att dölja det.",
@@ -13226,5 +13224,16 @@
   "864dd84b7fce0f84": "Ikon och namn",
   "10dc15fd2475bba0": "{item} borttagen.",
   "b38b3e8cd40c1de7": "{item} flyttad till {line}, position {position} av {count}.",
-  "8438bba0a8796c9d": "Flytta objektet med piltangenterna: vänster och höger inom raden, upp och ner till en annan rad."
+  "8438bba0a8796c9d": "Flytta objektet med piltangenterna: vänster och höger inom raden, upp och ner till en annan rad.",
+  "dd9b6fa871d8a923": "Tid och status",
+  "c52edf178596ee7c": "Flera miljöer",
+  "a07a964166bf014d": "En miljö",
+  "0f7bd4a3bc5eb8e5": "En tråds status, till exempel Arbetar eller Klar, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
+  "25432b92f63341de": "Slumpa",
+  "82af6641c9b4d27c": "Fixa den instabila deploy-kontrollen",
+  "83e32608a71e10a2": "Byt namn på inställningsavsnitten",
+  "f99ec4282ebf9fc9": "Snabba upp byggcachen",
+  "bb1b1c48b259bbf1": "Granska introduktionstexterna",
+  "567338e7c98df1d6": "Uppgradera redigeraren till nya API:et",
+  "055669b2b8da8f6d": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy"
 }

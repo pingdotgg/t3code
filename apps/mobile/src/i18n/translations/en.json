@@ -5782,7 +5782,6 @@
   "2c53eb892bac43e3": "Until it clears",
   "e8ee3c10be8c2336": "1 hour",
   "cf52a36d7e3addbc": "Dismiss notice",
-  "ab83c3fa2af56c0a": "Time",
   "81de0adddff2d3a4": "Add dynamic workflows to mobile",
   "f30147073745a8ba": "Studio Mac",
   "8590c25e2fb59544": "Quick question about the sidebar",
@@ -5821,5 +5820,7 @@
   "72dd28264eae6bd2": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap Branch or Environment to show it as an icon only.",
   "c367bda93b4b1629": "Show {item} as",
   "6f135da403c837bd": "Icon only",
-  "864dd84b7fce0f84": "Icon and name"
+  "864dd84b7fce0f84": "Icon and name",
+  "dd9b6fa871d8a923": "Time and status",
+  "82af6641c9b4d27c": "Fix the flaky deploy check"
 }

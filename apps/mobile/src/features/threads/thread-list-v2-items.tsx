@@ -214,6 +214,97 @@ function ThreadListV2Duration(props: {
   );
 }
 
+/** The status a row with `status` shows, or undefined when it shows none. */
+export function threadRowStatusLabel(
+  status: ThreadListV2Status,
+  options: { readonly goalActive: boolean; readonly unread: boolean },
+): StatusLabel | undefined {
+  const label = STATUS_LABEL_BY_STATUS[status];
+  if (label && status === "working" && options.goalActive) {
+    return { ...label, label: msg("Goal", { $context: "thread status, working toward a goal" }) };
+  }
+  return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
+}
+
+export type ThreadRowStatusValue =
+  | { readonly kind: "woke"; readonly onDismiss: () => void }
+  | {
+      readonly kind: "run";
+      readonly label: StatusLabel;
+      /** When the timer after the label started, or null for no timer. */
+      readonly timerStartedAt: string | null;
+    };
+
+/** A thread row's run status, shared by the thread list and the Thread rows preview. */
+export function ThreadRowStatus(props: {
+  readonly environmentId: EnvironmentId;
+  readonly selected: boolean;
+  readonly value: ThreadRowStatusValue;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { selected, value } = props;
+  if (value.kind === "woke") {
+    return (
+      <Pressable
+        className="-m-2.5 flex-row items-center gap-1 p-2.5"
+        accessibilityRole="button"
+        accessibilityLabel={gt("Dismiss Woke notification")}
+        onPress={value.onDismiss}
+        onLongPress={() => undefined}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        <SymbolView
+          name="bell.badge"
+          size={13}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
+          }
+          type="monochrome"
+          weight="semibold"
+        />
+        <Text
+          className={cn(
+            "text-xs font-t3-bold",
+            selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
+          )}
+        >
+          {gt("Woke", { $context: "thread came back from snooze" })}
+        </Text>
+      </Pressable>
+    );
+  }
+  const { label } = value;
+  return (
+    <View className="flex-row items-center gap-1">
+      <SymbolView
+        name={label.icon}
+        size={13}
+        tintColorClassName={
+          selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
+        }
+        type="monochrome"
+        weight="semibold"
+      />
+      <Text
+        className={cn(
+          "text-xs font-t3-bold",
+          selected ? selectedThreadRowColors.foregroundClassName : label.className,
+        )}
+      >
+        {label.label === null ? null : m(label.label)}
+        {value.timerStartedAt === null ? null : (
+          <ThreadListV2Duration
+            environmentId={props.environmentId}
+            startedAt={value.timerStartedAt}
+            leadingSpace={label.label !== null}
+          />
+        )}
+      </Text>
+    </View>
+  );
+}
+
 const CARD_MENU_ACTIONS: MenuAction[] = [
   { id: "settle", title: msg("Settle", { $context: "verb, thread action" }), image: "checkmark" },
   {
@@ -884,15 +975,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
-  const workingLabel = STATUS_LABEL_BY_STATUS[status];
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const statusEntry =
-    (status === "working" && workingLabel !== undefined && thread.goal?.status === "active"
-      ? {
-          ...workingLabel,
-          label: msg("Goal", { $context: "thread status, working toward a goal" }),
-        }
-      : workingLabel) ?? (isUnread ? DONE_STATUS_LABEL : undefined);
+  const statusEntry = threadRowStatusLabel(status, {
+    goalActive: thread.goal?.status === "active",
+    unread: isUnread,
+  });
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -1478,65 +1565,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
       status={
         showsWoke ? (
-          <Pressable
-            className="-m-2.5 flex-row items-center gap-1 p-2.5"
-            accessibilityRole="button"
-            accessibilityLabel={gt("Dismiss Woke notification")}
-            onPress={handleAcknowledgeWoke}
-            onLongPress={() => undefined}
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-          >
-            <SymbolView
-              name="bell.badge"
-              size={13}
-              tintColorClassName={
-                selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-              }
-              type="monochrome"
-              weight="semibold"
-            />
-            <Text
-              className={cn(
-                "text-xs font-t3-bold",
-                selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
-              )}
-            >
-              {gt("Woke", { $context: "thread came back from snooze" })}
-            </Text>
-          </Pressable>
-        ) : statusLabel ? (
-          <View className="flex-row items-center gap-1">
-            <SymbolView
-              name={statusLabel.icon}
-              size={13}
-              tintColorClassName={
-                selected ? selectedThreadRowColors.iconTintClassName : statusLabel.iconTintClassName
-              }
-              type="monochrome"
-              weight="semibold"
-            />
-            <Text
-              className={cn(
-                "text-xs font-t3-bold",
-                selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
-              )}
-            >
-              {statusLabel.label}
-              {status === "working" ? (
-                <ThreadListV2Duration
-                  environmentId={thread.environmentId}
-                  startedAt={resolveThreadWorkingStartedAt(thread)}
-                  leadingSpace={statusLabel.label !== null}
-                />
-              ) : status === "waiting" ? (
-                <ThreadListV2Duration
-                  environmentId={thread.environmentId}
-                  startedAt={thread.latestRun?.completedAt ?? null}
-                  leadingSpace={statusLabel.label !== null}
-                />
-              ) : null}
-            </Text>
-          </View>
+          <ThreadRowStatus
+            environmentId={thread.environmentId}
+            selected={selected}
+            value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
+          />
+        ) : statusEntry ? (
+          <ThreadRowStatus
+            environmentId={thread.environmentId}
+            selected={selected}
+            value={{
+              kind: "run",
+              label: statusEntry,
+              timerStartedAt:
+                status === "working"
+                  ? resolveThreadWorkingStartedAt(thread)
+                  : status === "waiting"
+                    ? (thread.latestRun?.completedAt ?? null)
+                    : null,
+            }}
+          />
         ) : undefined
       }
       belowTitle={
@@ -1974,13 +2022,16 @@ export function ThreadRowLines(props: {
   readonly layout: SidebarRowLayout;
   /** A failed run's error, shown on the line under the title. */
   readonly error?: { readonly text: string; readonly className: string } | null;
-  /** The run status, shown in place of a time that ends the top line. */
+  /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
   const { content, layout } = props;
   const { metrics } = content;
+  const status = props.status ?? null;
+  const itemNode = (token: SidebarRowToken) =>
+    token.id === "time" && status !== null ? status : threadRowItemNode(token, content);
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
       layout[line].some((token) => token.id === "title"),
@@ -1992,16 +2043,21 @@ export function ThreadRowLines(props: {
     lines: layout,
     titleLine,
     keepLines: errorLine ? [...layout.keepLines, errorLine] : layout.keepLines,
-    hasContent: (token) => threadRowItemNode(token, content) !== null,
+    hasContent: (token) => itemNode(token) !== null,
   });
   // A line with no items still folds, so the error gets an empty one.
   const lines =
     errorLine && resolvedLines[errorLine] === null
       ? { ...resolvedLines, [errorLine]: [] }
       : resolvedLines;
-  // A time that ends the top line sits in the status slot, where a run status takes its place.
-  // Agents from a folded line join after it, so the slot reads the layout, not the resolved line.
+  // A time that ends the top line sits in the trailing slot. Agents from a folded line join
+  // after it, so the slot reads the layout, not the resolved line.
   const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;
+  // A hidden time leaves the status in the trailing slot, so a status is never lost.
+  const timeShown = (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === "time"),
+  );
+  const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
   // Lines under the title start where the title text does.
   const titleTextInset = layout[titleLine]
     .slice(
@@ -2013,7 +2069,7 @@ export function ThreadRowLines(props: {
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
     tokens.map((token) => {
-      const node = threadRowItemNode(token, content);
+      const node = itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
@@ -2063,7 +2119,7 @@ export function ThreadRowLines(props: {
                   style={{ minHeight: metrics.titleLineHeight }}
                 >
                   {props.topTrailing}
-                  {props.status ?? (slotTime ? threadRowItemNode(slotTime, content) : null)}
+                  {trailing}
                 </View>
               ) : null}
             </View>

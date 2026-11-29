@@ -5780,7 +5780,6 @@
   "2c53eb892bac43e3": "Bis es behoben ist",
   "e8ee3c10be8c2336": "1 Stunde",
   "cf52a36d7e3addbc": "Hinweis ausblenden",
-  "ab83c3fa2af56c0a": "Zeit",
   "81de0adddff2d3a4": "Dynamische Workflows zur mobilen App hinzufügen",
   "f30147073745a8ba": "Studio-Mac",
   "8590c25e2fb59544": "Kurze Frage zur Seitenleiste",
@@ -5819,5 +5818,7 @@
   "72dd28264eae6bd2": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf Branch oder Umgebung, um nur das Symbol zu zeigen.",
   "c367bda93b4b1629": "{item} anzeigen als",
   "6f135da403c837bd": "Nur Symbol",
-  "864dd84b7fce0f84": "Symbol und Name"
+  "864dd84b7fce0f84": "Symbol und Name",
+  "dd9b6fa871d8a923": "Zeit und Status",
+  "82af6641c9b4d27c": "Den unzuverlässigen Deploy-Check reparieren"
 }

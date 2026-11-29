@@ -5774,7 +5774,6 @@
   "2c53eb892bac43e3": "Hasta que se resuelva",
   "e8ee3c10be8c2336": "1 hora",
   "cf52a36d7e3addbc": "Descartar aviso",
-  "ab83c3fa2af56c0a": "Hora",
   "81de0adddff2d3a4": "Añadir flujos de trabajo dinámicos a la app móvil",
   "f30147073745a8ba": "Mac del estudio",
   "8590c25e2fb59544": "Pregunta rápida sobre la barra lateral",
@@ -5813,5 +5812,7 @@
   "72dd28264eae6bd2": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca Rama o Entorno para mostrar solo su icono.",
   "c367bda93b4b1629": "Mostrar {item} como",
   "6f135da403c837bd": "Solo icono",
-  "864dd84b7fce0f84": "Icono y nombre"
+  "864dd84b7fce0f84": "Icono y nombre",
+  "dd9b6fa871d8a923": "Hora y estado",
+  "82af6641c9b4d27c": "Arreglar la comprobación de despliegue inestable"
 }

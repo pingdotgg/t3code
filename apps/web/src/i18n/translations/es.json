@@ -13187,7 +13187,6 @@
   "df74c436e01b97ff": "Terminales en ejecución",
   "df7ebb6a9956b51f": "Espaciador",
   "9db2c6b4f5d086b4": "Linaje y chats laterales",
-  "ab83c3fa2af56c0a": "Hora",
   "24a076fc68414476": "Oculto",
   "0fd9bcfc25e71f0d": "{item} seleccionado.",
   "96ee10a741c1133d": "{item} soltado.",
@@ -13203,7 +13202,6 @@
   "7d30d1a52baa9b9e": "Elige qué muestra cada fila de hilo y dónde.",
   "6d49999f19231b80": "Restablecer",
   "fa7abddc6635a0c7": "Vista previa",
-  "51d44c7ddb5322f4": "Hilo de ejemplo",
   "5a0b65cefe9ba43f": "Disposición · arrastra los elementos para moverlos",
   "7a867ef413c4517b": "Espaciador",
   "53943fffe1a49f5a": "Suelta un elemento aquí para ocultarlo.",
@@ -13214,5 +13212,16 @@
   "864dd84b7fce0f84": "Icono y nombre",
   "10dc15fd2475bba0": "Se quitó {item}.",
   "b38b3e8cd40c1de7": "{item} se movió a {line}, posición {position} de {count}.",
-  "8438bba0a8796c9d": "Usa las flechas para mover este elemento: izquierda y derecha dentro de su línea, arriba y abajo a otra línea."
+  "8438bba0a8796c9d": "Usa las flechas para mover este elemento: izquierda y derecha dentro de su línea, arriba y abajo a otra línea.",
+  "dd9b6fa871d8a923": "Hora y estado",
+  "c52edf178596ee7c": "Varios entornos",
+  "a07a964166bf014d": "Un entorno",
+  "0f7bd4a3bc5eb8e5": "El estado de un hilo, como Trabajando o Listo, aparece en lugar de su hora. Si ocultas la hora, el estado queda al final de la línea superior.",
+  "25432b92f63341de": "Aleatorio",
+  "82af6641c9b4d27c": "Arreglar la comprobación de despliegue inestable",
+  "83e32608a71e10a2": "Renombrar las secciones de ajustes",
+  "f99ec4282ebf9fc9": "Acelerar la caché de compilación",
+  "bb1b1c48b259bbf1": "Revisar los textos de bienvenida",
+  "567338e7c98df1d6": "Actualizar el editor a la nueva API",
+  "055669b2b8da8f6d": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida"
 }

@@ -5780,7 +5780,6 @@
   "2c53eb892bac43e3": "Tills det släpper",
   "e8ee3c10be8c2336": "1 timme",
   "cf52a36d7e3addbc": "Avfärda meddelandet",
-  "ab83c3fa2af56c0a": "Tid",
   "81de0adddff2d3a4": "Lägg till dynamiska arbetsflöden i mobilappen",
   "f30147073745a8ba": "Studio-Mac",
   "8590c25e2fb59544": "Snabb fråga om sidofältet",
@@ -5819,5 +5818,7 @@
   "72dd28264eae6bd2": "Håll in ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på Gren eller Miljö för att bara visa ikonen.",
   "c367bda93b4b1629": "Visa {item} som",
   "6f135da403c837bd": "Endast ikon",
-  "864dd84b7fce0f84": "Ikon och namn"
+  "864dd84b7fce0f84": "Ikon och namn",
+  "dd9b6fa871d8a923": "Tid och status",
+  "82af6641c9b4d27c": "Fixa den instabila deploy-kontrollen"
 }

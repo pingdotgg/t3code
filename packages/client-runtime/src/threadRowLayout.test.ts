@@ -39,7 +39,7 @@ describe("thread row lines", () => {
     expect(ids(resolve(true).bottom)?.slice(0, 3)).toEqual(["branch", "spacer", "agents"]);
   });
 
-  it("keeps a kept line with items, but never one with nothing on it", () => {
+  it("keeps a kept line with items, a spacer included, but never one with nothing on it", () => {
     expect(resolve(false, ["bottom"]).bottom).not.toBeNull();
     const empty = resolveSidebarRowLines({
       lines: { ...layout, bottom: [] },
@@ -48,6 +48,23 @@ describe("thread row lines", () => {
       hasContent: () => true,
     });
     expect(empty.bottom).toBeNull();
+    const spacerOnly = {
+      ...layout,
+      bottom: [{ id: "spacer" as const, form: null, key: "spacer-9" }],
+    };
+    const hasContent = () => false;
+    expect(
+      resolveSidebarRowLines({
+        lines: spacerOnly,
+        titleLine: "middle",
+        keepLines: ["bottom"],
+        hasContent,
+      }).bottom,
+    ).not.toBeNull();
+    expect(
+      resolveSidebarRowLines({ lines: spacerOnly, titleLine: "middle", keepLines: [], hasContent })
+        .bottom,
+    ).toBeNull();
   });
 });
 

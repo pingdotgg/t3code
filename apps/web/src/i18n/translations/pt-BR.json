@@ -13192,7 +13192,6 @@
   "df74c436e01b97ff": "Terminais em execução",
   "df7ebb6a9956b51f": "Espaçador",
   "9db2c6b4f5d086b4": "Linhagem e conversas paralelas",
-  "ab83c3fa2af56c0a": "Hora",
   "24a076fc68414476": "Oculto",
   "0fd9bcfc25e71f0d": "{item} selecionado.",
   "96ee10a741c1133d": "{item} solto.",
@@ -13208,7 +13207,6 @@
   "7d30d1a52baa9b9e": "Escolha o que cada linha de conversa mostra e onde.",
   "6d49999f19231b80": "Redefinir",
   "fa7abddc6635a0c7": "Pré-visualização",
-  "51d44c7ddb5322f4": "Conversa de exemplo",
   "5a0b65cefe9ba43f": "Disposição · arraste os itens para movê-los",
   "7a867ef413c4517b": "Espaçador",
   "53943fffe1a49f5a": "Solte um item aqui para ocultá-lo.",
@@ -13219,5 +13217,16 @@
   "864dd84b7fce0f84": "Ícone e nome",
   "10dc15fd2475bba0": "{item} removido.",
   "b38b3e8cd40c1de7": "{item} movido para {line}, posição {position} de {count}.",
-  "8438bba0a8796c9d": "Use as setas para mover este item: esquerda e direita na mesma linha, para cima e para baixo para outra linha."
+  "8438bba0a8796c9d": "Use as setas para mover este item: esquerda e direita na mesma linha, para cima e para baixo para outra linha.",
+  "dd9b6fa871d8a923": "Tempo e status",
+  "c52edf178596ee7c": "Vários ambientes",
+  "a07a964166bf014d": "Um ambiente",
+  "0f7bd4a3bc5eb8e5": "O status de um thread, como Trabalhando ou Concluído, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
+  "25432b92f63341de": "Aleatório",
+  "82af6641c9b4d27c": "Corrigir a verificação de deploy instável",
+  "83e32608a71e10a2": "Renomear as seções de configurações",
+  "f99ec4282ebf9fc9": "Acelerar o cache de build",
+  "bb1b1c48b259bbf1": "Revisar os textos de boas-vindas",
+  "567338e7c98df1d6": "Atualizar o editor para a nova API",
+  "055669b2b8da8f6d": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida"
 }

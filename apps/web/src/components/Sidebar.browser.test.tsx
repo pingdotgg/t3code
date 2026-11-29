@@ -848,6 +848,17 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
+      // With the time hidden, a status still shows, at the end of the top line.
+      name: "time hidden",
+      layout: {
+        top: ["projectIcon", "projectName", "spacer"],
+        middle: ["title"],
+        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
+        hidden: ["time"],
+      },
+      heights: [64, 82, 82, 82, 82],
+    },
+    {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
       name: "title on top, agents folding into its line",
       layout: {
@@ -1048,6 +1059,24 @@ describe("sidebar thread card layout", () => {
       if ("top" in layout && layout.top.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
         expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
+      }
+      if (state === "working") {
+        // The status takes the time's place: on its line, or the top line when the time is hidden.
+        const timeLine =
+          (["middle", "bottom"] as const).find(
+            (line) =>
+              line in layout && (layout as Record<string, string[]>)[line]!.includes("time"),
+          ) ?? "top";
+        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        let working: Node | null = null;
+        while (working === null && walker.nextNode()) {
+          if (walker.currentNode.textContent === "Working") working = walker.currentNode;
+        }
+        const lines = [...card.children];
+        const statusLine = lines.findIndex((line) => line.contains(working));
+        expect(statusLine, "working: line holding the status").toBe(
+          timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
+        );
       }
       // The environment shows only once threads span machines, as an icon or with its name.
       const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";

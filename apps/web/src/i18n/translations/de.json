@@ -13192,7 +13192,6 @@
   "df74c436e01b97ff": "Laufende Terminals",
   "df7ebb6a9956b51f": "Abstand",
   "9db2c6b4f5d086b4": "Herkunft und Nebenchats",
-  "ab83c3fa2af56c0a": "Zeit",
   "24a076fc68414476": "Ausgeblendet",
   "0fd9bcfc25e71f0d": "{item} aufgenommen.",
   "96ee10a741c1133d": "{item} abgelegt.",
@@ -13208,7 +13207,6 @@
   "7d30d1a52baa9b9e": "Wähle, was jede Thread-Zeile zeigt und wo.",
   "6d49999f19231b80": "Zurücksetzen",
   "fa7abddc6635a0c7": "Vorschau",
-  "51d44c7ddb5322f4": "Beispiel-Thread",
   "5a0b65cefe9ba43f": "Anordnung · Elemente zum Verschieben ziehen",
   "7a867ef413c4517b": "Abstand",
   "53943fffe1a49f5a": "Lege ein Element hier ab, um es auszublenden.",
@@ -13219,5 +13217,16 @@
   "864dd84b7fce0f84": "Symbol und Name",
   "10dc15fd2475bba0": "{item} entfernt.",
   "b38b3e8cd40c1de7": "{item} nach {line} verschoben, Position {position} von {count}.",
-  "8438bba0a8796c9d": "Verschiebe dieses Element mit den Pfeiltasten: links und rechts innerhalb der Zeile, hoch und runter in eine andere Zeile."
+  "8438bba0a8796c9d": "Verschiebe dieses Element mit den Pfeiltasten: links und rechts innerhalb der Zeile, hoch und runter in eine andere Zeile.",
+  "dd9b6fa871d8a923": "Zeit und Status",
+  "c52edf178596ee7c": "Mehrere Umgebungen",
+  "a07a964166bf014d": "Eine Umgebung",
+  "0f7bd4a3bc5eb8e5": "Der Status eines Threads, etwa „Arbeitet“ oder „Fertig“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
+  "25432b92f63341de": "Zufällig",
+  "82af6641c9b4d27c": "Den unzuverlässigen Deploy-Check reparieren",
+  "83e32608a71e10a2": "Die Einstellungsbereiche umbenennen",
+  "f99ec4282ebf9fc9": "Den Build-Cache beschleunigen",
+  "bb1b1c48b259bbf1": "Die Onboarding-Texte prüfen",
+  "567338e7c98df1d6": "Den Editor auf die neue API umstellen",
+  "055669b2b8da8f6d": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird"
 }

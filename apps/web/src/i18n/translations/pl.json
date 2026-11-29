@@ -13200,7 +13200,6 @@
   "df74c436e01b97ff": "Uruchomione terminale",
   "df7ebb6a9956b51f": "Odstęp",
   "9db2c6b4f5d086b4": "Pochodzenie i czaty poboczne",
-  "ab83c3fa2af56c0a": "Czas",
   "24a076fc68414476": "Ukryte",
   "0fd9bcfc25e71f0d": "Podniesiono: {item}.",
   "96ee10a741c1133d": "Upuszczono: {item}.",
@@ -13216,7 +13215,6 @@
   "7d30d1a52baa9b9e": "Wybierz, co i gdzie pokazuje każdy wiersz wątku.",
   "6d49999f19231b80": "Resetuj",
   "fa7abddc6635a0c7": "Podgląd",
-  "51d44c7ddb5322f4": "Przykładowy wątek",
   "5a0b65cefe9ba43f": "Układ · przeciągnij elementy, aby je przenieść",
   "7a867ef413c4517b": "Odstęp",
   "53943fffe1a49f5a": "Upuść tu element, aby go ukryć.",
@@ -13227,5 +13225,16 @@
   "864dd84b7fce0f84": "Ikona i nazwa",
   "10dc15fd2475bba0": "Usunięto: {item}.",
   "b38b3e8cd40c1de7": "Przeniesiono {item} do: {line}, pozycja {position} z {count}.",
-  "8438bba0a8796c9d": "Użyj strzałek, aby przenieść ten element: w lewo i w prawo w obrębie linii, w górę i w dół do innej linii."
+  "8438bba0a8796c9d": "Użyj strzałek, aby przenieść ten element: w lewo i w prawo w obrębie linii, w górę i w dół do innej linii.",
+  "dd9b6fa871d8a923": "Czas i status",
+  "c52edf178596ee7c": "Wiele środowisk",
+  "a07a964166bf014d": "Jedno środowisko",
+  "0f7bd4a3bc5eb8e5": "Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
+  "25432b92f63341de": "Losuj",
+  "82af6641c9b4d27c": "Napraw niestabilny test wdrożenia",
+  "83e32608a71e10a2": "Zmień nazwy sekcji ustawień",
+  "f99ec4282ebf9fc9": "Przyspiesz pamięć podręczną kompilacji",
+  "bb1b1c48b259bbf1": "Przejrzyj teksty wprowadzenia",
+  "567338e7c98df1d6": "Przenieś edytor na nowe API",
+  "055669b2b8da8f6d": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym"
 }

@@ -13192,7 +13192,6 @@
   "df74c436e01b97ff": "Terminaux en cours",
   "df7ebb6a9956b51f": "Espace",
   "9db2c6b4f5d086b4": "Lignée et discussions annexes",
-  "ab83c3fa2af56c0a": "Heure",
   "24a076fc68414476": "Masqué",
   "0fd9bcfc25e71f0d": "{item} saisi.",
   "96ee10a741c1133d": "{item} déposé.",
@@ -13208,7 +13207,6 @@
   "7d30d1a52baa9b9e": "Choisissez ce qu’affiche chaque ligne de fil, et où.",
   "6d49999f19231b80": "Réinitialiser",
   "fa7abddc6635a0c7": "Aperçu",
-  "51d44c7ddb5322f4": "Fil d’exemple",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
   "53943fffe1a49f5a": "Déposez un élément ici pour le masquer.",
@@ -13219,5 +13217,16 @@
   "864dd84b7fce0f84": "Icône et nom",
   "10dc15fd2475bba0": "{item} retiré.",
   "b38b3e8cd40c1de7": "{item} déplacé vers {line}, position {position} sur {count}.",
-  "8438bba0a8796c9d": "Utilisez les flèches pour déplacer cet élément : gauche et droite dans sa ligne, haut et bas vers une autre ligne."
+  "8438bba0a8796c9d": "Utilisez les flèches pour déplacer cet élément : gauche et droite dans sa ligne, haut et bas vers une autre ligne.",
+  "dd9b6fa871d8a923": "Heure et statut",
+  "c52edf178596ee7c": "Plusieurs environnements",
+  "a07a964166bf014d": "Un environnement",
+  "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
+  "25432b92f63341de": "Aléatoire",
+  "82af6641c9b4d27c": "Corriger la vérification de déploiement instable",
+  "83e32608a71e10a2": "Renommer les sections des réglages",
+  "f99ec4282ebf9fc9": "Accélérer le cache de build",
+  "bb1b1c48b259bbf1": "Relire les textes d'accueil",
+  "567338e7c98df1d6": "Passer l'éditeur à la nouvelle API",
+  "055669b2b8da8f6d": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée"
 }

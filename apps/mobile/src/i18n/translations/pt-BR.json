@@ -5774,7 +5774,6 @@
   "2c53eb892bac43e3": "Até resolver",
   "e8ee3c10be8c2336": "1 hora",
   "cf52a36d7e3addbc": "Dispensar aviso",
-  "ab83c3fa2af56c0a": "Hora",
   "81de0adddff2d3a4": "Adicionar fluxos de trabalho dinâmicos ao app móvel",
   "f30147073745a8ba": "Mac do estúdio",
   "8590c25e2fb59544": "Pergunta rápida sobre a barra lateral",
@@ -5813,5 +5812,7 @@
   "72dd28264eae6bd2": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para ocultá-lo. Toque em Branch ou Ambiente para mostrar só o ícone.",
   "c367bda93b4b1629": "Mostrar {item} como",
   "6f135da403c837bd": "Só ícone",
-  "864dd84b7fce0f84": "Ícone e nome"
+  "864dd84b7fce0f84": "Ícone e nome",
+  "dd9b6fa871d8a923": "Tempo e status",
+  "82af6641c9b4d27c": "Corrigir a verificação de deploy instável"
 }

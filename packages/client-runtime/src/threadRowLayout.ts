@@ -14,7 +14,13 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "pullRequest", label: msg("Pull request") },
   { id: "issues", label: msg("Linked issues") },
   { id: "agents", label: msg("Agents") },
-  { id: "time", label: msg("Time", { $context: "how long ago a thread was active" }) },
+  // A thread's status, such as Working or Done, shows in the time's place.
+  {
+    id: "time",
+    label: msg("Time and status", {
+      $context: "how long ago a thread was active, or its status such as Working",
+    }),
+  },
   { id: "spacer", label: msg("Spacer", { $context: "flexible empty space in a layout" }) },
 ] as const;
 
@@ -265,7 +271,8 @@ export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;
 /**
  * What each line of a thread row holds, or null when it folds away. A line with nothing but
  * agents and spacers folds, and its agents join the title's line. A kept line holds its place
- * unless it has no items at all, which would only add an empty row to every card.
+ * unless it has no items at all, which would only add an empty row to every card. A spacer counts:
+ * a line holding only a spacer is a blank line someone asked for.
  */
 export function resolveSidebarRowLines(input: {
   readonly lines: Readonly<Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken>>>;
@@ -276,10 +283,7 @@ export function resolveSidebarRowLines(input: {
 }): Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken> | null> {
   const folds = (line: SidebarRowVisibleLine) => {
     const tokens = input.lines[line];
-    const kept =
-      line !== "top" &&
-      input.keepLines.includes(line) &&
-      tokens.some((token) => token.id !== "spacer");
+    const kept = line !== "top" && input.keepLines.includes(line) && tokens.length > 0;
     return (
       line !== "top" &&
       line !== input.titleLine &&
