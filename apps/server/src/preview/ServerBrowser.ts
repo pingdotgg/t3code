@@ -625,7 +625,7 @@ const editingCommand = (key: string, modifiers: number) => {
 const TITLE_WORLD = "t3-preview-title";
 // Observe root replacement without subscribing to body subtree mutations.
 const titleChange = (reported: string) => `new Promise((resolve) => {
-  const changed = () => document.title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '') !== ${JSON.stringify(reported)};
+  const changed = () => ((title) => { let cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, ''); const next = Array.from(title.slice(cut.length))[0] ?? ''; if (/\\p{RI}/u.test(next)) { const chars = Array.from(cut); let n = 0; while (/\\p{RI}/u.test(chars[chars.length - 1 - n] ?? '')) n += 1; if (n % 2 === 1) cut = chars.slice(0, -1).join(''); } return cut; })(document.title) !== ${JSON.stringify(reported)};
   if (changed()) return resolve();
   let head;
   let root;
