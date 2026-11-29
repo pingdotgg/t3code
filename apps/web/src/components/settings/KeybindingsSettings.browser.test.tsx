@@ -264,6 +264,32 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
+it("blocks visual When builder edits while the expression cannot be parsed", async () => {
+  await using screen = await render(<KeybindingsSettingsPanel />);
+  await screen.getByRole("button", { name: "Edit when clause for Terminal: Close" }).click();
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+  const addCondition = screen.getByRole("button", { name: "Condition", exact: true });
+  const addGroup = screen.getByRole("button", { name: "Group", exact: true });
+  const negate = screen.getByRole("button", { name: "Negate terminalFocus" });
+  await expect.element(expression).toHaveValue("terminalFocus");
+
+  await expression.fill("terminalFocus &&");
+  const overlay = screen.getByText("Fix the expression above to continue editing visually.");
+  await expect.element(overlay).toBeVisible();
+  await expect.element(addCondition).toBeDisabled();
+  await expect.element(addGroup).toBeDisabled();
+
+  await negate.click({ force: true });
+  await expect.element(expression).toHaveValue("terminalFocus &&");
+
+  await expression.fill("terminalFocus");
+  await expect.element(overlay).not.toBeInTheDocument();
+  await expect.element(addCondition).toBeEnabled();
+  await expect.element(addGroup).toBeEnabled();
+  await negate.click();
+  await expect.element(expression).toHaveValue("!terminalFocus");
+});
+
 it("filters actions and allows additional shortcuts for assigned commands", async () => {
   await using screen = await render(<KeybindingsSettingsPanel />);
   await screen.getByRole("button", { name: "Add keybinding" }).click();
