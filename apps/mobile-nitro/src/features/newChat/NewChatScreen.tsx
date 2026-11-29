@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
@@ -11,16 +8,14 @@ import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
-  defaultWorkspaceMode,
   type NewChatDraft,
   newChatDraftAtom,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
-import { serverEnvironment } from "../../state/server.ts";
-import { workspaceConnections } from "../../state/threadList.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
-import { vcsEnvironment } from "../../state/vcs.ts";
+import { projectCloneAtom } from "../../state/projectClones.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -28,23 +23,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
 import { Composer } from "../thread/Composer.tsx";
-
-const NO_REFS = Atom.make(AsyncResult.initial<never>());
-
-/** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
-const newChatTargetsAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom).flatMap((environment) =>
-    environment.isEnabled
-      ? [
-          {
-            environmentId: environment.environmentId,
-            label: environment.environmentLabel,
-            connected: environment.connectionState === "connected",
-          },
-        ]
-      : [],
-  ),
-).pipe(Atom.withLabel("nitro:new-chat-targets"));
+import { useNewChatContext } from "./newChatContext.ts";
+import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 
 /** A small inline control above the draft, like apps/mobile's ComposerInlineControl. */
 function InlineControl(props: {
@@ -85,64 +65,26 @@ function InlineControl(props: {
   );
 }
 
-/** The project a draft opens on: the one with the latest thread, else the first listed. */
-function useDefaultProject(
-  environmentId: EnvironmentId | null,
-  projects: ReadonlyArray<EnvironmentProject>,
-) {
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  if (environmentId === null) return null;
-  const latest = threads
-    .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
-}
-
 function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
-  const targets = useAtomValue(newChatTargetsAtom);
-  const allProjects = useAtomValue(environmentProjects.projectsAtom);
-  const target =
-    targets.find((entry) => entry.environmentId === draft.environmentId) ??
-    targets.find((entry) => entry.connected) ??
-    targets[0] ??
-    null;
-  const environmentId = target?.environmentId ?? null;
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const projects = allProjects.filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      !isScratchProject(project, config?.scratchWorkspaceRoot),
-  );
-  const fallbackProject = useDefaultProject(environmentId, projects);
-  const project = projects.find((entry) => entry.id === draft.projectId) ?? fallbackProject;
+  const context = useNewChatContext(draft);
+  const { targets, allProjects, target, environmentId, projects, fallbackProject, project } =
+    context;
+  const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
+    context;
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
+  const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
       updateNewChat({ projectId: fallbackProject.id });
     }
   }, [draft.projectId, fallbackProject]);
-
-  const branchesResult = useAtomValue(
-    environmentId !== null && project !== null && project.workspaceRoot !== ""
-      ? vcsEnvironment.listRefs({
-          environmentId,
-          input: { cwd: project.workspaceRoot, refKind: "local", limit: 100 },
-        })
-      : NO_REFS,
-  );
-  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = branchList?.isRepo ?? false;
-  const currentBranch = branchList?.refs.find((branch) => branch.current)?.name ?? null;
-  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
-  const workspaceMode = isGitRepo
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
-  const baseBranch = draft.baseBranch ?? currentBranch ?? defaultBranch;
 
   const effective: NewChatDraft = {
     ...draft,
@@ -153,14 +95,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
 
+  const addProject = () => {
+    dismissKeyboard();
+    navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
+  };
   const chooseProject = () => {
     dismissKeyboard();
-    void chooseOption(
-      "Project",
-      projects.map((entry) => ({ title: entry.title, selected: entry.id === project?.id })),
-    ).then((index) => {
+    void chooseOption("Project", [
+      ...projects.map((entry) => ({ title: entry.title, selected: entry.id === project?.id })),
+      { title: "Add project…", selected: false },
+    ]).then((index) => {
       const chosen = projects[index];
-      if (chosen) updateNewChat({ projectId: chosen.id, baseBranch: null });
+      if (chosen) updateNewChat({ projectId: chosen.id, baseBranch: null, repositories: null });
+      else if (index === projects.length) addProject();
     });
   };
   const chooseEnvironment = () => {
@@ -182,25 +129,24 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         environmentId: chosen.environmentId,
         projectId: match?.id ?? null,
         baseBranch: null,
+        repositories: null,
       });
     });
   };
-  const chooseBaseBranch = () => {
-    const branches = branchList?.refs ?? [];
-    if (branches.length === 0) return;
+  const openPicker = (screen: "NewChatBranch" | "NewChatRepositories") => {
     dismissKeyboard();
-    void chooseOption(
-      "Base branch",
-      branches.map((branch) => ({ title: branch.name, selected: branch.name === baseBranch })),
-    ).then((index) => {
-      const chosen = branches[index];
-      if (chosen) updateNewChat({ baseBranch: chosen.name });
-    });
+    navigation.push(screen, undefined);
+  };
+  const openFiles = () => {
+    if (environmentId === null) return;
+    dismissKeyboard();
+    navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
   };
 
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
   const send = async (text: string, attachments: ReadonlyArray<DraftAttachment>) => {
     if (submitting) return "Starting the thread…";
+    if (cloning) return "Wait for the project clone to finish.";
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null)
       return "Still reading the project's branches.";
@@ -211,6 +157,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       attachments,
       currentBranch,
       isGitRepo: branchList === null && !ready ? null : isGitRepo,
+      tracksGitRepositories: context.tracksGitRepositories,
     });
     setSubmitting(false);
     if (result.failure !== null) return result.failure;
@@ -239,7 +186,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             chevron
           />
         </View>
-        {isGitRepo ? (
+        {context.canWorktree ? (
           <View layout={{ flexDirection: "row", alignItems: "center" }}>
             <InlineControl
               icon={workspaceMode === "worktree" ? "plus.square.on.square" : "laptopcomputer"}
@@ -248,16 +195,28 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 updateNewChat({ workspaceMode: workspaceMode === "local" ? "worktree" : "local" })
               }
             />
-            <InlineControl
-              icon="arrow.triangle.branch"
-              label={
-                workspaceMode === "worktree"
-                  ? `From ${baseBranch ?? "HEAD"}`
-                  : (currentBranch ?? "Detached")
-              }
-              {...(workspaceMode === "worktree" ? { onPress: chooseBaseBranch } : {})}
-              chevron
-            />
+            {workspaceMode === "worktree" && (context.repositoryChoices?.length ?? 0) > 0 ? (
+              <InlineControl
+                icon="folder.badge.plus"
+                label={context.repositorySelection.label}
+                onPress={() => openPicker("NewChatRepositories")}
+                chevron
+              />
+            ) : null}
+            {isGitRepo ? (
+              <InlineControl
+                icon="arrow.triangle.branch"
+                label={
+                  workspaceMode === "worktree"
+                    ? `From ${baseBranch ?? "HEAD"}`
+                    : (currentBranch ?? "Detached")
+                }
+                onPress={() => openPicker("NewChatBranch")}
+                chevron
+              />
+            ) : workspaceMode === "worktree" ? (
+              <InlineControl icon="arrow.triangle.branch" label="Each from its default branch" />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -265,7 +224,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   return (
     <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar />
+      <NavigationBar
+        {...(project !== null && canReadFiles && project.workspaceRoot !== ""
+          ? {
+              actions: {
+                items: [{ id: "files", title: "Files", systemImage: "folder" }],
+                onSelect: openFiles,
+              },
+            }
+          : {})}
+      />
       <View
         layout={{
           flex: 1,
@@ -283,9 +251,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             Connect an environment in Settings to start a thread.
           </Text>
         ) : project === null ? (
-          <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-            {`${target.label} has no projects yet.`}
-          </Text>
+          <View layout={{ alignItems: "center", gap: 16 }}>
+            <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+              {`${target.label} has no projects yet.`}
+            </Text>
+            <Button label="Add project" icon="plus" tone="primary" onPress={addProject} />
+          </View>
         ) : (
           <>
             <Text fontSize={24} fontWeight="medium" color={theme.foreground}>
@@ -311,6 +282,23 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           </>
         )}
       </View>
+      {cloning && project !== null ? (
+        <View
+          layout={{
+            paddingLeft: insets.left + 12,
+            paddingRight: insets.right + 12,
+            paddingBottom: 8,
+          }}
+        >
+          <ProjectCloneBanner
+            clone={clone}
+            project={project}
+            onRemoved={() =>
+              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
+            }
+          />
+        </View>
+      ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}

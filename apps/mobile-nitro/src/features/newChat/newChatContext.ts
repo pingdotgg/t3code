@@ -1,0 +1,150 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  resolveWorktreeRepositorySelection,
+  type WorktreeRepositoryChoice,
+  worktreeRepositoryChoices,
+} from "@t3tools/client-runtime/state/thread-repositories";
+import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import { filesystemEnvironment } from "../../state/filesystem.ts";
+import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
+
+const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
+  Atom.withLabel("nitro:new-chat:none"),
+);
+
+/** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
+export const newChatTargetsAtom = Atom.make((get) =>
+  get(workspaceConnections.environmentsAtom).flatMap((environment) =>
+    environment.isEnabled
+      ? [
+          {
+            environmentId: environment.environmentId,
+            label: environment.environmentLabel,
+            connected: environment.connectionState === "connected",
+          },
+        ]
+      : [],
+  ),
+).pipe(Atom.withLabel("nitro:new-chat-targets"));
+
+/** The project a draft opens on: the one with the latest thread, else the first listed. */
+function useDefaultProject(
+  environmentId: EnvironmentId | null,
+  projects: ReadonlyArray<EnvironmentProject>,
+) {
+  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  if (environmentId === null) return null;
+  const latest = threads
+    .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
+    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
+}
+
+/**
+ * The project's tracked Git folders a new worktree can take, like apps/mobile's
+ * useWorktreeRepositoryChoices. `choices` is null while they load or cannot be read; the server
+ * then decides, so a worktree it cannot serve fails there rather than in the original checkouts.
+ */
+function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
+  readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
+  readonly tracksGitRepositories: boolean;
+} {
+  const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
+  const canReadFiles = useEnvironmentScope(project?.environmentId ?? null, AuthFilesystemReadScope);
+  const folders = AsyncResult.getOrElse(
+    useAtomValue(
+      project !== null && tracksFolders && canReadFiles
+        ? filesystemEnvironment.listFolders({
+            environmentId: project.environmentId,
+            input: { projectId: project.id },
+          })
+        : NO_RESULT,
+    ),
+    () => null,
+  );
+  if (project === null || !tracksFolders) return { choices: [], tracksGitRepositories: false };
+  if (folders === null) return { choices: null, tracksGitRepositories: true };
+  const choices = worktreeRepositoryChoices({
+    folders: folders.folders,
+    projectRoot: project.workspaceRoot,
+  });
+  return { choices, tracksGitRepositories: choices.length > 0 };
+}
+
+/** Where a new-thread draft runs, resolved against what the environment reports. */
+export function useNewChatContext(draft: NewChatDraft) {
+  const targets = useAtomValue(newChatTargetsAtom);
+  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const target =
+    targets.find((entry) => entry.environmentId === draft.environmentId) ??
+    targets.find((entry) => entry.connected) ??
+    targets[0] ??
+    null;
+  const environmentId = target?.environmentId ?? null;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const projects = allProjects.filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      !isScratchProject(project, config?.scratchWorkspaceRoot),
+  );
+  const fallbackProject = useDefaultProject(environmentId, projects);
+  const project = projects.find((entry) => entry.id === draft.projectId) ?? fallbackProject;
+
+  const branchesResult = useAtomValue(
+    environmentId !== null && project !== null && project.workspaceRoot !== ""
+      ? vcsEnvironment.listRefs({
+          environmentId,
+          input: { cwd: project.workspaceRoot, refKind: "local", limit: 100 },
+        })
+      : NO_RESULT,
+  );
+  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
+  const isGitRepo = branchList?.isRepo ?? false;
+  const currentBranch = branchList?.refs.find((branch) => branch.current)?.name ?? null;
+  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
+  const repositories = useWorktreeRepositoryChoices(project);
+  // A non-Git project folder can still start a worktree of each tracked repository.
+  const canWorktree = isGitRepo || repositories.tracksGitRepositories;
+  const workspaceMode = canWorktree
+    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    : "local";
+  const baseBranch = draft.baseBranch ?? currentBranch ?? defaultBranch;
+  const startFromOrigin =
+    isGitRepo &&
+    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+  const repositorySelection = resolveWorktreeRepositorySelection({
+    choices: repositories.choices,
+    chosen: draft.repositories ?? undefined,
+  });
+
+  return {
+    targets,
+    allProjects,
+    target,
+    environmentId,
+    config,
+    projects,
+    fallbackProject,
+    project,
+    branchesResult,
+    branchList,
+    isGitRepo,
+    currentBranch,
+    defaultBranch,
+    canWorktree,
+    workspaceMode,
+    baseBranch,
+    startFromOrigin,
+    repositoryChoices: repositories.choices,
+    tracksGitRepositories: repositories.tracksGitRepositories,
+    repositorySelection,
+  };
+}

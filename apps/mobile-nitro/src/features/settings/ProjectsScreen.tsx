@@ -16,7 +16,7 @@ import { useState } from "react";
 import { useNavigation, useRoute } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
 
-import type { SettingsRoutes } from "../../routes.ts";
+import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -33,7 +33,7 @@ import {
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
-type Navigation = StackNavigationProp<SettingsRoutes>;
+type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
 const checkoutCount = (count: number) => (count === 1 ? "1 checkout" : `${count} checkouts`);
 
@@ -54,6 +54,15 @@ export function ProjectsScreen() {
   );
   return (
     <SettingsPage>
+      <GroupedSection key="add">
+        <GroupedRow
+          icon="plus"
+          title="Add project"
+          subtitle="Clone a repository, open a folder, or start a new one"
+          chevron
+          onPress={() => navigation.push("AddProject", undefined)}
+        />
+      </GroupedSection>
       {groups.length === 0 ? (
         <Note>Connect an environment with projects to manage them.</Note>
       ) : null}

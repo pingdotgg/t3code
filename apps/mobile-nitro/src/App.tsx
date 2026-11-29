@@ -14,7 +14,10 @@ import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "./features/issues/IssueScreen.tsx";
+import { NewChatBranchScreen } from "./features/newChat/NewChatBranchScreen.tsx";
+import { NewChatRepositoriesScreen } from "./features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
+import { addProjectScreens } from "./features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen.tsx";
 import { PullRequestSavedViewScreen } from "./features/pull-requests/PullRequestSavedViews.tsx";
@@ -74,6 +77,17 @@ function detailScreens() {
   return (
     <>
       <TabStack.Screen name="NewChat" component={NewChatScreen} options={{ title: "New thread" }} />
+      <TabStack.Screen
+        name="NewChatBranch"
+        component={NewChatBranchScreen}
+        options={{ title: "Branch" }}
+      />
+      <TabStack.Screen
+        name="NewChatRepositories"
+        component={NewChatRepositoriesScreen}
+        options={{ title: "Repositories" }}
+      />
+      {addProjectScreens()}
       <TabStack.Screen
         name="Thread"
         component={ThreadScreen}

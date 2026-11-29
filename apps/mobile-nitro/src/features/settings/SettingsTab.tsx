@@ -1,7 +1,8 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createStackNavigator } from "react-nitro-navigation";
 
-import type { SettingsRoutes } from "../../routes.ts";
+import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
+import { addProjectScreens } from "../projects/addProjectStack.tsx";
 import { AboutScreen, ClientStorageScreen, LegalScreen, LicensesScreen } from "./AboutScreens.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
@@ -19,7 +20,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
-const SettingsStack = createStackNavigator<SettingsRoutes>();
+const SettingsStack = createStackNavigator<SettingsRoutes & AddProjectRoutes>();
 
 export function SettingsTab() {
   return (
@@ -133,6 +134,7 @@ export function SettingsTab() {
         component={ArchiveScreen}
         options={{ title: "Archived threads" }}
       />
+      {addProjectScreens()}
     </SettingsStack.Navigator>
   );
 }

@@ -73,6 +73,8 @@ const QueuedNewChat = Schema.Struct({
   /** The checkout's branch, or a new worktree's base; null takes HEAD. */
   branch: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.Boolean,
+  /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
+  repositories: Schema.optional(Schema.Array(Schema.String)),
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
@@ -305,6 +307,9 @@ async function deliver(chat: QueuedNewChat) {
                     baseBranch: chat.branch ?? "HEAD",
                     branch: buildTemporaryWorktreeBranchName(randomHex),
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
+                    ...(chat.repositories === undefined
+                      ? {}
+                      : { repositories: chat.repositories.map((path) => ({ path })) }),
                   },
                   runSetupScript: true,
                 }

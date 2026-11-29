@@ -25,10 +25,28 @@ export type RootRoutes = {
     | undefined;
 };
 
+/** apps/mobile's Add project flow; the Chats and Settings stacks both hold it. */
+export type AddProjectRoutes = {
+  AddProject: { readonly environmentId?: EnvironmentId } | undefined;
+  /** `source` is a forge kind or "url". */
+  AddProjectRepository: { readonly environmentId: EnvironmentId; readonly source: string };
+  AddProjectDestination: {
+    readonly environmentId: EnvironmentId;
+    readonly remoteUrl: string;
+    readonly repositoryTitle: string;
+    readonly repositoryName: string;
+  };
+  AddProjectLocal: { readonly environmentId: EnvironmentId };
+  AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
+};
+
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
-export type DetailRoutes = {
+export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
+  /** The draft's branch picker and its worktree's repository checklist. */
+  NewChatBranch: undefined;
+  NewChatRepositories: undefined;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
