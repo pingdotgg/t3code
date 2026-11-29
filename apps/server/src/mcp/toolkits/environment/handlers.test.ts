@@ -35,6 +35,7 @@ const layerEnvironment = (overrides: {
   readonly getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
   readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
+  readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
@@ -63,7 +64,7 @@ const layerEnvironment = (overrides: {
       }),
     }),
     Layer.mock(Settings.ServerSettingsService)({
-      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      getSettings: Effect.succeed(overrides.settings ?? DEFAULT_SERVER_SETTINGS),
       ...(overrides.updateSettings === undefined
         ? {}
         : { updateSettings: overrides.updateSettings }),
@@ -224,3 +225,42 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
     ),
   );
 });
+
+it.effect("t3_mcp_server_update refuses to keep a secret across a change of transport", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "linear",
+        server: { command: "linear-mcp", env: { Authorization: { stored: true } } },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                linear: {
+                  enabled: true,
+                  transport: {
+                    type: "http",
+                    url: "https://mcp.linear.app/mcp",
+                    headers: [
+                      { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
+                    ],
+                  },
+                },
+              },
+            },
+            updateSettings: () => Effect.die("must not save"),
+          }),
+        ),
+      ),
+    ),
+  ),
+);

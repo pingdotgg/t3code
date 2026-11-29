@@ -97,8 +97,12 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
   );
+  // Keys are stored per transport (env or header), so one survives only on the same transport.
+  const sameTransport =
+    existing !== undefined &&
+    (server.command !== undefined) === (existing.transport.type === "stdio");
   const stored = new Set(
-    (existing === undefined
+    (!sameTransport
       ? []
       : existing.transport.type === "stdio"
         ? existing.transport.env
