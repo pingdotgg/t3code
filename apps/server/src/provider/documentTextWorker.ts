@@ -2045,6 +2045,8 @@ const DESCRIPTION_QUOTE_PAIRS = new Map([
   ["‘", "’"],
   ["«", "»"],
   ["»", "«"],
+  ["‹", "›"],
+  ["›", "‹"],
 ]);
 
 export async function extractDocumentText(path: string, extension: string): Promise<string> {
@@ -2058,6 +2060,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
   const quoteClosers: string[] = [];
+  let previousCharacter = "";
   // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
   const descriptionBoundaryEnd =
     extension === ".epub"
@@ -2089,6 +2092,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
           started = false;
           space = false;
           quoteClosers.length = 0;
+          previousCharacter = "";
         } else if (started) space = true;
         continue;
       }
@@ -2166,8 +2170,13 @@ export async function extractDocumentText(path: string, extension: string): Prom
         endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space)
       ) {
-        const start = /^\u00ad*([\p{L}\p{M}\p{N}_\p{Pi}\p{Ps}"])/u.exec(raw)?.[1];
-        if (start !== undefined && start !== quoteClosers.at(-1)) raw = " " + raw;
+        const start = /^\u00ad*(\S)/u.exec(raw)?.[1];
+        if (
+          start !== undefined &&
+          (isImageDescription || start !== quoteClosers.at(-1)) &&
+          (/[\p{L}\p{M}\p{N}_\p{Pi}\p{Ps}]/u.test(start) || DESCRIPTION_QUOTE_PAIRS.has(start))
+        )
+          raw = " " + raw;
       }
       if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
       let value = takeRaw(raw);
@@ -2196,16 +2205,21 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          // Some quotes open in one convention and close in another. Match a pending closer first.
+          // Description quotes are independent of the surrounding prose.
+          const closers = isImageDescription ? [] : quoteClosers;
           let endsWithOpeningQuote = false;
           for (const match of value.matchAll(/[\p{Pi}\p{Pf}"„‚\n]/gu)) {
             const mark = match[0];
-            if (mark === "\n") quoteClosers.length = 0;
-            else if (mark === quoteClosers.at(-1)) quoteClosers.pop();
+            if (mark === "\n") closers.length = 0;
+            else if (mark === closers.at(-1)) closers.pop();
             else {
               const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
               if (closer === undefined) continue;
-              quoteClosers.push(closer);
+              // A straight quote after a digit can mark inches, even across inline runs.
+              const preceding =
+                value[match.index - 1] ?? (isImageDescription ? "" : previousCharacter);
+              if (mark === '"' && /\p{Nd}/u.test(preceding)) continue;
+              closers.push(closer);
               endsWithOpeningQuote = match.index === end - 1;
             }
           }
@@ -2213,6 +2227,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
             !endsWithOpeningQuote &&
             descriptionBoundaryEnd.test(value.slice(Math.max(0, end - 3), end));
           afterImageDescription = isImageDescription;
+          previousCharacter = value.charAt(end - 1);
         }
       }
       if (remaining === 0) throw new Truncation("Output budget");
