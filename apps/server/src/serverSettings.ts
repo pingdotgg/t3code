@@ -63,7 +63,6 @@ import {
   readSecretFieldValues,
   sourceControlHostSecretName,
 } from "./sourceControl/sourceControlHostSecrets.ts";
-import { namesEnvironmentVariables } from "./mcp/mcpEnvironmentReferences.ts";
 import {
   forgetMissingMcpServerSecrets,
   materializeMcpServerSecrets,
@@ -439,12 +438,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
   const variables = (values: unknown) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({
-          name,
-          value,
-          // A value naming an environment variable holds no secret, so it stays as written.
-          sensitive: typeof value !== "string" || !namesEnvironmentVariables(value),
-        }))
+      ? Object.entries(values).map(([name, value]) => ({ name, value }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -904,32 +898,15 @@ const make = Effect.gen(function* () {
           : mapSettingsSecrets(settings, (secret) =>
               moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
             );
-      // MCP values written into the file by hand move too; on a failure they stay for the next load.
-      const mcp = planMcpServerSecrets(withMoved, withMoved);
-      const writes = mcp.changes.flatMap((change) => (change.kind === "write" ? [change] : []));
-      const mcpStored =
-        writes.length > 0 &&
-        (yield* Effect.forEach(
-          writes,
-          (write) => secretStore.set(write.secretName, textEncoder.encode(write.value)),
-          { discard: true },
-        ).pipe(
-          Effect.as(true),
-          Effect.catch(() =>
-            Effect.logWarning("failed to move an MCP server secret into the secret store").pipe(
-              Effect.as(false),
-            ),
-          ),
-        ));
-      const withMcpMoved = mcpStored ? mcp.settings : withMoved;
+      // MCP values written into the file stay as written: T3 Code never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
       const stored = new Set<string>();
-      for (const secretName of mcpServerSecretNames(withMcpMoved)) {
+      for (const secretName of mcpServerSecretNames(withMoved)) {
         const value = yield* secretStore.get(secretName).pipe(Effect.option);
         if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
       }
-      const checked = forgetMissingMcpServerSecrets(withMcpMoved, stored);
+      const checked = forgetMissingMcpServerSecrets(withMoved, stored);
       if (checked.missing.length > 0) {
         yield* Effect.logWarning("MCP server secrets missing from the secret store", {
           variables: checked.missing,
