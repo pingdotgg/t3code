@@ -13090,5 +13090,13 @@
   "cc82c3c58914458d": "Keine Umgebungen verbunden",
   "dd0139880608045b": "Verbindung zu {environment} wird wiederhergestellt",
   "f0012a3712175bbd": "Threads werden synchronisiert...",
-  "f1a2d9a807e69569": "Verbindung zur Umgebung wird hergestellt"
+  "f1a2d9a807e69569": "Verbindung zur Umgebung wird hergestellt",
+  "dd6fa89752876767": "Auf diesem Server nicht verfügbar: {hint}",
+  "342c0a9b4ac363e1": "Authentifiziert als {account} · {detail}",
+  "9fe255482b5f3af1": "Authentifiziert als {account}",
+  "fe7dcfd7312bfa4e": "Authentifiziert · {detail}",
+  "431d136c241a7098": "Verfügbar. {hint}",
+  "616657863f82bc31": "Alle {provider}-Hosts sind ausgeschaltet.",
+  "fc5c150f6f35eb7f": "Auf diesem Server nicht authentifiziert. Melde dich mit dem Tool {tool} auf dem Server-Host an oder speichere hier ein Token.",
+  "52658eebf5ac80ab": "{provider} konnte nicht überprüft werden. {detail}"
 }

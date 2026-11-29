@@ -13097,5 +13097,13 @@
   "cc82c3c58914458d": "Inga miljöer anslutna",
   "dd0139880608045b": "Återansluter till {environment}",
   "f0012a3712175bbd": "Synkroniserar trådar...",
-  "f1a2d9a807e69569": "Ansluter till miljön"
+  "f1a2d9a807e69569": "Ansluter till miljön",
+  "dd6fa89752876767": "Inte tillgängligt på den här servern: {hint}",
+  "342c0a9b4ac363e1": "Autentiserad som {account} · {detail}",
+  "9fe255482b5f3af1": "Autentiserad som {account}",
+  "fe7dcfd7312bfa4e": "Autentiserad · {detail}",
+  "431d136c241a7098": "Tillgänglig. {hint}",
+  "616657863f82bc31": "Alla värdar för {provider} är avstängda.",
+  "fc5c150f6f35eb7f": "Inte autentiserad på den här servern. Logga in med verktyget {tool} på servervärden eller spara en token här.",
+  "52658eebf5ac80ab": "Kunde inte verifiera {provider}. {detail}"
 }

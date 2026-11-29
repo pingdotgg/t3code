@@ -13098,5 +13098,13 @@
   "cc82c3c58914458d": "No environments connected",
   "dd0139880608045b": "Reconnecting to {environment}",
   "f0012a3712175bbd": "Syncing threads...",
-  "f1a2d9a807e69569": "Connecting to environment"
+  "f1a2d9a807e69569": "Connecting to environment",
+  "dd6fa89752876767": "Not available on this server: {hint}",
+  "342c0a9b4ac363e1": "Authenticated as {account} · {detail}",
+  "9fe255482b5f3af1": "Authenticated as {account}",
+  "fe7dcfd7312bfa4e": "Authenticated · {detail}",
+  "431d136c241a7098": "Available. {hint}",
+  "616657863f82bc31": "Every {provider} host is turned off.",
+  "fc5c150f6f35eb7f": "Not authenticated on this server. Sign in with the {tool} tool on the server host, or save a token here.",
+  "52658eebf5ac80ab": "Could not verify {provider}. {detail}"
 }

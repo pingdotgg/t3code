@@ -13085,5 +13085,13 @@
   "cc82c3c58914458d": "No hay entornos conectados",
   "dd0139880608045b": "Reconectando con {environment}",
   "f0012a3712175bbd": "Sincronizando hilos...",
-  "f1a2d9a807e69569": "Conectando con el entorno"
+  "f1a2d9a807e69569": "Conectando con el entorno",
+  "dd6fa89752876767": "No disponible en este servidor: {hint}",
+  "342c0a9b4ac363e1": "Autenticado como {account} · {detail}",
+  "9fe255482b5f3af1": "Autenticado como {account}",
+  "fe7dcfd7312bfa4e": "Autenticado · {detail}",
+  "431d136c241a7098": "Disponible. {hint}",
+  "616657863f82bc31": "Todos los hosts de {provider} están desactivados.",
+  "fc5c150f6f35eb7f": "No autenticado en este servidor. Inicia sesión con la herramienta {tool} en el host del servidor o guarda un token aquí.",
+  "52658eebf5ac80ab": "No se pudo verificar {provider}. {detail}"
 }

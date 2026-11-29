@@ -13090,5 +13090,13 @@
   "cc82c3c58914458d": "Aucun environnement connecté",
   "dd0139880608045b": "Reconnexion à {environment}",
   "f0012a3712175bbd": "Synchronisation des fils...",
-  "f1a2d9a807e69569": "Connexion à l’environnement"
+  "f1a2d9a807e69569": "Connexion à l’environnement",
+  "dd6fa89752876767": "Indisponible sur ce serveur : {hint}",
+  "342c0a9b4ac363e1": "Authentifié en tant que {account} · {detail}",
+  "9fe255482b5f3af1": "Authentifié en tant que {account}",
+  "fe7dcfd7312bfa4e": "Authentifié · {detail}",
+  "431d136c241a7098": "Disponible. {hint}",
+  "616657863f82bc31": "Tous les hôtes {provider} sont désactivés.",
+  "fc5c150f6f35eb7f": "Non authentifié sur ce serveur. Connectez-vous avec l’outil {tool} sur l’hôte du serveur ou enregistrez un jeton ici.",
+  "52658eebf5ac80ab": "Impossible de vérifier {provider}. {detail}"
 }
