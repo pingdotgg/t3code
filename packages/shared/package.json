@@ -16,6 +16,10 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./mcpResponsePayloadsRuntime": {
+      "types": "./src/mcpResponsePayloadsRuntime.ts",
+      "import": "./src/mcpResponsePayloadsRuntime.ts"
+    },
     "./threadLinkHref": {
       "types": "./src/threadLinkHref.ts",
       "import": "./src/threadLinkHref.ts"

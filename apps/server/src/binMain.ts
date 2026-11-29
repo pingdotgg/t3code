@@ -32,7 +32,7 @@ export async function runCliCommand() {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
-    const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
+    const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridgeRuntime.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
