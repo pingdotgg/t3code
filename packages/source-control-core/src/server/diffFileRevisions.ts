@@ -152,7 +152,7 @@ export function diffFileSection(patch: string, path: string): string | null {
 
 /**
  * Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole.
- * A line one character over stays whole: its note would be longer than the cut.
+ * A line stays whole when its note would be no shorter than the cut.
  */
 export function truncateLongDiffLines(patch: string, maxLength: number): string {
   let inBody = false;
@@ -162,10 +162,12 @@ export function truncateLongDiffLines(patch: string, maxLength: number): string 
       if (line.startsWith(ENTRY)) inBody = false;
       else if (line.startsWith("@@")) inBody = true;
       const contentEnd = line.endsWith("\r") ? line.length - 1 : line.length;
-      if (!inBody || contentEnd <= maxLength + 2) return line;
+      if (!inBody || contentEnd <= maxLength + 1) return line;
       let end = maxLength + 1;
       if ((line.codePointAt(end - 1) ?? 0) > 0xffff) end -= 1;
-      return `${line.slice(0, end)}${cutLineNote(contentEnd - end)}${line.slice(contentEnd)}`;
+      const note = cutLineNote(contentEnd - end);
+      if (contentEnd - end <= note.length) return line;
+      return `${line.slice(0, end)}${note}${line.slice(contentEnd)}`;
     })
     .join("\n");
 }

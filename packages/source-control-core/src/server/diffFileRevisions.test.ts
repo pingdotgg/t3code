@@ -13,23 +13,28 @@ function patchOf(...lines: ReadonlyArray<string>): string {
 
 describe("truncateLongDiffLines", () => {
   it.each(["\n", "\r\n"])(
-    "keeps a line one character over the limit unchanged with %j",
+    "keeps a line whole when its note is no shorter than the cut with %j",
     (ending) => {
-      const header = patchOf("diff --git a/a.txt b/a.txt", "@@ -0,0 +1,2 @@");
+      const header = patchOf("diff --git a/a.txt b/a.txt", "@@ -0,0 +1,3 @@");
       const atLimit = "x".repeat(1_000);
       const oneOver = `+${atLimit}y${ending}`;
-      const twoOver = `+${atLimit}yz${ending}`;
+      const noteLengthOver = `+${atLimit}${"y".repeat(22)}${ending}`;
 
       assert.strictEqual(
-        truncateLongDiffLines(header + oneOver + twoOver, 1_000),
-        header + oneOver + `+${atLimit} …[2 more characters]${ending}`,
+        truncateLongDiffLines(
+          `${header}${oneOver}${noteLengthOver}+${atLimit}${"y".repeat(23)}${ending}`,
+          1_000,
+        ),
+        `${header}${oneOver}${noteLengthOver}+${atLimit} …[23 more characters]${ending}`,
       );
     },
   );
 
   it.each(["\n", "\r\n"])("keeps emoji whole and counts omitted content with %j", (ending) => {
     const header = patchOf("diff --git a/a.txt b/a.txt", "@@ -1,3 +1,3 @@");
-    const lines = ["+", "-", " "].map((prefix) => `${prefix}${"a".repeat(999)}😀z${ending}`);
+    const lines = ["+", "-", " "].map(
+      (prefix) => `${prefix}${"a".repeat(999)}😀${"z".repeat(30)}${ending}`,
+    );
     const truncated = truncateLongDiffLines(header + lines.join(""), 1000);
 
     assert.isTrue(truncated.isWellFormed());
@@ -37,7 +42,7 @@ describe("truncateLongDiffLines", () => {
       truncated,
       header +
         ["+", "-", " "]
-          .map((prefix) => `${prefix}${"a".repeat(999)} …[3 more characters]${ending}`)
+          .map((prefix) => `${prefix}${"a".repeat(999)} …[32 more characters]${ending}`)
           .join(""),
     );
   });
