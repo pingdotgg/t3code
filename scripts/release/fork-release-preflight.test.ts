@@ -99,7 +99,7 @@ describe("fork release preflight", () => {
     ).toBe(
       "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
     );
-    expect(core.outputs).not.toHaveProperty("tag");
+    expect(core.outputs).toEqual({});
     for (const WEB_PUBLISH_ENABLED of ["", "false"]) {
       const allowed = captureCore();
       await plan({ ...windows, WEB_PUBLISH_ENABLED }, allowed);
@@ -143,7 +143,7 @@ describe("fork release preflight", () => {
         plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...connect }, core),
       ),
     ).toBe("Set the three fork hosted Web repository variables before publishing hosted Web.");
-    expect(core.outputs).not.toHaveProperty("tag");
+    expect(core.outputs).toEqual({});
   });
 
   it.each([
@@ -178,7 +178,7 @@ describe("fork release preflight", () => {
     expect(
       await specificationRejection(plan({ ...nightly, ...connect, ...overrides }, core)),
     ).toContain(message);
-    expect(core.outputs).not.toHaveProperty("tag");
+    expect(core.outputs).toEqual({});
   });
 
   it("reports a skipped release without validating build settings", async () => {

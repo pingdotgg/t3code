@@ -28,9 +28,9 @@ export async function run({
     distribution,
   });
 
-  core.setOutput("should_build", plan.shouldBuild);
-  core.setOutput("release_channel", plan.channel);
   if (!plan.shouldBuild) {
+    core.setOutput("should_build", false);
+    core.setOutput("release_channel", plan.channel);
     core.notice(plan.reason);
     return;
   }
@@ -49,6 +49,8 @@ export async function run({
   }
 
   for (const [name, value] of Object.entries({
+    should_build: true,
+    release_channel: plan.channel,
     ref: plan.ref,
     version: plan.version,
     tag: plan.tag,
