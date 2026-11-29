@@ -1,38 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
+import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
+import { changeRequestTerm } from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
+import { reviewPositionLabel } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
-
-type ReviewDraft = { readonly summary: string; readonly comment: string };
-const EMPTY_DRAFT: ReviewDraft = { summary: "", comment: "" };
-
-// Unsent text outlives the screen, as apps/mobile's drafts do; this trial keeps it in memory only.
-const drafts = Atom.make<Readonly<Record<string, ReviewDraft>>>({}).pipe(Atom.keepAlive);
-
-function draftKey(params: DetailRoutes["PullRequest"]) {
-  return JSON.stringify([
-    params.environmentId,
-    params.projectId,
-    params.host ?? "",
-    params.repository,
-    params.number,
-  ]);
-}
 
 const VERDICTS = [
   { value: "comment", label: "Comment" },
@@ -49,18 +38,16 @@ export function PullRequestReviewScreen() {
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
-  const key = draftKey(params);
-  const draft = useAtomValue(drafts)[key] ?? EMPTY_DRAFT;
+  const store = usePullRequestReviewDraft(params);
   const reviewing = params.mode === "review";
-  const body = reviewing ? draft.summary : draft.comment;
-  const setBody = (text: string) => {
-    const current = appAtomRegistry.get(drafts);
-    const previous = current[key] ?? EMPTY_DRAFT;
-    appAtomRegistry.set(drafts, {
-      ...current,
-      [key]: reviewing ? { ...previous, summary: text } : { ...previous, comment: text },
-    });
-  };
+  const body = reviewing ? store.draft.summary : store.draft.comment;
+  const setBody = (text: string) =>
+    store.update((draft) =>
+      reviewing ? { ...draft, summary: text } : { ...draft, comment: text },
+    );
+  const lineComments = store.draft.comments;
+  const stale = pr !== null && lineComments.some((comment) => comment.headSha !== pr.headSha);
+  const canSubmitComments = lineComments.length === 0 || permissions.canInlineComment;
   const reviewedHeadSha = params.reviewedHeadSha ?? pr?.headSha;
   const [requested, setRequested] = useState<PullRequestReviewVerdict>("comment");
   const offered = VERDICTS.filter((option) => permissions.verdicts.includes(option.value));
@@ -73,10 +60,16 @@ export function PullRequestReviewScreen() {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const canSubmit = reviewing
-    ? verdict !== undefined &&
-      (summaryRequired ? body.trim() !== "" : verdict.value === "approve" || body.trim() !== "")
-    : permissions.canComment && body.trim() !== "";
+  const canSubmit =
+    store.ready &&
+    (reviewing
+      ? !stale &&
+        canSubmitComments &&
+        verdict !== undefined &&
+        (summaryRequired
+          ? body.trim() !== ""
+          : verdict.value === "approve" || body.trim() !== "" || lineComments.length > 0)
+      : permissions.canComment && body.trim() !== "");
   const loadError =
     detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
 
@@ -90,7 +83,7 @@ export function PullRequestReviewScreen() {
     dismissKeyboard();
     setBusy(true);
     setError(null);
-    const submitted = body;
+    const submitted = store.draft;
     void (
       reviewing && verdict
         ? runAtomCommand(
@@ -102,8 +95,10 @@ export function PullRequestReviewScreen() {
                 ...target.input,
                 ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
                 verdict: verdict.value,
-                body: submitted,
-                comments: [],
+                body: submitted.summary,
+                comments: submitted.comments.map(
+                  ({ id: _id, headSha: _sha, code: _code, ...comment }) => comment,
+                ),
               },
             },
             { reportFailure: false },
@@ -111,7 +106,7 @@ export function PullRequestReviewScreen() {
         : runAtomCommand(
             appAtomRegistry,
             pullRequests.comment,
-            { ...target, input: { ...target.input, body: submitted } },
+            { ...target, input: { ...target.input, body: submitted.comment } },
             { reportFailure: false },
           )
     ).then((result) => {
@@ -122,7 +117,12 @@ export function PullRequestReviewScreen() {
         setError(failure);
         return;
       }
-      if (body === submitted) setBody("");
+      store.update((current) =>
+        reviewing
+          ? clearSubmittedReview(current, submitted)
+          : { ...current, comment: current.comment === submitted.comment ? "" : current.comment },
+      );
+      void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
       navigation.goBack();
@@ -171,6 +171,8 @@ export function PullRequestReviewScreen() {
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
           <TextInput
+            // Remounts with the saved draft once the file is read.
+            key={store.ready ? "ready" : "loading"}
             multiline
             defaultValue={body}
             placeholder={
@@ -184,8 +186,59 @@ export function PullRequestReviewScreen() {
             layout={{ height: undefined, minHeight: 144, maxHeight: 320 }}
           />
         </View>
+        {reviewing && lineComments.length > 0 ? (
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+              {`${lineComments.length} pending line ${lineComments.length === 1 ? "comment" : "comments"}`}
+            </Text>
+            {lineComments.map((draft) => {
+              const outdated = draft.headSha !== pr?.headSha;
+              return (
+                <Pressable
+                  key={draft.id}
+                  onPress={() => {
+                    if (busy) return;
+                    if (outdated)
+                      navigation.replace("PullRequestDiff", {
+                        ...params,
+                        path: draft.path,
+                        replacingDraftId: draft.id,
+                      });
+                    else
+                      navigation.replace("PullRequestInlineComment", {
+                        ...params,
+                        ...draft,
+                        draftId: draft.id,
+                      });
+                  }}
+                  layout={{ padding: 16, gap: 4 }}
+                  style={{ background: theme.groupedCard, cornerRadius: 20 }}
+                >
+                  <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                    {`${draft.path} · ${reviewPositionLabel(draft.position)}`}
+                  </Text>
+                  <Text fontSize={15} color={theme.foreground} numberOfLines={3}>
+                    {draft.body}
+                  </Text>
+                  <Text fontSize={11} color={theme.secondary}>
+                    {outdated ? "Branch changed · Tap to choose a new line" : "Tap to edit"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
         <PrimaryButton label={label} enabled={canSubmit && !busy && pr !== null} onPress={submit} />
-        <ErrorText message={error ?? loadError} />
+        <ErrorText
+          message={
+            error ??
+            (reviewing && stale
+              ? "The branch changed since you wrote a comment. Choose its current line before submitting."
+              : reviewing && !canSubmitComments
+                ? `You can no longer submit line comments on this ${changeRequestTerm(pr?.provider)}. Your drafts are kept here.`
+                : (loadError ?? store.error))
+          }
+        />
       </ScrollViewContent>
     </ScrollView>
   );

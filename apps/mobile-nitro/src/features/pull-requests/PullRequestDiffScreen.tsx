@@ -1,14 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestReviewKey,
+  reviewDraftReplacement,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo, useRef, useState } from "react";
-import { useRoute } from "react-nitro-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import { View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
+import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption } from "../../ui/uikit.ts";
+import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.tsx";
@@ -18,6 +24,8 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
+import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 
 /** Files opened or closed by hand; the rest follow their viewed mark (viewed files start closed). */
 type FoldChoices = ReadonlyMap<string, boolean>;
@@ -25,19 +33,94 @@ type FoldChoices = ReadonlyMap<string, boolean>;
 /** apps/mobile's PullRequestFile route: the whole diff in the native surface, opened at `path`. */
 export function PullRequestDiffScreen() {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
-  const detail = AsyncResult.getOrElse(
-    useAtomValue(pullRequests.detail(pullRequestTarget(params))),
+  const pullRequest = pullRequestTarget(params);
+  const detail = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(pullRequest)), () => null);
+  const activity = AsyncResult.getOrElse(
+    useAtomValue(pullRequests.activity(pullRequest)),
     () => null,
   );
+  const permissions = usePullRequestPermissions(params.environmentId, detail);
+  const reviewDraft = usePullRequestReviewDraft(params);
   const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, detail);
   const [hideTests, setHideTests] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [folds, setFolds] = useState<FoldChoices>(new Map());
+  // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
+  const scopeKey = pullRequestReviewKey(params);
+  const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
+  if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
+    setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+  const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
-  const data = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const reviewThreads = activity?.reviewThreads;
+  const data = useMemo(
+    () =>
+      annotatePullRequestDiff(
+        baseData,
+        staleDiff ? [] : (reviewThreads ?? []),
+        reviewDraft.draft.comments,
+        diffHead.sha ?? undefined,
+      ),
+    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha],
+  );
   const handle = useRef<ReviewDiffHandle | null>(null);
+  const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
+    reviewDraft.draft,
+    reviewDraft.ready ? diffHead.sha : null,
+    params.replacingDraftId,
+  );
+  const canCommentOnDiff =
+    permissions.canInlineComment && !staleDiff && !diff.pending && diff.error === null;
+
+  const reload = () => {
+    if (resetOnReload) navigation.setParams(resetOnReload);
+    diff.refresh();
+    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+    setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+  };
+  const commentOnLine = (rowId: string) => {
+    const row = data.rows.find((entry) => entry.id === rowId);
+    const file = data.files.find((entry) => entry.id === row?.fileId);
+    if (row === undefined || file === undefined || diffHead.sha === null) return;
+    if (staleDiff) {
+      alert("The branch changed", "Reload the changes before adding line comments.");
+      return;
+    }
+    if (!canCommentOnDiff) return;
+    const position = reviewPosition(row);
+    if (position === null) return;
+    const oldPath =
+      parsed.kind === "files"
+        ? parsed.files.find((entry) => entry.id === file.id)?.previousPath
+        : null;
+    navigation.push("PullRequestInlineComment", {
+      ...params,
+      ...(replacingDraftId ? { draftId: replacingDraftId } : {}),
+      path: file.path,
+      ...(oldPath ? { oldPath } : {}),
+      position,
+      headSha: diffHead.sha,
+      code: row.content ?? "",
+    });
+  };
+  const openComment = (commentId: string) => {
+    if (commentId.startsWith("discussion:"))
+      navigation.push("PullRequestDiscussion", {
+        ...params,
+        discussionId: commentId.slice("discussion:".length),
+      });
+    if (commentId.startsWith("draft:")) {
+      const draft = reviewDraft.draft.comments.find(
+        (entry) => entry.id === commentId.slice("draft:".length),
+      );
+      if (draft)
+        navigation.push("PullRequestInlineComment", { ...params, ...draft, draftId: draft.id });
+    }
+  };
 
   const target = params.path ? data.files.find((file) => file.path === params.path) : undefined;
   // The opened file may sit on a later page.
@@ -77,9 +160,24 @@ export function PullRequestDiffScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
       <NavigationBar
+        {...(staleDiff || replacingDraftId
+          ? {
+              title: {
+                text: `#${params.number} changes`,
+                subtitle: staleDiff
+                  ? "Branch changed · Reload to comment"
+                  : "Tap a line to move the draft",
+              },
+            }
+          : {})}
         actions={{
-          items: [{ id: "files", title: "Jump to file", systemImage: "list.bullet" }],
-          onSelect: jumpToFile,
+          items: [
+            ...(staleDiff
+              ? [{ id: "reload", title: "Reload changes", systemImage: "arrow.clockwise" }]
+              : []),
+            { id: "files", title: "Jump to file", systemImage: "list.bullet" },
+          ],
+          onSelect: (id) => (id === "reload" ? reload() : jumpToFile()),
         }}
         filters={{
           items: [
@@ -122,7 +220,9 @@ export function PullRequestDiffScreen() {
                 },
               }
             : {})}
-          onPullToRefresh={diff.refresh}
+          onPressLine={commentOnLine}
+          onToggleComment={openComment}
+          onPullToRefresh={reload}
         />
       )}
     </View>

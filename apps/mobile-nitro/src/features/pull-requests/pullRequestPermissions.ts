@@ -43,6 +43,15 @@ export function usePullRequestPermissions(
   );
   return {
     connected,
+    canInlineComment:
+      connected &&
+      canReview &&
+      pr?.state === "open" &&
+      pr.capabilities.review.inlineComment &&
+      pr.viewerPermissions.comment &&
+      pr.capabilities.review.verdicts.some((verdict) =>
+        pr.viewerPermissions.verdicts.includes(verdict),
+      ),
     canReply:
       connected &&
       canReply &&

@@ -1,0 +1,147 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { useRef, useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+
+import { randomUUID } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { formatQueryError, pullRequests } from "../../state/forge.ts";
+import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
+import { TextButton } from "../forge/ForgeUI.tsx";
+import { pullRequestTarget } from "./pullRequestDiff.ts";
+import { reviewPositionLabel } from "./pullRequestDiffComments.ts";
+import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
+import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+
+/** apps/mobile's PullRequestInlineCommentScreen: one line comment saved to the pending review. */
+export function PullRequestInlineCommentScreen() {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["PullRequestInlineComment"];
+  const store = usePullRequestReviewDraft(params);
+  const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
+  // A retry after a failed write must replace the comment the first try added.
+  const [commentId] = useState(() => params.draftId ?? randomUUID());
+  const [editedBody, setBody] = useState<string | null>(null);
+  const body = editedBody ?? saved?.body ?? "";
+  const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
+  const pr = AsyncResult.getOrElse(detailResult, () => null);
+  const detailError =
+    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+  const permissions = usePullRequestPermissions(params.environmentId, pr);
+  const stale = pr !== null && pr.headSha !== params.headSha;
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const canSave =
+    store.ready &&
+    body.trim() !== "" &&
+    pr !== null &&
+    !stale &&
+    permissions.canInlineComment &&
+    !busy;
+
+  const save = async () => {
+    if (pending.current || !canSave) return;
+    pending.current = true;
+    dismissKeyboard();
+    setBusy(true);
+    store.update((draft) => ({
+      ...draft,
+      comments: [
+        ...draft.comments.filter((comment) => comment.id !== commentId),
+        {
+          id: commentId,
+          path: params.path,
+          ...(params.oldPath ? { oldPath: params.oldPath } : {}),
+          position: params.position,
+          headSha: params.headSha,
+          code: params.code,
+          body,
+        },
+      ],
+    }));
+    // false when the write failed; the store's error says why.
+    const written = await store.flush();
+    pending.current = false;
+    setBusy(false);
+    if (written) navigation.goBack();
+  };
+
+  const remove = async () => {
+    if (saved === undefined) return;
+    const confirmed = await confirmAlert({
+      title: "Delete this draft?",
+      message: "Your other review comments will be kept.",
+      confirmTitle: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    store.update((draft) => ({
+      ...draft,
+      comments: draft.comments.filter((comment) => comment.id !== saved.id),
+    }));
+    navigation.goBack();
+  };
+
+  return (
+    <ScrollView style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{
+          text: saved ? "Edit review comment" : "Review comment",
+          subtitle: `#${params.number} · ${reviewPositionLabel(params.position)}`,
+        }}
+      />
+      <ScrollViewContent
+        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      >
+        <View
+          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          layout={{ padding: 16, gap: 8 }}
+        >
+          <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
+            {params.path}
+          </Text>
+          <Text fontSize={12} color={theme.foreground} numberOfLines={0}>
+            {params.code}
+          </Text>
+        </View>
+        <View
+          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
+        >
+          <TextInput
+            // Remounts with the saved draft once the file is read.
+            key={store.ready ? "ready" : "loading"}
+            multiline
+            defaultValue={body}
+            placeholder="Write feedback on this line…"
+            onTextChanged={(change) => setBody(change.text)}
+            layout={{ height: undefined, minHeight: 128, maxHeight: 320 }}
+          />
+        </View>
+        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+          Saved comments are private until you submit your review.
+        </Text>
+        <PrimaryButton
+          label={busy ? "Saving…" : "Save draft"}
+          enabled={canSave}
+          onPress={() => void save()}
+        />
+        {saved ? (
+          <TextButton label="Delete draft" color={theme.danger} onPress={() => void remove()} />
+        ) : null}
+        <ErrorText
+          message={
+            stale
+              ? "The branch changed. Return to the current diff and select the line again."
+              : (store.error ?? detailError)
+          }
+        />
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}

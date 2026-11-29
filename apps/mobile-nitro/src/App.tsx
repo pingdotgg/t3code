@@ -19,6 +19,7 @@ import { NewChatRepositoriesScreen } from "./features/newChat/NewChatRepositorie
 import { NewChatScreen } from "./features/newChat/NewChatScreen.tsx";
 import { addProjectScreens } from "./features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "./features/pull-requests/PullRequestDiffScreen.tsx";
+import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen.tsx";
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen.tsx";
 import { PullRequestSavedViewScreen } from "./features/pull-requests/PullRequestSavedViews.tsx";
 import { PullRequestFilesScreen } from "./features/pull-requests/PullRequestFilesScreen.tsx";
@@ -107,6 +108,11 @@ function detailScreens() {
         name="PullRequestDiff"
         component={SideSafePullRequestDiff}
         options={({ route }) => ({ title: `#${route.params.number} changes` })}
+      />
+      <TabStack.Screen
+        name="PullRequestInlineComment"
+        component={PullRequestInlineCommentScreen}
+        options={{ title: "Review comment" }}
       />
       <TabStack.Screen
         name="PullRequestReview"

@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   ProjectId,
   PullRequestActor,
+  PullRequestReviewPosition,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -63,7 +64,20 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];
-  PullRequestDiff: DetailRoutes["PullRequest"] & { readonly path?: string };
+  PullRequestDiff: DetailRoutes["PullRequest"] & {
+    readonly path?: string;
+    /** A draft line comment written on an older head; the next line pressed moves it there. */
+    readonly replacingDraftId?: string;
+  };
+  /** A draft line comment of the pending review: new on `position`, or `draftId` edited. */
+  PullRequestInlineComment: DetailRoutes["PullRequest"] & {
+    readonly draftId?: string;
+    readonly path: string;
+    readonly oldPath?: string;
+    readonly position: PullRequestReviewPosition;
+    readonly headSha: string;
+    readonly code: string;
+  };
   /** apps/mobile's review sheet: a verdict and summary, or one conversation comment. */
   PullRequestReview: DetailRoutes["PullRequest"] & {
     readonly mode: "review" | "comment";

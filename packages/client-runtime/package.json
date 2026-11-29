@@ -643,6 +643,10 @@
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"
     },
+    "./pull-request-review-drafts": {
+      "types": "./src/pullRequestReviewDrafts.ts",
+      "default": "./src/pullRequestReviewDrafts.ts"
+    },
     "./review-guide-tour": {
       "types": "./src/reviewGuideTour.ts",
       "default": "./src/reviewGuideTour.ts"
