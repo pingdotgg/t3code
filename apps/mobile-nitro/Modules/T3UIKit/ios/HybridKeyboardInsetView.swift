@@ -21,6 +21,12 @@ final class KeyboardInsetHostView: UIView {
   private weak var insetScrollView: UIScrollView?
   private weak var observedComposer: UIView?
   private var composerObservation: NSKeyValueObservation?
+  /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a
+  /// flipped (newest-first) list is scrolled away from its newest row. Native, so scrolling
+  /// never round-trips through JS.
+  private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
+  private var offsetObservation: NSKeyValueObservation?
+  private var scrollToEndShown = false
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -28,6 +34,11 @@ final class KeyboardInsetHostView: UIView {
     tracker.isUserInteractionEnabled = false
     tracker.translatesAutoresizingMaskIntoConstraints = false
     addSubview(tracker)
+    scrollToEnd.alpha = 0
+    scrollToEnd.isHidden = true
+    scrollToEnd.addAction(
+      UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
+    addSubview(scrollToEnd)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -53,10 +64,15 @@ final class KeyboardInsetHostView: UIView {
     super.layoutSubviews()
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker }
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
     composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
     observeHeight(of: composer)
+    let side = KeyboardInsetHostView.scrollToEndSize
+    let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
+    scrollToEnd.frame = CGRect(
+      x: (bounds.width - side) / 2, y: composerTop - side - 10, width: side, height: side)
+    bringSubviewToFront(scrollToEnd)
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
@@ -104,7 +120,12 @@ final class KeyboardInsetHostView: UIView {
       insetScrollView = scrollView
       scrollView.keyboardDismissMode = .interactive
       // UIKit's automatic insets don't know the list is flipped; the screen pads it itself.
-      if isFlipped(scrollView) { scrollView.contentInsetAdjustmentBehavior = .never }
+      if isFlipped(scrollView) {
+        scrollView.contentInsetAdjustmentBehavior = .never
+        offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
+          self?.updateScrollToEnd()
+        }
+      }
       appliedInset = 0
       appliedIndicatorInset = 0
     }
@@ -113,6 +134,7 @@ final class KeyboardInsetHostView: UIView {
     // layout, covers lists that reach the window after the screen's mount.
     if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {
       scrollView.topEdgeEffect.isHidden = true
+      scrollView.bottomEdgeEffect.isHidden = true
     }
     let delta = total - appliedInset
     let indicatorDelta = indicator - appliedIndicatorInset
@@ -142,6 +164,48 @@ final class KeyboardInsetHostView: UIView {
       scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
     offset.y = min(max(offset.y, minY), maxY)
     scrollView.contentOffset = offset
+  }
+
+  private static let scrollToEndSize: CGFloat = 40
+  // About half a screen of history before the control appears, like apps/mobile.
+  private static let scrollToEndThreshold: CGFloat = 320
+
+  private static func makeScrollToEndButton() -> UIButton {
+    var configuration: UIButton.Configuration
+    if #available(iOS 26.0, *) {
+      configuration = .glass()
+    } else {
+      configuration = .filled()
+      configuration.baseBackgroundColor = .secondarySystemBackground
+    }
+    configuration.image = UIImage(
+      systemName: "chevron.down",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+    configuration.baseForegroundColor = .label
+    configuration.cornerStyle = .capsule
+    let button = UIButton(configuration: configuration)
+    button.accessibilityLabel = "Scroll to latest"
+    return button
+  }
+
+  private func updateScrollToEnd() {
+    guard let scrollView = insetScrollView else { return }
+    let distance = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+    let show = distance > KeyboardInsetHostView.scrollToEndThreshold
+    guard show != scrollToEndShown else { return }
+    scrollToEndShown = show
+    if show { scrollToEnd.isHidden = false }
+    UIView.animate(withDuration: show ? 0.18 : 0.12) {
+      self.scrollToEnd.alpha = show ? 1 : 0
+    } completion: { _ in
+      if !self.scrollToEndShown { self.scrollToEnd.isHidden = true }
+    }
+  }
+
+  private func scrollToNewest() {
+    guard let scrollView = insetScrollView else { return }
+    scrollView.setContentOffset(
+      CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top), animated: true)
   }
 
   private func isFlipped(_ view: UIView) -> Bool {

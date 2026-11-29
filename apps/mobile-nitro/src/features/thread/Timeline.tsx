@@ -509,7 +509,7 @@ function WorkToggle(props: { readonly entry: Extract<ThreadFeedEntry, { type: "w
           fontSize={14}
           color={entry.shimmer ? theme.working : theme.secondary}
           numberOfLines={1}
-          layout={{ flexShrink: 1 }}
+          layout={{ flex: 1 }}
         >
           {entry.summary}
         </Text>
