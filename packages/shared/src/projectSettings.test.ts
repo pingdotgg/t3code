@@ -177,6 +177,8 @@ describe("resolveProjectSettings", () => {
           providerInstances: {
             [codex]: { enabled: false },
             [ProviderInstanceId.make("claudeAgent")]: { enabled: false },
+            // Fork: Antigravity is a default-on built-in here, so it is turned off too.
+            [ProviderInstanceId.make("antigravity")]: { enabled: false },
           },
         },
       },

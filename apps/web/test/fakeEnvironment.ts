@@ -43,6 +43,7 @@ import type {
   RouteCheck,
 } from "@t3tools/client-runtime/connection";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+import { WORK_MODE_WS_METHODS, type WorkMode } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { APP_VERSION } from "~/branding";
 import * as DateTime from "effect/DateTime";
@@ -545,6 +546,9 @@ const handlers: Record<string, (input: never) => unknown> = {
         : [],
     });
   },
+  // Fork: a send saves the thread's work mode first, so it waits on this answer.
+  [WORK_MODE_WS_METHODS.set]: (input: { readonly threadId: ThreadId; readonly mode: WorkMode }) =>
+    Effect.succeed({ threadId: input.threadId, mode: input.mode }),
   [WS_METHODS.subscribeVcsStatus]: () =>
     subscribe<VcsStatusStreamEvent>([], (queue) => {
       vcsStatusSubscriber = queue;

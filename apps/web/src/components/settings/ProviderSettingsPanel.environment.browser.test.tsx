@@ -169,6 +169,17 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
   ...(await original()),
   ProviderUpdatesAction: (() => null) as never,
 }));
+// Fork: Antigravity is on by default here; the default-off case below is written for upstream's off.
+vi.mock(import("@t3tools/contracts"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    resolveProviderInstanceEnabled: (instance) =>
+      instance.driver === "antigravity" && instance.enabled === undefined && !instance.config
+        ? false
+        : actual.resolveProviderInstanceEnabled(instance),
+  };
+});
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";

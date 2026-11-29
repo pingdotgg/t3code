@@ -40,7 +40,7 @@ export function useTandemCommandPaletteItems(
       items: boardItems,
     }),
     buildAttachFilesCommandItem({
-      hasComposerTarget: activeThread !== null || routeDraftId !== null,
+      hasComposerTarget: activeThread != null || routeDraftId !== null,
       composerHandleRef,
     }),
     buildRolloverCommandItem({

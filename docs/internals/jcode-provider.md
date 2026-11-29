@@ -67,13 +67,13 @@ jcode ACP is “backed by the Jcode daemon”. Findings from local probes on
    (titles, commit messages, pull-request
    text) does not start that daemon; it uses the ambient jcode daemon.
 6. Non-empty ACP `session/new.mcpServers` is rejected (`ACP mcpServers are not
-supported yet`). Configure MCP in `~/.jcode/mcp.json` or project-local
+   supported yet`). Configure MCP in `~/.jcode/mcp.json` or project-local
    `.jcode/mcp.json` / `.mcp.json` (stdio only; HTTP/SSE entries are skipped).
    T3 does **not** pass HTTP `mcpServers` over ACP. On session start it upserts a
    managed stdio `t3-code` entry into the project `.jcode/mcp.json` that proxies
    to T3 HTTP `/mcp`. Turns also get a short `<project_board>` hint for `board_*`.
 7. ACP `session/set_model` is rejected (`Model switching is not available for
-this provider`). Provider and model selection are applied only at daemon
+   this provider`). Provider and model selection are applied only at daemon
    startup. Changing either route component requires a new provider session.
 8. ACP v0.75 setup/model state reports the selected model but has no
    `provider` or `resolvedProvider` field. T3 verifies the exact reported model;

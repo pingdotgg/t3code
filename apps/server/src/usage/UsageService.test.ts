@@ -204,6 +204,14 @@ const makeWithCursor = (read: CursorAccountReader.CursorAccountReader["Service"]
     };
   });
 
+// Fork: Antigravity is on by default in this fork; cases written for upstream's defaults turn it off.
+const forkAntigravityOff = {
+  [ProviderInstanceId.make("antigravity")]: {
+    driver: ProviderDriverKind.make("antigravity"),
+    enabled: false,
+  },
+};
+
 // Usage reads only enabled instances the user allowed; most cases test reading, so they grant both.
 const grantUsageAccess = (
   settings: Parameters<typeof ServerSettings.layerTest>[0],
@@ -2843,6 +2851,7 @@ describe("UsageService", () => {
               ...settings,
               providerInstances: {
                 ...settings.providerInstances,
+                ...forkAntigravityOff,
                 [ProviderInstanceId.make("claude-work")]: {
                   driver: ProviderDriverKind.make("claudeAgent"),
                   enabled: false,
@@ -2917,6 +2926,7 @@ describe("UsageService", () => {
   it.effect("ignores default-home history after the default account moves to a custom home", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
+      Object.assign(settings.providerInstances, forkAntigravityOff);
       const defaultHome = NodePath.join(home, "default-claude");
       const defaultProjects = NodePath.join(defaultHome, "projects", "proj");
       yield* Effect.promise(async () => {
@@ -2946,6 +2956,7 @@ describe("UsageService", () => {
   it.effect("asks before reading an enabled instance's history and reads it once allowed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
+      Object.assign(settings.providerInstances, forkAntigravityOff);
       yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
       const claude = {
         driver: ProviderDriverKind.make("claudeAgent"),

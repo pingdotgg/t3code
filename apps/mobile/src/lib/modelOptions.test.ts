@@ -1,4 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
+import { vi } from "vite-plus/test";
+
+// Fork: Antigravity is on by default here. A bare entry keeps upstream's default (off), which the
+// disabled-provider case below is written for.
+vi.mock(import("@t3tools/contracts"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    resolveProjectProviderInstanceEnabled: (settings, projectId, instanceId) => {
+      const instance = settings.providerInstances[instanceId] as object | undefined;
+      const bare = instance && Object.keys(instance).join() === "driver";
+      return bare && settings.providerInstances[instanceId]?.driver === "antigravity"
+        ? false
+        : actual.resolveProjectProviderInstanceEnabled(settings, projectId, instanceId);
+    },
+  };
+});
 
 import {
   DEFAULT_SERVER_SETTINGS,

@@ -21,6 +21,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
+import { runForkMigrations } from "./ForkMigrations.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
 
@@ -236,6 +237,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
   it.effect("opens a current T3 home while a running server owns it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
+      // Fork: a current home also has the fork migrations applied.
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* runForkMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
       yield* ownT3Home();
 
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));

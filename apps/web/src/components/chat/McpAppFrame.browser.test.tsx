@@ -7,6 +7,12 @@ import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 
+// Fork: this copy names upstream's product; the fork brands the app Tandem.
+vi.mock("~/branding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/branding")>()),
+  APP_BASE_NAME: "T3 Code",
+}));
+
 // Asks to close twice when told to, and answers only the first teardown, so
 // the second one is left to finish on the host's timeout.
 const APP_HTML = injectMcpAppDocumentBootstrap(`<script>
