@@ -174,6 +174,11 @@ export interface CreateWorktreeOptions {
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
+  /**
+   * The caller writes the index right away, so finish the index refresh before returning instead
+   * of swapping it in later under index.lock.
+   */
+  readonly refreshIndexBeforeReturning?: boolean;
 }
 
 export interface GitCommitProgress {
