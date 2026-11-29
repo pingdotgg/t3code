@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use conn_contract::OrchestrationV2ThreadHistoryPage;
 use serde_json::Value;
 use sqlx::sqlite::{
     SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
@@ -70,6 +71,16 @@ pub struct Window {
     pub(crate) more_local: bool,
     pub(crate) older: Option<String>,
     pub(crate) cursor: Option<i64>,
+    /// An older server page, drawn as sent instead of `timeline` and `control`.
+    pub(crate) page: Option<ServerPage>,
+}
+
+/// A server history page is shown, never stored, so it never becomes rows.
+#[derive(Debug)]
+pub(crate) struct ServerPage {
+    /// The place its oldest row would have as a row ([`rows::page_floor`]).
+    pub floor: Option<f64>,
+    pub page: OrchestrationV2ThreadHistoryPage,
 }
 
 /// One thread's pending write. Later changes of the same row replace earlier ones.
@@ -152,8 +163,9 @@ static POOLS: std::sync::Mutex<Vec<(std::path::PathBuf, SqlitePool)>> =
 
 /// Bound WAL growth on the device database (4 MiB).
 const JOURNAL_SIZE_LIMIT_BYTES: &str = "4194304";
-/// Free pages reclaimed per incremental vacuum pass after deletions/evictions.
-pub(crate) const INCREMENTAL_VACUUM_PAGES: i64 = 64;
+/// Most free pages one incremental vacuum pass reclaims (4 MiB of 4 KiB pages), so a large
+/// eviction never holds the connection long; later passes take the rest.
+pub(crate) const INCREMENTAL_VACUUM_PAGES: i64 = 1024;
 
 pub(crate) async fn open(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     if path == Path::new(IN_MEMORY) {
@@ -267,14 +279,29 @@ async fn open_file(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     Ok(pool)
 }
 
-/// Reclaims up to `pages` free pages when `auto_vacuum = INCREMENTAL`.
-pub(crate) async fn incremental_vacuum(pool: &SqlitePool, pages: i64) -> Result<(), sqlx::Error> {
+/// One pass of `auto_vacuum = INCREMENTAL`: reclaims the free pages, at most
+/// [`INCREMENTAL_VACUUM_PAGES`]. True when free pages remain that another pass can reclaim.
+pub(crate) async fn incremental_vacuum(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let free = freelist_count(pool).await?;
+    // `incremental_vacuum(0)` would empty the whole freelist in one pass.
+    if free <= 0 {
+        return Ok(false);
+    }
+    let pages = free.min(INCREMENTAL_VACUUM_PAGES);
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "PRAGMA incremental_vacuum({pages})"
     )))
     .execute(pool)
-    .await
-    .map(|_| ())
+    .await?;
+    // A file whose switch to `INCREMENTAL` failed frees nothing: no pass after this one.
+    let left = freelist_count(pool).await?;
+    Ok(left > 0 && left < free)
+}
+
+async fn freelist_count(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("PRAGMA freelist_count")
+        .fetch_one(pool)
+        .await
 }
 
 /// Opens an existing database of this schema to read, without creating or migrating it. True
@@ -560,6 +587,7 @@ pub(crate) async fn read_window(
         more_local,
         older: head.get(1),
         cursor: head.get(2),
+        page: None,
     }))
 }
 
@@ -634,7 +662,7 @@ pub(crate) async fn save_image(
         ) WHERE total > 134217728)").execute(&mut *tx).await?.rows_affected();
     tx.commit().await?;
     if evicted > 0 {
-        let _ = incremental_vacuum(pool, INCREMENTAL_VACUUM_PAGES).await;
+        let _ = incremental_vacuum(pool).await;
     }
     Ok(())
 }
@@ -654,7 +682,76 @@ pub(crate) async fn forget_image(
             .await?
             .rows_affected();
     if removed > 0 {
-        let _ = incremental_vacuum(pool, INCREMENTAL_VACUUM_PAGES).await;
+        let _ = incremental_vacuum(pool).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn free_pages(pool: &SqlitePool, rows: i64) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TABLE IF NOT EXISTS junk (b BLOB);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows})
+             INSERT INTO junk SELECT zeroblob(3000) FROM n;
+             DELETE FROM junk;"
+        )))
+        .execute(pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// A pass reclaims what the freelist holds, at most [`INCREMENTAL_VACUUM_PAGES`]; passes
+    /// stop once it is empty, or when a file that is not `INCREMENTAL` frees nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn incremental_vacuum_is_sized_from_the_freelist_and_bounded() {
+        let pool = open(Path::new(IN_MEMORY))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let count = |pool: SqlitePool| async move {
+            freelist_count(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        free_pages(&pool, 1500).await;
+        let free = count(pool.clone()).await;
+        assert!(free > INCREMENTAL_VACUUM_PAGES, "{free} free pages");
+        assert!(
+            incremental_vacuum(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert_eq!(
+            count(pool.clone()).await,
+            free - INCREMENTAL_VACUUM_PAGES,
+            "bounded"
+        );
+        assert!(
+            !incremental_vacuum(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert_eq!(count(pool.clone()).await, 0, "the rest in the next pass");
+        assert!(
+            !incremental_vacuum(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+
+        let none = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().in_memory(true))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        free_pages(&none, 100).await;
+        assert!(count(none.clone()).await > 0);
+        assert!(
+            !incremental_vacuum(&none)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            "no progress, no next pass"
+        );
+    }
 }

@@ -11,18 +11,24 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use conn_client::{ClientError, Connection};
-use conn_contract::{OrchestrationV2ThreadStreamItem as Item, from_json};
+use conn_client::Connection;
+use conn_contract::{
+    OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem as Item, from_json,
+};
 use conn_state::{ShellState, ThreadActivity, ThreadState, parse_iso8601_epoch_ms};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::db::{self, ThreadIndex, ThreadWrite, Window};
+use crate::db::{self, ServerPage, ThreadIndex, ThreadWrite, Window};
 use crate::rows::{self, Change, OWN};
 
 /// How long the database task gathers writes before it commits them, unless a read comes.
 const WRITE_WINDOW: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Read turns the database task serves in a row while reads keep coming, before a queued shell
+/// save, vacuum pass and flush get their turn.
+const MAX_READ_TURNS: u32 = 4;
 
 /// How often a changed thread list is saved at most. It is megabytes, and only a cache.
 const SHELL_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
@@ -357,23 +363,28 @@ impl Engine {
         match &item {
             Item::Synchronized(_) => {}
             Item::Snapshot(snapshot) => {
-                let projection = serde_json::to_value(&snapshot.projection).unwrap_or(Value::Null);
+                let mut projection =
+                    serde_json::to_value(&snapshot.projection).unwrap_or(Value::Null);
                 write.reset = true;
-                for row in rows::snapshot_rows(thread, &projection) {
+                write.record = Some(
+                    projection
+                        .get_mut("thread")
+                        .map_or(Value::Null, Value::take),
+                );
+                for row in rows::snapshot_rows(thread, projection) {
                     snapshot_floor = match (snapshot_floor, row.ord) {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (a, b) => a.or(b),
                     };
                     write.put(row);
                 }
-                write.record = Some(projection["thread"].clone());
                 write.seq = Some(snapshot.snapshot_sequence);
                 write.older = Some(snapshot.history_cursor.clone().flatten());
             }
             Item::Event(event) => {
                 let value = serde_json::to_value(&event.event).unwrap_or(Value::Null);
                 write.seq = Some(event.sequence);
-                match rows::change_of(&value) {
+                match rows::change_of(value) {
                     Change::Row(row) => {
                         if row.kind == "runs" && row.body["status"] == "rolled_back" {
                             self.reset(thread);
@@ -770,25 +781,16 @@ impl Engine {
         let Some(window) = window.filter(|_| asked == Some(held.generation)) else {
             return 0;
         };
-        if let Some(first) = window.timeline.first().and_then(|row| row.ord) {
+        let first = match &window.page {
+            Some(server) => server.floor,
+            None => window.timeline.first().and_then(|row| row.ord),
+        };
+        if let Some(first) = first {
             held.floor = Some(held.floor.map_or(first, |floor| floor.min(first)));
         }
         held.more_local = window.more_local;
         held.older = window.older.clone();
-        let items: Vec<Value> = window
-            .timeline
-            .iter()
-            .enumerate()
-            .map(|(position, row)| rows::visible_row(id, position, row))
-            .collect();
-        let page = json!({
-            "snapshotSequence": window.cursor.unwrap_or(0),
-            "items": items,
-            "nextCursor": window.older,
-            "hasMoreHistory": window.more_local || window.older.is_some(),
-            "subagents": window.control.iter().map(|row| row.body.clone()).collect::<Vec<_>>(),
-        });
-        match from_json(page) {
+        match history_page(id, window) {
             Ok(page) => held.state.prepend_history_page(page),
             Err(_) => {
                 held.state.loading_earlier = false;
@@ -960,8 +962,8 @@ impl Engine {
                 self.forget(&id, false);
             }
         }
-        self.missing
-            .retain(|id| self.open.contains(id) || shell.find_thread(id).is_some());
+        // A missing thread is never open: `open_thread` clears it and `forget_missing` closes it.
+        self.missing.retain(|id| shell.find_thread(id).is_some());
         if conn_client::perf::enabled() {
             self.perf.kept_ranked = true;
             self.check_kept_current();
@@ -1136,6 +1138,27 @@ fn saved_shell(bytes: &[u8], env: &str) -> Option<ShellState> {
     Some(shell)
 }
 
+/// An older page as the thread reducer takes it: a server page as sent, or the device rows
+/// moved into one.
+fn history_page(
+    id: &str,
+    window: Window,
+) -> Result<OrchestrationV2ThreadHistoryPage, serde_json::Error> {
+    let more = window.more_local || window.older.is_some();
+    if let Some(ServerPage { mut page, .. }) = window.page {
+        page.has_more_history = more;
+        return Ok(page);
+    }
+    let mut page = Map::new();
+    page.insert("snapshotSequence".into(), json!(window.cursor.unwrap_or(0)));
+    page.insert("items".into(), rows::visible_rows(id, window.timeline));
+    page.insert("nextCursor".into(), json!(window.older));
+    page.insert("hasMoreHistory".into(), json!(more));
+    let subagents = window.control.into_iter().map(|row| row.body).collect();
+    page.insert("subagents".into(), Value::Array(subagents));
+    from_json(Value::Object(page))
+}
+
 fn held_from(id: &str, window: Window) -> Held {
     let source = if window.timeline.is_empty() {
         "server"
@@ -1143,15 +1166,15 @@ fn held_from(id: &str, window: Window) -> Held {
         "device"
     };
     let floor = window.timeline.first().and_then(|row| row.ord);
-    let projection = rows::projection(id, &window.record, &window.timeline, &window.control);
     let more = window.more_local || window.older.is_some();
+    let projection = rows::projection(id, window.record, window.timeline, window.control);
     let mut state = ThreadState::new(id);
-    let snapshot = json!({
-        "kind": "snapshot",
-        "snapshotSequence": window.cursor.unwrap_or(0),
-        "projection": projection,
-        "hasMoreHistory": more,
-    });
+    let mut snapshot = Map::new();
+    snapshot.insert("kind".into(), json!("snapshot"));
+    snapshot.insert("snapshotSequence".into(), json!(window.cursor.unwrap_or(0)));
+    snapshot.insert("projection".into(), projection);
+    snapshot.insert("hasMoreHistory".into(), json!(more));
+    let snapshot = Value::Object(snapshot);
     // The snapshot struct itself, not the item union, whose `Deserialize` copies the whole
     // window into a second DOM first (`conn_client`'s `decode_thread_stream_item`).
     match serde_json::from_value::<conn_contract::OrchestrationV2ThreadStreamItemSnapshot>(snapshot)
@@ -1191,6 +1214,7 @@ async fn run(
     let mut frozen: HashSet<String> = HashSet::new();
     let mut shell: Option<Box<ShellState>> = None;
     let mut vacuum_due = false;
+    let mut read_turns = 0u32;
     let mut closed = false;
     loop {
         if batch.is_empty()
@@ -1271,7 +1295,11 @@ async fn run(
                 }
             }
         }
-        // Serve reads before shell saves so multi-MB shell JSON never blocks thread opens.
+        // Serve reads before shell saves so multi-MB shell JSON never blocks thread opens, but
+        // only for a few turns in a row, so reads that keep coming cannot starve the rest.
+        if !reads.is_empty() {
+            read_turns += 1;
+        }
         for (thread, before, reply) in reads.drain(..) {
             let window = db::read_window(&pool, &env, &thread, before, true)
                 .await
@@ -1279,12 +1307,15 @@ async fn run(
                 .flatten();
             let _ = reply.send(window);
         }
+        // Flushes taken from here on may follow jobs this turn has not done yet.
+        let answerable = flushes.len();
         while let Ok(job) = jobs.try_recv() {
             take(job, &mut batch, &mut reads, &mut shell, &mut flushes);
         }
-        if !reads.is_empty() {
+        if !reads.is_empty() && read_turns < MAX_READ_TURNS {
             continue;
         }
+        read_turns = 0;
         if let Some(list) = shell.take() {
             let saved =
                 conn_state::environments::LinkedShellSnapshot::capture_inventory(&env, &list);
@@ -1298,11 +1329,11 @@ async fn run(
                 Err(e) => eprintln!("conn-cache: shell save failed: {e}"),
             }
         }
+        // One bounded pass per turn, so jobs that came meanwhile go before the next one.
         if vacuum_due {
-            vacuum_due = false;
-            let _ = db::incremental_vacuum(&pool, db::INCREMENTAL_VACUUM_PAGES).await;
+            vacuum_due = db::incremental_vacuum(&pool).await.unwrap_or(false);
         }
-        for reply in flushes.drain(..) {
+        for reply in flushes.drain(..answerable) {
             let _ = reply.send(());
         }
     }
@@ -1335,43 +1366,36 @@ fn take(
     }
 }
 
-/// One older server page as a window below `floor`: own rows keep their ordinal, rows the
-/// thread does not own that lead the page go just below it.
+/// One older server page as a window below `floor`, drawn as sent: its oldest row's place is
+/// where [`rows::timeline_rows`] would put it.
 async fn server_page(
     connection: &Connection,
     thread: &str,
     cursor: &str,
     floor: Option<f64>,
 ) -> Option<Window> {
-    let page = match fetch_page(connection, thread, cursor).await {
-        Ok(page) => page,
+    match connection.fetch_thread_history_page(thread, cursor).await {
+        Ok(page) => Some(server_window(thread, page, floor)),
         Err(e) => {
             eprintln!("conn-cache: older page of {thread}: {e}");
-            return None;
+            None
         }
-    };
-    let items = page["items"].as_array().cloned().unwrap_or_default();
-    let subagents = page["subagents"].as_array().cloned().unwrap_or_default();
-    Some(Window {
-        record: Value::Null,
-        timeline: rows::timeline_rows(thread, &items, floor.unwrap_or(0.0)),
-        control: subagents
-            .into_iter()
-            .map(|body| rows::row("subagents", body))
-            .collect(),
-        more_local: false,
-        older: page["nextCursor"].as_str().map(str::to_owned),
-        cursor: None,
-    })
+    }
 }
 
-async fn fetch_page(
-    connection: &Connection,
+fn server_window(
     thread: &str,
-    cursor: &str,
-) -> Result<Value, ClientError> {
-    let page = connection.fetch_thread_history_page(thread, cursor).await?;
-    serde_json::to_value(page).map_err(|e| ClientError::Connection(e.to_string()))
+    page: OrchestrationV2ThreadHistoryPage,
+    floor: Option<f64>,
+) -> Window {
+    Window {
+        older: page.next_cursor.clone(),
+        page: Some(ServerPage {
+            floor: rows::page_floor(thread, &page, floor.unwrap_or(0.0)),
+            page,
+        }),
+        ..Window::default()
+    }
 }
 
 #[cfg(test)]
@@ -2620,6 +2644,7 @@ mod tests {
             .unwrap_or_else(|| panic!("generation"));
         assert!(engine.forget_missing("dead-open", Some(generation)));
         assert!(!engine.subscribed.contains_key("dead-open"));
+        assert!(!engine.open.iter().any(|id| id == "dead-open"), "closed");
 
         // Even while a stale shell still lists the thread, shell bursts must not re-subscribe it.
         let stale_shell = shell_with_threads(&[
@@ -2637,6 +2662,12 @@ mod tests {
         let clean_shell = shell_with_threads(&[("alive", "idle", "2026-11-27T00:00:00.000Z")]);
         engine.update_kept(&clean_shell);
         assert!(!engine.missing.contains("dead-open"));
+
+        // Opening it again clears it from `missing` at once, so a missing thread is never open.
+        assert!(engine.forget_missing("alive", None));
+        open(&mut engine, "alive").await;
+        assert!(!engine.missing.contains("alive"));
+        assert_eq!(engine.subscribed.get("alive"), Some(&0));
     }
 
     /// `Job::Read` is served before a queued `Job::Shell` so multi-MB shell saves never
@@ -2702,6 +2733,121 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .and_then(|bytes| saved_shell(&bytes, "env"));
         assert_eq!(saved.map(|s| s.sequence), Some(Some(777)));
+    }
+
+    /// An older server page is drawn as sent, never turned into rows and back: its oldest row
+    /// takes the place its rows would, and the device path reads those rows as the same page.
+    #[test]
+    fn a_server_page_drawn_as_sent_matches_its_rows() {
+        let items = stream("thread_turn_stream.json");
+        let projection = &items[0]["projection"];
+        let thread = projection["thread"]["id"].as_str().unwrap_or("").to_owned();
+        let own = projection["visibleTurnItems"][0].clone();
+        let mut inherited = own.clone();
+        inherited["visibility"] = json!("inherited");
+        inherited["sourceThreadId"] = json!("parent");
+        let mut later = own.clone();
+        later["item"]["id"] = json!("later");
+        later["sourceItemId"] = json!("later");
+        later["item"]["ordinal"] = json!(own["item"]["ordinal"].as_i64().unwrap_or(0) + 1);
+        for visible in [
+            vec![own.clone(), later.clone()],
+            vec![inherited, own, later],
+        ] {
+            let visible: Vec<Value> = visible
+                .into_iter()
+                .enumerate()
+                .map(|(position, mut row)| {
+                    row["position"] = json!(position);
+                    row
+                })
+                .collect();
+            let leading = visible[0]["visibility"].clone();
+            let page: OrchestrationV2ThreadHistoryPage = from_json(json!({
+                "snapshotSequence": 0, "items": visible, "nextCursor": "older",
+                "hasMoreHistory": true, "subagents": [],
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let rows_of_page = match serde_json::to_value(&page.items) {
+                Ok(Value::Array(items)) => items,
+                other => panic!("{other:?}"),
+            };
+            let timeline = rows::timeline_rows(&thread, rows_of_page, 10.0);
+            let server = server_window(&thread, page.clone(), Some(10.0));
+            assert_eq!(
+                server.page.as_ref().and_then(|server| server.floor),
+                timeline.first().and_then(|row| row.ord),
+                "{leading}: the same floor"
+            );
+            let device = Window {
+                timeline,
+                older: Some("older".into()),
+                ..Window::default()
+            };
+            let from_rows = history_page(&thread, device).unwrap_or_else(|e| panic!("{e}"));
+            let as_sent = history_page(&thread, server).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(as_sent, page, "{leading}: drawn as sent");
+            assert_eq!(
+                from_rows, as_sent,
+                "{leading}: the rows read back as the page"
+            );
+        }
+    }
+
+    /// A steady stream of reads cannot hold back a queued shell save or flush: after a few read
+    /// turns the task saves the list and answers the flush while reads keep coming.
+    #[tokio::test(flavor = "current_thread")]
+    async fn steady_reads_do_not_starve_shell_saves_or_flushes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const READS: usize = 500;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let mut engine = engine(&dir.path().join("local.sqlite3"), Settings::default()).await;
+        let served = std::sync::Arc::new(AtomicUsize::new(0));
+        let (started_tx, started) = oneshot::channel();
+        let mut started_tx = Some(started_tx);
+        // Two readers, each asking again as soon as its read is answered, keep a read queued.
+        let mut readers = vec![];
+        for _ in 0..2 {
+            let (jobs, served) = (engine.jobs.clone(), served.clone());
+            let mut started_tx = started_tx.take();
+            readers.push(tokio::spawn(async move {
+                for _ in 0..READS {
+                    let (reply, rx) = oneshot::channel();
+                    let read = Job::Read {
+                        thread: "t".into(),
+                        before: None,
+                        reply,
+                    };
+                    if jobs.send(read).is_err() || rx.await.is_err() {
+                        return;
+                    }
+                    if served.fetch_add(1, Ordering::SeqCst) > 4
+                        && let Some(tx) = started_tx.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                }
+            }));
+        }
+        let _ = started.await;
+        let mut shell = ShellState::default();
+        shell.sequence = Some(777);
+        engine.save_shell(shell);
+        let before = served.load(Ordering::SeqCst);
+        engine.flush().await;
+        let during = served.load(Ordering::SeqCst) - before;
+        assert!(
+            during < 40,
+            "the flush waited for {during} reads queued after it"
+        );
+        let saved = db::read_shell(&engine.pool, "env")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .and_then(|bytes| saved_shell(&bytes, "env"));
+        assert_eq!(saved.map(|s| s.sequence), Some(Some(777)), "shell saved");
+        for reader in readers {
+            let _ = reader.await;
+        }
     }
 
     /// Client SQLite uses `auto_vacuum = INCREMENTAL`, bounds WAL size with `journal_size_limit`,
