@@ -11,6 +11,7 @@ import {
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
@@ -85,6 +86,7 @@ import {
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
+import { CODEY_TASK_LIST_TOOL, parseCodeyTaskList } from "./codeyTaskList.ts";
 
 export const PI_PROVIDER = PI_FAMILY.pi.driver;
 const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
@@ -201,8 +203,18 @@ const PiProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-const CodeyAutoCapabilities = {
+const CodeyCapabilities = {
   ...PiProviderCapabilitiesV2,
+  planning: {
+    ...PiProviderCapabilitiesV2.planning,
+    emitsPlanUpdated: true,
+    emitsTodoList: true,
+    planDeltasHaveItemIds: true,
+  },
+} satisfies OrchestrationV2ProviderCapabilities;
+
+const CodeyAutoCapabilities = {
+  ...CodeyCapabilities,
   runtimePolicy: { enforcement: "native" },
   threads: {
     ...PiProviderCapabilitiesV2.threads,
@@ -221,7 +233,7 @@ const CodeyAutoCapabilities = {
     supportsCommandApproval: false,
     supportsFileChangeApproval: false,
   },
-  planning: { ...PiProviderCapabilitiesV2.planning, supportsStructuredQuestions: false },
+  planning: { ...CodeyCapabilities.planning, supportsStructuredQuestions: false },
   subagents: {
     ...PiProviderCapabilitiesV2.subagents,
     supportsSubagents: false,
@@ -412,6 +424,8 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly taskListCalls: Map<string, "started" | "finished">;
+  taskList?: { readonly id: OrchestrationV2PlanArtifact["id"]; readonly startedAt: DateTime.Utc };
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
@@ -531,8 +545,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     driver,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function (runtimeMode) {
       return Effect.succeed(
-        family === "codey" && runtimeMode === "auto"
-          ? CodeyAutoCapabilities
+        family === "codey"
+          ? runtimeMode === "auto"
+            ? CodeyAutoCapabilities
+            : CodeyCapabilities
           : PiProviderCapabilitiesV2,
       );
     }),
@@ -699,6 +715,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             mcpSession,
             extensionPath,
             sessionPath,
+            family,
             runtimeMode:
               lane === "fallback" ? "approval-required" : input.runtimePolicy.runtimeMode,
           });
@@ -817,7 +834,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   runtimePolicy: PiProviderCapabilitiesV2.runtimePolicy,
                   approvals: PiProviderCapabilitiesV2.approvals,
                 }
-              : PiProviderCapabilitiesV2,
+              : family === "codey"
+                ? CodeyCapabilities
+                : PiProviderCapabilitiesV2,
         extensionStatuses: started.lane === "fallback" ? [codeyAutoFallbackStatus] : [],
         createdAt: now,
         updatedAt: now,
@@ -2006,6 +2025,59 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
       });
 
+      const emitTaskList = Effect.fnUntraced(function* (
+        turn: ActivePiTurn,
+        snapshot: NonNullable<ReturnType<typeof parseCodeyTaskList>>,
+      ) {
+        const updatedAt = yield* DateTime.now;
+        const nativeItemId = `task-list:${turn.providerTurn.id}`;
+        const taskList = (turn.taskList ??= {
+          id: yield* idAllocator.allocate
+            .plan({
+              threadId: turn.turnInput.threadId,
+              runId: turn.turnInput.runId,
+              driver,
+            })
+            .pipe(Effect.orDie),
+          startedAt: updatedAt,
+        });
+        const fields = baseItemFields(turn, nativeItemId, taskList.startedAt, updatedAt);
+        yield* emitItemNode(
+          turn,
+          nativeItemId,
+          "todo_list",
+          "completed",
+          taskList.startedAt,
+          updatedAt,
+        );
+        yield* emit({
+          type: "plan.updated",
+          driver,
+          plan: {
+            kind: "todo_list",
+            id: taskList.id,
+            threadId: fields.threadId,
+            runId: fields.runId,
+            nodeId: fields.nodeId,
+            status: "active",
+            ...snapshot,
+          },
+        });
+        yield* emit({
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...fields,
+            type: "todo_list",
+            title: null,
+            status: "completed",
+            completedAt: updatedAt,
+            planId: taskList.id,
+            ...snapshot,
+          },
+        });
+      });
+
       // Abort leaves queued steers and follow-ups for Pi's next prompt, and Pi before 0.86 starts them
       // as soon as abort lands, so Stop clears them first. Pi before 0.84.4 rejects clear_queue.
       const clearNativeQueue = Effect.fnUntraced(function* (turn: ActivePiTurn) {
@@ -2664,6 +2736,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           case "tool_execution_start":
             if (turn !== null) {
+              const id = recordString(event, "toolCallId");
+              if (
+                family === "codey" &&
+                turn.sawAgentActivity &&
+                event["toolName"] === CODEY_TASK_LIST_TOOL &&
+                event["parentToolCallId"] === undefined &&
+                id &&
+                id.length <= 256
+              ) {
+                if (turn.taskListCalls.has(id)) return;
+                if (turn.taskListCalls.size < 128) {
+                  turn.taskListCalls.set(id, "started");
+                  return;
+                }
+              }
               turn.sawAgentActivity = true;
               yield* emitToolItem(turn, event, "start");
             }
@@ -2671,9 +2758,35 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           case "tool_execution_update":
             if (turn !== null) yield* emitToolItem(turn, event, "update");
             return;
-          case "tool_execution_end":
-            if (turn !== null) yield* emitToolItem(turn, event, "end");
+          case "tool_execution_end": {
+            if (turn === null) return;
+            const id = recordString(event, "toolCallId");
+            if (
+              family === "codey" &&
+              event["toolName"] === CODEY_TASK_LIST_TOOL &&
+              event["parentToolCallId"] === undefined &&
+              id
+            ) {
+              const call = turn.taskListCalls.get(id);
+              if (call === "finished") return;
+              if (call === "started") {
+                turn.taskListCalls.set(id, "finished");
+                const snapshot =
+                  event["isError"] === false && !turn.interrupted && !turn.nativeAborted
+                    ? parseCodeyTaskList(
+                        recordField(event["result"], "details"),
+                        started.lane === "native",
+                      )
+                    : undefined;
+                if (snapshot) {
+                  yield* emitTaskList(turn, snapshot);
+                  return;
+                }
+              }
+            }
+            yield* emitToolItem(turn, event, "end");
             return;
+          }
           case "compaction_start": {
             if (turn === null) return;
             turn.settleProbeGeneration += 1;
@@ -3885,6 +3998,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               streamItems: new Map(),
               toolArgs: new Map(),
               toolStartedAt: new Map(),
+              taskListCalls: new Map(),
               commandOutputBytes: new Map(),
               interrupted: false,
               nativeAborted: false,

@@ -688,6 +688,115 @@ const startTurn = Effect.fnUntraced(function* (
 
 describe("PiAdapterV2", () => {
   it.effect(
+    "publishes only current, trusted Codey task snapshots and consumes each call once",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(
+          fake,
+          "default",
+          THREAD_ID,
+          SESSION_ID,
+          undefined,
+          undefined,
+          undefined,
+          "codey",
+        );
+        const modelSelection = { instanceId: ProviderInstanceId.make("codey"), model: "default" };
+        const thread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection,
+          runtimePolicy,
+        });
+        const start = (id: string) =>
+          fake.emit({ type: "tool_execution_start", toolName: "update_plan", toolCallId: id });
+        const end = (
+          id: string,
+          params: Record<string, unknown> = {},
+          frame: Record<string, unknown> = {},
+        ) =>
+          fake.emit({
+            type: "tool_execution_end",
+            toolName: "update_plan",
+            toolCallId: id,
+            isError: false,
+            result: {
+              details: {
+                y3CodeyTaskListSource: "builtin:codey-task-list",
+                codeyTaskList: {
+                  version: 1,
+                  plan: [{ step: "Inspect", status: "in_progress" }],
+                  ...params,
+                },
+              },
+            },
+            ...frame,
+          });
+        const driveTurn = Effect.fnUntraced(function* (ordinal: number) {
+          yield* startTurn(
+            runtime,
+            thread,
+            "default",
+            [],
+            "task list fixture",
+            modelSelection,
+            ordinal,
+          );
+          yield* fake.takeRequest("prompt");
+          yield* fake.emit({ type: "agent_start" });
+        });
+        const settle = Effect.fnUntraced(function* () {
+          yield* fake.emit({ type: "agent_settled" });
+          const events: ProviderAdapter.ProviderAdapterV2Event[] = [];
+          yield* takeEvent((event) => {
+            events.push(event);
+            return event.type === "turn.terminal";
+          });
+          return events.filter((event) => event.type === "plan.updated").map((event) => event.plan);
+        });
+        yield* driveTurn(1);
+        yield* end("orphan");
+        yield* start("nested");
+        yield* end("nested", {}, { parentToolCallId: "parent" });
+        yield* start("wrong-version");
+        yield* end("wrong-version", { version: 2 });
+        yield* start("bad-steps");
+        yield* end("bad-steps", { plan: [{ step: "Wrong", status: "running" }] });
+        yield* start("error");
+        yield* end("error", {}, { isError: true });
+        yield* start("wrong-source");
+        yield* end(
+          "wrong-source",
+          {},
+          {
+            result: { details: { codeyTaskList: { version: 1, plan: [] } } },
+          },
+        );
+        yield* start("valid");
+        yield* end("valid");
+        yield* end("valid", { plan: [] });
+        yield* start("clear");
+        yield* end("clear", { plan: [] });
+        yield* start("late");
+        const first = yield* settle();
+        assert.lengthOf(first, 2);
+        assert.equal(first[0]?.id, first[1]?.id);
+        assert.deepInclude(first[0], {
+          steps: [{ id: "step-1", text: "Inspect", status: "running" }],
+        });
+        assert.deepInclude(first[1], { steps: [] });
+        yield* driveTurn(2);
+        yield* end("late");
+        yield* start("next");
+        yield* end("next", { plan: [{ step: "Verify", status: "completed" }] });
+        const second = yield* settle();
+        assert.lengthOf(second, 1);
+        assert.notEqual(second[0]?.id, first[0]?.id);
+        assert.notEqual(second[0]?.runId, first[0]?.runId);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "replaces keyed extension statuses while idle without producing conversation items",
     () =>
       Effect.gen(function* () {

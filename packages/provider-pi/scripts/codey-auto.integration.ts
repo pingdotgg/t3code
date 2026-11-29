@@ -31,8 +31,20 @@ import * as HttpClient from "effect/http/HttpClient";
 import { CodeyDriver, PiDriver } from "../src/server/driver.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 
-const [codey, stockPi] = process.argv.slice(2);
+const [codey, stockPi, fixture] = process.argv.slice(2);
 NodeAssert.ok(codey && stockPi, "Pass the absolute Codey and stock Pi entry point paths.");
+const verifyTasks = fixture === "--task-list";
+const taskPlans = [
+  [
+    { step: "Inspect inputs", status: "in_progress" },
+    { step: "Verify changes", status: "pending" },
+  ],
+  [
+    { step: "Inspect inputs", status: "completed" },
+    { step: "Verify changes", status: "in_progress" },
+  ],
+  [],
+];
 const home = await NodeFSP.realpath(
   await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "y3-codey-fixture-")),
 );
@@ -53,6 +65,13 @@ const server = NodeHttp.createServer(async (req, res) => {
   const lastMessage = JSON.stringify(body.messages.at(-1));
   const tryWrite = lastMessage.includes("CODEY_WRITE");
   const tryBash = lastMessage.includes("CODEY_BASH");
+  const lastUser = body.messages.findLastIndex(
+    (message: { role: string }) => message.role === "user",
+  );
+  const taskPrompt = JSON.stringify(body.messages[lastUser]).includes("CODEY_TASKS");
+  const taskCount = body.messages
+    .slice(lastUser + 1)
+    .filter((message: { role: string }) => message.role === "tool").length;
   const send = (delta: Record<string, unknown>, finish_reason: string | null) => {
     res.write(
       `data: ${JSON.stringify({
@@ -65,6 +84,33 @@ const server = NodeHttp.createServer(async (req, res) => {
     );
   };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (taskPrompt && taskCount < taskPlans.length) {
+    NodeAssert.ok(
+      body.tools.some(
+        (tool: { function: { name: string } }) => tool.function.name === "update_plan",
+      ),
+    );
+    send(
+      {
+        role: "assistant",
+        tool_calls: [
+          {
+            index: 0,
+            id: `task-${requests.length}`,
+            type: "function",
+            function: {
+              name: "update_plan",
+              arguments: JSON.stringify({ plan: taskPlans[taskCount] }),
+            },
+          },
+        ],
+      },
+      null,
+    );
+    send({}, "tool_calls");
+    res.end("data: [DONE]\n\n");
+    return;
+  }
   if (tryWrite || tryBash) {
     send(
       {
@@ -182,16 +228,26 @@ const program = Effect.gen(function* () {
     text: string,
     cancel = false,
     expectApproval = false,
+    turnPolicy: Parameters<typeof runtime.startTurn>[0]["runtimePolicy"] = policy,
   ) {
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
+    const plans: Array<{ id: string; steps: readonly string[] }> = [];
+    const items: Array<{ id: string; planId: string }> = [];
     const events = yield* runtime.events.pipe(
       Stream.runForEachWhile((event) =>
         Effect.gen(function* () {
           NodeAssert.equal(event.driver, "codey");
           if (event.type === "provider_turn.updated") providerTurnId = event.providerTurn.id;
+          if (event.type === "plan.updated" && event.plan.kind === "todo_list") {
+            plans.push({ id: event.plan.id, steps: event.plan.steps.map((step) => step.status) });
+          }
+          if (event.type === "turn_item.updated" && event.turnItem.type === "todo_list") {
+            items.push({ id: event.turnItem.id, planId: event.turnItem.planId });
+            NodeAssert.equal(event.turnItem.providerTurnId, providerTurnId);
+          }
           if (
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
@@ -239,6 +295,18 @@ const program = Effect.gen(function* () {
             return false;
           }
           NodeAssert.ok(visible);
+          if (text.includes("CODEY_TASKS")) {
+            NodeAssert.deepEqual(
+              plans.map((plan) => plan.steps),
+              [["running", "pending"], ["completed", "running"], []],
+            );
+            NodeAssert.equal(items.length, 3);
+            NodeAssert.equal(new Set(plans.map((plan) => plan.id)).size, 1);
+            NodeAssert.equal(new Set(items.map((item) => item.id)).size, 1);
+            NodeAssert.ok(items.every((item) => item.planId === plans[0]?.id));
+          } else {
+            NodeAssert.deepEqual(plans, []);
+          }
           NodeAssert.equal(event.status, cancel ? "interrupted" : "completed");
           return false;
         }),
@@ -256,8 +324,8 @@ const program = Effect.gen(function* () {
         projectId: ProjectId.make("codey-fixture-project"),
         providerInstanceId: instanceId,
         modelSelection: selection,
-        runtimeMode: policy.runtimeMode,
-        interactionMode: policy.interactionMode,
+        runtimeMode: turnPolicy.runtimeMode,
+        interactionMode: turnPolicy.interactionMode,
         branch: null,
         worktreePath: null,
         activeProviderThreadId: null,
@@ -286,7 +354,7 @@ const program = Effect.gen(function* () {
         creationSource: "web",
       },
       modelSelection: selection,
-      runtimePolicy: policy,
+      runtimePolicy: turnPolicy,
     });
     yield* Fiber.join(events);
   });
@@ -314,8 +382,9 @@ const program = Effect.gen(function* () {
         ),
       );
       yield* turn(runtime, thread, 1, "CODEY_FIRST");
-      yield* turn(runtime, thread, 2, "CODEY_WRITE", false, !native);
-      yield* turn(runtime, thread, 3, "CODEY_BASH", false, !native);
+      if (verifyTasks && native) yield* turn(runtime, thread, 2, "CODEY_TASKS");
+      yield* turn(runtime, thread, 3, "CODEY_WRITE", false, !native);
+      yield* turn(runtime, thread, 4, "CODEY_BASH", false, !native);
       return thread;
     }),
   );
@@ -347,8 +416,9 @@ const program = Effect.gen(function* () {
       });
       const thread = yield* runtime.resumeThread({ providerThread: saved });
       NodeAssert.equal(thread.nativeThreadRef?.nativeId, sessionPath);
-      yield* turn(runtime, thread, 4, "CODEY_RESUMED");
-      yield* turn(runtime, thread, 5, "CODEY_CANCEL", true);
+      yield* turn(runtime, thread, 5, "CODEY_RESUMED");
+      if (verifyTasks && native) yield* turn(runtime, thread, 6, "CODEY_TASKS after resume");
+      yield* turn(runtime, thread, 7, "CODEY_CANCEL", true);
     }),
   );
   NodeAssert.ok(
@@ -360,6 +430,27 @@ const program = Effect.gen(function* () {
   );
   NodeAssert.equal(requests[0]?.model, "codey-only");
   NodeAssert.equal(requests[0]?.reasoning_effort, "high");
+
+  if (verifyTasks) {
+    const supervised = { ...policy, runtimeMode: "approval-required" } as const;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* instance.orchestrationAdapter.openSession({
+          ...opening,
+          runtimePolicy: supervised,
+        });
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy: supervised,
+        });
+        yield* turn(runtime, thread, 8, "CODEY_TASKS in Supervised", false, false, supervised);
+      }),
+    );
+    console.log(
+      `PASS: Y3 TodoList receives complete snapshots, clearing and isolated turns in ${native ? "native Codey Auto and " : ""}Codey Supervised.`,
+    );
+  }
 
   const pi = yield* PiDriver.create({
     ...driverOptions,

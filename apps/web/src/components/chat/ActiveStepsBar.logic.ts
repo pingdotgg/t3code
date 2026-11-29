@@ -1,8 +1,9 @@
 import type { OrchestrationV2ProjectedTurnItem, RunId } from "@t3tools/contracts";
 
 type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
+type TodoList = Extract<TurnItem, { type: "todo_list" }>;
 type StepItem =
-  | Pick<Extract<TurnItem, { type: "todo_list" }>, "type" | "id" | "runId" | "steps">
+  | (Pick<TodoList, "type" | "id" | "runId" | "steps"> & Partial<Pick<TodoList, "nativeItemRef">>)
   | { readonly type: Exclude<TurnItem["type"], "todo_list"> };
 
 export function deriveActiveSteps(
@@ -10,9 +11,18 @@ export function deriveActiveSteps(
   workingRunId: RunId | null,
 ) {
   const item = entries.findLast(
-    ({ item }) => item.type === "todo_list" && item.steps.length > 0,
+    ({ item }) =>
+      item.type === "todo_list" &&
+      (item.steps.length > 0 || item.nativeItemRef?.driver === "codey"),
   )?.item;
-  if (item?.type !== "todo_list") return null;
+  if (item?.type !== "todo_list" || item.steps.length === 0) return null;
+  if (
+    item.nativeItemRef?.driver === "codey" &&
+    workingRunId !== null &&
+    item.runId !== workingRunId
+  ) {
+    return null;
+  }
   const { steps } = item;
   const total = steps.length;
   const completedCount = steps.filter((step) => step.status === "completed").length;

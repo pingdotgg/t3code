@@ -1,4 +1,4 @@
-import { RunId, TurnItemId } from "@t3tools/contracts";
+import { ProviderDriverKind, RunId, TurnItemId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { deriveActiveSteps } from "./ActiveStepsBar.logic";
 
@@ -6,6 +6,11 @@ const runId = RunId.make("run");
 const completed = { id: "1", text: "Inspect", status: "completed" } as const;
 const pending = { id: "2", text: "Update", status: "pending" } as const;
 const running = { id: "3", text: "Verify", status: "running" } as const;
+const codey = {
+  driver: ProviderDriverKind.make("codey"),
+  nativeId: "task-list:turn",
+  strength: "strong",
+} as const;
 
 it("uses the last non-empty checklist and prefers a running step over a pending one", () => {
   const entries = [
@@ -41,4 +46,27 @@ it("hides a finished checklist unless its own run is still working", () => {
     currentNumber: 1,
     isWorking: true,
   });
+});
+
+it("uses the persisted Codey snapshot and hides it on clear or a newer active run", () => {
+  const active = {
+    type: "todo_list",
+    id: TurnItemId.make("codey"),
+    runId,
+    nativeItemRef: codey,
+    steps: [completed, running],
+  } as const;
+  expect(deriveActiveSteps([{ item: active }], null)?.activeStep).toEqual(running);
+  expect(deriveActiveSteps([{ item: active }], RunId.make("next-active-run"))).toBeNull();
+  expect(
+    deriveActiveSteps(
+      [
+        { item: active },
+        {
+          item: { ...active, id: TurnItemId.make("clear"), steps: [] },
+        },
+      ],
+      null,
+    ),
+  ).toBeNull();
 });
