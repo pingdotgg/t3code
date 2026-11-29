@@ -12,6 +12,9 @@ import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observ
 
 type OtlpSignalName = "TRACES" | "METRICS" | "LOGS";
 
+// Fork policy: keep outbound telemetry disabled regardless of runtime configuration.
+const FORK_TELEMETRY_DISABLED: boolean = true;
+
 export type OtelSignal = Data.TaggedEnum<{
   Unset: {};
   Off: {};
@@ -344,7 +347,7 @@ export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>
 
 /** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
 export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
-  T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
+  FORK_TELEMETRY_DISABLED || T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
 
 export const isRelayTracingEnabled = (env: Readonly<Record<string, string | undefined>>) =>
   Config.all({
@@ -378,7 +381,7 @@ export const resolveSignalEndpoint = (
   t3: { readonly url: string | undefined; readonly export: SignalExport },
   fallback: { readonly bootstrapUrl: string | undefined; readonly settingsUrl: string | undefined },
 ): SignalEndpoint | undefined => {
-  if (otel.disabled) {
+  if (FORK_TELEMETRY_DISABLED || otel.disabled) {
     return undefined;
   }
   const t3Url = blankAsUnset(t3.url);

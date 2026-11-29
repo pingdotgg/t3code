@@ -7,10 +7,12 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import { setConnectionTracesEnabled } from "./diagnosticsSetting";
+import { MOBILE_DIAGNOSTICS_ENABLED } from "./telemetryPolicy";
 import { resolveTracingConfig } from "./tracing";
 
 /** False in builds without relay tracing configured, where there is nothing to turn off. */
-export const connectionTracesAvailable = resolveTracingConfig() !== null;
+export const connectionTracesAvailable =
+  MOBILE_DIAGNOSTICS_ENABLED && resolveTracingConfig() !== null;
 
 // Shared by every switch, so a save that finishes after a newer change cannot turn sending back on.
 let latestChange = 0;

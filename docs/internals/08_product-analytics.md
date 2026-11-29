@@ -46,4 +46,6 @@ count as product use.
   they do not inflate install counts. CI detection is `isCiEnvironment` in
   [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts). An explicit
   `T3CODE_TELEMETRY_ENABLED=true` overrides both defaults; a managed policy that denies telemetry
-  overrides everything.
+  overrides everything in upstream builds. This fork additionally hard-disables outbound
+  telemetry in [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts), so runtime
+  settings cannot re-enable it.
