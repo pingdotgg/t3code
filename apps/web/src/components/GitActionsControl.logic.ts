@@ -669,7 +669,7 @@ export function resolveChangesTotals(
       insertions,
       deletions,
       baseRef: branchPreview.baseRef,
-      breakdown: summarizeChangedFiles(branchPreview.files),
+      breakdown: summarizeChangedFiles(branchPreview.files, true),
     };
   }
   if (!status) return null;
@@ -693,6 +693,7 @@ export function resolveChangesTotals(
               additions: file.insertions,
               deletions: file.deletions,
             })),
+            true,
           )
         : null,
   };

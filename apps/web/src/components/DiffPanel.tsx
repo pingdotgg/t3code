@@ -50,7 +50,7 @@ import {
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isTestGitChangedFile as isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";

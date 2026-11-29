@@ -4,5 +4,5 @@ import type { ProviderFileStats } from "@t3tools/source-control-core/server/Pull
 
 export function toChangeBreakdown(stats: ProviderFileStats): PullRequestChangeBreakdown {
   if (stats.truncated) return null;
-  return summarizeChangedFiles(stats.files);
+  return summarizeChangedFiles(stats.files, true);
 }

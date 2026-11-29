@@ -36,6 +36,15 @@ describe("mobile PR test file filter", () => {
     expect(parsed.files).toHaveLength(4);
   });
 
+  it("keeps a root file with a literal backslash visible when tests are hidden", () => {
+    const quoted = '"a/test\\\\widget.ts" "b/test\\\\widget.ts"';
+    const literal = `diff --git ${quoted}\n--- "a/test\\\\widget.ts"\n+++ "b/test\\\\widget.ts"\n@@ -1 +1 @@\n-old\n+new\n`;
+    const parsed = buildReviewParsedDiff(`${literal}\n${patch("test/widget.ts")}`, "pr");
+    const visible = filterPullRequestTestFiles(parsed, true);
+    if (visible.kind !== "files") throw new Error("Expected files");
+    expect(visible.files.map((file) => file.path)).toEqual(["test\\widget.ts"]);
+  });
+
   it("keeps a guide's target test file visible without exposing other hidden tests", () => {
     const parsed = buildReviewParsedDiff(
       ["src/first.test.ts", "src/app.ts", "src/second.test.ts"].map(patch).join("\n"),

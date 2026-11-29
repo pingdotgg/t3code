@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile } from "./changedFileKind.ts";
+import { classifyChangedFile, summarizeChangedFiles } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
@@ -25,6 +25,7 @@ describe("classifyChangedFile", () => {
     ["src/Button.stories.svelte", "tests"],
     ["src/Button.stories.mdx", "tests"],
     ["src\\Button.STORIES.TSX", "tests"],
+    ["src\\__tests__\\app.ts", "tests"],
     ["src/Button.stories.generated.ts", "generated"],
     ["__mocks__/Button.stories.tsx", "mocks"],
     ["src/stories.ts", "code"],
@@ -36,5 +37,18 @@ describe("classifyChangedFile", () => {
     ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
+  });
+});
+
+describe("Git path separators", () => {
+  it("treats a literal backslash in a Git filename as part of the name", () => {
+    expect(classifyChangedFile("test\\widget.ts", true)).toBe("code");
+    expect(classifyChangedFile("test/widget.ts", true)).toBe("tests");
+    expect(
+      summarizeChangedFiles([{ path: "test\\widget.ts", additions: 2, deletions: 1 }], true),
+    ).toMatchObject({
+      code: { additions: 2, deletions: 1 },
+      tests: { additions: 0, deletions: 0 },
+    });
   });
 });
