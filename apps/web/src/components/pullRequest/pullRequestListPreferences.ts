@@ -44,8 +44,11 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
   state: "open",
 } as const satisfies PullRequestListPreferences;
 
-const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
-const bounded = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+const TEXT_MAX = 200;
+const LABELS_MAX = 10;
+const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+const bounded = (value: string) =>
+  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,
@@ -57,7 +60,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
   review: PullRequestListFilters.fields.review,
   checks: PullRequestListFilters.fields.checks,
   author: Schema.optional(BoundedPreference),
-  labels: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(10))),
+  labels: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   sort: Schema.optional(PullRequestListSort),
 });
 
@@ -87,7 +90,7 @@ export function pullRequestListPreferences(
     ...(search.review ? { review: search.review } : {}),
     ...(search.checks ? { checks: search.checks } : {}),
     ...(search.author ? { author: bounded(search.author) } : {}),
-    ...(search.labels?.length ? { labels: search.labels.slice(0, 10).map(bounded) } : {}),
+    ...(search.labels?.length ? { labels: search.labels.slice(0, LABELS_MAX).map(bounded) } : {}),
     ...(search.sort && search.sort !== "ready" ? { sort: search.sort } : {}),
   };
 }

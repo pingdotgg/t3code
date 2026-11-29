@@ -35,8 +35,11 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 
 const STORAGE_KEY = "t3.issues.preferences";
 
-const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
-const bounded = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+const TEXT_MAX = 200;
+const LABELS_MAX = 20;
+const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+const bounded = (value: string) =>
+  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -47,7 +50,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   ),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
-  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(20))),
+  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
 });
@@ -78,7 +81,7 @@ export function issueListPreferences(search: {
       : {}),
     ...(search.host ? { host: bounded(search.host) } : {}),
     ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label?.length ? { label: search.label.slice(0, 20).map(bounded) } : {}),
+    ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
