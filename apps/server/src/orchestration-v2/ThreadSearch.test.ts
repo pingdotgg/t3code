@@ -994,6 +994,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const project = ProjectId.make("project:egret");
       const bracketed = ThreadId.make("thread:egret-bracketed");
       const parenthesised = ThreadId.make("thread:egret-parenthesised");
+      const escaped = ThreadId.make("thread:egret-escaped");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -1011,13 +1012,24 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             "See [Egret](https://en.wikipedia.org/wiki/Egret_(bird)) today",
           ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "egret-escaped",
+            "user",
+            "Open [Shoebill](https://egret.dev/a\\(bird) now",
+          ),
         ],
         projections.apply,
         { discard: true },
       );
-      // Both threads show only the link text, so neither address can be found.
+      // Each thread shows only the link text, so no address can be found.
       assert.deepEqual((yield* search.search({ query: "egret.dev" })).matches, []);
       assert.deepEqual((yield* search.search({ query: "bird" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "shoebill" })).matches.map((match) => match.snippet),
+        ["Open Shoebill now"],
+      );
       const { matches } = yield* search.search({ query: "egret" });
       assert.sameDeepMembers(
         matches.map((match) => [match.threadId, match.snippet]),
