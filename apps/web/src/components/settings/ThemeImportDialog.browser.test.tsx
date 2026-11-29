@@ -250,6 +250,56 @@ it.each(["Update existing", "Keep both"])(
   },
 );
 
+it("does not name a kept batch copy after an earlier single file", async () => {
+  using _themes = isolateThemes();
+  installCustomTheme(parseThemeFile(theme("Dusk")));
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, themeFile("Unrelated"));
+  await expect.element(page.getByText("Unrelated.json")).toBeVisible();
+  await userEvent.upload(input, [themeFile("Dawn"), themeFile("Dusk", "#f97316")]);
+  await expect.element(page.getByText("Already installed")).toBeVisible();
+  await page.getByRole("button", { name: "Keep both" }).click();
+
+  expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Dusk", "Dawn", "Dusk (1)"]);
+});
+
+it("names a kept copy after the loaded file when a later batch fails", async () => {
+  using _themes = isolateThemes();
+  installCustomTheme(parseThemeFile(theme("Dusk")));
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const alias = new File([JSON.stringify(theme("Dusk", "#f97316"))], "Alias.json", {
+    type: "application/json",
+  });
+  await userEvent.upload(input, alias);
+  await expect.element(page.getByText("Alias.json")).toBeVisible();
+  await userEvent.upload(input, [
+    new File(["{"], "a.json", { type: "application/json" }),
+    new File(["{"], "b.json", { type: "application/json" }),
+  ]);
+  await expect.element(page.getByText(/^a\.json:/)).toBeVisible();
+  await expect.element(page.getByText("Alias.json")).toBeVisible();
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  await page.getByRole("button", { name: "Keep both" }).click();
+
+  expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Dusk", "Alias"]);
+});
+
 function isolateThemes() {
   const previous = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
   localStorage.removeItem(CUSTOM_THEMES_STORAGE_KEY);
