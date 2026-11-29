@@ -361,6 +361,8 @@ export function groupIssueRows(
       readonly tracker?: IssueTrackerKind | undefined;
       readonly state?: IssueState | undefined;
       readonly assignee?: IssueActor | null | undefined;
+      /** A project group's workspace, named when two groups would otherwise read the same. */
+      readonly workspace?: string | undefined;
       readonly rows: EnvironmentIssueEntry[];
     }
   >();
@@ -387,6 +389,7 @@ export function groupIssueRows(
           label: knownName ?? row.scope,
           ...(distinctName ? { sublabel: row.scope } : {}),
           tracker: row.tracker,
+          workspace: row.workspace ?? (workspace || undefined),
           rows: [row],
         });
       }
@@ -428,6 +431,24 @@ export function groupIssueRows(
   }
 
   const ordered = [...groups.values()];
+  if (groupBy === "project") {
+    // Two workspaces' `Engineering · ENG` would read the same; name the workspace on both.
+    const heading = (group: (typeof ordered)[number]) =>
+      `${group.tracker}\u0000${group.label.toLowerCase()}\u0000${group.sublabel?.toLowerCase() ?? ""}`;
+    const counts = new Map<string, number>();
+    for (const group of ordered) counts.set(heading(group), (counts.get(heading(group)) ?? 0) + 1);
+    return ordered.map((group) =>
+      (counts.get(heading(group)) ?? 0) > 1 && group.workspace !== undefined
+        ? {
+            ...group,
+            sublabel:
+              group.sublabel === undefined
+                ? group.workspace
+                : `${group.sublabel} · ${group.workspace}`,
+          }
+        : group,
+    );
+  }
   if (groupBy === "status") {
     return [...ordered].sort(
       (left, right) => statusGroupRank(left.state!) - statusGroupRank(right.state!),

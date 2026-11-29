@@ -398,6 +398,17 @@ export function IssuesPage() {
       );
     }
     if (scopeTrackers.length === 1) return scopeTrackers[0] ?? null;
+    // Remembered picks keep their picker, so they can be seen and cleared once another tracker
+    // also offers projects.
+    if (search.scopes !== undefined && search.scopes.length > 0) {
+      const picked = search.scopes;
+      const owners = scopeTrackers.filter((tracker) =>
+        (tracker.availableScopes ?? []).some((scope) =>
+          issueScopeSelected(picked, scope.key, scope.workspace),
+        ),
+      );
+      if (owners.length === 1) return owners[0] ?? null;
+    }
     if ((search.scopes?.length ?? 0) > 0 && standaloneFallbackTrackers.length === 1) {
       return standaloneFallbackTrackers[0] ?? null;
     }
@@ -794,7 +805,9 @@ export function IssuesPage() {
               ))}
             </Fragment>
           ))}
-          {rowGroups.length === 0 && groups.some((group) => group.tracker.configured) ? (
+          {rowGroups.length === 0 &&
+          groups.some((group) => group.tracker.configured) &&
+          groups.every((group) => group.errors.length === 0) ? (
             <p className="px-3 text-sm text-muted-foreground">
               {debouncedQuery ? (
                 <T>Nothing matches that.</T>

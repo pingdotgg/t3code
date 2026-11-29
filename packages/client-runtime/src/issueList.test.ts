@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   continueIssuePage,
   createIssuePageRereader,
+  groupIssueRows,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
@@ -354,6 +355,52 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.url)).toEqual([
       "https://linear.app/acme/issue/ENG-1",
       "https://linear.app/globex/issue/ENG-1",
+    ]);
+  });
+});
+
+describe("groupIssueRows", () => {
+  it("names the workspace when two workspaces' projects would share a heading", () => {
+    const linear = "linear" as IssueTrackerKind;
+    const tracker: IssueTrackerSummary = {
+      tracker: linear,
+      host: "linear.app",
+      projectCount: 2,
+      capabilities: null,
+      configured: true,
+      detail: null,
+      availableScopes: [
+        { key: "ENG", name: "Engineering", workspace: "acme" },
+        { key: "ENG", name: "Engineering", workspace: "globex" },
+        { key: "OPS", name: "Operations", workspace: "acme" },
+      ],
+    };
+    const row = (key: string, scope: string, workspace: string) => ({
+      ...entry({ key }),
+      tracker: linear,
+      host: "linear.app",
+      scope,
+      workspace,
+      url: `https://linear.app/${workspace}/issue/${key}`,
+      environmentId,
+    });
+    const groups = groupIssueRows(
+      [
+        {
+          tracker,
+          rows: [
+            row("ENG-1", "ENG", "acme"),
+            row("ENG-2", "ENG", "globex"),
+            row("OPS-1", "OPS", "acme"),
+          ],
+        },
+      ],
+      "project",
+    );
+    expect(groups.map((group) => [group.label, group.sublabel])).toEqual([
+      ["Engineering", "ENG · acme"],
+      ["Engineering", "ENG · globex"],
+      ["Operations", "OPS"],
     ]);
   });
 });
