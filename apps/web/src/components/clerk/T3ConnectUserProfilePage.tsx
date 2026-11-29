@@ -30,15 +30,22 @@ import {
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
 
-const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-function linkedAtLabel(value: string, resolve: MessageResolver): string {
+function linkedAtLabel(
+  value: string,
+  locale: string | undefined,
+  resolve: MessageResolver,
+): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
-    : resolve(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
+    : resolve(
+        msg("Linked {date}", {
+          date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt),
+        }),
+      );
 }
 
 function endpointLabel(
@@ -60,6 +67,7 @@ function T3ConnectEnvironmentRow(props: {
   const { environment } = props;
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
@@ -71,7 +79,7 @@ function T3ConnectEnvironmentRow(props: {
                 <TooltipTrigger render={<span tabIndex={0} />}>
                   {endpointLabel(environment, m)}
                 </TooltipTrigger>
-                <TooltipPopup>{linkedAtLabel(environment.linkedAt, m)}</TooltipPopup>
+                <TooltipPopup>{linkedAtLabel(environment.linkedAt, locale, m)}</TooltipPopup>
               </Tooltip>
             </p>
           </div>

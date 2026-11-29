@@ -505,8 +505,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.projectedItem
       : undefined;
   // Check the body before offering a disclosure, including for non-projected entries.
+  // A file search details only what its inspector shows; its text body repeats the row label.
   const expandedBody =
-    (expanded || !inspectedItem) && !isReasoning
+    (expanded || !inspectedItem) &&
+    !isReasoning &&
+    workEntry.projectedItem?.item.type !== "file_search"
       ? plainOutput !== undefined
         ? plainOutput
         : buildToolCallExpandedBody(
