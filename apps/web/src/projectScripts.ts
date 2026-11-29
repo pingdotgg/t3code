@@ -2,15 +2,20 @@ import {
   MAX_SCRIPT_ID_LENGTH,
   SCRIPT_RUN_COMMAND_PATTERN,
   type KeybindingCommand,
+  type ProjectAction,
   type ProjectId,
+  type ProjectPromptAction,
   type ProjectScript,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  type T3ProjectFileAction,
 } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
-export interface ProjectScriptInput {
+interface ProjectScriptInput {
   readonly name: ProjectScript["name"];
   readonly command: ProjectScript["command"];
   readonly icon: ProjectScript["icon"];
@@ -22,7 +27,18 @@ export interface ProjectScriptInput {
   readonly autoOpenPreview: boolean;
 }
 
-export function buildProjectScript(id: string, input: ProjectScriptInput): ProjectScript {
+export type ProjectActionInput = ProjectScriptInput | Omit<ProjectPromptAction, "id">;
+
+export function buildProjectScript(id: string, input: ProjectActionInput): ProjectAction {
+  if ("prompt" in input) {
+    return {
+      id,
+      name: input.name,
+      prompt: input.prompt,
+      icon: input.icon,
+      ...(input.insertOnly ? { insertOnly: true } : {}),
+    };
+  }
   return {
     id,
     name: input.name,
@@ -42,9 +58,10 @@ export function buildProjectScript(id: string, input: ProjectScriptInput): Proje
 }
 
 export function releaseClaimedRoles(
-  script: ProjectScript,
-  saved: ProjectScriptInput,
-): ProjectScript {
+  script: ProjectAction,
+  saved: ProjectActionInput,
+): ProjectAction {
+  if ("prompt" in script || "prompt" in saved) return script;
   const releaseSetup = saved.runOnWorktreeCreate && script.runOnWorktreeCreate;
   const releaseSettle = saved.runOnSettle && script.runOnSettle === true;
   if (!releaseSetup && !releaseSettle) return script;
@@ -86,14 +103,16 @@ export function projectScriptIdFromCommand(command: string): string | null {
 
 /** Shortcuts are keyed by script id per environment, so new ids must avoid every project's. */
 export function projectScriptIdsInEnvironment(
-  settings: UnifiedSettings,
+  settings: ServerSettings,
   environmentProjects: ReadonlyArray<{ id: ProjectId; scripts: readonly ProjectScript[] }>,
 ): string[] {
   return [
     ...settings.defaultProjectScripts,
-    ...Object.values(settings.projectSettingsOverrides).flatMap(
-      (entry) => entry.defaultProjectScripts ?? [],
-    ),
+    ...(settings.defaultProjectPrompts ?? []),
+    ...Object.values(settings.projectSettingsOverrides).flatMap((entry) => [
+      ...(entry.defaultProjectScripts ?? []),
+      ...(entry.defaultProjectPrompts ?? []),
+    ]),
     ...environmentProjects.flatMap((project) => resolveProjectScripts(settings, project)),
   ].map((script) => script.id);
 }
@@ -119,7 +138,97 @@ export function nextProjectScriptId(name: string, existingIds: Iterable<string>)
   return `${baseId}-${Date.now()}`.slice(0, MAX_SCRIPT_ID_LENGTH);
 }
 
-export function primaryProjectScript(scripts: ReadonlyArray<ProjectScript>): ProjectScript | null {
+export function primaryProjectScript(actions: readonly ProjectAction[]): ProjectAction | null {
+  const scripts = actions.filter((action) => "command" in action);
   const regular = scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle);
-  return regular ?? scripts.find((script) => !script.runOnSettle) ?? null;
+  return (
+    regular ??
+    scripts.find((script) => !script.runOnSettle) ??
+    actions.find((action) => "prompt" in action) ??
+    null
+  );
+}
+
+export function projectActionInput(
+  action: T3ProjectFileAction | ProjectAction,
+): ProjectActionInput {
+  const shared = { name: action.name, icon: action.icon ?? "play" } as const;
+  return "prompt" in action
+    ? { ...shared, prompt: action.prompt, insertOnly: action.insertOnly ?? false }
+    : {
+        ...shared,
+        command: action.command,
+        runOnWorktreeCreate: action.runOnWorktreeCreate ?? false,
+        waitForSetup: action.runOnWorktreeCreate === true && action.async === false,
+        runOnSettle: action.runOnSettle ?? false,
+        stopOnSettle: action.stopOnSettle ?? false,
+        previewUrl: action.previewUrl ?? null,
+        autoOpenPreview: Boolean(action.previewUrl && action.autoOpenPreview),
+      };
+}
+
+export function importableProjectActions(
+  actions: readonly ProjectAction[],
+  declared: readonly T3ProjectFileAction[],
+  supportsPrompts: boolean,
+): readonly T3ProjectFileAction[] {
+  return declared.filter(
+    (entry) =>
+      (supportsPrompts || "command" in entry) &&
+      !actions.some(
+        (action) =>
+          action.name.toLowerCase() === entry.name.toLowerCase() ||
+          ("prompt" in action
+            ? "prompt" in entry && action.prompt === entry.prompt
+            : "command" in entry && action.command === entry.command),
+      ),
+  );
+}
+
+export function projectActionsSettingsPatch(input: {
+  settings: ServerSettings;
+  projectId?: ProjectId;
+  current: readonly ProjectAction[];
+  next: readonly ProjectAction[] | null;
+  legacyProjectSettings?: boolean;
+}): ServerSettingsPatch {
+  const { settings, projectId, current, next } = input;
+  if (next === null) {
+    if (!projectId) {
+      return {
+        defaultProjectScripts: [],
+        ...(settings.defaultProjectPrompts === undefined ? {} : { defaultProjectPrompts: [] }),
+      };
+    }
+    return {
+      projectSettingsOverrides: {
+        [projectId]: clearProjectSettingsOverrides(settings, projectId, [
+          "defaultProjectScripts",
+          "defaultProjectPrompts",
+        ]),
+      },
+    };
+  }
+
+  const scripts = next.filter((action) => "command" in action);
+  const prompts = next.filter((action) => "prompt" in action);
+  const previousScripts = current.filter((action) => "command" in action);
+  const previousPrompts = current.filter((action) => "prompt" in action);
+  const fields = {
+    ...(sameActions(previousScripts, scripts) ? {} : { defaultProjectScripts: scripts }),
+    ...(sameActions(previousPrompts, prompts) ? {} : { defaultProjectPrompts: prompts }),
+  };
+  if (!projectId || Object.keys(fields).length === 0) return fields;
+  if (input.legacyProjectSettings) return { projectScriptOverrides: { [projectId]: scripts } };
+  return {
+    projectSettingsOverrides: {
+      [projectId]: { ...settings.projectSettingsOverrides[projectId], ...fields },
+    },
+  };
+}
+
+function sameActions(previous: readonly ProjectAction[], next: readonly ProjectAction[]): boolean {
+  return (
+    previous.length === next.length && previous.every((action, index) => action === next[index])
+  );
 }

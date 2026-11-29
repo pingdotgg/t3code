@@ -131,7 +131,12 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import type { ProjectPromptAction } from "@t3tools/contracts";
+import {
+  projectScriptCwd,
+  resolveProjectActions,
+  resolveProjectScripts,
+} from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -227,6 +232,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
+import { subscribeProjectActions } from "~/projectActionBus";
 import { newMessageId } from "~/lib/utils";
 import {
   isInSideChatPane,
@@ -1236,6 +1242,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject ?? undefined,
   );
   const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
+  const activeProjectActions = activeProject ? resolveProjectActions(settings, activeProject) : [];
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
@@ -2097,6 +2104,36 @@ export default function ChatView(props: ChatViewProps) {
     setTerminalUiLaunchContext,
     setThreadError,
   });
+  const runProjectPrompt = (action: ProjectPromptAction) => {
+    if (
+      !activeProject ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      currentRouteThreadKeyRef.current !== routeThreadKey
+    )
+      return;
+    if (sendInFlightRef.current || composerRef.current?.runProjectPrompt(action) !== true) {
+      toastManager.add({
+        type: "info",
+        title: gt("Could not use prompt action"),
+        description: gt("Finish the current composer action, then try again."),
+      });
+    }
+  };
+  const runProjectPromptStable = useStableCallback(runProjectPrompt);
+  const runPaletteProjectAction = useStableCallback((id: string, kind: "prompt" | "command") => {
+    if (kind === "prompt") {
+      const action = activeProjectActions.find((entry) => "prompt" in entry && entry.id === id);
+      if (action && "prompt" in action) runProjectPrompt(action);
+    } else {
+      const script = activeProjectScripts.find((entry) => entry.id === id);
+      if (script) void runProjectScriptStable(script);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes a palette action to the composer and terminal of the selected chat
+  useEffect(() => {
+    if (embedded || backgroundThread) return;
+    return subscribeProjectActions(routeThreadKey, runPaletteProjectAction);
+  }, [embedded, backgroundThread, routeThreadKey, runPaletteProjectAction]);
   const {
     saveProjectScript: saveProjectScriptStable,
     updateProjectScript: updateProjectScriptStable,
@@ -2104,7 +2141,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useProjectScriptEditing({
     environmentId,
     project: activeProject,
-    scripts: activeProjectScripts,
+    scripts: activeProjectActions,
     settings,
   });
   const canOperatePreview = useEnvironmentScope(
@@ -3013,9 +3050,22 @@ export default function ChatView(props: ChatViewProps) {
     },
     fallback: (command) => {
       const scriptId = projectScriptIdFromCommand(command);
-      if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
-      const script = activeProjectScripts.find((entry) => entry.id === scriptId);
-      return script ? () => void runProjectScriptStable(script) : undefined;
+      if (!scriptId || !activeProject) return undefined;
+      const action = activeProjectActions.find((entry) => entry.id === scriptId);
+      if (!action) return undefined;
+      if (
+        activeProjectActions.some(
+          (entry) => entry.id === scriptId && "prompt" in entry !== "prompt" in action,
+        )
+      )
+        return undefined;
+      if ("prompt" in action) {
+        if (!canOperateThread) return undefined;
+        return ({ event }) => {
+          if (!event.repeat) runProjectPromptStable(action);
+        };
+      }
+      return canOperateTerminal ? () => void runProjectScriptStable(action) : undefined;
     },
   });
 
@@ -4180,7 +4230,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={activeProject ? activeProjectActions : undefined}
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }
@@ -4227,7 +4277,8 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onComposerFocusRequest={scheduleComposerFocusStable}
                   {...(isGitRepo ? { onOpenChanges: openChangesFromThreadPanelStable } : {})}
-                  onRunProjectScript={runProjectScriptStable}
+                  onRunProjectScript={canOperateTerminal ? runProjectScriptStable : undefined}
+                  onRunProjectPrompt={canOperateThread ? runProjectPromptStable : undefined}
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}

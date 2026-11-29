@@ -601,6 +601,39 @@ describe("serverSettings helpers", () => {
     });
   });
 
+  it("keeps prompt overrides through legacy writes and clears them on explicit reset", () => {
+    const projectId = ProjectId.make("project-a");
+    const prompts = [
+      { id: "review", name: "Review", prompt: "Review the diff.", icon: "play" },
+    ] as const;
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true, defaultProjectPrompts: prompts },
+      },
+    };
+    const edited = applyServerSettingsPatch(current, {
+      projectSettingsOverrides: { [projectId]: { defaultAutoPull: false } },
+    });
+    expect(edited.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: false,
+      defaultProjectPrompts: prompts,
+    });
+    const legacyReset = applyServerSettingsPatch(edited, {
+      projectSettingsOverrides: { [projectId]: null },
+    });
+    expect(legacyReset.projectSettingsOverrides[projectId]).toEqual({
+      defaultProjectPrompts: prompts,
+    });
+    const explicitReset = applyServerSettingsPatch(
+      legacyReset,
+      decodeServerSettingsPatch({
+        projectSettingsOverrides: { [projectId]: { defaultProjectPrompts: null } },
+      }),
+    );
+    expect(explicitReset.projectSettingsOverrides[projectId]).toBeUndefined();
+  });
+
   // regression: #18334 a newer client must still see this server drop a key it does not know
   it("drops an override key this server does not know from a patch and keeps one it stored", () => {
     const projectId = ProjectId.make("project-a");

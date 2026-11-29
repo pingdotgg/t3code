@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Ejecutar ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Acciones del proyecto",
   "4951ced799fd3053": "Añadir acción del proyecto…",
   "58ed621df434a204": "Acciones de scripts",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Eliminar acción",
   "84435bd5cb8cfac0": "Editar acción",
   "2d1f6668f713dca9": "Añadir acción",
-  "da1b3bc9635dcdc8": "Las acciones son comandos del proyecto que puedes ejecutar desde la barra superior o con atajos de teclado.",
   "4614a422f1430cd7": "Nombre",
   "d3502e7db0cdb998": "Atajo de teclado",
   "86f71ac04d41f95e": [
@@ -8901,7 +8892,6 @@
   "0754bfbdfe21adc3": "Vista previa: buscar en la página",
   "7009e107f33abfe3": "Hilo: saltar: {n}",
   "6fed8a652201d444": "Selector de modelos: saltar: {n}",
-  "06f94d20873a36e8": "Ejecutar script: {name}",
   "03f8789fc359bc15": "Buscar atajos de teclado",
   "1d55c82866fd5242": "Condición desconocida: {condition}",
   "41a022fbed1b1d49": "Condiciones desconocidas: {conditions}",
@@ -9168,7 +9158,6 @@
   "1e0bbb3a6c4afd6c": "Limita la selección de arriba a un checkout para editar su lista. Añadir una acción aquí la añade a todos los checkouts seleccionados.",
   "8fadca1175fbcbd8": "t3.json no es válido",
   "917d2359f549794c": "Existe un t3.json en este checkout, pero no se puede analizar, así que se ignoran todas las acciones e iconos que declara. Revisa la sintaxis JSON y los valores de los iconos.",
-  "df4cf566c6d08a4b": "Importar scripts",
   "2aaeffe4fe3d29d7": "Importar de t3.json",
   "84f1752d64c3152e": "Añade las acciones que declara este checkout sin editarlas antes.",
   "3b893da0373ab50e": "Añadir acción",
@@ -12052,7 +12041,6 @@
   "4c241258fdc87942": "pull request pr revisión guiada guía recorrido beta experimental",
   "39e4c844a9d56a1d": "pull request pr revisión guiada guía resumen mantenedor",
   "f27f2e85e05f664c": "pull request pr revisión guiada guía preferencias gusto prompt personalizado",
-  "01cff0c3cb858073": "comandos scripts configuración ejecutar servidor de desarrollo checkout worktree t3.json importar",
   "756e41fd7e0b044c": "carpetas seguidas multi repo espacio de trabajo code-workspace volver a escanear añadir carpeta",
   "c349ea1db3f9e9f1": "Icono del entorno",
   "18bd7981d6c50994": "máquina glifo barra lateral mac mini studio portátil escritorio servidor nube vm",
@@ -13164,5 +13152,26 @@
   "4845d80ee1fe19a3": "Hasta que se resuelva",
   "8ecce321b138f497": "Durante 1 hora",
   "ade891d044b9530c": "Hasta mañana",
-  "c49a17fe2c9e1346": "Descartar aviso"
+  "c49a17fe2c9e1346": "Descartar aviso",
+  "1a3cc02593be7e90": "No se pudo usar la acción de prompt",
+  "35d2266350b3c9d9": "Termina la acción actual en el cuadro de mensaje y vuelve a intentarlo.",
+  "eee528ab26997c08": "Prompt del proyecto",
+  "f5b74ef77453e7e5": "Comando del proyecto",
+  "f54067c4081c96ed": "Usar {name}",
+  "f5b0220e19eb0e45": "Esta conexión no puede enviar mensajes al hilo.",
+  "05b49cc62878c5be": "Esta conexión no puede guardar acciones de prompt.",
+  "f11a2277bce29c15": "Introduce el texto del prompt.",
+  "963d3fcdb6147096": "Ejecuta la acción desde los detalles del hilo o asígnale un atajo.",
+  "1a1ec8963a816b1a": "Tipo de acción",
+  "53aa589c01f29427": "Comando",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Texto del prompt",
+  "86aacb05a562771d": "Envía el prompt al hilo actual. Si hay un borrador, lo añade para que lo revises.",
+  "fbaa79cd246cb1b8": "Revisar siempre antes de enviar",
+  "4d7e153003f5e918": "Actualiza este entorno para guardar acciones de prompt.",
+  "a2f22c48747f7316": "Se está guardando otro cambio en las acciones.",
+  "11c79b3ab65037d8": "Ejecutar acción: {name}",
+  "4d5ad985b00d923d": "Ejecuta comandos de terminal o reutiliza prompts en el chat, con atajos opcionales.",
+  "ac763bd85e7d3035": "Importar acciones",
+  "b1fc42c4f9ff86fc": "comandos scripts prompts configuración ejecutar servidor de desarrollo checkout worktree t3.json importar"
 }

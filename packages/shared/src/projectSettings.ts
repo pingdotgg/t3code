@@ -10,6 +10,7 @@ import {
   type ProjectFileBackedSettingKey,
   type ProjectId,
   type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverridePatch,
   type ProjectSettingsOverrides,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
@@ -281,11 +282,14 @@ export function clearProjectSettingsOverrides(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectId: ProjectId,
   keys: readonly ProjectScopedServerSettingKey[],
-): ProjectSettingsOverrides | null {
+): ProjectSettingsOverridePatch {
   const current = settings.projectSettingsOverrides[projectId];
   if (current === undefined) return null;
   const next = { ...current };
   for (const key of keys) delete next[key];
+  if (current.defaultProjectPrompts !== undefined && keys.includes("defaultProjectPrompts")) {
+    return { ...next, defaultProjectPrompts: null };
+  }
   return Object.keys(next).length === 0 ? null : next;
 }
 

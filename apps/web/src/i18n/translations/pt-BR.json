@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Executar ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Ações do projeto",
   "4951ced799fd3053": "Adicionar ação do projeto…",
   "58ed621df434a204": "Ações de script",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Excluir ação",
   "84435bd5cb8cfac0": "Editar ação",
   "2d1f6668f713dca9": "Adicionar ação",
-  "da1b3bc9635dcdc8": "Ações são comandos do projeto que você pode executar pela barra superior ou por atalhos de teclado.",
   "4614a422f1430cd7": "Nome",
   "d3502e7db0cdb998": "Atalho de teclado",
   "86f71ac04d41f95e": [
@@ -8901,7 +8892,6 @@
   "0754bfbdfe21adc3": "Pré-visualização: localizar na página",
   "7009e107f33abfe3": "Thread: ir para: {n}",
   "6fed8a652201d444": "Seletor de modelos: ir para: {n}",
-  "06f94d20873a36e8": "Executar script: {name}",
   "03f8789fc359bc15": "Pesquisar atalhos de teclado",
   "1d55c82866fd5242": "Condição desconhecida: {condition}",
   "41a022fbed1b1d49": "Condições desconhecidas: {conditions}",
@@ -9169,7 +9159,6 @@
   "1e0bbb3a6c4afd6c": "Restrinja a seleção acima a um checkout para editar a lista dele. Adicionar uma ação aqui a adiciona a todos os checkouts selecionados.",
   "8fadca1175fbcbd8": "t3.json é inválido",
   "917d2359f549794c": "Existe um t3.json neste checkout, mas ele não pode ser analisado, então todas as ações e ícones que ele declara são ignorados. Verifique a sintaxe JSON e os valores dos ícones.",
-  "df4cf566c6d08a4b": "Importar scripts",
   "2aaeffe4fe3d29d7": "Importar do t3.json",
   "84f1752d64c3152e": "Adiciona as ações declaradas por este checkout sem editá-las antes.",
   "3b893da0373ab50e": "Adicionar ação",
@@ -12057,7 +12046,6 @@
   "4c241258fdc87942": "pull request pr revisão guiada guia tour beta experimental",
   "39e4c844a9d56a1d": "pull request pr revisão guiada guia resumo mantenedor",
   "f27f2e85e05f664c": "pull request pr revisão guiada guia preferências gosto prompt personalizado",
-  "01cff0c3cb858073": "comandos scripts setup executar servidor dev checkout worktree t3.json importar",
   "756e41fd7e0b044c": "pastas rastreadas multi repo workspace code-workspace reescanear adicionar pasta",
   "c349ea1db3f9e9f1": "Ícone do ambiente",
   "18bd7981d6c50994": "máquina glifo barra lateral mac mini studio notebook desktop servidor nuvem vm",
@@ -13169,5 +13157,26 @@
   "4845d80ee1fe19a3": "Até resolver",
   "8ecce321b138f497": "Por 1 hora",
   "ade891d044b9530c": "Até amanhã",
-  "c49a17fe2c9e1346": "Dispensar aviso"
+  "c49a17fe2c9e1346": "Dispensar aviso",
+  "1a3cc02593be7e90": "Não foi possível usar a ação de prompt",
+  "35d2266350b3c9d9": "Conclua a ação atual no campo de mensagem e tente novamente.",
+  "eee528ab26997c08": "Prompt do projeto",
+  "f5b74ef77453e7e5": "Comando do projeto",
+  "f54067c4081c96ed": "Usar {name}",
+  "f5b0220e19eb0e45": "Esta conexão não pode enviar mensagens para a conversa.",
+  "05b49cc62878c5be": "Esta conexão não pode salvar ações de prompt.",
+  "f11a2277bce29c15": "Digite o texto do prompt.",
+  "963d3fcdb6147096": "Execute a ação no painel de detalhes da conversa ou atribua um atalho a ela.",
+  "1a1ec8963a816b1a": "Tipo de ação",
+  "53aa589c01f29427": "Comando",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Texto do prompt",
+  "86aacb05a562771d": "Envia o prompt para a conversa atual. Se houver um rascunho, adiciona o prompt para revisão.",
+  "fbaa79cd246cb1b8": "Sempre revisar antes de enviar",
+  "4d7e153003f5e918": "Atualize este ambiente para salvar ações de prompt.",
+  "a2f22c48747f7316": "Outra alteração nas ações está sendo salva.",
+  "11c79b3ab65037d8": "Executar ação: {name}",
+  "4d5ad985b00d923d": "Execute comandos de terminal ou reutilize prompts no chat, com atalhos opcionais.",
+  "ac763bd85e7d3035": "Importar ações",
+  "b1fc42c4f9ff86fc": "comandos scripts prompts configuração executar servidor de desenvolvimento checkout worktree t3.json importar"
 }

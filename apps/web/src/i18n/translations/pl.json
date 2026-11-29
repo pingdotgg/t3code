@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Uruchom ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Działania projektu",
   "4951ced799fd3053": "Dodaj działanie projektu…",
   "58ed621df434a204": "Działania skryptu",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Usuń działanie",
   "84435bd5cb8cfac0": "Edytuj działanie",
   "2d1f6668f713dca9": "Dodaj działanie",
-  "da1b3bc9635dcdc8": "Działania to polecenia o zasięgu projektu, które możesz uruchamiać z górnego paska lub skrótów klawiszowych.",
   "4614a422f1430cd7": "Nazwa",
   "d3502e7db0cdb998": "Skrót klawiszowy",
   "86f71ac04d41f95e": [
@@ -8910,7 +8901,6 @@
   "0754bfbdfe21adc3": "Podgląd: Znajdź na stronie",
   "7009e107f33abfe3": "Wątek: Przejdź do: {n}",
   "6fed8a652201d444": "Selektor modeli: Przejdź do: {n}",
-  "06f94d20873a36e8": "Uruchom skrypt: {name}",
   "03f8789fc359bc15": "Szukaj skrótów klawiszowych",
   "1d55c82866fd5242": "Nieznany warunek: {condition}",
   "41a022fbed1b1d49": "Nieznane warunki: {conditions}",
@@ -9177,7 +9167,6 @@
   "1e0bbb3a6c4afd6c": "Zawęż powyższy wybór do jednego checkoutu, aby edytować jego listę. Dodanie akcji tutaj dodaje ją do każdego wybranego checkoutu.",
   "8fadca1175fbcbd8": "t3.json jest nieprawidłowy",
   "917d2359f549794c": "W tym checkoucie istnieje t3.json, ale nie daje się sparsować, więc każda zadeklarowana w nim akcja i ikona jest ignorowana. Sprawdź składnię JSON i wartości ikon.",
-  "df4cf566c6d08a4b": "Zaimportuj skrypty",
   "2aaeffe4fe3d29d7": "Zaimportuj z t3.json",
   "84f1752d64c3152e": "Dodaj akcje zadeklarowane przez ten checkout bez ich wcześniejszej edycji.",
   "3b893da0373ab50e": "Dodaj akcję",
@@ -12066,7 +12055,6 @@
   "4c241258fdc87942": "pull request pr prowadzony przegląd przewodnik oprowadzanie beta eksperymentalne",
   "39e4c844a9d56a1d": "pull request pr prowadzony przegląd przewodnik skrót opiekun",
   "f27f2e85e05f664c": "pull request pr prowadzony przegląd przewodnik preferencje gust prompt własne",
-  "01cff0c3cb858073": "komendy skrypty konfiguracja uruchom serwer dev checkout worktree t3.json import",
   "756e41fd7e0b044c": "śledzone foldery multi repo obszar roboczy code-workspace przeskanuj ponownie dodaj folder",
   "c349ea1db3f9e9f1": "Ikona środowiska",
   "18bd7981d6c50994": "maszyna glif panel boczny mac mini studio laptop pulpit serwer chmura vm",
@@ -13177,5 +13165,26 @@
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
   "8ecce321b138f497": "Na 1 godzinę",
   "ade891d044b9530c": "Do jutra",
-  "c49a17fe2c9e1346": "Odrzuć powiadomienie"
+  "c49a17fe2c9e1346": "Odrzuć powiadomienie",
+  "1a3cc02593be7e90": "Nie udało się użyć akcji z promptem",
+  "35d2266350b3c9d9": "Dokończ bieżącą czynność w polu wiadomości i spróbuj ponownie.",
+  "eee528ab26997c08": "Prompt projektu",
+  "f5b74ef77453e7e5": "Polecenie projektu",
+  "f54067c4081c96ed": "Użyj {name}",
+  "f5b0220e19eb0e45": "To połączenie nie pozwala wysyłać wiadomości do wątku.",
+  "05b49cc62878c5be": "To połączenie nie pozwala zapisywać akcji z promptem.",
+  "f11a2277bce29c15": "Wpisz treść promptu.",
+  "963d3fcdb6147096": "Uruchom akcję z panelu szczegółów wątku lub przypisz do niej skrót.",
+  "1a1ec8963a816b1a": "Typ akcji",
+  "53aa589c01f29427": "Polecenie",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Treść promptu",
+  "86aacb05a562771d": "Wysyła prompt do bieżącego wątku. Jeśli jest szkic, dopisuje prompt, aby można go było sprawdzić.",
+  "fbaa79cd246cb1b8": "Zawsze sprawdzaj przed wysłaniem",
+  "4d7e153003f5e918": "Zaktualizuj środowisko, aby zapisywać akcje z promptem.",
+  "a2f22c48747f7316": "Trwa zapisywanie innej zmiany akcji.",
+  "11c79b3ab65037d8": "Uruchom akcję: {name}",
+  "4d5ad985b00d923d": "Uruchamiaj polecenia w terminalu lub używaj ponownie promptów w czacie, także za pomocą skrótów.",
+  "ac763bd85e7d3035": "Importuj akcje",
+  "b1fc42c4f9ff86fc": "polecenia skrypty prompty konfiguracja uruchom serwer deweloperski checkout worktree t3.json import"
 }

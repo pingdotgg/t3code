@@ -4,8 +4,10 @@ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type ProjectAction,
+  type ProjectPromptAction,
   type ProjectScript,
-  type T3ProjectFileScript,
+  type T3ProjectFileAction,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -18,15 +20,20 @@ import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } fro
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
+import {
+  commandForProjectScript,
+  importableProjectActions,
+  primaryProjectScript,
+  projectActionInput,
+} from "~/projectScripts";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope } from "~/state/session";
+import { ScriptIcon } from "./ProjectActionIcon";
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   editorRequestForScript,
   ProjectScriptEditorDialog,
-  ScriptIcon,
   type NewProjectScriptInput,
   type ProjectScriptActionResult,
   type ProjectScriptSubmit,
@@ -61,18 +68,19 @@ import {
 
 export type { NewProjectScriptInput, ProjectScriptActionResult };
 
-const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
+const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileAction> = [];
 
 interface ProjectScriptsControlProps {
   displayMode?: "toolbar" | "panel";
   presentation?: "toolbar" | "menu";
   onRequestMenuClose?: () => void;
   environmentId: EnvironmentId;
-  scripts: ReadonlyArray<ProjectScript>;
-  fileScripts?: ReadonlyArray<T3ProjectFileScript>;
+  scripts: ReadonlyArray<ProjectAction>;
+  fileScripts?: ReadonlyArray<T3ProjectFileAction>;
   onActionsMenuOpen?: () => void;
   preferredScriptId?: string | null;
   onRunScript?: ((script: ProjectScript) => void) | undefined;
+  onRunPrompt?: ((action: ProjectPromptAction) => void) | undefined;
   onAddScript: (
     input: NewProjectScriptInput,
     onActionCreated?: (scriptId: string) => void,
@@ -95,6 +103,7 @@ export default function ProjectScriptsControl({
   onActionsMenuOpen,
   preferredScriptId = null,
   onRunScript,
+  onRunPrompt,
   onAddScript,
   onUpdateScript,
   onDeleteScript,
@@ -104,9 +113,9 @@ export default function ProjectScriptsControl({
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = React.useRef<HTMLDivElement | null>(null);
-  const keybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const keybindings = config?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const supportsPromptActions = config?.environment.capabilities.projectPromptActions === true;
   const [actionsMenuOpen, setActionsMenuOpen] = useState({
     presentation,
     scripts: false,
@@ -125,21 +134,25 @@ export default function ProjectScriptsControl({
   const primaryScript =
     (preferredScriptId ? scripts.find((script) => script.id === preferredScriptId) : undefined) ??
     primaryProjectScript(scripts);
-  const importableScripts = fileScripts.filter(
-    (fileScript) =>
-      !scripts.some(
-        (script) =>
-          script.command === fileScript.command ||
-          script.name.toLowerCase() === fileScript.name.toLowerCase(),
-      ),
-  );
+  const importableScripts = importableProjectActions(scripts, fileScripts, supportsPromptActions);
+  const canRunAction = (action: ProjectAction) =>
+    "prompt" in action ? onRunPrompt !== undefined : onRunScript !== undefined;
+  const runAction = (action: ProjectAction) => {
+    if ("prompt" in action) onRunPrompt?.(action);
+    else onRunScript?.(action);
+  };
+  const primaryLabel = primaryScript
+    ? "prompt" in primaryScript
+      ? gt("Use {name}", { name: primaryScript.name })
+      : gt("Run {name}", { name: primaryScript.name })
+    : "";
 
   const openAddDialog = () => {
     editorRequestIdRef.current += 1;
     setEditorRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
   };
 
-  const openEditDialog = (script: ProjectScript) => {
+  const openEditDialog = (script: ProjectAction) => {
     editorRequestIdRef.current += 1;
     onRequestMenuClose?.();
     setActionsMenuOpen({ presentation, scripts: false, imports: false });
@@ -151,21 +164,16 @@ export default function ProjectScriptsControl({
       ? onAddScript(input, onActionCreated)
       : onUpdateScript(scriptId, input, retryingCreation);
 
-  const importFileScript = async (fileScript: T3ProjectFileScript) => {
+  const importFileScript = async (fileScript: T3ProjectFileAction) => {
     const requestId = ++editorRequestIdRef.current;
     const payload: NewProjectScriptInput = {
-      name: fileScript.name,
-      command: fileScript.command,
-      icon: fileScript.icon ?? "play",
-      runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
-      waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
-      runOnSettle: fileScript.runOnSettle ?? false,
-      stopOnSettle: fileScript.stopOnSettle ?? false,
+      ...projectActionInput(fileScript),
       ...(readEnvironmentScope(environmentId, AuthSettingsWriteScope) ? { keybinding: null } : {}),
-      previewUrl: fileScript.previewUrl ?? null,
-      autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
     };
-    const result = await onAddScript(payload);
+    let createdScriptId: string | undefined;
+    const result = await onAddScript(payload, (id) => {
+      createdScriptId = id;
+    });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
 
     const message = thrownErrorMessage(squashAtomCommandFailure(result), m);
@@ -182,6 +190,7 @@ export default function ProjectScriptsControl({
     setEditorRequest({
       scriptId: null,
       initial: payload,
+      ...(createdScriptId ? { createdScriptId } : {}),
       error: message ?? gt("Failed to import action."),
     });
   };
@@ -198,10 +207,14 @@ export default function ProjectScriptsControl({
         {importableScripts.map((fileScript) => (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
-            key={`${fileScript.name} ${fileScript.command}`}
+            key={`${fileScript.name} ${"prompt" in fileScript ? fileScript.prompt : fileScript.command}`}
             onClick={() => void importFileScript(fileScript)}
           >
-            <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4" />
+            <ScriptIcon
+              icon={fileScript.icon ?? "play"}
+              prompt={"prompt" in fileScript}
+              className="size-4"
+            />
             <MenuItemLabel>{fileScript.name}</MenuItemLabel>
             <MenuShortcut>
               <DownloadIcon
@@ -225,13 +238,15 @@ export default function ProjectScriptsControl({
         return (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}
-            key={script.id}
+            key={`${"prompt" in script ? "prompt" : "command"}:${script.id}`}
             className="group"
-            disabled={!onRunScript}
-            onClick={() => onRunScript?.(script)}
+            disabled={!canRunAction(script)}
+            onClick={() => runAction(script)}
           >
-            <ScriptIcon icon={script.icon} className="size-4" />
-            <MenuItemLabel>{projectScriptMenuLabel(script, messages)}</MenuItemLabel>
+            <ScriptIcon icon={script.icon} prompt={"prompt" in script} className="size-4" />
+            <MenuItemLabel>
+              {"prompt" in script ? script.name : projectScriptMenuLabel(script, messages)}
+            </MenuItemLabel>
             <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end">
               {shortcutLabel &&
                 (presentation === "menu" ? (
@@ -282,15 +297,15 @@ export default function ProjectScriptsControl({
           {primaryScript && (
             <MenuItem
               density={presentation === "menu" ? "touch" : "default"}
-              disabled={!onRunScript}
-              onClick={() => onRunScript?.(primaryScript)}
+              disabled={!canRunAction(primaryScript)}
+              onClick={() => runAction(primaryScript)}
             >
-              <ScriptIcon icon={primaryScript.icon} className="size-4" />
-              <MenuItemLabel>
-                <T>
-                  Run <Var>{primaryScript.name}</Var>
-                </T>
-              </MenuItemLabel>
+              <ScriptIcon
+                icon={primaryScript.icon}
+                prompt={"prompt" in primaryScript}
+                className="size-4"
+              />
+              <MenuItemLabel>{primaryLabel}</MenuItemLabel>
               <MenuShortcut>
                 {shortcutLabelForCommand(keybindings, commandForProjectScript(primaryScript.id))}
               </MenuShortcut>
@@ -337,21 +352,24 @@ export default function ProjectScriptsControl({
                 part="primary"
                 panel={isPanel}
                 className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-                aria-label={gt("Run {name}", { name: primaryScript.name })}
+                aria-label={primaryLabel}
                 // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
                 data-toolbar-control=""
-                aria-disabled={!onRunScript || undefined}
-                onClick={() => onRunScript?.(primaryScript)}
+                aria-disabled={!canRunAction(primaryScript) || undefined}
+                onClick={() => runAction(primaryScript)}
               />
             }
             label={
-              onRunScript
-                ? gt("Run {name}", { name: primaryScript.name })
-                : gt("Pair this client again with permission to run terminal commands.")
+              canRunAction(primaryScript)
+                ? primaryLabel
+                : "prompt" in primaryScript
+                  ? gt("This connection cannot send messages to the thread.")
+                  : gt("Pair this client again with permission to run terminal commands.")
             }
           >
             <ScriptIcon
               icon={primaryScript.icon}
+              prompt={"prompt" in primaryScript}
               {...(isPanel ? { className: THREAD_DETAILS_PANEL_ICON_CLASS } : {})}
             />
             <span
@@ -497,6 +515,7 @@ export default function ProjectScriptsControl({
 
       <ProjectScriptEditorDialog
         environmentId={environmentId}
+        supportsPromptActions={supportsPromptActions}
         request={editorRequest}
         scripts={scripts}
         onSubmit={submitScript}

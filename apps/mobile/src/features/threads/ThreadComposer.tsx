@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ProjectPromptAction,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -27,6 +28,10 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
+import {
+  projectPromptDraftInsertion,
+  resolveProjectPromptActions,
+} from "@t3tools/shared/projectScripts";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -57,7 +62,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -136,6 +141,7 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+const NO_PROMPT_ACTIONS: readonly ProjectPromptAction[] = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
@@ -507,6 +513,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
     attachmentBlockReason;
+  const canUseProjectPrompt =
+    props.canOperateThread &&
+    !props.redirectsApproval &&
+    !props.selectedThread.hasPendingUserInput &&
+    queuedEdit === null &&
+    !isSubmissionLocked;
+  const promptActions =
+    canUseProjectPrompt && project && props.serverConfig
+      ? resolveProjectPromptActions(props.serverConfig.settings, project.id)
+      : NO_PROMPT_ACTIONS;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
     hasContent &&
@@ -559,19 +575,59 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+  const handleSend = async (
+    followUp?: ActiveTurnComposerAction,
+    projectPrompt?: ProjectPromptAction,
+  ) => {
+    if (isSubmissionLocked || (!projectPrompt && sendBlockedReason !== null)) return;
+    if (projectPrompt && !canUseProjectPrompt) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
-    if (nativeImageSubmit.deferSend(followUp)) return;
+    if (!projectPrompt && nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
-    if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
+    if (
+      !projectPrompt &&
+      usageLimitsOffered &&
+      isUsageLimitsCommand(draftMessage) &&
+      draftAttachments.length === 0
+    ) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
+    const editor = inputRef.current;
+    await editor?.flushPendingInput();
+    if (projectPrompt) {
+      if (
+        !editor ||
+        editor !== inputRef.current ||
+        !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        inFlightThreadIdsRef.current.delete(threadKey);
+        return;
+      }
+      const draft = getComposerDraftSnapshot(composerDraftKey);
+      const insertion = projectPromptDraftInsertion(
+        projectPrompt,
+        draft.text,
+        draft.attachments.length > 0 ||
+          draft.context !== undefined ||
+          pendingNativeImagePasteCountRef.current > 0 ||
+          pendingPastedTextAttachmentCountRef.current > 0 ||
+          contextImports[composerDraftKey] === true,
+      );
+      onChangeDraftMessage(draft.text + insertion.text);
+      if (!insertion.send || sendBlockedReason !== null || modelUnavailable) {
+        inFlightThreadIdsRef.current.delete(threadKey);
+        return;
+      }
+      if (usageLimitsOffered && isUsageLimitsCommand(projectPrompt.prompt)) {
+        if (openUsageLimits()) onChangeDraftMessage("");
+        inFlightThreadIdsRef.current.delete(threadKey);
+        return;
+      }
+    }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
@@ -862,6 +918,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={props.serverConfig !== null}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                promptActions={promptActions}
+                onUsePrompt={(action) => void handleSend(undefined, action)}
               />
               <Animated.View
                 className="min-w-0 flex-1"

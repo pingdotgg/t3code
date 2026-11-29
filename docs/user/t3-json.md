@@ -45,6 +45,13 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
       "icon": "build",
       "runOnSettle": true
     }
+  ],
+  "prompts": [
+    {
+      "name": "Review the diff",
+      "prompt": "Review the current branch for regressions and report your findings.",
+      "insertOnly": true
+    }
   ]
 }
 ```
@@ -59,11 +66,14 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 | `worktreeSparsePatternsPath` | Repo-relative path to a Git sparse-checkout pattern file (non-cone syntax; Git 2.35+).                                                                                                        |
 | `ignoreRepositories`         | Repo-relative paths to exclude in [multi-repo projects](./multi-repo-projects.md).                                                                                                            |
 | `worktreeLayout`             | Custom `{ "create": "...", "remove": "..." }` commands for multi-repo or custom worktrees (requires approval; see [Custom worktree layout](./multi-repo-projects.md#custom-worktree-layout)). |
-| `scripts`                    | Up to 50 project actions (see below).                                                                                                                                                         |
+| `scripts`                    | Up to 50 terminal commands.                                                                                                                                                                   |
+| `prompts`                    | Up to 50 reusable prompt actions.                                                                                                                                                             |
 
-## Project actions (`scripts`)
+## Project actions
 
-Import `t3.json` scripts or define local actions in **Settings → Projects → Actions** (run them from the thread details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).
+Create or import actions in **Settings → Projects → Actions**. Run them from the thread details panel, command palette, or a [keybinding](./keybindings.md) via `script.<id>.run`. On mobile, open **Project prompts** from the composer's **+** menu.
+
+### Commands (`scripts`)
 
 | Field                 | Description                                                                                                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -76,5 +86,9 @@ Import `t3.json` scripts or define local actions in **Settings → Projects → 
 | `runOnSettle`         | Runs in the thread's worktree whenever the thread settles (skipped in main checkouts). Settle scripts run one at a time across the server. Terminal closes on success, stays open on failure. |
 | `previewUrl`          | Opens this URL in the in-app browser when the script runs (desktop only).                                                                                                                     |
 | `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                                                                                        |
+
+### Prompts (`prompts`)
+
+Each entry has a `name` and a `prompt` of up to 10,000 characters. You can choose an `icon` from the same list as commands. When you use a prompt action from an empty composer, it sends through the current thread's provider. If the composer already has a draft or attachments, the action adds the prompt to the draft for review. Set `insertOnly` to `true` to review it every time.
 
 > Note: In multi-repo projects, only the project folder's `t3.json` is read—nested repo `t3.json` files are ignored.

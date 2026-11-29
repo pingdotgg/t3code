@@ -650,12 +650,19 @@ describe("settings mutation authorization", () => {
         ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
       }
       expect(settingsOnly.handled()).toBe(0);
-      // Settings that carry no script stay with the settings grant alone.
+      // A prompt is saved as text, so it does not need permission to run host commands.
       yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({
         patch: {
           defaultAutoPull: true,
           projectScriptOverrides: { [projectId]: null },
-          projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+          projectSettingsOverrides: {
+            [projectId]: {
+              defaultAutoPull: true,
+              defaultProjectPrompts: [
+                { id: "review", name: "Review", prompt: "Review this branch.", icon: "play" },
+              ],
+            },
+          },
         },
       });
       expect(settingsOnly.handled()).toBe(1);

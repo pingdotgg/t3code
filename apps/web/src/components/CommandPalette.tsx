@@ -4,6 +4,10 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { resolveProjectActions } from "@t3tools/shared/projectScripts";
+import { requestProjectAction } from "../projectActionBus";
+import { commandForProjectScript } from "../projectScripts";
+import { ScriptIcon } from "./ProjectActionIcon";
 
 import {
   scopedThreadKey,
@@ -51,6 +55,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  AuthTerminalOperateScope,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -838,6 +843,17 @@ function OpenCommandPaletteDialog(props: {
     currentProjectId,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
+  const currentProjectSettings = environments.find(
+    (environment) => environment.environmentId === currentProjectEnvironmentId,
+  )?.serverConfig?.settings;
+  const canRunProjectPrompt = useEnvironmentScope(
+    currentProjectEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canRunProjectScript = useEnvironmentScope(
+    currentProjectEnvironmentId,
+    AuthTerminalOperateScope,
+  );
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
@@ -1681,6 +1697,26 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  if (currentProject && currentProjectSettings && previewPanelThreadRef) {
+    const threadKey = scopedThreadKey(previewPanelThreadRef);
+    for (const action of resolveProjectActions(currentProjectSettings, currentProject)) {
+      const isPrompt = "prompt" in action;
+      const command = commandForProjectScript(action.id);
+      actionItems.push({
+        kind: "action",
+        value: `project-action:${isPrompt ? "prompt" : "command"}:${action.id}`,
+        title: action.name,
+        searchTerms: ["project action", isPrompt ? "prompt" : "script"],
+        description: isPrompt ? gt("Project prompt") : gt("Project command"),
+        icon: <ScriptIcon icon={action.icon} prompt={isPrompt} className={ITEM_ICON_CLASS} />,
+        disabled: isPrompt ? !canRunProjectPrompt : !canRunProjectScript,
+        ...(command ? { shortcutCommand: command } : {}),
+        run: async () =>
+          requestProjectAction(threadKey, action.id, isPrompt ? "prompt" : "command"),
+      });
+    }
+  }
 
   actionItems.push({
     kind: "action",

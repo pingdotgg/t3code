@@ -1,4 +1,5 @@
 import type { MenuAction } from "@react-native-menu/menu";
+import type { ProjectPromptAction } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable } from "react-native";
 
@@ -17,18 +18,24 @@ export function ComposerAttachmentButton(props: {
   readonly supportsFiles: boolean;
   readonly onPickMedia: () => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
+  readonly promptActions?: readonly ProjectPromptAction[];
+  readonly onUsePrompt?: (action: ProjectPromptAction) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
+  const prompts = props.promptActions ?? [];
+  const hasPrompts = prompts.length > 0;
+  const opensMenu = props.supportsFiles || hasPrompts;
+  const label = hasPrompts ? gt("Add to message") : gt("Add attachment");
   const button = (
     <Pressable
-      accessibilityLabel={gt("Add attachment")}
+      accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
       disabled={props.disabled}
-      onPress={props.supportsFiles ? undefined : () => void props.onPickMedia()}
+      onPress={opensMenu ? undefined : () => void props.onPickMedia()}
     >
       <SymbolView
         name="plus"
@@ -40,21 +47,43 @@ export function ComposerAttachmentButton(props: {
     </Pressable>
   );
 
-  if (props.disabled || !props.supportsFiles) {
+  if (props.disabled || !opensMenu) {
     return button;
   }
 
   return (
     <Menu
       accessible
-      accessibilityLabel={gt("Add attachment")}
+      accessibilityLabel={label}
       accessibilityRole="button"
-      actions={ATTACHMENT_MENU_ACTIONS.map((action) => ({ ...action, title: m(action.title) }))}
+      actions={[
+        ...ATTACHMENT_MENU_ACTIONS.filter(
+          (action) => props.supportsFiles || action.id !== "files",
+        ).map((action) => ({ ...action, title: m(action.title) })),
+        ...(hasPrompts
+          ? [
+              {
+                id: "project-prompts",
+                title: gt("Project prompts"),
+                image: "text.bubble",
+                subactions: prompts.map((action) => ({
+                  id: `prompt:${action.id}`,
+                  title: action.name,
+                  image: "text.bubble",
+                })),
+              },
+            ]
+          : []),
+      ]}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "photos") {
           void props.onPickMedia();
         } else if (nativeEvent.event === "files") {
           void props.onPickFiles();
+        } else if (nativeEvent.event.startsWith("prompt:")) {
+          const id = nativeEvent.event.slice("prompt:".length);
+          const action = prompts.find((entry) => entry.id === id);
+          if (action) props.onUsePrompt?.(action);
         }
       }}
     >

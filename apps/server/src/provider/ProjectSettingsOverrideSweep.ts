@@ -1,16 +1,28 @@
 import * as NodeUtil from "node:util";
 
-import { type ProjectSettingsOverrides } from "@t3tools/contracts";
+import {
+  type ProjectSettingsOverridePatch,
+  type ProjectSettingsOverrides,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Settings from "../serverSettings.ts";
 
-export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
+export function deletedProjectOverridePatch(
+  entry: ProjectSettingsOverrides | undefined,
+  keepCleanup = true,
+): ProjectSettingsOverridePatch {
   // Keep cleanup policy for deleted threads; omitting providerInstances would preserve obsolete references in the merge.
-  return entry?.worktreeCleanup !== undefined
-    ? { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }
-    : null;
+  const cleanup = keepCleanup ? entry?.worktreeCleanup : undefined;
+  if (entry?.defaultProjectPrompts !== undefined) {
+    return {
+      defaultProjectPrompts: null,
+      providerInstances: {},
+      ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup }),
+    };
+  }
+  return cleanup === undefined ? null : { worktreeCleanup: cleanup, providerInstances: {} };
 }
 
 export const sweep = Effect.gen(function* () {
@@ -27,7 +39,7 @@ export const sweep = Effect.gen(function* () {
     ([projectId, entry]) => {
       const project = projectsById.get(projectId);
       if (project?.deletedAt === null) return [];
-      const patch = project ? deletedProjectOverridePatch(entry) : null;
+      const patch = deletedProjectOverridePatch(entry, project !== undefined);
       if (NodeUtil.isDeepStrictEqual(entry, patch)) return [];
       return [[projectId, patch] as const];
     },

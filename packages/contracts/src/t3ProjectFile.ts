@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
-import { ProjectScriptIcon } from "./project.ts";
+import { PROJECT_PROMPT_MAX_LENGTH, ProjectScriptIcon } from "./project.ts";
 import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
 
 export const T3_PROJECT_FILE_NAME = "t3.json";
@@ -76,6 +76,21 @@ export const T3ProjectFileScript = Schema.Struct({
 });
 export type T3ProjectFileScript = typeof T3ProjectFileScript.Type;
 
+const T3ProjectFilePrompt = Schema.Struct({
+  name: trimmedNonEmpty({ description: "Display name in the project actions menu." }),
+  prompt: trimmedNonEmpty(
+    { description: "Text sent to the agent through the thread's composer." },
+    PROJECT_PROMPT_MAX_LENGTH,
+  ),
+  icon: Schema.optionalKey(ProjectScriptIcon),
+  insertOnly: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "When true, insert the prompt into the draft for review before sending.",
+    }),
+  ),
+});
+export type T3ProjectFileAction = T3ProjectFileScript | typeof T3ProjectFilePrompt.Type;
+
 export const T3ProjectFile = Schema.Struct({
   $schema: Schema.optionalKey(
     Schema.String.annotate({
@@ -145,6 +160,13 @@ export const T3ProjectFile = Schema.Struct({
     Schema.Array(T3ProjectFileScript)
       .annotate({
         description: "Project scripts shared with everyone who opens this repository in T3 Code.",
+      })
+      .check(Schema.isMaxLength(T3_PROJECT_FILE_MAX_SCRIPTS)),
+  ),
+  prompts: Schema.optionalKey(
+    Schema.Array(T3ProjectFilePrompt)
+      .annotate({
+        description: "Reusable prompts that team members can import as project actions.",
       })
       .check(Schema.isMaxLength(T3_PROJECT_FILE_MAX_SCRIPTS)),
   ),

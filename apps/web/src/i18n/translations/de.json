@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ausführen"
-  ],
   "93fa9502d3486944": "Projektaktionen",
   "4951ced799fd3053": "Projektaktion hinzufügen…",
   "58ed621df434a204": "Skriptaktionen",
@@ -2806,7 +2798,6 @@
   "7f6d34983e89a91c": "Aktion löschen",
   "84435bd5cb8cfac0": "Aktion bearbeiten",
   "2d1f6668f713dca9": "Aktion hinzufügen",
-  "da1b3bc9635dcdc8": "Aktionen sind projektbezogene Befehle, die du über die obere Leiste oder Tastenkürzel ausführen kannst.",
   "4614a422f1430cd7": "Name",
   "d3502e7db0cdb998": "Tastenkürzel",
   "86f71ac04d41f95e": [
@@ -8903,7 +8894,6 @@
   "0754bfbdfe21adc3": "Vorschau: Auf Seite suchen",
   "7009e107f33abfe3": "Thread: Springen: {n}",
   "6fed8a652201d444": "Modellauswahl: Springen: {n}",
-  "06f94d20873a36e8": "Skript ausführen: {name}",
   "03f8789fc359bc15": "Tastenkürzel durchsuchen",
   "1d55c82866fd5242": "Unbekannte Bedingung: {condition}",
   "41a022fbed1b1d49": "Unbekannte Bedingungen: {conditions}",
@@ -9170,7 +9160,6 @@
   "1e0bbb3a6c4afd6c": "Grenze die Auswahl oben auf einen Checkout ein, um dessen Liste zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
   "8fadca1175fbcbd8": "t3.json ist ungültig",
   "917d2359f549794c": "In diesem Checkout gibt es eine t3.json, die sich nicht parsen lässt, daher werden alle darin deklarierten Aktionen und Symbole ignoriert. Prüfe die JSON-Syntax und die Symbolwerte.",
-  "df4cf566c6d08a4b": "Skripte importieren",
   "2aaeffe4fe3d29d7": "Aus t3.json importieren",
   "84f1752d64c3152e": "Von diesem Checkout deklarierte Aktionen hinzufügen, ohne sie vorher zu bearbeiten.",
   "3b893da0373ab50e": "Aktion hinzufügen",
@@ -12059,7 +12048,6 @@
   "4c241258fdc87942": "pull request pr geführtes review leitfaden tour beta experimentell",
   "39e4c844a9d56a1d": "pull request pr geführtes review leitfaden kurzfassung maintainer",
   "f27f2e85e05f664c": "pull request pr geführtes review leitfaden vorlieben geschmack prompt eigener",
-  "01cff0c3cb858073": "befehle skripte setup ausführen dev-server checkout worktree t3.json import",
   "756e41fd7e0b044c": "verfolgte ordner multi repo arbeitsbereich code-workspace neu scannen ordner hinzufügen",
   "c349ea1db3f9e9f1": "Umgebungssymbol",
   "18bd7981d6c50994": "rechner symbol seitenleiste mac mini studio laptop desktop server cloud vm",
@@ -13169,5 +13157,26 @@
   "4845d80ee1fe19a3": "Bis es behoben ist",
   "8ecce321b138f497": "Für 1 Stunde",
   "ade891d044b9530c": "Bis morgen",
-  "c49a17fe2c9e1346": "Hinweis ausblenden"
+  "c49a17fe2c9e1346": "Hinweis ausblenden",
+  "1a3cc02593be7e90": "Prompt-Aktion konnte nicht verwendet werden",
+  "35d2266350b3c9d9": "Schließe die aktuelle Aktion im Eingabefeld ab und versuche es erneut.",
+  "eee528ab26997c08": "Projekt-Prompt",
+  "f5b74ef77453e7e5": "Projektbefehl",
+  "f54067c4081c96ed": "{name} verwenden",
+  "f5b0220e19eb0e45": "Über diese Verbindung können keine Nachrichten an den Thread gesendet werden.",
+  "05b49cc62878c5be": "Über diese Verbindung können keine Prompt-Aktionen gespeichert werden.",
+  "f11a2277bce29c15": "Gib einen Prompt-Text ein.",
+  "963d3fcdb6147096": "Führe die Aktion über die Thread-Details aus oder lege ein Tastenkürzel fest.",
+  "1a1ec8963a816b1a": "Aktionstyp",
+  "53aa589c01f29427": "Befehl",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Prompt-Text",
+  "86aacb05a562771d": "Sendet den Prompt an den aktuellen Thread. Wenn es einen Entwurf gibt, wird der Prompt zur Prüfung angehängt.",
+  "fbaa79cd246cb1b8": "Immer vor dem Senden prüfen",
+  "4d7e153003f5e918": "Aktualisiere diese Umgebung, um Prompt-Aktionen zu speichern.",
+  "a2f22c48747f7316": "Eine andere Aktion wird gerade gespeichert.",
+  "11c79b3ab65037d8": "Aktion ausführen: {name}",
+  "4d5ad985b00d923d": "Führe Terminalbefehle aus oder verwende Prompts im Chat erneut, auch per Tastenkürzel.",
+  "ac763bd85e7d3035": "Aktionen importieren",
+  "b1fc42c4f9ff86fc": "Befehle Skripte Prompts Einrichtung ausführen Entwicklungsserver Checkout Worktree t3.json importieren"
 }

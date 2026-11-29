@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Kör ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Projektåtgärder",
   "4951ced799fd3053": "Lägg till projektåtgärd…",
   "58ed621df434a204": "Skriptåtgärder",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Ta bort åtgärd",
   "84435bd5cb8cfac0": "Redigera åtgärd",
   "2d1f6668f713dca9": "Lägg till åtgärd",
-  "da1b3bc9635dcdc8": "Åtgärder är projektspecifika kommandon som du kan köra från det övre fältet eller med kortkommandon.",
   "4614a422f1430cd7": "Namn",
   "d3502e7db0cdb998": "Kortkommando",
   "86f71ac04d41f95e": [
@@ -8909,7 +8900,6 @@
   "0754bfbdfe21adc3": "Förhandsvisning: sök på sidan",
   "7009e107f33abfe3": "Tråd: hoppa: {n}",
   "6fed8a652201d444": "Modellväljare: hoppa: {n}",
-  "06f94d20873a36e8": "Kör skript: {name}",
   "03f8789fc359bc15": "Sök kortkommandon",
   "1d55c82866fd5242": "Okänt villkor: {condition}",
   "41a022fbed1b1d49": "Okända villkor: {conditions}",
@@ -9176,7 +9166,6 @@
   "1e0bbb3a6c4afd6c": "Begränsa urvalet ovan till en utcheckning för att redigera dess lista. Om du lägger till en åtgärd här läggs den till i varje vald utcheckning.",
   "8fadca1175fbcbd8": "t3.json är ogiltig",
   "917d2359f549794c": "Det finns en t3.json i den här utcheckningen men den kan inte tolkas, så alla åtgärder och ikoner den deklarerar ignoreras. Kontrollera JSON-syntaxen och ikonvärdena.",
-  "df4cf566c6d08a4b": "Importera skript",
   "2aaeffe4fe3d29d7": "Importera från t3.json",
   "84f1752d64c3152e": "Lägg till åtgärder som den här utcheckningen deklarerar utan att redigera dem först.",
   "3b893da0373ab50e": "Lägg till åtgärd",
@@ -12065,7 +12054,6 @@
   "4c241258fdc87942": "pull request pr guidad granskning guide rundtur beta experimentell",
   "39e4c844a9d56a1d": "pull request pr guidad granskning guide sammanfattning underhållare",
   "f27f2e85e05f664c": "pull request pr guidad granskning guide inställningar smak prompt anpassad",
-  "01cff0c3cb858073": "kommandon skript konfiguration kör dev-server utcheckning worktree t3.json importera",
   "756e41fd7e0b044c": "spårade mappar multi repo arbetsyta code-workspace skanna om lägg till mapp",
   "c349ea1db3f9e9f1": "Miljöns ikon",
   "18bd7981d6c50994": "dator symbol sidofält mac mini studio laptop skrivbord server moln vm",
@@ -13176,5 +13164,26 @@
   "4845d80ee1fe19a3": "Tills det släpper",
   "8ecce321b138f497": "I 1 timme",
   "ade891d044b9530c": "Till i morgon",
-  "c49a17fe2c9e1346": "Avfärda meddelandet"
+  "c49a17fe2c9e1346": "Avfärda meddelandet",
+  "1a3cc02593be7e90": "Det gick inte att använda promptåtgärden",
+  "35d2266350b3c9d9": "Slutför den pågående åtgärden i skrivfältet och försök igen.",
+  "eee528ab26997c08": "Projektprompt",
+  "f5b74ef77453e7e5": "Projektkommando",
+  "f54067c4081c96ed": "Använd {name}",
+  "f5b0220e19eb0e45": "Den här anslutningen kan inte skicka meddelanden till tråden.",
+  "05b49cc62878c5be": "Den här anslutningen kan inte spara promptåtgärder.",
+  "f11a2277bce29c15": "Ange promptens text.",
+  "963d3fcdb6147096": "Kör åtgärden från trådens detaljpanel eller tilldela den ett kortkommando.",
+  "1a1ec8963a816b1a": "Åtgärdstyp",
+  "53aa589c01f29427": "Kommando",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Prompttext",
+  "86aacb05a562771d": "Skickar prompten till den aktuella tråden. Om det finns ett utkast läggs prompten till för granskning.",
+  "fbaa79cd246cb1b8": "Granska alltid före sändning",
+  "4d7e153003f5e918": "Uppdatera den här miljön för att spara promptåtgärder.",
+  "a2f22c48747f7316": "En annan ändring av en åtgärd sparas redan.",
+  "11c79b3ab65037d8": "Kör åtgärd: {name}",
+  "4d5ad985b00d923d": "Kör terminalkommandon eller återanvänd prompter i chatten, med valfria kortkommandon.",
+  "ac763bd85e7d3035": "Importera åtgärder",
+  "b1fc42c4f9ff86fc": "kommandon skript prompter konfigurera kör utvecklingsserver checkout worktree t3.json importera"
 }

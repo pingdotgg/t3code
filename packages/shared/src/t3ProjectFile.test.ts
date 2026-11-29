@@ -13,10 +13,18 @@ describe("T3ProjectFileFromJson", () => {
       "scripts": [
         { "name": "Dev", "command": "pnpm dev", "stopOnSettle": true, },
       ],
+      "prompts": [
+        { "name": "Review", "prompt": " Review the diff.\\nCall out regressions. ", "insertOnly": true, },
+      ],
     }`);
 
     expect(decoded.iconPath).toBe("assets/logo.svg");
     expect(decoded.scripts?.[0]).toEqual({ name: "Dev", command: "pnpm dev", stopOnSettle: true });
+    expect(decoded.prompts?.[0]).toEqual({
+      name: "Review",
+      prompt: "Review the diff.\nCall out regressions.",
+      insertOnly: true,
+    });
   });
 });
 

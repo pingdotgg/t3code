@@ -2,8 +2,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
+  PROJECT_PROMPT_MAX_LENGTH,
   type EnvironmentId,
-  type ProjectScript,
+  type ProjectAction,
   type ProjectScriptIcon,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -12,14 +13,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  BugIcon,
-  FlaskConicalIcon,
-  HammerIcon,
-  ListChecksIcon,
-  PlayIcon,
-  WrenchIcon,
-} from "lucide-react";
+import { ScriptIcon } from "./ProjectActionIcon";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
@@ -28,7 +22,12 @@ import {
   decodeProjectScriptKeybindingRule,
 } from "~/lib/projectScriptKeybindings";
 import { keybindingFromKeyboardEvent } from "~/components/settings/KeybindingsSettings.logic";
-import { commandForProjectScript, nextProjectScriptId } from "~/projectScripts";
+import {
+  commandForProjectScript,
+  nextProjectScriptId,
+  projectActionInput,
+  type ProjectActionInput,
+} from "~/projectScripts";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
 import {
@@ -55,6 +54,7 @@ import { Label } from "./ui/label";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
 const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string }> = [
   { id: "play", label: msg("Play") },
@@ -65,34 +65,10 @@ const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string }> = [
   { id: "debug", label: msg("Debug") },
 ];
 
-export function ScriptIcon({
-  icon,
-  className = "size-3.5",
-}: {
-  icon: ProjectScriptIcon;
-  className?: string;
-}) {
-  if (icon === "test") return <FlaskConicalIcon className={className} />;
-  if (icon === "lint") return <ListChecksIcon className={className} />;
-  if (icon === "configure") return <WrenchIcon className={className} />;
-  if (icon === "build") return <HammerIcon className={className} />;
-  if (icon === "debug") return <BugIcon className={className} />;
-  return <PlayIcon className={className} />;
-}
-
-export interface NewProjectScriptInput {
-  name: string;
-  command: string;
-  icon: ProjectScriptIcon;
-  runOnWorktreeCreate: boolean;
-  waitForSetup: boolean;
-  runOnSettle: boolean;
-  stopOnSettle?: boolean;
+export type NewProjectScriptInput = ProjectActionInput & {
   /** Omit to preserve the current shortcut when the form did not edit it. */
   keybinding?: string | null;
-  previewUrl: string | null;
-  autoOpenPreview: boolean;
-}
+};
 
 export type ProjectScriptActionResult = AtomCommandResult<void, unknown>;
 
@@ -129,22 +105,14 @@ export interface ProjectScriptEditorRequest {
 }
 
 export function editorRequestForScript(
-  script: ProjectScript,
+  script: ProjectAction,
   keybindings: ResolvedKeybindingsConfig,
 ): ProjectScriptEditorRequest {
   return {
     scriptId: script.id,
     initial: {
-      name: script.name,
-      command: script.command,
-      icon: script.icon,
-      runOnWorktreeCreate: script.runOnWorktreeCreate,
-      waitForSetup: script.runOnWorktreeCreate && script.async === false,
-      runOnSettle: script.runOnSettle ?? false,
-      stopOnSettle: script.stopOnSettle ?? false,
+      ...projectActionInput(script),
       keybinding: keybindingValueForCommand(keybindings, commandForProjectScript(script.id)),
-      previewUrl: script.previewUrl ?? null,
-      autoOpenPreview: script.autoOpenPreview ?? false,
     },
   };
 }
@@ -152,6 +120,7 @@ export function editorRequestForScript(
 export function ProjectScriptEditorDialog({
   environmentId,
   editScope = AuthOrchestrationOperateScope,
+  supportsPromptActions = false,
   request,
   scripts,
   onSubmit,
@@ -161,7 +130,8 @@ export function ProjectScriptEditorDialog({
   environmentId: EnvironmentId;
   editScope?: typeof AuthOrchestrationOperateScope | typeof AuthSettingsWriteScope;
   request: ProjectScriptEditorRequest | null;
-  scripts: ReadonlyArray<ProjectScript>;
+  scripts: ReadonlyArray<ProjectAction>;
+  supportsPromptActions?: boolean;
   onSubmit: ProjectScriptSubmit;
   onDelete: (scriptId: string) => void;
   onClose: () => void;
@@ -211,6 +181,7 @@ export function ProjectScriptEditorDialog({
               key={shown.key}
               environmentId={environmentId}
               editScope={editScope}
+              supportsPromptActions={supportsPromptActions}
               request={shown.request}
               scripts={scripts}
               validationError={validationError}
@@ -268,6 +239,7 @@ export function ProjectScriptEditorDialog({
 function ProjectScriptEditorForm({
   environmentId,
   editScope,
+  supportsPromptActions,
   request,
   scripts,
   validationError,
@@ -279,7 +251,8 @@ function ProjectScriptEditorForm({
   environmentId: EnvironmentId;
   editScope: typeof AuthOrchestrationOperateScope | typeof AuthSettingsWriteScope;
   request: ProjectScriptEditorRequest;
-  scripts: ReadonlyArray<ProjectScript>;
+  scripts: ReadonlyArray<ProjectAction>;
+  supportsPromptActions: boolean;
   validationError: string | null;
   onValidationError: (error: string | null) => void;
   onSubmit: ProjectScriptSubmit;
@@ -291,19 +264,25 @@ function ProjectScriptEditorForm({
   const canEditActions = useEnvironmentScope(environmentId, editScope);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const formId = React.useId();
-  const [name, setName] = useState(request.initial.name);
-  const [command, setCommand] = useState(request.initial.command);
+  const initial = request.initial;
+  const initialCommand = "command" in initial ? initial : null;
+  const initialPrompt = "prompt" in initial ? initial : null;
+  const [name, setName] = useState(initial.name);
+  const [kind, setKind] = useState<"command" | "prompt">(initialPrompt ? "prompt" : "command");
+  const [command, setCommand] = useState(initialCommand?.command ?? "");
+  const [prompt, setPrompt] = useState(initialPrompt?.prompt ?? "");
+  const [insertOnly, setInsertOnly] = useState(initialPrompt?.insertOnly ?? false);
   const [icon, setIcon] = useState<ProjectScriptIcon>(request.initial.icon);
   const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditActions);
   const [runOnWorktreeCreate, setRunOnWorktreeCreate] = useState(
-    request.initial.runOnWorktreeCreate,
+    initialCommand?.runOnWorktreeCreate ?? false,
   );
-  const [waitForSetup, setWaitForSetup] = useState(request.initial.waitForSetup);
-  const [runOnSettle, setRunOnSettle] = useState(request.initial.runOnSettle);
-  const [stopOnSettle, setStopOnSettle] = useState(request.initial.stopOnSettle ?? false);
+  const [waitForSetup, setWaitForSetup] = useState(initialCommand?.waitForSetup ?? false);
+  const [runOnSettle, setRunOnSettle] = useState(initialCommand?.runOnSettle ?? false);
+  const [stopOnSettle, setStopOnSettle] = useState(initialCommand?.stopOnSettle ?? false);
   const [keybinding, setKeybinding] = useState(request.initial.keybinding ?? "");
-  const [previewUrl, setPreviewUrl] = useState(request.initial.previewUrl ?? "");
-  const [autoOpenPreview, setAutoOpenPreview] = useState(request.initial.autoOpenPreview);
+  const [previewUrl, setPreviewUrl] = useState(initialCommand?.previewUrl ?? "");
+  const [autoOpenPreview, setAutoOpenPreview] = useState(initialCommand?.autoOpenPreview ?? false);
   const [isSaving, setIsSaving] = useState(false);
   const createdScriptIdRef = useRef(request.createdScriptId ?? null);
   const pendingSubmissionRef = useRef<object | null>(null);
@@ -368,11 +347,20 @@ function ProjectScriptEditorForm({
     }
     const trimmedName = name.trim();
     const trimmedCommand = command.trim();
+    const trimmedPrompt = prompt.trim();
     if (trimmedName.length === 0) {
       setValidationError(gt("Name is required."));
       return;
     }
-    if (trimmedCommand.length === 0) {
+    if (kind === "prompt" && (!supportsPromptActions || !canChangeKeybinding)) {
+      setValidationError(gt("This connection cannot save prompt actions."));
+      return;
+    }
+    if (kind === "prompt" && trimmedPrompt.length === 0) {
+      setValidationError(gt("Prompt text is required."));
+      return;
+    }
+    if (kind === "command" && trimmedCommand.length === 0) {
       setValidationError(gt("Command is required."));
       return;
     }
@@ -395,17 +383,21 @@ function ProjectScriptEditorForm({
       const trimmedPreviewUrl = previewUrl.trim();
       payload = {
         name: trimmedName,
-        command: trimmedCommand,
         icon,
-        runOnWorktreeCreate,
-        waitForSetup: runOnWorktreeCreate && waitForSetup,
-        runOnSettle,
-        stopOnSettle,
         ...((request.scriptId === null && canChangeKeybinding) || changesKeybinding
           ? { keybinding: keybindingRule?.key ?? null }
           : {}),
-        previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
-        autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
+        ...(kind === "prompt"
+          ? { prompt: trimmedPrompt, insertOnly }
+          : {
+              command: trimmedCommand,
+              runOnWorktreeCreate,
+              waitForSetup: runOnWorktreeCreate && waitForSetup,
+              runOnSettle,
+              stopOnSettle,
+              previewUrl: trimmedPreviewUrl.length > 0 ? trimmedPreviewUrl : null,
+              autoOpenPreview: trimmedPreviewUrl.length > 0 ? autoOpenPreview : false,
+            }),
       } satisfies NewProjectScriptInput;
     } catch (error) {
       setValidationError(thrownErrorMessage(error, m) ?? gt("Failed to save action."));
@@ -453,7 +445,7 @@ function ProjectScriptEditorForm({
       <DialogHeader>
         <DialogTitle>{isEditing ? <T>Edit Action</T> : <T>Add Action</T>}</DialogTitle>
         <DialogDescription>
-          <T>Actions are project-scoped commands you can run from the top bar or keybindings.</T>
+          <T>Run an action from the thread details panel or assign it a shortcut.</T>
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -475,7 +467,7 @@ function ProjectScriptEditorForm({
                       />
                     }
                   >
-                    <ScriptIcon icon={icon} className="size-4.5" />
+                    <ScriptIcon icon={icon} prompt={kind === "prompt"} className="size-4.5" />
                   </PopoverTrigger>
                   <PopoverPopup align="start">
                     <div className="grid grid-cols-3 gap-2">
@@ -495,7 +487,11 @@ function ProjectScriptEditorForm({
                               setIconPickerOpen(false);
                             }}
                           >
-                            <ScriptIcon icon={entry.id} className="size-4" />
+                            <ScriptIcon
+                              icon={entry.id}
+                              prompt={kind === "prompt"}
+                              className="size-4"
+                            />
                             <span>{m(entry.label)}</span>
                           </button>
                         );
@@ -512,6 +508,32 @@ function ProjectScriptEditorForm({
                 />
               </div>
             </div>
+            {supportsPromptActions && (canWriteSettings || initialPrompt !== null) ? (
+              <div className="flex flex-col gap-1.5">
+                <Label id="script-kind-label">
+                  <T>Action type</T>
+                </Label>
+                <ToggleGroup
+                  aria-labelledby="script-kind-label"
+                  disabled={isSaving || !canEditActions}
+                  value={[kind]}
+                  onValueChange={(values) => {
+                    const value = values[0];
+                    if (value === "command" || value === "prompt") {
+                      setKind(value);
+                      setValidationError(null);
+                    }
+                  }}
+                >
+                  <ToggleGroupItem value="command">
+                    <T context="project action type">Command</T>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="prompt">
+                    <T context="project action type">Prompt</T>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="script-keybinding">
                 <T>Keybinding</T>
@@ -532,89 +554,124 @@ function ProjectScriptEditorForm({
                 </T>
               </p>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="script-command">
-                <T>Command</T>
-              </Label>
-              <Textarea
-                id="script-command"
-                data-script-command-input
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                placeholder="bun test"
-                value={command}
-                onChange={(event) => setCommand(event.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="script-preview-url">
-                <T>Preview URL (optional)</T>
-              </Label>
-              <Input
-                id="script-preview-url"
-                placeholder="http://localhost:5173"
-                value={previewUrl}
-                onChange={(event) => setPreviewUrl(event.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                <T>Open this URL in the in-app preview when this action runs.</T>
+            {kind === "prompt" ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="action-prompt">
+                    <T>Prompt text</T>
+                  </Label>
+                  <Textarea
+                    id="action-prompt"
+                    rows={5}
+                    maxLength={PROJECT_PROMPT_MAX_LENGTH}
+                    value={prompt}
+                    onChange={(event) => setPrompt(event.target.value)}
+                    aria-describedby="action-prompt-hint"
+                  />
+                  <p id="action-prompt-hint" className="text-xs text-muted-foreground">
+                    <T>
+                      Send this to the current thread. If there’s a draft, append it for review.
+                    </T>
+                  </p>
+                </div>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
+                  <span>
+                    <T>Always review before sending</T>
+                  </span>
+                  <Switch checked={insertOnly} onCheckedChange={setInsertOnly} />
+                </label>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="script-command">
+                    <T>Command</T>
+                  </Label>
+                  <Textarea
+                    id="script-command"
+                    data-script-command-input
+                    // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+                    placeholder="bun test"
+                    value={command}
+                    onChange={(event) => setCommand(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="script-preview-url">
+                    <T>Preview URL (optional)</T>
+                  </Label>
+                  <Input
+                    id="script-preview-url"
+                    placeholder="http://localhost:5173"
+                    value={previewUrl}
+                    onChange={(event) => setPreviewUrl(event.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    <T>Open this URL in the in-app preview when this action runs.</T>
+                  </p>
+                </div>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
+                  <span>
+                    <T>Run automatically on worktree creation</T>
+                  </span>
+                  <Switch
+                    checked={runOnWorktreeCreate}
+                    onCheckedChange={(checked) => setRunOnWorktreeCreate(Boolean(checked))}
+                  />
+                </label>
+                <label
+                  className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
+                    runOnWorktreeCreate ? "" : "opacity-60"
+                  }`}
+                >
+                  <span>
+                    <T>Wait for it to finish before the agent starts</T>
+                  </span>
+                  <Switch
+                    checked={waitForSetup}
+                    disabled={!runOnWorktreeCreate}
+                    onCheckedChange={(checked) => setWaitForSetup(Boolean(checked))}
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
+                  <span>
+                    <T>Run in the thread's worktree when the thread settles</T>
+                  </span>
+                  <Switch
+                    checked={runOnSettle}
+                    onCheckedChange={(checked) => setRunOnSettle(Boolean(checked))}
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
+                  <span>
+                    <T>Stop this action when the thread settles</T>
+                  </span>
+                  <Switch
+                    checked={stopOnSettle}
+                    onCheckedChange={(checked) => setStopOnSettle(Boolean(checked))}
+                  />
+                </label>
+                <label
+                  className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
+                    previewUrl.trim().length === 0 ? "opacity-60" : ""
+                  }`}
+                >
+                  <span>
+                    <T>Open preview automatically when this action runs</T>
+                  </span>
+                  <Switch
+                    checked={autoOpenPreview}
+                    disabled={previewUrl.trim().length === 0}
+                    onCheckedChange={(checked) => setAutoOpenPreview(Boolean(checked))}
+                  />
+                </label>
+              </div>
+            )}
+            {validationError && (
+              <p role="alert" className="text-sm text-destructive">
+                {validationError}
               </p>
-            </div>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
-              <span>
-                <T>Run automatically on worktree creation</T>
-              </span>
-              <Switch
-                checked={runOnWorktreeCreate}
-                onCheckedChange={(checked) => setRunOnWorktreeCreate(Boolean(checked))}
-              />
-            </label>
-            <label
-              className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
-                runOnWorktreeCreate ? "" : "opacity-60"
-              }`}
-            >
-              <span>
-                <T>Wait for it to finish before the agent starts</T>
-              </span>
-              <Switch
-                checked={waitForSetup}
-                disabled={!runOnWorktreeCreate}
-                onCheckedChange={(checked) => setWaitForSetup(Boolean(checked))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
-              <span>
-                <T>Run in the thread's worktree when the thread settles</T>
-              </span>
-              <Switch
-                checked={runOnSettle}
-                onCheckedChange={(checked) => setRunOnSettle(Boolean(checked))}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035]">
-              <span>
-                <T>Stop this action when the thread settles</T>
-              </span>
-              <Switch
-                checked={stopOnSettle}
-                onCheckedChange={(checked) => setStopOnSettle(Boolean(checked))}
-              />
-            </label>
-            <label
-              className={`flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm dark:border-transparent dark:bg-white/[0.035] ${
-                previewUrl.trim().length === 0 ? "opacity-60" : ""
-              }`}
-            >
-              <span>
-                <T>Open preview automatically when this action runs</T>
-              </span>
-              <Switch
-                checked={autoOpenPreview}
-                disabled={previewUrl.trim().length === 0}
-                onCheckedChange={(checked) => setAutoOpenPreview(Boolean(checked))}
-              />
-            </label>
-            {validationError && <p className="text-sm text-destructive">{validationError}</p>}
+            )}
           </fieldset>
         </form>
       </DialogPanel>

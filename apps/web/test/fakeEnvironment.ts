@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ProjectPromptAction,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -615,6 +616,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly projectPrompts?: readonly ProjectPromptAction[];
   },
 ): Disposable {
   threads = fixtures;
@@ -625,6 +627,17 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  if (options?.projectPrompts) {
+    baseServerConfig = {
+      ...baseServerConfig,
+      settings: {
+        ...baseServerConfig.settings,
+        projectSettingsOverrides: {
+          [PROJECT_ID]: { defaultProjectPrompts: options.projectPrompts },
+        },
+      },
+    };
+  }
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [

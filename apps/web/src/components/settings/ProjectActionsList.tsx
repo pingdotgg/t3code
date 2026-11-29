@@ -1,9 +1,9 @@
-import type { ProjectScript, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ProjectAction, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { commandForProjectScript } from "../../projectScripts";
-import { ScriptIcon } from "../projectScriptEditor";
+import { ScriptIcon } from "../ProjectActionIcon";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 
@@ -13,10 +13,10 @@ export function ProjectActionsList({
   disabled,
   onEdit,
 }: {
-  scripts: readonly ProjectScript[];
+  scripts: readonly ProjectAction[];
   keybindings: ResolvedKeybindingsConfig;
   disabled: boolean;
-  onEdit: (script: ProjectScript) => void;
+  onEdit: (script: ProjectAction) => void;
 }) {
   const gt = useGT();
   if (scripts.length === 0)
@@ -29,30 +29,40 @@ export function ProjectActionsList({
     const shortcutLabel = shortcutLabelForCommand(keybindings, commandForProjectScript(script.id));
     return (
       <SettingsRow
-        key={script.id}
+        key={`${"prompt" in script ? "prompt" : "command"}:${script.id}`}
         className="group py-2"
         title={
           <span className="flex min-w-0 items-center gap-2">
-            <ScriptIcon icon={script.icon} className="size-4 shrink-0 text-muted-foreground" />
+            <ScriptIcon
+              icon={script.icon}
+              prompt={"prompt" in script}
+              className="size-4 shrink-0 text-muted-foreground"
+            />
             <span className="min-w-0 truncate">{script.name}</span>
-            {script.runOnWorktreeCreate ? (
+            {"command" in script && script.runOnWorktreeCreate ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground">
                 {gt("setup", { $context: "badge, action runs when a worktree is created" })}
               </span>
             ) : null}
-            {script.runOnSettle ? (
+            {"command" in script && script.runOnSettle ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground">
                 <T>on settle</T>
               </span>
             ) : null}
-            {script.previewUrl ? (
+            {"command" in script && script.previewUrl ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground max-sm:hidden">
                 <T>preview · desktop only</T>
               </span>
             ) : null}
           </span>
         }
-        description={<code className="block max-w-full truncate font-mono">{script.command}</code>}
+        description={
+          "prompt" in script ? (
+            <span className="block max-w-full truncate">{script.prompt}</span>
+          ) : (
+            <code className="block max-w-full truncate font-mono">{script.command}</code>
+          )
+        }
         control={
           <>
             {shortcutLabel ? (

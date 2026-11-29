@@ -30,11 +30,16 @@ function request(name: string, error?: string): ProjectScriptEditorRequest {
   };
 }
 
-const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
+const open = (
+  screen: Screen,
+  nextRequest: ProjectScriptEditorRequest,
+  supportsPromptActions = false,
+) =>
   screen.rerender(
     <StrictMode>
       <ProjectScriptEditorDialog
         environmentId={EnvironmentId.make("test")}
+        supportsPromptActions={supportsPromptActions}
         request={nextRequest}
         scripts={[]}
         onSubmit={onSubmit}
@@ -64,6 +69,45 @@ function setup() {
 }
 
 describe("project action editor save lifecycle", () => {
+  it("converts a command into a prompt without saving terminal options", async () => {
+    setup();
+    await using screen = await render(null);
+    onSubmit.mockResolvedValueOnce(AsyncResult.success(undefined));
+    await open(
+      screen,
+      {
+        scriptId: "build",
+        initial: {
+          ...EMPTY_PROJECT_SCRIPT_INPUT,
+          name: "Build",
+          command: "pnpm build",
+          runOnWorktreeCreate: true,
+          previewUrl: "http://localhost:3000",
+        },
+      },
+      true,
+    );
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Prompt", exact: true }).click();
+    await expect.element(dialog.getByLabelText("Command", { exact: true })).not.toBeInTheDocument();
+    await dialog
+      .getByRole("textbox", { name: "Prompt text" })
+      .fill("Review the build.\nCheck the logs.");
+    await dialog.getByText("Always review before sending", { exact: true }).click();
+    await act(async () => submit());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      "build",
+      {
+        name: "Build",
+        icon: "play",
+        prompt: "Review the build.\nCheck the logs.",
+        insertOnly: true,
+      },
+      expect.any(Function),
+      false,
+    );
+  });
+
   it("does not close a replacement request or release its in-flight save", async () => {
     setup();
     await using screen = await render(null);

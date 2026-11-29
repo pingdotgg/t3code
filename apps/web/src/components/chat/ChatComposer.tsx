@@ -36,6 +36,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProjectPromptAction,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -68,6 +69,7 @@ import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } fro
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { projectPromptDraftInsertion } from "@t3tools/shared/projectScripts";
 import {
   memo,
   use,
@@ -343,6 +345,7 @@ export interface ChatComposerHandle {
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
   ) => boolean;
+  runProjectPrompt: (action: ProjectPromptAction) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean },
@@ -3022,6 +3025,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+  const runProjectPrompt = (action: ProjectPromptAction) => {
+    if (
+      incomingPendingUserInputs.length > 0 ||
+      pendingApprovals.length > 0 ||
+      isEditingQueuedMessage ||
+      speechInput.state.phase !== "idle"
+    ) {
+      return false;
+    }
+    const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const insertion = projectPromptDraftInsertion(
+      action,
+      promptRef.current,
+      composerDraftHasUserContent(draft) ||
+        pendingDraftWork.has(attachmentTargetKey) ||
+        countPreparingComposerImages(attachmentTargetKey) > 0,
+    );
+    if (!insertComposerTextAtEndStable(insertion.text)) return false;
+    if (insertion.send) submitComposerStable();
+    return true;
+  };
+  const runProjectPromptStable = useStableCallback(runProjectPrompt);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -3451,6 +3476,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
       insertTextAtEnd: insertComposerTextAtEndStable,
+      runProjectPrompt: runProjectPromptStable,
       pasteTextAtEnd: (clipboardData, options) => {
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
@@ -3683,6 +3709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,
+      runProjectPromptStable,
       promptRef,
       composerImagesRef,
       composerFilesRef,

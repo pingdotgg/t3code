@@ -525,6 +525,9 @@ it.effect.each([
     Effect.gen(function* () {
       const projectId = ProjectId.make("project:overrides-cleanup");
       const instanceId = ProviderInstanceId.make("codex_work");
+      const prompts = [
+        { id: "review", name: "Review", prompt: "Review the diff.", icon: "play" },
+      ] as const;
       yield* seedProject(projectId);
 
       yield* Effect.gen(function* () {
@@ -534,6 +537,7 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]: {
               providerInstances: { [instanceId]: { enabled: true } },
+              defaultProjectPrompts: prompts,
               defaultAutoPull: true,
               ...(worktreeCleanup === undefined ? {} : { worktreeCleanup }),
             },
@@ -560,11 +564,15 @@ it.effect.each([
           projectSettingsOverrides: {
             [projectId]: {
               providerInstances: { [instanceId]: { enabled: true } },
+              defaultProjectPrompts: prompts,
               defaultAutoPull: true,
               ...(worktreeCleanup === undefined ? {} : { worktreeCleanup }),
             },
             [liveProjectId]: { defaultAutoPull: true },
-            [missingProjectId]: { worktreeCleanup: { mode: "off" } },
+            [missingProjectId]: {
+              worktreeCleanup: { mode: "off" },
+              defaultProjectPrompts: prompts,
+            },
           },
         });
         yield* ProjectSettingsOverrideSweep.sweep;

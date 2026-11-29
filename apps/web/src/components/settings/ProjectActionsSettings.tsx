@@ -1,8 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { m } from "~/i18n/messages";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
+import { EnvironmentId, type T3ProjectFileAction } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,11 +14,11 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { useEnvironments } from "../../state/environments";
+import { ScriptIcon } from "../ProjectActionIcon";
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   editorRequestForScript,
   ProjectScriptEditorDialog,
-  ScriptIcon,
   type NewProjectScriptInput,
   type ProjectScriptEditorRequest,
 } from "../projectScriptEditor";
@@ -35,6 +36,7 @@ import { ProjectActionsList } from "./ProjectActionsList";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { importableProjectActions, projectActionInput } from "../../projectScripts";
 
 export function ProjectActionsSettings() {
   const gt = useGT();
@@ -45,60 +47,73 @@ export function ProjectActionsSettings() {
     ? environments.find((environment) => environment.environmentId === target.environmentId)
         ?.serverConfig
     : undefined;
-  const scripts = target?.settings.defaultProjectScripts ?? [];
+  const scripts = [
+    ...(target?.settings.defaultProjectScripts ?? []),
+    ...(target?.settings.defaultProjectPrompts ?? []),
+  ];
   const keybindings = representativeConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const serializedScripts = JSON.stringify(scripts);
   const mixed = targets.some(
     (candidate) =>
-      JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
+      JSON.stringify([
+        ...candidate.settings.defaultProjectScripts,
+        ...(candidate.settings.defaultProjectPrompts ?? []),
+      ]) !== serializedScripts,
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const memberById = new Map(
-    isProjectScope ? scope.members.map((member) => [member.id, member]) : [],
+    isProjectScope
+      ? scope.members.map((member) => [
+          scopedProjectKey(scopeProjectRef(member.environmentId, member.id)),
+          member,
+        ])
+      : [],
   );
-  const { saving, persist, submit } = useProjectScriptSettings(
-    targets.flatMap((candidate) => {
-      const environment = environments.find(
-        (entry) => entry.environmentId === candidate.environmentId,
-      );
-      if (!environment?.serverConfig) return [];
-      const member = candidate.projectId ? memberById.get(candidate.projectId) : undefined;
-      return [
-        {
-          environmentId: candidate.environmentId,
-          settings: environment.serverConfig.settings,
-          keybindings: environment.serverConfig.keybindings,
-          ...(member ? { project: member } : {}),
-        },
-      ];
-    }),
-  );
+  const actionTargets = targets.flatMap((candidate) => {
+    const environment = environments.find(
+      (entry) => entry.environmentId === candidate.environmentId,
+    );
+    if (!environment?.serverConfig) return [];
+    const member = candidate.projectId
+      ? memberById.get(
+          scopedProjectKey(scopeProjectRef(candidate.environmentId, candidate.projectId)),
+        )
+      : undefined;
+    if (isProjectScope && !member) return [];
+    return [
+      {
+        environmentId: candidate.environmentId,
+        settings: environment.serverConfig.settings,
+        keybindings: environment.serverConfig.keybindings,
+        supportsPromptActions:
+          environment.serverConfig.environment.capabilities.projectPromptActions === true,
+        ...(member ? { project: member } : {}),
+      },
+    ];
+  });
+  const { saving, persist, submit } = useProjectScriptSettings(actionTargets);
+  const supportsPromptActions =
+    targets.length > 0 &&
+    actionTargets.length === targets.length &&
+    actionTargets.every((entry) => entry.supportsPromptActions);
 
-  const representativeMember = target?.projectId ? memberById.get(target.projectId) : undefined;
+  const representativeMember = target?.projectId
+    ? memberById.get(scopedProjectKey(scopeProjectRef(target.environmentId, target.projectId)))
+    : undefined;
   const t3File = useT3ProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
   );
-  const importableScripts = t3File.scripts.filter(
-    (fileScript) =>
-      !scripts.some(
-        (script) =>
-          script.command === fileScript.command ||
-          script.name.toLowerCase() === fileScript.name.toLowerCase(),
-      ),
+  const importableScripts = importableProjectActions(
+    scripts,
+    t3File.actions,
+    supportsPromptActions,
   );
-  const importFileScript = async (fileScript: T3ProjectFileScript) => {
+  const importFileScript = async (fileScript: T3ProjectFileAction) => {
     const payload: NewProjectScriptInput = {
-      name: fileScript.name,
-      command: fileScript.command,
-      icon: fileScript.icon ?? "play",
-      runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
-      waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
-      runOnSettle: fileScript.runOnSettle ?? false,
-      stopOnSettle: fileScript.stopOnSettle ?? false,
+      ...projectActionInput(fileScript),
       keybinding: null,
-      previewUrl: fileScript.previewUrl ?? null,
-      autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
     };
     let createdScriptId: string | undefined;
     const result = await submit(null, payload, (id) => {
@@ -122,12 +137,20 @@ export function ProjectActionsSettings() {
     <SettingsSection id="project-actions" title={gt("Actions")}>
       <SettingsRow
         serverScoped
-        settingKeys={["defaultProjectScripts"]}
+        settingKeys={
+          supportsPromptActions
+            ? ["defaultProjectScripts", "defaultProjectPrompts"]
+            : ["defaultProjectScripts"]
+        }
         mixed={mixed}
         title={gt("Actions")}
-        description={gt(
-          "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-        )}
+        description={
+          supportsPromptActions
+            ? gt("Run terminal commands or reuse prompts in chat, with optional shortcuts.")
+            : gt(
+                "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
+              )
+        }
         onResetOverride={() => void persist(() => null)}
         control={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -144,7 +167,7 @@ export function ProjectActionsSettings() {
                     />
                   }
                 >
-                  <T>Import scripts</T>
+                  <T>Import actions</T>
                   <ChevronDownIcon className="size-3.5" />
                 </MenuTrigger>
                 <MenuPopup align="end">
@@ -159,15 +182,23 @@ export function ProjectActionsSettings() {
                   <MenuSeparator />
                   {importableScripts.map((fileScript) => (
                     <MenuItem
-                      key={`${fileScript.name} ${fileScript.command}`}
+                      key={`${fileScript.name} ${"prompt" in fileScript ? fileScript.prompt : fileScript.command}`}
                       onClick={() => void importFileScript(fileScript)}
                     >
-                      <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
+                      <ScriptIcon
+                        icon={fileScript.icon ?? "play"}
+                        prompt={"prompt" in fileScript}
+                        className="size-4 shrink-0"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-medium">{fileScript.name}</div>
-                        <div className="truncate font-mono text-muted-foreground">
-                          {fileScript.command}
-                        </div>
+                        {"prompt" in fileScript ? (
+                          <div className="truncate text-muted-foreground">{fileScript.prompt}</div>
+                        ) : (
+                          <code className="block truncate font-mono text-muted-foreground">
+                            {fileScript.command}
+                          </code>
+                        )}
                       </div>
                     </MenuItem>
                   ))}
@@ -213,6 +244,7 @@ export function ProjectActionsSettings() {
       {target && (
         <ProjectScriptEditorDialog
           environmentId={target.environmentId}
+          supportsPromptActions={supportsPromptActions}
           editScope={AuthSettingsWriteScope}
           request={request}
           scripts={scripts}

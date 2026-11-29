@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Exécuter ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Actions du projet",
   "4951ced799fd3053": "Ajouter une action de projet…",
   "58ed621df434a204": "Actions de script",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Supprimer l’action",
   "84435bd5cb8cfac0": "Modifier l’action",
   "2d1f6668f713dca9": "Ajouter une action",
-  "da1b3bc9635dcdc8": "Les actions sont des commandes propres au projet que vous pouvez lancer depuis la barre supérieure ou des raccourcis clavier.",
   "4614a422f1430cd7": "Nom",
   "d3502e7db0cdb998": "Raccourci clavier",
   "86f71ac04d41f95e": [
@@ -8902,7 +8893,6 @@
   "0754bfbdfe21adc3": "Aperçu : rechercher dans la page",
   "7009e107f33abfe3": "Fil : aller à : {n}",
   "6fed8a652201d444": "Sélecteur de modèle : aller à : {n}",
-  "06f94d20873a36e8": "Lancer le script : {name}",
   "03f8789fc359bc15": "Rechercher des raccourcis clavier",
   "1d55c82866fd5242": "Condition inconnue : {condition}",
   "41a022fbed1b1d49": "Conditions inconnues : {conditions}",
@@ -9170,7 +9160,6 @@
   "1e0bbb3a6c4afd6c": "Réduisez la sélection ci-dessus à un seul checkout pour modifier sa liste. Ajouter une action ici l’ajoute à chaque checkout sélectionné.",
   "8fadca1175fbcbd8": "t3.json n’est pas valide",
   "917d2359f549794c": "Un fichier t3.json existe dans ce checkout mais son analyse échoue, donc toutes les actions et icônes qu’il déclare sont ignorées. Vérifiez la syntaxe JSON et les valeurs des icônes.",
-  "df4cf566c6d08a4b": "Importer des scripts",
   "2aaeffe4fe3d29d7": "Importer depuis t3.json",
   "84f1752d64c3152e": "Ajoute les actions déclarées par ce checkout sans les modifier d’abord.",
   "3b893da0373ab50e": "Ajouter une action",
@@ -12057,7 +12046,6 @@
   "4c241258fdc87942": "pull request pr revue guidée guide visite bêta expérimental",
   "39e4c844a9d56a1d": "pull request pr revue guidée guide résumé mainteneur",
   "f27f2e85e05f664c": "pull request pr revue guidée guide préférences goût prompt personnalisé",
-  "01cff0c3cb858073": "commandes scripts configuration exécuter serveur de dev extraction worktree t3.json importer",
   "756e41fd7e0b044c": "dossiers suivis multi dépôt espace de travail code-workspace réanalyser ajouter dossier",
   "c349ea1db3f9e9f1": "Icône de l’environnement",
   "18bd7981d6c50994": "machine glyphe barre latérale mac mini studio portable bureau serveur cloud vm",
@@ -13169,5 +13157,26 @@
   "4845d80ee1fe19a3": "Jusqu’à résolution",
   "8ecce321b138f497": "Pendant 1 heure",
   "ade891d044b9530c": "Jusqu’à demain",
-  "c49a17fe2c9e1346": "Masquer l’avis"
+  "c49a17fe2c9e1346": "Masquer l’avis",
+  "1a3cc02593be7e90": "Impossible d’utiliser l’action de prompt",
+  "35d2266350b3c9d9": "Terminez l’action en cours dans la zone de saisie, puis réessayez.",
+  "eee528ab26997c08": "Prompt du projet",
+  "f5b74ef77453e7e5": "Commande du projet",
+  "f54067c4081c96ed": "Utiliser {name}",
+  "f5b0220e19eb0e45": "Cette connexion ne permet pas d’envoyer de messages dans cette conversation.",
+  "05b49cc62878c5be": "Cette connexion ne permet pas d’enregistrer des actions de prompt.",
+  "f11a2277bce29c15": "Saisissez le texte du prompt.",
+  "963d3fcdb6147096": "Exécutez l’action depuis les détails de la conversation ou attribuez-lui un raccourci.",
+  "1a1ec8963a816b1a": "Type d’action",
+  "53aa589c01f29427": "Commande",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Texte du prompt",
+  "86aacb05a562771d": "Envoie le prompt dans la conversation en cours. S’il existe un brouillon, le prompt y est ajouté pour relecture.",
+  "fbaa79cd246cb1b8": "Toujours relire avant l’envoi",
+  "4d7e153003f5e918": "Mettez cet environnement à jour pour enregistrer des actions de prompt.",
+  "a2f22c48747f7316": "Une autre modification d’action est en cours d’enregistrement.",
+  "11c79b3ab65037d8": "Exécuter l’action : {name}",
+  "4d5ad985b00d923d": "Exécutez des commandes de terminal ou réutilisez des prompts dans la conversation, avec des raccourcis facultatifs.",
+  "ac763bd85e7d3035": "Importer des actions",
+  "b1fc42c4f9ff86fc": "commandes scripts prompts configuration exécuter serveur de développement checkout worktree t3.json importer"
 }

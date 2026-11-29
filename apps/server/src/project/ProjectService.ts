@@ -550,10 +550,11 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     input: Pick<
       ProjectUpdateInput,
-      "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
+      "scripts" | "promptActions" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
     >,
   ) =>
     input.scripts === undefined &&
+    input.promptActions === undefined &&
     input.defaultModelSelection === undefined &&
     input.defaultThreadEnvMode === undefined &&
     input.autoPull === undefined
@@ -564,6 +565,9 @@ export const make = Effect.gen(function* () {
             const entry = {
               ...projectSettingsOverrides[projectId],
               ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
+              ...(input.promptActions === undefined
+                ? {}
+                : { defaultProjectPrompts: input.promptActions }),
               ...(input.defaultModelSelection == null
                 ? {}
                 : { defaultModelSelection: input.defaultModelSelection }),

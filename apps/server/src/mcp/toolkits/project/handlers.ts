@@ -36,7 +36,7 @@ import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { resolveProjectPromptActions, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
@@ -199,26 +199,29 @@ const access = Effect.gen(function* () {
 });
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
-const withSavedProjectSettings = Effect.gen(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.mapError(unavailable),
-  );
-  return (project: ProjectRecord) => {
-    const resolved = resolveProjectSettings(settings, project.id, project);
-    return {
-      ...project,
-      defaultModelSelection:
-        resolved.sources.defaultModelSelection === "project"
-          ? resolved.settings.defaultModelSelection
-          : null,
-      scripts: resolveProjectScripts(settings, project),
+const withSavedProjectSettings = (includePrompts: boolean) =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap((service) => service.getSettings),
+      Effect.mapError(unavailable),
+    );
+    return (project: ProjectRecord) => {
+      const resolved = resolveProjectSettings(settings, project.id, project);
+      const promptActions = includePrompts ? resolveProjectPromptActions(settings, project.id) : [];
+      return {
+        ...project,
+        defaultModelSelection:
+          resolved.sources.defaultModelSelection === "project"
+            ? resolved.settings.defaultModelSelection
+            : null,
+        scripts: resolveProjectScripts(settings, project),
+        ...(promptActions.length > 0 ? { promptActions } : {}),
+      };
     };
-  };
-});
+  });
 
 // The project is already committed, so a failed Settings read must not report the create as failed.
-const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
+const withSavedProjectSettingsAfterCreate = withSavedProjectSettings(true).pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
@@ -549,7 +552,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings(false)) };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
@@ -561,7 +564,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
-      return (yield* withSavedProjectSettings)(result.value);
+      return (yield* withSavedProjectSettings(true))(result.value);
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(
@@ -631,7 +634,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const updated = yield* projects
         .update({ ...input, commandId: yield* newCommandId() })
         .pipe(Effect.mapError(projectFailure));
-      return (yield* withSavedProjectSettings)(updated);
+      return (yield* withSavedProjectSettings(true))(updated);
     }),
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>

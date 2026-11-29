@@ -644,6 +644,12 @@ it.layer(layerTest)("ProjectService", (it) => {
         icon: "play" as const,
         runOnWorktreeCreate: false,
       };
+      const prompt = {
+        id: "review-diff",
+        name: "Review diff",
+        icon: "play" as const,
+        prompt: "Review this branch for regressions.",
+      };
       yield* service.create({
         commandId: CommandId.make("command:actions:create"),
         projectId,
@@ -664,24 +670,29 @@ it.layer(layerTest)("ProjectService", (it) => {
         commandId: CommandId.make("command:actions:update"),
         projectId,
         scripts: [],
+        promptActions: [prompt],
       });
       assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
         defaultProjectScripts: [],
+        defaultProjectPrompts: [prompt],
         defaultThreadEnvMode: "worktree",
       });
       // A retried command must not put its old actions back over a later edit.
       yield* settings.updateSettings({
-        projectSettingsOverrides: { [projectId]: { defaultProjectScripts: [script] } },
+        projectSettingsOverrides: {
+          [projectId]: { defaultProjectScripts: [script], defaultProjectPrompts: [] },
+        },
       });
       yield* service.update({
         commandId: CommandId.make("command:actions:update"),
         projectId,
         scripts: [],
+        promptActions: [prompt],
       });
-      assert.deepEqual(
-        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultProjectScripts,
-        [script],
-      );
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultProjectScripts: [script],
+        defaultProjectPrompts: [],
+      });
     }),
   );
 

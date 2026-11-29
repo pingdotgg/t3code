@@ -30,6 +30,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -1326,6 +1327,61 @@ it("a new thread on a branch with changes opens them from thread details", async
   await changesRow.click();
   // The panel reads the draft's checkout; without one it asks for a thread instead.
   await expect.element(page.getByText("Loading changes...")).toBeVisible();
+});
+
+it.each([
+  { draft: "", entry: "thread details" },
+  { draft: "Focus on changes to login.", entry: "command palette" },
+])("uses a saved project prompt from $entry", async ({ draft, entry }) => {
+  await page.viewport(1400, 900);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("project-prompt", 1);
+  const prompt = "Review the diff. Call out regressions.";
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    projectPrompts: [{ id: "review", name: "Review the diff", icon: "play", prompt }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  const text = draft ? `${draft}\n\n${prompt}` : prompt;
+  if (entry === "command palette") {
+    await editor.click();
+    await insertText(draft);
+    await act(() => openCommandPalette({ query: "Review the diff" }));
+    await page.getByRole("option", { name: /Review the diff/ }).click();
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+          ?.prompt,
+      ).toBe(text),
+    );
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+      [],
+    );
+    await editor.click();
+    await userEvent.keyboard("{Enter}");
+  } else {
+    await page.getByRole("button", { name: "Use Review the diff" }).click();
+  }
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", threadId: thread.id, text }),
+    ),
+  );
 });
 
 async function renderRunningThread(name: string) {

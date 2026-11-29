@@ -1,4 +1,10 @@
-import type { ProjectId, ProjectScript, ServerSettings } from "@t3tools/contracts";
+import type {
+  ProjectAction,
+  ProjectId,
+  ProjectPromptAction,
+  ProjectScript,
+  ServerSettings,
+} from "@t3tools/contracts";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,
@@ -18,6 +24,42 @@ export function resolveProjectScripts(
   const legacy = settings.projectScriptOverrides[project.id];
   if (legacy === null) return settings.defaultProjectScripts;
   return legacy ?? (project.scripts.length > 0 ? project.scripts : settings.defaultProjectScripts);
+}
+
+const NO_PROMPT_ACTIONS: readonly ProjectPromptAction[] = [];
+
+export function resolveProjectPromptActions(
+  settings: Pick<ServerSettings, "defaultProjectPrompts" | "projectSettingsOverrides">,
+  projectId: ProjectId,
+): readonly ProjectPromptAction[] {
+  return (
+    settings.projectSettingsOverrides[projectId]?.defaultProjectPrompts ??
+    settings.defaultProjectPrompts ??
+    NO_PROMPT_ACTIONS
+  );
+}
+
+export function resolveProjectActions(
+  settings: ProjectScriptSettings & Pick<ServerSettings, "defaultProjectPrompts">,
+  project: Parameters<typeof resolveProjectScripts>[1],
+): readonly ProjectAction[] {
+  const scripts = resolveProjectScripts(settings, project);
+  const prompts = resolveProjectPromptActions(settings, project.id);
+  return prompts.length > 0 ? [...scripts, ...prompts] : scripts;
+}
+
+export function projectPromptDraftInsertion(
+  action: ProjectPromptAction,
+  draftText: string,
+  hasNonTextContent: boolean,
+): { readonly text: string; readonly send: boolean } {
+  const hasText = draftText.trim().length > 0;
+  const separator =
+    !hasText || draftText.endsWith("\n\n") ? "" : draftText.endsWith("\n") ? "\n" : "\n\n";
+  return {
+    text: separator + action.prompt,
+    send: !action.insertOnly && !hasText && !hasNonTextContent,
+  };
 }
 
 interface ProjectScriptRuntimeEnvInput {

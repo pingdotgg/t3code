@@ -2362,14 +2362,6 @@
       "v": "v"
     }
   ],
-  "572b504c2a4fb41c": [
-    "Run ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "93fa9502d3486944": "Project actions",
   "4951ced799fd3053": "Add project action…",
   "58ed621df434a204": "Script actions",
@@ -2805,7 +2797,6 @@
   "7f6d34983e89a91c": "Delete action",
   "84435bd5cb8cfac0": "Edit Action",
   "2d1f6668f713dca9": "Add Action",
-  "da1b3bc9635dcdc8": "Actions are project-scoped commands you can run from the top bar or keybindings.",
   "4614a422f1430cd7": "Name",
   "d3502e7db0cdb998": "Keybinding",
   "86f71ac04d41f95e": [
@@ -8910,7 +8901,6 @@
   "0754bfbdfe21adc3": "Preview: Find on Page",
   "7009e107f33abfe3": "Thread: Jump: {n}",
   "6fed8a652201d444": "Model Picker: Jump: {n}",
-  "06f94d20873a36e8": "Run Script: {name}",
   "03f8789fc359bc15": "Search keybindings",
   "1d55c82866fd5242": "Unknown condition: {condition}",
   "41a022fbed1b1d49": "Unknown conditions: {conditions}",
@@ -9177,7 +9167,6 @@
   "1e0bbb3a6c4afd6c": "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
   "8fadca1175fbcbd8": "t3.json is invalid",
   "917d2359f549794c": "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
-  "df4cf566c6d08a4b": "Import scripts",
   "2aaeffe4fe3d29d7": "Import from t3.json",
   "84f1752d64c3152e": "Add actions declared by this checkout without editing them first.",
   "3b893da0373ab50e": "Add action",
@@ -12066,7 +12055,6 @@
   "4c241258fdc87942": "pull request pr guided review guide tour beta experimental",
   "39e4c844a9d56a1d": "pull request pr guided review guide brief maintainer",
   "f27f2e85e05f664c": "pull request pr guided review guide preferences taste prompt custom",
-  "01cff0c3cb858073": "commands scripts setup run dev server checkout worktree t3.json import",
   "756e41fd7e0b044c": "tracked folders multi repo workspace code-workspace rescan add folder",
   "c349ea1db3f9e9f1": "Environment icon",
   "18bd7981d6c50994": "machine glyph sidebar mac mini studio laptop desktop server cloud vm",
@@ -13177,5 +13165,26 @@
   "4845d80ee1fe19a3": "Until it clears",
   "8ecce321b138f497": "For 1 hour",
   "ade891d044b9530c": "Until tomorrow",
-  "c49a17fe2c9e1346": "Dismiss notice"
+  "c49a17fe2c9e1346": "Dismiss notice",
+  "1a3cc02593be7e90": "Could not use prompt action",
+  "35d2266350b3c9d9": "Finish the current composer action, then try again.",
+  "eee528ab26997c08": "Project prompt",
+  "f5b74ef77453e7e5": "Project command",
+  "f54067c4081c96ed": "Use {name}",
+  "f5b0220e19eb0e45": "This connection cannot send messages to the thread.",
+  "05b49cc62878c5be": "This connection cannot save prompt actions.",
+  "f11a2277bce29c15": "Prompt text is required.",
+  "963d3fcdb6147096": "Run an action from the thread details panel or assign it a shortcut.",
+  "1a1ec8963a816b1a": "Action type",
+  "53aa589c01f29427": "Command",
+  "5c6b55be7255613f": "Prompt",
+  "e1828bdd9f38b0b8": "Prompt text",
+  "86aacb05a562771d": "Send this to the current thread. If there’s a draft, append it for review.",
+  "fbaa79cd246cb1b8": "Always review before sending",
+  "4d7e153003f5e918": "Update this environment to save prompt actions.",
+  "a2f22c48747f7316": "Another action change is saving.",
+  "11c79b3ab65037d8": "Run Action: {name}",
+  "4d5ad985b00d923d": "Run terminal commands or reuse prompts in chat, with optional shortcuts.",
+  "ac763bd85e7d3035": "Import actions",
+  "b1fc42c4f9ff86fc": "commands scripts prompts setup run dev server checkout worktree t3.json import"
 }

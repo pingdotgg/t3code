@@ -566,7 +566,7 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
   }
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(
-      msg("Run Script: {name}", {
+      msg("Run Action: {name}", {
         name: titleCaseCommandSegment(raw.slice("script.".length, -".run".length)),
       }),
     );

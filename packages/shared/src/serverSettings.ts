@@ -15,7 +15,7 @@ import {
   isProviderTextGenerationCapable,
   type ModelSelection,
   type ProjectId,
-  type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverridePatch,
   ProjectSettingsOverrides,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -269,26 +269,47 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
   );
 }
 
-// Older clients omit providerInstances during whole-entry replacement; preserve it to avoid wiping overrides.
+type ProjectOverridesPatch = NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>;
+
+// Older clients replace the whole entry without knowing about provider instances or prompts.
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
-  patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
+  patch: ProjectOverridesPatch,
 ): Record<string, ProjectSettingsOverrides> {
   const next = new Map(Object.entries(current));
   for (const [projectId, entry] of Object.entries(patch)) {
+    const stored = current[projectId];
     if (entry === null) {
-      next.delete(projectId);
+      if (stored?.defaultProjectPrompts !== undefined) {
+        next.set(projectId, { defaultProjectPrompts: stored.defaultProjectPrompts });
+      } else {
+        next.delete(projectId);
+      }
       continue;
     }
-    const storedProviderInstances = current[projectId]?.providerInstances;
-    next.set(projectId, {
+    const { defaultProjectPrompts: promptsPatch, ...otherOverrides } = entry;
+    const prompts = promptsPatch === undefined ? stored?.defaultProjectPrompts : promptsPatch;
+    const storedProviderInstances = stored?.providerInstances;
+    const merged = {
       // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
-      ...pickOverrideKeys(current[projectId], false),
-      ...pickOverrideKeys(entry, true),
+      ...pickOverrideKeys(stored, false),
+      ...pickOverrideKeys(otherOverrides, true),
       ...(Object.hasOwn(entry, "providerInstances") || storedProviderInstances === undefined
         ? {}
         : { providerInstances: storedProviderInstances }),
-    });
+      ...(prompts != null ? { defaultProjectPrompts: prompts } : {}),
+    };
+    if (
+      promptsPatch === null &&
+      Object.keys(merged).every(
+        (key) =>
+          key === "providerInstances" && Object.keys(merged.providerInstances ?? {}).length === 0,
+      )
+    ) {
+      next.delete(projectId);
+    } else {
+      next.set(projectId, merged);
+    }
   }
   return Object.fromEntries(next);
 }
@@ -335,19 +356,21 @@ function translateLegacyProjectOverridePatch(
   }
   const currentEntries: Readonly<Record<string, ProjectSettingsOverrides>> =
     current.projectSettingsOverrides;
-  const entries = new Map<string, ProjectSettingsOverrides | null>(
+  const entries = new Map<string, ProjectSettingsOverridePatch>(
     Object.entries(rest.projectSettingsOverrides ?? {}),
   );
   // Canonical entries outrank legacy maps, including deliberately omitted keys.
   const canonicalProjectIds = new Set(Object.keys(rest.projectSettingsOverrides ?? {}));
-  const applyKey = <K extends ProjectScopedServerSettingKey>(
+  const applyKey = <
+    K extends "enableAgentBrowserAccess" | "defaultAutoPull" | "defaultProjectScripts",
+  >(
     map: Readonly<Record<string, ProjectSettingsOverrides[K] | null>> | undefined,
     key: K,
   ) => {
     if (map === undefined) return;
     for (const [projectId, value] of Object.entries(map)) {
       if (canonicalProjectIds.has(projectId)) continue;
-      const entry: ProjectSettingsOverrides = {
+      const entry: NonNullable<ProjectSettingsOverridePatch> = {
         ...(entries.get(projectId) ?? currentEntries[projectId]),
       };
       if (value === null || value === undefined) {

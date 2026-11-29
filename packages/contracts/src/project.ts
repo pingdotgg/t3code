@@ -47,6 +47,29 @@ export const ProjectScript = Schema.Struct({
 });
 export type ProjectScript = typeof ProjectScript.Type;
 
+export const PROJECT_PROMPT_MAX_LENGTH = 10_000;
+const ProjectPromptText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(PROJECT_PROMPT_MAX_LENGTH),
+);
+
+export const ProjectPromptAction = Schema.Struct({
+  id: ProjectScript.fields.id,
+  name: TrimmedNonEmptyString,
+  prompt: ProjectPromptText,
+  icon: ProjectScriptIcon,
+  insertOnly: Schema.optionalKey(Schema.Boolean),
+});
+export type ProjectPromptAction = typeof ProjectPromptAction.Type;
+
+export const ProjectPromptActions = Schema.Array(ProjectPromptAction).check(
+  Schema.isMaxLength(50),
+  Schema.makeFilter(
+    (actions) => new Set(actions.map((action) => action.id)).size === actions.length,
+    { expected: "unique project prompt IDs" },
+  ),
+);
+export type ProjectAction = ProjectScript | ProjectPromptAction;
+
 export const PROJECT_TRACKED_FOLDERS_MAX = 128;
 
 /**
@@ -190,6 +213,7 @@ export const Project = Schema.Struct({
   // Opt-in because background sync performs network I/O and may move the checkout.
   autoPull: Schema.optional(Schema.Boolean),
   scripts: Schema.Array(ProjectScript),
+  promptActions: Schema.optionalKey(ProjectPromptActions),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -225,6 +249,7 @@ export const ProjectUpdatePayload = Schema.Struct({
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
+  promptActions: Schema.optionalKey(ProjectPromptActions),
   trackedFolders: Schema.optional(
     ProjectAddedFolders.annotate({
       description: "Extra folders by absolute path. Replaces the whole list.",
