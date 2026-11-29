@@ -11,6 +11,7 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type EnvironmentContextRecord,
+  type SlackContextRecord,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -98,11 +99,12 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly slackContexts: ReadonlyArray<SlackContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || record.kind === "environment" || record.kind === "slack";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -146,7 +148,7 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return "Draft changed while preparing this message. Review it and save again.";
-    // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
+    // The edit draft owns thread, machine and Slack mentions, so a chip removed while editing is dropped.
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         !isDraftOwnedRecord(record) &&
@@ -162,6 +164,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        slackContexts: content.slackContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -277,6 +280,10 @@ export function useQueuedRunEdit(input: {
     store.setEnvironmentContexts(
       target,
       records.filter((record): record is EnvironmentContextRecord => record.kind === "environment"),
+    );
+    store.setSlackContexts(
+      target,
+      records.filter((record): record is SlackContextRecord => record.kind === "slack"),
     );
     if (reply) store.setReplyTo(target, reply);
     const threadRef = { environmentId, threadId: activeThreadId };

@@ -1,6 +1,7 @@
 import type {
   EnvironmentContextRecord,
   PreviewAnnotationPayload,
+  SlackContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
@@ -25,6 +26,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   reviewComments: Map<string, ReviewCommentContext>;
   threads: Map<string, ThreadContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
+  slacks: Map<string, SlackContextRecord>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {
@@ -33,6 +35,7 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     reviewComments: new Map(),
     threads: new Map(),
     environments: new Map(),
+    slacks: new Map(),
     files: new Map(),
     previewAnnotations: new Map(),
   };
@@ -56,6 +59,29 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
     [retained],
   );
   return retained;
+}
+
+export function reconcileRetainedRecords<T extends { contextId: string }>(input: {
+  referencedContextIds: ReadonlySet<string>;
+  live: ReadonlyArray<T>;
+  retained: Map<string, T>;
+}): { next: T[]; changed: boolean } {
+  const liveIds = new Set<string>(input.live.map((record) => record.contextId));
+  const restored = [...input.referencedContextIds].flatMap((contextId) => {
+    if (liveIds.has(contextId)) return [];
+    const record = input.retained.get(contextId);
+    return record ? [record] : [];
+  });
+  const next = [
+    ...input.live.filter((record) => input.referencedContextIds.has(record.contextId)),
+    ...restored,
+  ];
+  for (const record of input.live) {
+    if (!input.referencedContextIds.has(record.contextId)) {
+      input.retained.set(record.contextId, record);
+    }
+  }
+  return { next, changed: next.length !== input.live.length || restored.length > 0 };
 }
 
 export function reconcileAttachmentContextReferences(input: {

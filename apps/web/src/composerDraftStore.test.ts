@@ -27,6 +27,8 @@ import {
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
+  ComposerContextId,
+  SlackChannelId,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
@@ -82,6 +84,7 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
+  composerDraftHasUserContent,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
@@ -849,6 +852,113 @@ describe("composerDraftStore environment contexts", () => {
     store.addEnvironmentContexts(threadRef, [vps]);
     store.setEnvironmentContexts(threadRef, []);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+});
+
+describe("composerDraftStore Slack contexts", () => {
+  const threadId = ThreadId.make("thread-with-slack");
+  const target = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+  const slack = {
+    version: 1,
+    kind: "slack",
+    contextId: ComposerContextId.make("slack_C0000000001"),
+    label: "#deploys",
+    channelId: SlackChannelId.make("C0000000001"),
+    permalink: "https://example.slack.com/archives/C0000000001",
+  } as const;
+  const chip = "[#deploys](t3-context://v1/slack/slack_C0000000001)";
+
+  beforeEach(resetComposerDraftStore);
+
+  it.each(["unmounted", "declined", "at-caret"] as const)(
+    "inserts a Slack chip with the editor %s",
+    (editor) => {
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(target, "before after");
+      const unregister =
+        editor === "unmounted"
+          ? undefined
+          : store.setContextInsertionHandler(target, ([reference]) => {
+              if (editor === "declined" || !reference) return false;
+              store.setPrompt(
+                target,
+                insertInlineContextReference("before after", 7, reference).prompt,
+              );
+              return true;
+            });
+      try {
+        store.addSlackContexts(target, [slack]);
+        expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
+          prompt: editor === "at-caret" ? `before ${chip} after` : `before after ${chip} `,
+          slackContexts: [slack],
+        });
+      } finally {
+        unregister?.();
+      }
+    },
+  );
+
+  it("keeps one record and one chip, with the first label, across duplicate additions", () => {
+    const store = useComposerDraftStore.getState();
+    const renamed = { ...slack, label: "Renamed" };
+    store.addSlackContexts(target, [slack, renamed]);
+    store.addSlackContexts(target, [renamed]);
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
+      prompt: `${chip} `,
+      slackContexts: [slack],
+    });
+  });
+
+  it("counts a Slack record as user content before its inline reference is inserted", () => {
+    const store = useComposerDraftStore.getState();
+    store.addSlackContexts(target, []);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+    store.addSlackContexts(target, [slack], { appendReference: false });
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
+    expect(draft.prompt).toBe("");
+    expect(composerDraftHasUserContent(draft)).toBe(true);
+  });
+
+  it("clears Slack records and their reference from an otherwise empty draft", () => {
+    const store = useComposerDraftStore.getState();
+    store.addSlackContexts(target, [slack]);
+    store.setSlackContexts(target, []);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+
+  it("restores a Slack-only draft after a persistence round trip", () => {
+    useComposerDraftStore.getState().addSlackContexts(target, [slack]);
+    const restored = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(restored.draftsByThreadKey[scopedThreadKey(target)]).toMatchObject({
+      prompt: `${chip} `,
+      slackContexts: [slack],
+    });
+  });
+
+  it.each([
+    { name: "missing", fields: {}, records: [], prompt: "Review" },
+    {
+      name: "malformed sibling and missing inline reference",
+      fields: { slackContexts: [{ ...slack, channelId: "" }, slack] },
+      records: [slack],
+      prompt: `Review ${chip} `,
+    },
+  ])("hydrates drafts with $name Slack data", ({ fields, records, prompt }) => {
+    const threadKey = scopedThreadKey(target);
+    const restored = useComposerDraftStore.persist.getOptions().merge!(
+      { draftsByThreadKey: { [threadKey]: { prompt: "Review", attachments: [], ...fields } } },
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(restored.draftsByThreadKey[threadKey]).toMatchObject({
+      prompt,
+      slackContexts: records,
+    });
   });
 });
 

@@ -88,6 +88,7 @@ export interface RunSendDraft {
   readonly reviewComments: ReadonlyArray<unknown>;
   readonly threadContexts: ReadonlyArray<unknown>;
   readonly environmentContexts: ReadonlyArray<unknown>;
+  readonly slackContexts: ReadonlyArray<unknown>;
   readonly replyTo: unknown;
 }
 
@@ -124,6 +125,7 @@ export function runSendPayload(draft: RunSendDraft): RunSendPayload {
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
+    draft.slackContexts.length > 0 ||
     (draft.replyTo !== null && draft.replyTo !== undefined)
   ) {
     return { kind: "refused", reason: "unsupported-context" };

@@ -1,4 +1,10 @@
-import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  ScheduledTaskId,
+  SlackChannelId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -106,7 +112,7 @@ describe("buildComposerPromptHistoryEntries", () => {
     ]);
   });
 
-  it("keeps thread and machine mentions with the records the draft needs to resolve them", () => {
+  it("keeps only the thread, machine, and Slack records referenced in the recalled prompt", () => {
     const environmentId = EnvironmentId.make("env-1");
     const thread = threadContextRecord(
       { environmentId, threadId: ThreadId.make("thread-1") },
@@ -117,20 +123,38 @@ describe("buildComposerPromptHistoryEntries", () => {
       "Removed before send",
     );
     const machine = environmentContextRecord(environmentId, "Build box");
+    const slack = {
+      version: 1,
+      kind: "slack",
+      contextId: ComposerContextId.make("slack_C0000000001"),
+      label: "#deploys",
+      channelId: SlackChannelId.make("C0000000001"),
+    } as const;
+    const unreferencedSlack = {
+      ...slack,
+      contextId: ComposerContextId.make("slack_C0000000002"),
+      label: "#incidents",
+      channelId: SlackChannelId.make("C0000000002"),
+    };
     const threadChip = formatComposerContextReference(thread);
     const machineChip = formatComposerContextReference(machine);
+    const prompt = `Agent in ${threadChip} finished on ${machineChip}. See [#deploys](t3-context://v1/slack/slack_C0000000001)`;
     const [entry] = buildComposerPromptHistoryEntries([
       {
         id: "m1",
         role: "user",
-        text: `Agent in ${threadChip} finished on ${machineChip}. See [Gone](t3-context://v1/thread/gone) ![shot](t3-context://v1/image/img-1)`,
-        context: { version: 1, records: [thread, unmentioned, machine] },
+        text: `${prompt} [Gone](t3-context://v1/thread/gone) [Gone](t3-context://v1/slack/gone) ![shot](t3-context://v1/image/img-1)`,
+        context: { version: 1, records: [thread, unmentioned, machine, slack, unreferencedSlack] },
       },
     ]);
     expect(entry).toEqual({
       id: "m1",
-      prompt: `Agent in ${threadChip} finished on ${machineChip}. See`,
-      mentions: { threadContexts: [thread], environmentContexts: [machine] },
+      prompt,
+      mentions: {
+        threadContexts: [thread],
+        environmentContexts: [machine],
+        slackContexts: [slack],
+      },
     });
     const recalled = stepComposerPromptHistory({
       direction: "backward",
@@ -141,6 +165,7 @@ describe("buildComposerPromptHistoryEntries", () => {
     expect(recalled?.mentions).toEqual({
       threadContexts: [thread],
       environmentContexts: [machine],
+      slackContexts: [slack],
     });
   });
 
@@ -176,7 +201,7 @@ describe("stepComposerPromptHistory", () => {
     expect(forward(newer!.position, "third")).toEqual({
       position: null,
       prompt: "",
-      mentions: { threadContexts: [], environmentContexts: [] },
+      mentions: { threadContexts: [], environmentContexts: [], slackContexts: [] },
     });
   });
 

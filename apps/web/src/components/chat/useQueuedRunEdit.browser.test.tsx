@@ -213,6 +213,7 @@ const savedContent = (prompt: string) => ({
   previewAnnotations: [],
   threadContexts: [],
   environmentContexts: [],
+  slackContexts: [],
 });
 
 const promptOf = (ref: ScopedThreadRef) =>

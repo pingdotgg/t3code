@@ -2,8 +2,10 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { useEffect } from "react";
 import {
   type ComposerContextRecord,
+  type SlackContextRecord,
   ComposerContextId,
   EnvironmentId,
+  SlackChannelId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -274,3 +276,76 @@ it.each(["same", "other-environment"] as const)(
     expect(store.getComposerDraft(target)!.threadContexts).toEqual(records);
   },
 );
+
+it.each([
+  { mode: "local paste", foreign: false, question: false },
+  { mode: "remote paste", foreign: true, question: false },
+  { mode: "question answer", foreign: false, question: true },
+  { mode: "stash restore", foreign: false, question: false },
+])("imports Slack context once for $mode", async ({ mode, foreign, question }) => {
+  const target = DraftId.make(`slack-${mode}`);
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  store.setPrompt(target, "Review");
+  const environmentId = EnvironmentId.make("clipboard-target");
+  const slack = {
+    version: 1,
+    kind: "slack",
+    contextId: ComposerContextId.make("slack_C0000000001"),
+    label: "#deploys",
+    channelId: SlackChannelId.make("C0000000001"),
+  } as const;
+  const source = {
+    environmentId: foreign ? EnvironmentId.make("clipboard-source") : environmentId,
+  };
+  let importer!: Importer;
+  const input: ImportInput = {
+    environmentId,
+    linkedEnvironments: new Map(),
+    activeThread: undefined,
+    activeThreadId: null,
+    composerDraftTarget: target,
+    attachmentDraftTarget: target,
+    attachmentTargetKey: target,
+    attachmentTargetKeyRef: { current: target },
+    questionAttachmentTarget: question ? target : null,
+    pendingUserInputs: [],
+    composerContextRecords: new Map(),
+    composerImages: [],
+    composerFilesRef: { current: [] },
+    pendingThreadImportsRef: { current: new Map() },
+    promptRef: { current: "Review" },
+    addComposerFilesToDraft: () => [],
+  };
+  const ready = (value: Importer) => {
+    importer = value;
+  };
+  await using screen = await render(<Harness input={input} ready={ready} />);
+  const importRecord = (record: SlackContextRecord) =>
+    mode === "stash restore"
+      ? importer.importContextRecords([record], null, target)
+      : importer.importContextFragment({ version: 1, source, records: [record] });
+  const expected = question ? [] : [["slack_C0000000001", "slack_C0000000001"]];
+  await act(() => expect([...importRecord(slack)]).toEqual(expected));
+  expect(store.getComposerDraft(target)).toMatchObject({
+    prompt: "Review",
+    slackContexts: question ? [] : [slack],
+  });
+  if (!question) {
+    await screen.rerender(
+      <Harness
+        input={{
+          ...input,
+          composerContextRecords: new Map([[slack.contextId, { kind: "slack", record: slack }]]),
+        }}
+        ready={ready}
+      />,
+    );
+    await act(() => expect([...importRecord(slack)]).toEqual(expected));
+    await act(() => expect([...importRecord({ ...slack, label: "Renamed" })]).toEqual(expected));
+    expect(store.getComposerDraft(target)).toMatchObject({
+      prompt: "Review",
+      slackContexts: [slack],
+    });
+  }
+});

@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ComposerContextId, SlackChannelId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildMessageContext } from "~/lib/composerContextRecords";
@@ -34,10 +34,18 @@ describe("composerContextRecordsFromDraft", () => {
       sizeBytes: 1,
       file: null,
     };
+    const slack = {
+      version: 1,
+      kind: "slack",
+      contextId: ComposerContextId.make("slack_C0000000001"),
+      label: "#deploys",
+      channelId: SlackChannelId.make("C0000000001"),
+    } as const;
     const draftRecords = composerContextRecordsFromDraft({
       terminalContexts: [terminal],
       images: [image],
       files: [file],
+      slackContexts: [slack],
     });
     const message = buildMessageContext({
       terminalContexts: [terminal],
@@ -48,7 +56,8 @@ describe("composerContextRecordsFromDraft", () => {
         { attachment: file, attachmentId: "uploaded-file" },
       ],
     })!;
-    expect(draftRecords.size).toBe(3);
+    expect(draftRecords.size).toBe(4);
+    expect(draftRecords.get("slack_C0000000001")).toEqual({ kind: "slack", record: slack });
     for (const record of message.records) {
       expect(draftRecords.get(record.contextId)?.kind).toBe(record.kind);
     }

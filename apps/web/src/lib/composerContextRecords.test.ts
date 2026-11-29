@@ -3,6 +3,8 @@ import {
   EnvironmentId,
   MessageId,
   OrchestrationMessageContext,
+  SlackChannelId,
+  SlackTs,
   ThreadId,
   TurnItemId,
   type PreviewAnnotationPayload,
@@ -20,6 +22,7 @@ import {
   asKnownContextRecord,
   buildMessageContext,
   composerContextImportLookupIds,
+  environmentContextRecord,
   isSameComposerContextPayload,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
@@ -28,6 +31,8 @@ import {
   responseContextRecord,
   reviewCommentContextLabel,
   selectedMessageContextFragment,
+  slackContextRecord,
+  slackContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   terminalContextReference,
@@ -70,6 +75,109 @@ const annotation: PreviewAnnotationPayload = {
 };
 
 describe("composerContextRecords", () => {
+  it.each([
+    { label: " [#deploys]\n thread ", expected: "#deploys thread" },
+    { label: "\n[]", expected: "slack" },
+    { label: "x".repeat(200), expected: "x".repeat(200) },
+    { label: "x".repeat(201), expected: "x".repeat(200) },
+  ])("sanitizes a Slack label to $expected", ({ label, expected }) => {
+    expect(
+      slackContextRecord({
+        ref: { channelId: SlackChannelId.make("C0000000001") },
+        label,
+        permalink: null,
+      }).label,
+    ).toBe(expected);
+  });
+
+  it("uses the channel and optional thread timestamp for Slack identity", () => {
+    const channelId = SlackChannelId.make("C0000000001");
+    const threadTs = SlackTs.make("1764400000.123456");
+    const permalink = "https://example.slack.com/archives/C0000000001/p1764400000123456";
+    const channel = slackContextRecord({ ref: { channelId }, label: "#deploys", permalink: null });
+    const thread = slackContextRecord({
+      ref: { channelId, threadTs },
+      label: "#deploys · thread",
+      permalink,
+    });
+    const sameThread = slackContextRecord({
+      ref: { channelId, threadTs },
+      label: "Renamed",
+      permalink: null,
+    });
+    const otherThread = slackContextRecord({
+      ref: { channelId, threadTs: SlackTs.make("1764400000.123457") },
+      label: "#deploys · thread",
+      permalink,
+    });
+    expect(channel).toStrictEqual({
+      version: 1,
+      kind: "slack",
+      contextId: "slack_C0000000001",
+      label: "#deploys",
+      channelId: "C0000000001",
+    });
+    expect(thread).toStrictEqual({
+      version: 1,
+      kind: "slack",
+      contextId: expect.stringMatching(/^slack_C0000000001-1764400000-123456-[a-f0-9]{16}$/),
+      label: "#deploys · thread",
+      channelId: "C0000000001",
+      threadTs: "1764400000.123456",
+      permalink,
+    });
+    expect(sameThread.contextId).toBe(thread.contextId);
+    expect(otherThread.contextId).not.toBe(thread.contextId);
+    expect(slackContextReference(channel)).toEqual({
+      kind: "slack",
+      contextId: "slack_C0000000001",
+      label: "#deploys",
+    });
+  });
+
+  it.each(["", "javascript:void(0)", "http://example.slack.com"])(
+    "omits a Slack permalink without the HTTPS prefix: %s",
+    (permalink) => {
+      expect(
+        slackContextRecord({
+          ref: { channelId: SlackChannelId.make("C0000000001") },
+          label: "#deploys",
+          permalink,
+        }),
+      ).not.toHaveProperty("permalink");
+    },
+  );
+
+  it("puts the Slack identity after machine records in the message context", () => {
+    const environment = environmentContextRecord(EnvironmentId.make("env"), "Build box");
+    const slack = slackContextRecord({
+      ref: { channelId: SlackChannelId.make("C0000000001") },
+      label: "#deploys",
+      permalink: null,
+    });
+    expect(
+      buildMessageContext({
+        terminalContexts: [],
+        reviewComments: [],
+        previewAnnotations: [],
+        environmentContexts: [environment],
+        slackContexts: [slack],
+      }),
+    ).toEqual({
+      version: 1,
+      records: [
+        environment,
+        {
+          version: 1,
+          kind: "slack",
+          contextId: "slack_C0000000001",
+          label: "#deploys",
+          channelId: "C0000000001",
+        },
+      ],
+    });
+  });
+
   it("copies only ready or persisted server-side attachment IDs", () => {
     const environmentId = EnvironmentId.make("env");
     const image = {
