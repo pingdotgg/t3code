@@ -810,7 +810,10 @@ impl<E: Env> Mapper<E> {
     }
 
     /// `continuationClosed`: the session closed.
-    pub(crate) fn close_background(&mut self) {
+    /// Released commands die with the session, so their still-open rows fail first.
+    pub(crate) fn close_background(&mut self) -> Vec<Out> {
+        let mut out = Vec::new();
+        self.fail_released_tools(&mut out);
         self.bg.closed = true;
         self.bg.reports.clear();
         self.bg.offered_reports.clear();
@@ -818,6 +821,7 @@ impl<E: Env> Mapper<E> {
         self.bg.detached.clear();
         self.bg.detached_unawaited.clear();
         self.detached_turns.clear();
+        out
     }
 
     // ---- continuation ----------------------------------------------------------------------

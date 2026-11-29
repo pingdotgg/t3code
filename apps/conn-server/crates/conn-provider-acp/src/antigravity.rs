@@ -2517,7 +2517,10 @@ mod tests {
         assert_eq!(client_info().0, "t3-code");
         let refused = |version: &str| refused_runtime(&json!({"agentInfo": {"version": version}}));
         for old in ["1.5.0", "1.4.5", "agy_acp_server_1.5.0", "v1.5.0", "0.0.0"] {
-            assert!(refused(old).is_some_and(|d| d.contains("not T3 Code")), "{old}");
+            assert!(
+                refused(old).is_some_and(|d| d.contains("not T3 Code")),
+                "{old}"
+            );
         }
         for ok in ["1.5.1", "1.5.14", "agy_acp_server_1.5.12", "unknown"] {
             assert_eq!(refused(ok), None, "{ok}");

@@ -2901,45 +2901,54 @@ mod tests {
             _ => false,
         }));
 
-        // Agent exit fails a still-running released command's row.
-        let mut mapper2 = Mapper::new(
-            FixedEnv::default(),
-            &crate::antigravity::ANTIGRAVITY,
-            "antigravity",
-            "s",
-        );
-        let input2 = make_turn(&mut mapper2);
-        let _ = mapper2.begin_turn(&input2, "sess-1", "start");
-        let _ = mapper2.session_update(&json!({
-            "sessionId": "sess-1",
-            "update": {
-                "sessionUpdate": "tool_call",
-                "toolCallId": "cmd-bg-2",
-                "kind": "execute",
-                "title": "npm run dev",
-                "status": "in_progress",
-                "rawInput": {"CommandLine": "npm run dev", "WaitMsBeforeAsync": 10000}
-            }
-        }));
-        let _ = mapper2.prompt_settled(PromptOutcome::Stopped("end_turn".into()));
-        let (_, outs) = mapper2.await_background_tasks("sess-1", &["task-2".into()], false);
-        let timer = outs
-            .into_iter()
-            .find_map(|o| match o {
-                Out::Timer(t) => Some(t),
-                _ => None,
-            })
-            .unwrap();
-        let _ = mapper2.timer_fired(timer);
-        let exit_outs = mapper2.agent_exited("process died");
-        assert!(exit_outs.iter().any(|o| match o {
-            Out::Event(e) => {
-                let v = serde_json::to_value(e).unwrap();
-                v["type"] == "turn_item.updated"
-                    && v["turnItem"]["nativeItemRef"]["nativeId"] == "cmd-bg-2"
-                    && v["turnItem"]["status"] == "failed"
-            }
-            _ => false,
-        }));
+        // Agent exit, and closing the session, fail a still-running released command's row.
+        for close in [false, true] {
+            let mut mapper2 = Mapper::new(
+                FixedEnv::default(),
+                &crate::antigravity::ANTIGRAVITY,
+                "antigravity",
+                "s",
+            );
+            let input2 = make_turn(&mut mapper2);
+            let _ = mapper2.begin_turn(&input2, "sess-1", "start");
+            let _ = mapper2.session_update(&json!({
+                "sessionId": "sess-1",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "cmd-bg-2",
+                    "kind": "execute",
+                    "title": "npm run dev",
+                    "status": "in_progress",
+                    "rawInput": {"CommandLine": "npm run dev", "WaitMsBeforeAsync": 10000}
+                }
+            }));
+            let _ = mapper2.prompt_settled(PromptOutcome::Stopped("end_turn".into()));
+            let (_, outs) = mapper2.await_background_tasks("sess-1", &["task-2".into()], false);
+            let timer = outs
+                .into_iter()
+                .find_map(|o| match o {
+                    Out::Timer(t) => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            let _ = mapper2.timer_fired(timer);
+            let released_fails = |outs: &[Out]| {
+                outs.iter().any(|o| match o {
+                    Out::Event(e) => {
+                        let v = serde_json::to_value(e).unwrap();
+                        v["type"] == "turn_item.updated"
+                            && v["turnItem"]["nativeItemRef"]["nativeId"] == "cmd-bg-2"
+                            && v["turnItem"]["status"] == "failed"
+                    }
+                    _ => false,
+                })
+            };
+            let outs = if close {
+                mapper2.close_background()
+            } else {
+                mapper2.agent_exited("process died")
+            };
+            assert!(released_fails(&outs), "close: {close}");
+        }
     }
 }

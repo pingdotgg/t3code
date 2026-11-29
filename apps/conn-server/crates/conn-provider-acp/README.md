@@ -268,8 +268,9 @@ more per `providerInstances` entry with that driver (`supportsMultipleInstances`
   from the inherited environment, then `GEMINI_HOME`, `AGY_ACP_FORCE_FILE_STORAGE`,
   `BROWSER`, `PYTHONUNBUFFERED`, `ELECTRON_RUN_AS_NODE`, and `TMPDIR` = a fresh
   `run-<random>` folder per process, removed after it ends.
-- **Wire:** `initialize` as client `zed` 0.0.0 (the CLI's version is unknown before it
-  answers; T3 the same) with `fs.readTextFile`; `authenticate` with the configured method
+- **Wire:** `initialize` as client `t3-code` with `fs.readTextFile`; an agent that answers
+  with a version below 1.5.1 serves only allowlisted editors and is refused, as T3 does;
+  `authenticate` with the configured method
   before `session/new`; `session/new` with `additionalDirectories: [attachments]` and the pull
   request linking text as `_meta.antigravity.systemPrompt.append` when the agent offers it
   (then the runtime notes leave it out); the model through `session/set_config_option` on the

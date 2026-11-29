@@ -793,7 +793,11 @@ pub(crate) fn executed_model(profile: &Path, session: &str) -> Option<String> {
         match step["type"].as_str() {
             Some("USER_INPUT") => return None,
             Some("PLANNER_RESPONSE") => {
-                if let Some(model) = step["model"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+                if let Some(model) = step["model"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                {
                     return Some(model.to_owned());
                 }
             }
@@ -891,7 +895,11 @@ mod tests {
             executed_model(&profile, "root").as_deref(),
             Some("gemini-test-high")
         );
-        write(&profile, log, "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"old\"}\n{\"type\":\"USER_INPUT\"}\n");
+        write(
+            &profile,
+            log,
+            "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"old\"}\n{\"type\":\"USER_INPUT\"}\n",
+        );
         assert_eq!(executed_model(&profile, "root"), None);
         assert_eq!(executed_model(&profile, "../root"), None);
         std::fs::remove_dir_all(profile).unwrap();

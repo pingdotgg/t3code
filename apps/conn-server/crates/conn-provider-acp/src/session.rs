@@ -3595,7 +3595,8 @@ impl Session for AcpSession {
                     timer.abort();
                 }
                 state.detached_requests.clear();
-                state.mapper.close_background();
+                let outs = state.mapper.close_background();
+                inner.deliver(&mut state, outs).await;
                 let can_close =
                     !state.initialize["agentCapabilities"]["sessionCapabilities"]["close"]
                         .is_null()

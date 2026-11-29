@@ -1,5 +1,5 @@
 {
- "note": "ProviderAdapterV2 calls and events from T3's grok adapter replaying fixtures/grok_monitor/grok_transcript.ndjson through the orchestrator fixture runner at 328fe32fd0; driver dropped. Thread usage projections captured separately from T3 16acd71825. Updated for upstream 494d328909 (#44638): updates to already-tracked or suppressed tools no longer split active text/reasoning streams.",
+ "note": "ProviderAdapterV2 calls and events from T3's grok adapter replaying fixtures/grok_monitor/grok_transcript.ndjson through the orchestrator fixture runner at 328fe32fd0; driver dropped. Thread usage projections captured separately from T3 16acd71825. Not re-captured since: Conn commit deb8a3d85c edited the expected events by hand for upstream 494d328909 (#44638), where updates to already-tracked or suppressed tools no longer split active text/reasoning streams. The T3 server in this tree predates 494d328909, so capture-ts-events.mjs cannot reproduce these events yet.",
  "capturedOn": "2026-11-22",
  "outcome": "passed",
  "gates": [

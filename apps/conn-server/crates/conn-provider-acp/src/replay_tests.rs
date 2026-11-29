@@ -896,15 +896,22 @@ fn antigravity_one_turn(text: &str, commands: &[&str], updates: Vec<Value>, prom
             "params": {"sessionId": session, "update": update}}})
     };
     if !commands.is_empty() {
-        let commands: Vec<_> = commands.iter().map(|c| json!({"name": c, "description": c})).collect();
-        script.push(update(json!({"sessionUpdate": "available_commands_update", "availableCommands": commands})));
+        let commands: Vec<_> = commands
+            .iter()
+            .map(|c| json!({"name": c, "description": c}))
+            .collect();
+        script.push(update(
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}),
+        ));
     }
     if prompt {
         script.push(entries[8].clone());
         script.push(user_echo(&json!(session), &json!(text)));
         script.extend(updates.into_iter().map(update));
-        script.push(json!({"type": "emit_inbound", "frame": {"kind": "response", "method": "session/prompt",
-            "result": {"stopReason": "end_turn"}}}));
+        script.push(
+            json!({"type": "emit_inbound", "frame": {"kind": "response", "method": "session/prompt",
+            "result": {"stopReason": "end_turn"}}}),
+        );
     }
     script.extend_from_slice(&entries[22..]);
     fixture["transcripts"] = json!([script]);
@@ -922,7 +929,12 @@ fn prompt_texts(script: &replay_agent::Script) -> Vec<String> {
         .written
         .iter()
         .filter(|f| f["method"] == "session/prompt")
-        .flat_map(|f| f["params"]["prompt"].as_array().cloned().unwrap_or_default())
+        .flat_map(|f| {
+            f["params"]["prompt"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
         .filter_map(|b| b["text"].as_str().map(str::to_owned))
         .collect()
 }
@@ -936,18 +948,22 @@ async fn antigravity_compacts_only_when_the_runtime_advertises_compact() {
         &antigravity_one_turn("/compact", &["compact"], Vec::new(), true),
     )
     .await;
-    let script = crate::lock(&run.script);
-    assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
-    assert!(run.errors.is_empty(), "{:?}", run.errors);
-    assert_eq!(prompt_texts(&script).last().map(String::as_str), Some("/compact"));
-    assert!(
-        run.events.iter().any(|e| e["type"] == "turn_item.updated"
-            && e["turnItem"]["type"] == "compaction"
-            && e["turnItem"]["status"] == "completed"),
-        "{:?}",
-        run.events
-    );
-    drop(script);
+    {
+        let script = crate::lock(&run.script);
+        assert!(script.complete(), "{:?} {:?}", script.failure, run.errors);
+        assert!(run.errors.is_empty(), "{:?}", run.errors);
+        assert_eq!(
+            prompt_texts(&script).last().map(String::as_str),
+            Some("/compact")
+        );
+        assert!(
+            run.events.iter().any(|e| e["type"] == "turn_item.updated"
+                && e["turnItem"]["type"] == "compaction"
+                && e["turnItem"]["status"] == "completed"),
+            "{:?}",
+            run.events
+        );
+    }
     let run = replay(
         &crate::antigravity::ANTIGRAVITY,
         &antigravity_one_turn("/compact", &["plan"], Vec::new(), false),
@@ -981,7 +997,10 @@ async fn antigravity_shows_an_active_goal_while_its_prompt_runs() {
             .filter_map(|e| e["providerThread"].get("goal").cloned())
             .collect();
         let expected = if shown {
-            vec![json!({"objective": "Count to 3", "status": "active"}), Value::Null]
+            vec![
+                json!({"objective": "Count to 3", "status": "active"}),
+                Value::Null,
+            ]
         } else {
             Vec::new()
         };
@@ -1014,7 +1033,9 @@ async fn antigravity_reports_the_model_agy_executed() {
     let completed = run
         .events
         .iter()
-        .rfind(|e| e["type"] == "provider_turn.updated" && e["providerTurn"]["status"] == "completed")
+        .rfind(|e| {
+            e["type"] == "provider_turn.updated" && e["providerTurn"]["status"] == "completed"
+        })
         .unwrap();
     assert_eq!(completed["providerTurn"]["model"], "gemini-test-high");
 }
@@ -1051,15 +1072,24 @@ async fn antigravity_update_steps_fills_the_task_list() {
             let steps = e["plan"]["steps"].as_array().unwrap();
             (
                 e["plan"]["kind"].clone(),
-                steps.iter().map(|s| s["status"].clone()).collect::<Vec<_>>(),
+                steps
+                    .iter()
+                    .map(|s| s["status"].clone())
+                    .collect::<Vec<_>>(),
             )
         })
         .collect();
     assert_eq!(
         plans,
         [
-            (json!("todo_list"), vec![json!("completed"), json!("running")]),
-            (json!("todo_list"), vec![json!("completed"), json!("completed")]),
+            (
+                json!("todo_list"),
+                vec![json!("completed"), json!("running")]
+            ),
+            (
+                json!("todo_list"),
+                vec![json!("completed"), json!("completed")]
+            ),
         ]
     );
     let tool_text = run
@@ -1069,7 +1099,10 @@ async fn antigravity_update_steps_fills_the_task_list() {
         .map(|e| e["turnItem"].to_string())
         .collect::<String>();
     assert!(!tool_text.contains("update_steps"), "{tool_text}");
-    assert!(tool_text.contains("ls-1") || tool_text.contains("\"ls\""), "{tool_text}");
+    assert!(
+        tool_text.contains("ls-1") || tool_text.contains("\"ls\""),
+        "{tool_text}"
+    );
 }
 
 /// The session names itself T3 Code to every `agy` and refuses one below 1.5.1, which serves
@@ -1088,9 +1121,16 @@ async fn antigravity_identifies_as_t3_code_and_refuses_agy_1_5_0() {
         }
         let run = replay(&crate::antigravity::ANTIGRAVITY, &fixture).await;
         let script = crate::lock(&run.script);
-        assert!(script.complete(), "{version}: {:?} {:?}", script.failure, run.errors);
+        assert!(
+            script.complete(),
+            "{version}: {:?} {:?}",
+            script.failure,
+            run.errors
+        );
         assert_eq!(
-            run.errors.iter().any(|e| e.starts_with("open:") && e.contains("not T3 Code")),
+            run.errors
+                .iter()
+                .any(|e| e.starts_with("open:") && e.contains("not T3 Code")),
             refused,
             "{version}: {:?}",
             run.errors

@@ -268,9 +268,17 @@ mod tests {
                 "q0":{"type":"string","title":"Database","description":"Use Postgres?","enum":["yes","no"]},
                 companion:{"type":"string","title":"Other"}}});
             let questions = form_questions(&schema, "Answer 1 question").unwrap();
-            let ids: Vec<_> = questions.as_array().unwrap().iter().map(|q| q["id"].clone()).collect();
+            let ids: Vec<_> = questions
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| q["id"].clone())
+                .collect();
             assert_eq!(ids, [json!("q0")], "{companion}");
-            assert!(questions[0].get("allowCustomAnswer").is_none(), "{companion}");
+            assert!(
+                questions[0].get("allowCustomAnswer").is_none(),
+                "{companion}"
+            );
             assert_eq!(
                 form_response(&schema, Some(&json!({"q0":"Only on Fridays"}))).to_line(),
                 format!(r#"{{"action":"accept","content":{{"{companion}":"Only on Fridays"}}}}"#)
@@ -283,7 +291,14 @@ mod tests {
         // A required choice keeps both fields.
         let schema = json!({"type":"object","required":["q0"],"properties":{
             "q0":{"type":"string","enum":["yes"]},"q0_other":{"type":"string"}}});
-        assert_eq!(form_questions(&schema, "Ask").unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(
+            form_questions(&schema, "Ask")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]
