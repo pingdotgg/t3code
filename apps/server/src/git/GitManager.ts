@@ -3248,9 +3248,9 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.as(true),
           Effect.catch((cause) =>
-            Effect.logWarning("GitManager.createPullRequest labels failed", { cause }).pipe(
-              Effect.as(false),
-            ),
+            Effect.logWarning("GitManager.createPullRequest labels failed", {
+              errorTag: cause._tag,
+            }).pipe(Effect.as(false)),
           ),
         ));
     return { ...result, labelsAdded };
