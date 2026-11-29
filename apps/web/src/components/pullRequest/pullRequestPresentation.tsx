@@ -505,7 +505,11 @@ export function PullRequestActorAvatar({
       className={className}
     />
   ) : (
-    <ActorAvatarImage src={avatarUrl} login={login} className={className} />
+    <ActorAvatarImage
+      sources={avatarUrl === null ? [] : [avatarUrl]}
+      login={login}
+      className={className}
+    />
   );
 }
 
@@ -525,7 +529,11 @@ function HostActorAvatar({
   const asset = useAssetUrlState(environmentId, resource);
   return (
     <ActorAvatarImage
-      src={asset._tag === "Success" ? asset.url : asset._tag === "Failure" ? avatarUrl : null}
+      // Minting never contacts the host, so the direct URL stays as a fallback for a failed load.
+      sources={[
+        ...(asset._tag === "Success" ? [asset.url] : []),
+        ...(asset._tag !== "Loading" && avatarUrl !== null ? [avatarUrl] : []),
+      ]}
       login={login}
       className={className}
     />
@@ -533,16 +541,17 @@ function HostActorAvatar({
 }
 
 function ActorAvatarImage({
-  src,
+  sources,
   login,
   className,
 }: {
-  src: string | null;
+  sources: readonly string[];
   login: string;
   className: string | undefined;
 }) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  return src === null || failedSrc === src ? (
+  const [failedSrcs, setFailedSrcs] = useState<readonly string[]>([]);
+  const src = sources.find((candidate) => !failedSrcs.includes(candidate));
+  return src === undefined ? (
     <span
       aria-hidden
       className={cn(
@@ -559,7 +568,7 @@ function ActorAvatarImage({
       src={src}
       loading="lazy"
       className={cn("size-4 shrink-0 rounded-full bg-muted object-cover", className)}
-      onError={() => setFailedSrc(src)}
+      onError={() => setFailedSrcs((failed) => [...failed, src])}
     />
   );
 }

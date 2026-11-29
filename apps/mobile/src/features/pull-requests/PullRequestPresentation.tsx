@@ -70,7 +70,9 @@ export function PullRequestAvatar(props: {
       />
     );
   }
-  return <AvatarImage uri={avatarUrl ?? null} actor={props.actor} size={size} />;
+  return (
+    <AvatarImage sources={avatarUrl ? [{ uri: avatarUrl }] : []} actor={props.actor} size={size} />
+  );
 }
 
 function HostAvatar(props: {
@@ -80,20 +82,21 @@ function HostAvatar(props: {
   readonly size: number;
 }) {
   const asset = useAssetUrlState(props.environmentId, props.resource);
+  const avatarUrl = props.actor?.avatarUrl;
   return (
     <AvatarImage
-      uri={
-        asset._tag === "Success"
-          ? asset.url
-          : asset._tag === "Failure"
-            ? (props.actor?.avatarUrl ?? null)
-            : null
-      }
-      cacheKey={
-        asset._tag === "Success"
-          ? assetImageCacheKey(props.environmentId, props.resource)
-          : undefined
-      }
+      // Minting never contacts the host, so the direct URL stays as a fallback for a failed load.
+      sources={[
+        ...(asset._tag === "Success"
+          ? [
+              {
+                uri: asset.url,
+                cacheKey: assetImageCacheKey(props.environmentId, props.resource),
+              },
+            ]
+          : []),
+        ...(asset._tag !== "Loading" && avatarUrl ? [{ uri: avatarUrl }] : []),
+      ]}
       actor={props.actor}
       size={props.size}
     />
@@ -101,21 +104,21 @@ function HostAvatar(props: {
 }
 
 function AvatarImage(props: {
-  readonly uri: string | null;
-  readonly cacheKey?: string | undefined;
+  readonly sources: ReadonlyArray<{ readonly uri: string; readonly cacheKey?: string }>;
   readonly actor: PullRequestActor | null;
   readonly size: number;
 }) {
   const { size } = props;
-  const [failedUri, setFailedUri] = useState<string | null>(null);
-  return props.uri && failedUri !== props.uri ? (
+  const [failedUris, setFailedUris] = useState<readonly string[]>([]);
+  const source = props.sources.find(({ uri }) => !failedUris.includes(uri));
+  return source ? (
     <Image
-      source={props.cacheKey ? { uri: props.uri, cacheKey: props.cacheKey } : { uri: props.uri }}
-      recyclingKey={props.cacheKey ?? props.uri}
+      source={source}
+      recyclingKey={source.cacheKey ?? source.uri}
       accessibilityLabel={props.actor?.login}
       style={{ width: size, height: size, borderRadius: size / 2 }}
       cachePolicy="memory-disk"
-      onError={() => setFailedUri(props.uri)}
+      onError={() => setFailedUris((failed) => [...failed, source.uri])}
     />
   ) : (
     <View
