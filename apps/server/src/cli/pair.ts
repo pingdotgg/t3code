@@ -4,6 +4,7 @@ import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -511,6 +512,7 @@ const ttlFlag = Flag.String("ttl").pipe(
 );
 
 const labelFlag = Flag.String("label").pipe(
+  Flag.withSchema(TrimmedNonEmptyString),
   Flag.withDescription("Optional label shown in the server's connections list."),
   Flag.optional,
 );

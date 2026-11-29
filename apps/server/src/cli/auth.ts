@@ -3,6 +3,7 @@ import {
   AuthRevokePairingLinkInput,
   AuthSessionId,
   AuthStandardClientScopes,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -72,11 +73,14 @@ const jsonFlag = Flag.Boolean("json").pipe(
 );
 
 const labelFlag = Flag.String("label").pipe(
+  // Clients list labels and subjects as non-blank trimmed strings; a blank one would break their listing.
+  Flag.withSchema(TrimmedNonEmptyString),
   Flag.withDescription("Optional human-readable label."),
   Flag.optional,
 );
 
 const subjectFlag = Flag.String("subject").pipe(
+  Flag.withSchema(TrimmedNonEmptyString),
   Flag.withDescription("Optional session subject."),
   Flag.optional,
 );
