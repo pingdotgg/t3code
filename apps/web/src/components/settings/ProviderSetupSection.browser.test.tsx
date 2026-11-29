@@ -29,9 +29,6 @@ const setup = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  const permitted = (command: object) => Object.assign(command, { permissionAtom: () => allowed });
   return {
     ...actual,
     serverEnvironment: {
@@ -43,9 +40,9 @@ vi.mock(import("../../state/server"), async (original) => {
       respondProviderAuth: setup.respondAuth as never,
       cancelProviderAuth: setup.cancelAuth as never,
       logoutProviderAuth: setup.logoutAuth as never,
-      startProviderInstall: permitted(setup.startInstall) as never,
-      cancelProviderInstall: permitted(setup.cancelInstall) as never,
-      removeProviderInstallation: permitted(setup.removeInstall) as never,
+      startProviderInstall: setup.startInstall as never,
+      cancelProviderInstall: setup.cancelInstall as never,
+      removeProviderInstallation: setup.removeInstall as never,
     },
   };
 });
