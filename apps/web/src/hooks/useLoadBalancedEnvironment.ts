@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { NEUTRAL_LOAD_WEIGHT } from "@t3tools/shared/loadBalancing";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 
@@ -63,7 +64,7 @@ export function useLoadBalancedEnvironment(
           environmentId,
           resources: result._tag === "Success" ? result.value : null,
           receivedAt: Date.now(),
-          weight: weights[environmentId] ?? 50,
+          weight: weights[environmentId] ?? NEUTRAL_LOAD_WEIGHT,
         };
       }),
     );
@@ -74,7 +75,7 @@ export function useLoadBalancedEnvironment(
   const environmentId = chooseLoadBalancedEnvironment(
     resources.map((resource) => ({
       ...resource,
-      weight: weights[resource.environmentId] ?? 50,
+      weight: weights[resource.environmentId] ?? NEUTRAL_LOAD_WEIGHT,
     })),
     evaluatedAt,
   ) as EnvironmentId | null;
