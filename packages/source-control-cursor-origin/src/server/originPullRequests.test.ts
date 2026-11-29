@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
+import * as OriginCli from "./OriginCli.ts";
+import * as OriginPullRequestProvider from "./OriginPullRequestProvider.ts";
 import { checksState, originCheck, pullReference } from "./originPullRequests.ts";
 
 const run = (status: string, conclusion?: string) =>
@@ -35,4 +40,45 @@ describe("pullReference", () => {
     for (const branch of ["123/fix", "feature/pull/42", "https://github.com/acme/web/pull/7"])
       assert.deepStrictEqual(pullReference(branch), { repository: null, number: null });
   });
+});
+
+describe("OriginPullRequestProvider", () => {
+  it.effect("reads a pull request from a workspace whose path contains a newline", () =>
+    Effect.gen(function* () {
+      const requests: Array<{ readonly cwd: string; readonly path: string }> = [];
+      const provider = yield* OriginPullRequestProvider.make.pipe(
+        Effect.provide(
+          Layer.mock(OriginCli.OriginCli)({
+            api: (input, schema) => {
+              requests.push({ cwd: input.cwd, path: input.path });
+              return input.path === "/v1/origin/repos/acme/widgets/pulls/42"
+                ? Schema.decodeEffect(schema)({
+                    number: 42,
+                    state: "open",
+                    title: "Widgets",
+                    head: { ref: "feature", sha: "abc" },
+                    base: { ref: "main", sha: "def" },
+                    webUrl: "https://origin.cursor.com/acme/widgets/pull/42",
+                  }).pipe(Effect.orDie)
+                : Effect.die(`unexpected path ${input.path}`);
+            },
+          }),
+        ),
+      );
+
+      for (const cwd of ["/tmp/project\nfolder", "/tmp/project-folder"]) {
+        const summary = yield* provider.getChangeRequestSummary!({
+          cwd,
+          repository: "acme/widgets",
+          host: "origin.cursor.com",
+          number: 42,
+        });
+        assert.strictEqual(summary.number, 42);
+        assert.deepStrictEqual(requests.pop(), {
+          cwd,
+          path: "/v1/origin/repos/acme/widgets/pulls/42",
+        });
+      }
+    }).pipe(Effect.scoped),
+  );
 });
