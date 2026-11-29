@@ -554,7 +554,7 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
-      // LibreOffice uses the drawing extension to mark objects hidden on screen.
+      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
       (odf &&
         /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u.test(
           odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
