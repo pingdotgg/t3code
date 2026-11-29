@@ -17,6 +17,7 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.NumberFormat
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -189,7 +190,17 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
       if (isCancelled()) return@execute
       val decodedRows = parseRows(value, isCancelled)
       if (isCancelled()) return@execute
-      val codeLayouts = prepareLayout(decodedRows)
+      val codeLayouts = try {
+        prepareLayout(decodedRows)
+      } catch (error: RuntimeException) {
+        // Without an event, JS would keep its loading state over a surface that never fills.
+        post {
+          if (generation == rowsDecodeGeneration) {
+            onDebug(mapOf("message" to "rows-decode-failed", "error" to (error.message ?: "layout failed")))
+          }
+        }
+        return@execute
+      }
       if (isCancelled()) return@execute
       post {
         if (generation != rowsDecodeGeneration) return@post
@@ -814,11 +825,13 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private var contentWidthPx = 0
   private val headerPathOffsetsByFileId = mutableMapOf<String, Int>()
+  private val fileHeaderCountsByRowId = HashMap<String, FileHeaderCounts>()
   private var lastVisibleRange: Pair<Int, Int>? = null
   private var viewportEventsPaused = true
   var rows: List<DiffRow> = emptyList()
     set(value) {
       field = value
+      fileHeaderCountsByRowId.clear()
       fileHeaderIndices = indexFileHeaders(value)
       headerPathOffsetsByFileId.keys.retainAll(
         fileHeaderIndices.map { value[it].resolvedFileId }.toSet(),
@@ -870,6 +883,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   var style: DiffStyle = DiffStyle.defaults(density)
     set(value) {
       field = value
+      fileHeaderCountsByRowId.clear()
       drawing.applyFonts(value)
       rebuildOffsets()
     }
@@ -1099,10 +1113,14 @@ private class DiffCanvasView(context: Context) : View(context) {
     val countsX = checkboxRect.left - 10f * density - counts.width
     val baseline = centeredBaseline(top, bottom, boldTextPaint)
     var countX = countsX
-    for (count in counts.items) {
-      boldTextPaint.color = count.color
-      canvas.drawText(count.text, countX, baseline, boldTextPaint)
-      countX += count.width + FILE_HEADER_COUNT_GAP_DP * density
+    counts.additions?.let { text ->
+      boldTextPaint.color = theme.addText
+      canvas.drawText(text, countX, baseline, boldTextPaint)
+      countX += counts.additionsWidth + FILE_HEADER_COUNT_GAP_DP * density
+    }
+    counts.deletions?.let { text ->
+      boldTextPaint.color = theme.deleteText
+      canvas.drawText(text, countX, baseline, boldTextPaint)
     }
 
     val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
@@ -1167,7 +1185,10 @@ private class DiffCanvasView(context: Context) : View(context) {
     return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
   }
 
-  /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
+  /**
+   * Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
+   * Leaves [boldTextPaint] configured for the counts. Measured once per row because this runs every frame.
+   */
   private fun fileHeaderCounts(row: DiffRow): FileHeaderCounts {
     drawing.configureUiPaint(
       paint = boldTextPaint,
@@ -1175,12 +1196,14 @@ private class DiffCanvasView(context: Context) : View(context) {
       size = style.fileHeaderMetaFontSizePx,
       weight = style.fileHeaderMetaFontWeight,
     )
-    val items = buildList {
-      if (row.additions > 0) add("+${row.additions}" to theme.addText)
-      if (row.deletions > 0) add("\u2212${row.deletions}" to theme.deleteText)
-    }.map { (text, color) -> FileHeaderCount(text, color, boldTextPaint.measureText(text)) }
-    val gaps = (items.size - 1).coerceAtLeast(0) * FILE_HEADER_COUNT_GAP_DP * density
-    return FileHeaderCounts(items, items.sumOf { it.width.toDouble() }.toFloat() + gaps)
+    return fileHeaderCountsByRowId.getOrPut(row.id) {
+      val additions = if (row.additions > 0) "+${formatDiffCount(row.additions)}" else null
+      val deletions = if (row.deletions > 0) "\u2212${formatDiffCount(row.deletions)}" else null
+      val additionsWidth = additions?.let(boldTextPaint::measureText) ?: 0f
+      val deletionsWidth = deletions?.let(boldTextPaint::measureText) ?: 0f
+      val gap = if (additions != null && deletions != null) FILE_HEADER_COUNT_GAP_DP * density else 0f
+      FileHeaderCounts(additions, additionsWidth, deletions, deletionsWidth, additionsWidth + gap + deletionsWidth)
+    }
   }
 
   private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
@@ -1458,9 +1481,13 @@ private class DiffCanvasView(context: Context) : View(context) {
     val bottom: Int
   )
 
-  private data class FileHeaderCount(val text: String, val color: Int, val width: Float)
-
-  private data class FileHeaderCounts(val items: List<FileHeaderCount>, val width: Float)
+  private class FileHeaderCounts(
+    val additions: String?,
+    val additionsWidth: Float,
+    val deletions: String?,
+    val deletionsWidth: Float,
+    val width: Float,
+  )
 
   private data class FileHeaderPathLayout(
     val displayPath: String,
@@ -1476,6 +1503,11 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 // A single-line preview never shows this many characters, so longer text is cut before measuring.
 private const val ELLIPSIZE_MAX_CHARS = 500
 private const val FILE_HEADER_COUNT_GAP_DP = 4f
+
+// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale). Used on the UI thread only.
+private val diffCountFormat = NumberFormat.getIntegerInstance()
+
+private fun formatDiffCount(count: Int): String = diffCountFormat.format(count.toLong())
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val truncated = value.length > ELLIPSIZE_MAX_CHARS

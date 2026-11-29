@@ -349,6 +349,7 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
   private var lastVisibleRangeDebugKey = ""
   private var tokensResetKey = ""
   private var contentResetKey = ""
+  private var wantsRefreshing = false
   private var initialRowIndex: Int?
   private var initialFileId: String?
   private var hasAppliedInitialRowIndex = false
@@ -464,6 +465,10 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
       // Check weak liveness without retaining the view or reading its UIKit state.
       guard !cancellation.isCancelled, self != nil else { return }
       guard let data = rowsJson.data(using: .utf8) else {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, generation == self.rowsDecodeGeneration else { return }
+          self.emitDebug("rows-decode-failed", ["error": "Rows payload is not UTF-8"])
+        }
         return
       }
 
@@ -486,6 +491,7 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
               "rows": decodedRows.count,
               "firstKind": decodedRows.first?.kind ?? "none",
             ])
+            self.syncRefreshControl()
             self.updateContentMetrics()
             self.applyPendingScrollIfNeeded()
           })
@@ -501,6 +507,7 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
           self.hasAppliedInitialRowIndex = false
           self.lastVisibleFileId = nil
           self.pendingScrollFileId = nil
+          self.syncRefreshControl()
           self.updateContentMetrics()
           self.emitDebug("rows-decode-failed", ["error": message])
         }
@@ -648,6 +655,7 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
     contentView.tokensByRowId = [:]
     rows = []
     contentView.rows = []
+    syncRefreshControl()
     hasAppliedInitialRowIndex = false
     pendingScrollFileId = initialFileId
     isProgrammaticScrollActive = false
@@ -937,7 +945,13 @@ public final class T3ReviewDiffView: ExpoView, UIScrollViewDelegate {
   }
 
   func setRefreshing(_ refreshing: Bool) {
-    if refreshing {
+    wantsRefreshing = refreshing
+    syncRefreshControl()
+  }
+
+  // Before rows draw, JS shows its own loading state; a refresh spinner above it would stack.
+  private func syncRefreshControl() {
+    if wantsRefreshing && !rows.isEmpty {
       if !pullRefreshControl.isRefreshing {
         pullRefreshControl.beginRefreshing()
       }
@@ -1038,10 +1052,24 @@ private struct ReviewDiffStickyFileHeaderIndex {
   let rowIndex: Int
 }
 
-private struct ReviewDiffFileHeaderCount {
-  let text: String
-  let color: UIColor
+private struct ReviewDiffFileHeaderCounts {
+  let additions: String?
+  let additionsWidth: CGFloat
+  let deletions: String?
+  let deletionsWidth: CGFloat
   let width: CGFloat
+}
+
+// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale).
+private let reviewDiffCountFormatter: NumberFormatter = {
+  let formatter = NumberFormatter()
+  formatter.numberStyle = .decimal
+  formatter.maximumFractionDigits = 0
+  return formatter
+}()
+
+private func formatReviewDiffCount(_ count: Int) -> String {
+  reviewDiffCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
 }
 
 private struct ReviewDiffStickyFileHeaderTarget {
@@ -1131,6 +1159,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       activePanKind = nil
       codeDecorationVersion += 1
       tokenAttributedStringsByRowId.removeAll()
+      fileHeaderCountsByRowId.removeAll()
       if let geometry = preparedRowGeometry {
         preparedRowGeometry = nil
         applyRowGeometry(geometry)
@@ -1182,6 +1211,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     didSet {
       codeDecorationVersion += 1
       tokenAttributedStringsByRowId.removeAll()
+      fileHeaderCountsByRowId.removeAll()
       rebuildRowLayout()
       clampHorizontalOffsets()
       setNeedsDisplayForVisibleBounds()
@@ -1213,6 +1243,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   private var contentWidthsByFileId: [String: CGFloat] = [:]
   private var tokenColorsByHex: [String: UIColor] = [:]
   private var tokenAttributedStringsByRowId: [String: NSAttributedString] = [:]
+  private var fileHeaderCountsByRowId: [String: ReviewDiffFileHeaderCounts] = [:]
   private var codeCharacterWidth: CGFloat = 8
   private var codeWrapColumns: Int?
   private var codeLayoutsByRowId: [String: ReviewDiffCodeLayout] = [:]
@@ -2089,9 +2120,9 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     }
 
     // The pinned copy replaces the header's natural row, which would otherwise show through the nav bar.
-    let stickyRowIndex = stickyFileHeaderTarget()?.rowIndex
+    let stickyHeader = stickyFileHeaderTarget()
     var drawnRowCount = 0
-    for rowIndex in firstRowIndex...lastRowIndex where rowIndex != stickyRowIndex {
+    for rowIndex in firstRowIndex...lastRowIndex where rowIndex != stickyHeader?.rowIndex {
       let rowStart = rowOffsets[rowIndex]
       let rowHeight = height(at: rowIndex)
       if rowHeight <= 0 {
@@ -2104,7 +2135,9 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       drawRow(rows[rowIndex], rowIndex: rowIndex, context: context)
       drawnRowCount += 1
     }
-    drawStickyFileHeader(context: context)
+    if let stickyHeader {
+      drawFileRow(stickyHeader.row, rect: stickyHeader.rect, context: context)
+    }
 
     maybeEmitDrawMetrics(
       drawnRowCount: drawnRowCount,
@@ -2158,14 +2191,6 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
-  private func drawStickyFileHeader(context: CGContext) {
-    guard let stickyHeader = stickyFileHeaderTarget() else {
-      return
-    }
-
-    drawFileRow(stickyHeader.row, rect: stickyHeader.rect, context: context)
-  }
-
   private func drawFileRow(_ row: ReviewDiffNativeRow, rect: CGRect, context: CGContext) {
     theme.background.setFill()
     context.fill(rect)
@@ -2193,14 +2218,22 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     let counts = fileHeaderCounts(for: row)
     var countX = interactiveRects.checkbox.minX - 10 - counts.width
-    for count in counts.items {
+    if let additions = counts.additions {
       drawSingleLineText(
-        count.text,
-        rect: CGRect(x: countX, y: centerY - 9, width: count.width, height: 18),
-        color: count.color,
+        additions,
+        rect: CGRect(x: countX, y: centerY - 9, width: counts.additionsWidth, height: 18),
+        color: theme.addText,
         font: fileHeaderMetaFont
       )
-      countX += count.width + fileHeaderCountGap
+      countX += counts.additionsWidth + fileHeaderCountGap
+    }
+    if let deletions = counts.deletions {
+      drawSingleLineText(
+        deletions,
+        rect: CGRect(x: countX, y: centerY - 9, width: counts.deletionsWidth, height: 18),
+        color: theme.deleteText,
+        font: fileHeaderMetaFont
+      )
     }
 
     let pathLayout = fileHeaderPathLayout(for: row, cardRect: cardRect)
@@ -2309,18 +2342,24 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   }
 
   /// Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
-  private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> (items: [ReviewDiffFileHeaderCount], width: CGFloat) {
-    var items: [ReviewDiffFileHeaderCount] = []
-    if let additions = row.additions, additions > 0 {
-      let text = "+\(additions)"
-      items.append(ReviewDiffFileHeaderCount(text: text, color: theme.addText, width: textWidth(text, font: fileHeaderMetaFont)))
+  private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> ReviewDiffFileHeaderCounts {
+    if let cached = fileHeaderCountsByRowId[row.id] {
+      return cached
     }
-    if let deletions = row.deletions, deletions > 0 {
-      let text = "\u{2212}\(deletions)"
-      items.append(ReviewDiffFileHeaderCount(text: text, color: theme.deleteText, width: textWidth(text, font: fileHeaderMetaFont)))
-    }
-    let gaps = CGFloat(max(0, items.count - 1)) * fileHeaderCountGap
-    return (items, items.reduce(gaps) { $0 + $1.width })
+    let additions = (row.additions ?? 0) > 0 ? "+\(formatReviewDiffCount(row.additions ?? 0))" : nil
+    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatReviewDiffCount(row.deletions ?? 0))" : nil
+    let additionsWidth = additions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
+    let deletionsWidth = deletions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
+    let gap = additions != nil && deletions != nil ? fileHeaderCountGap : 0
+    let counts = ReviewDiffFileHeaderCounts(
+      additions: additions,
+      additionsWidth: additionsWidth,
+      deletions: deletions,
+      deletionsWidth: deletionsWidth,
+      width: additionsWidth + gap + deletionsWidth
+    )
+    fileHeaderCountsByRowId[row.id] = counts
+    return counts
   }
 
   private func fileHeaderPathLayout(

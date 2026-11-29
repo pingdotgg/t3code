@@ -13,6 +13,7 @@ import { StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "rea
 import { requireNativeView } from "expo";
 import { msg, useMessages } from "gt-react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
 
@@ -146,7 +147,7 @@ export interface NativeReviewDiffViewProps extends ViewProps {
   readonly bounces?: boolean;
   readonly refreshing?: boolean;
   readonly nativeViewRef?: Ref<NativeReviewDiffViewHandle>;
-  /** Shown over the blank surface until rows for `contentResetKey` are drawn. */
+  /** Shown over the blank surface until rows for `contentResetKey` are drawn; defaults to a spinner. */
   readonly loadingFallback?: ReactNode;
   readonly onPullToRefresh?: (event: NativeSyntheticEvent<Record<string, never>>) => void;
   readonly onDebug?: (event: NativeSyntheticEvent<Record<string, unknown>>) => void;
@@ -420,7 +421,7 @@ function NativeReviewDiffContent(
   /* oxlint-disable react/refs -- The native view receives this ref; only event callbacks access its current value. */
   const nativeView = createElement(RawNativeView, {
     ...nativeProps,
-    ...(loadingFallback === undefined ? {} : { style: StyleSheet.absoluteFill }),
+    style: StyleSheet.absoluteFill,
     refreshEnabled: props.onPullToRefresh !== undefined,
     onDebug: (event) => {
       const { message } = event.nativeEvent;
@@ -428,10 +429,13 @@ function NativeReviewDiffContent(
         console.error("[native-review-diff] rows decode failed", event.nativeEvent.error);
         onRowsFailure();
       }
-      const decodedKey = event.nativeEvent.contentResetKey;
-      if (message === "rows-decoded" && typeof decodedKey === "string") {
+      if (message === "rows-decoded") {
+        // Builds that predate the key in this event still need the loading state cleared.
+        const decodedKey = event.nativeEvent.contentResetKey;
         setReadiness((current) =>
-          current.key === decodedKey ? { key: decodedKey, ready: true } : current,
+          typeof decodedKey !== "string" || current.key === decodedKey
+            ? { key: current.key, ready: true }
+            : current,
         );
       }
       onDebug?.(event);
@@ -439,22 +443,29 @@ function NativeReviewDiffContent(
     ref: nativeRef,
   });
   /* oxlint-enable react/refs */
-  if (loadingFallback === undefined) return nativeView;
-  const isLoading = !readiness.ready;
+  // Always wrapped, so a caller toggling `loadingFallback` never remounts the native view.
   return createElement(
     View,
     { style: props.style },
     nativeView,
-    isLoading
-      ? createElement(
+    readiness.ready
+      ? null
+      : createElement(
           View,
           {
             pointerEvents: "none",
-            style: [StyleSheet.absoluteFill, { paddingTop: props.contentInsetTop }],
+            style: [
+              StyleSheet.absoluteFill,
+              { paddingTop: props.contentInsetTop, paddingBottom: props.contentInsetBottom },
+            ],
           },
-          loadingFallback,
-        )
-      : null,
+          loadingFallback ??
+            createElement(
+              View,
+              { style: { flex: 1, alignItems: "center", justifyContent: "center" } },
+              createElement(AppActivityIndicator, { size: "small" }),
+            ),
+        ),
   );
 }
 
