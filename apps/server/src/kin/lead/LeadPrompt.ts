@@ -141,7 +141,7 @@ import {
 } from "../questions/openQuestions.ts";
 import { approvedTurnText } from "../questions/sentUpDraft.ts";
 import { asksUndo, recentChanges, UNDO_RULE } from "./undoSection.ts";
-import { cappedText, encoded, quote, quoteLines } from "./quote.ts";
+import { encoded, encodedCappedText, quote, quoteLines } from "./quote.ts";
 import { isPersonTag, triggerWords, voiceFor } from "../reply/turnVoice.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import type { OverflowGroup } from "./sessionChanges.ts";
@@ -3835,23 +3835,22 @@ const CHANGE_VALUE_CHARS = 800;
 const changeSubject = (subject: ChangeNoteSubject) => {
   switch (subject.kind) {
     case "standing":
-      return `standing rule ${encoded(cappedText(subject.key, 120))}`;
+      return `standing rule ${encodedCappedText(subject.key, 120)}`;
     case "zone":
       return "the owner's time zone";
     case "date":
       return "the owner's date";
     default:
-      return `${subject.kind} ${encoded(cappedText(subject.name, 120))}`;
+      return `${subject.kind} ${encodedCappedText(subject.name, 120)}`;
   }
 };
 /**
- * One line of the changes list, for every kind of change alike. What no longer applies is said
- * before any long text, so a cut line still says it.
+ * Bound escaped fields so the changes list's 2,000-character cap preserves both sides.
  */
 // Words under eval: change them only with the carry cases.
 export const changeNoteLine = (note: ChangeNote, now: number, zone: string | undefined) => {
-  const head = `${changeSubject(note.subject)}: ${note.change}${note.who === undefined ? "" : ` by ${note.who}`}, ${chatClock(note.at, now, zone)}`;
-  const value = (text: string) => encoded(cappedText(text, CHANGE_VALUE_CHARS));
+  const head = `${changeSubject(note.subject)}: ${note.change}${note.who === undefined ? "" : ` by ${encodedCappedText(note.who, 60)}`}, ${chatClock(note.at, now, zone)}`;
+  const value = (text: string) => encodedCappedText(text, CHANGE_VALUE_CHARS);
   switch (note.change) {
     case "added":
       return `${head}; it is ${value(note.is)}`;
