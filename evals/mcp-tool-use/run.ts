@@ -66,6 +66,11 @@ import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
   PullRequestsToolkit,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import {
+  SLACK_REFERENCE_NOTE,
+  SlackToolkit,
+  SlackToolError,
+} from "../../apps/server/src/mcp/toolkits/slack/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
@@ -457,6 +462,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   PreviewControlsToolkit,
   WorktreeToolkit,
   PullRequestsToolkit,
+  SlackToolkit,
   PreviewToolkit,
   DeviceToolkit,
   HtmlToolkit,
@@ -484,6 +490,8 @@ const PREVIEW_TOOLS = new Set(
 );
 const decodePreviewError = Schema.decodeUnknownOption(PreviewAutomationError);
 const previewFailure = (mock: unknown) => Option.getOrUndefined(decodePreviewError(mock));
+const decodeSlackError = Schema.decodeUnknownOption(SlackToolError);
+const slackFailure = (mock: unknown) => Option.getOrUndefined(decodeSlackError(mock));
 const enabledWhen = (predicate: () => boolean) =>
   new Set(
     t3SourceTools
@@ -1369,11 +1377,12 @@ const unsavedSecretNote = (Contracts as Record<string, unknown>).SECRET_REQUEST_
   | Readonly<Record<string, string>>
   | undefined;
 
-/** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
+/** Fields T3 adds to tool results, applied to mocks and defaults alike. */
 const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
   if (!isRecord(value)) return value;
   // The guide is the checkout's text, so a case's mock cannot go stale.
   if (name === "t3_theme_read") return { ...value, guide: THEME_GUIDE };
+  if (Object.hasOwn(SlackToolkit.tools, name)) return { ...value, note: SLACK_REFERENCE_NOTE };
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
     const id = thread[idKey] ?? thread.id;
@@ -1682,6 +1691,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       );
     const previewError = previewFailure(mock);
     if (previewError !== undefined) return failed(previewError.message);
+  }
+  if (isT3Name(call.name) && Object.hasOwn(SlackToolkit.tools, name)) {
+    const slackError = slackFailure(mock);
+    if (slackError !== undefined) return failed(slackError.message);
   }
   // T3 answers device calls from the world. A mock that is a T3 device error fails inside T3.
   const failure = deviceFailure(mock);
