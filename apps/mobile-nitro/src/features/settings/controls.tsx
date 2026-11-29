@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Text, TextInput, View } from "react-nitro-renderer";
+import { type RefreshControl, Text, TextInput, View } from "react-nitro-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -9,7 +9,10 @@ import { useTheme } from "../../ui/theme.ts";
 export const NOT_IN_TRIAL = "Not in the trial yet";
 
 /** A settings page body: grouped sections on the screen color, inset like the RN app. */
-export function SettingsPage(props: { readonly children: ReactNode }) {
+export function SettingsPage(props: {
+  readonly children: ReactNode;
+  readonly refreshControl?: RefreshControl;
+}) {
   const theme = useTheme();
   return (
     <ScrollPage
@@ -18,6 +21,7 @@ export function SettingsPage(props: { readonly children: ReactNode }) {
       paddingBottom={24}
       paddingHorizontal={16}
       background={theme.screen}
+      {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}
     </ScrollPage>

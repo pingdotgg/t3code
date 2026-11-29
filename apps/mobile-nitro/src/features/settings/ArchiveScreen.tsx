@@ -25,6 +25,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -131,8 +132,8 @@ function archivedGroups(input: {
 async function runThreadAction(
   action: "unarchive" | "delete",
   thread: EnvironmentThreadShell,
-): Promise<void> {
-  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return;
+): Promise<boolean> {
+  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
   const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: thread.environmentId,
@@ -140,7 +141,7 @@ async function runThreadAction(
   });
   if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
-    return;
+    return true;
   }
   const failure = squashAtomCommandFailure(result);
   const message =
@@ -153,6 +154,17 @@ async function runThreadAction(
     action === "unarchive" ? "Could not unarchive thread" : "Could not delete thread",
     message,
   );
+  return false;
+}
+
+async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
+  const confirmed = await confirmAlert({
+    title: "Delete thread?",
+    message: `“${thread.title}” will be permanently deleted, including its terminal history.`,
+    confirmTitle: "Delete",
+    destructive: true,
+  });
+  return confirmed && (await runThreadAction("delete", thread));
 }
 
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
@@ -160,15 +172,27 @@ async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> 
     { title: "Unarchive", selected: false },
     { title: "Delete", selected: false },
   ]);
-  if (index === 0) return runThreadAction("unarchive", thread);
-  if (index !== 1) return;
-  const confirmed = await confirmAlert({
-    title: "Delete thread?",
-    message: `“${thread.title}” will be permanently deleted, including its terminal history.`,
-    confirmTitle: "Delete",
-    destructive: true,
-  });
-  if (confirmed) await runThreadAction("delete", thread);
+  if (index === 0) await runThreadAction("unarchive", thread);
+  else if (index === 1) await confirmDelete(thread);
+}
+
+function swipeActions(thread: EnvironmentThreadShell): ReadonlyArray<SwipeActionSpec> {
+  return [
+    {
+      id: "unarchive",
+      title: "Unarchive",
+      accessibilityLabel: `Unarchive ${thread.title}`,
+      systemImage: "arrow.uturn.backward",
+      tone: "primary",
+    },
+    {
+      id: "delete",
+      title: "Delete",
+      accessibilityLabel: `Delete ${thread.title}`,
+      systemImage: "trash",
+      tone: "danger",
+    },
+  ];
 }
 
 /** apps/mobile's Archive page: archived threads on every saved environment, with unarchive. */
@@ -200,6 +224,9 @@ export function ArchiveScreen() {
   });
   const filtered = query.trim() !== "" || environmentId !== null;
 
+  const refresh = () => {
+    for (const id of environmentIds) appAtomRegistry.refresh(archivedSnapshotAtom(id));
+  };
   const [openedWith] = useState(environmentIds);
   // Refetches each archive when the page opens, as apps/mobile does on focus.
   useEffect(() => {
@@ -234,7 +261,9 @@ export function ArchiveScreen() {
         search={{ placeholder: "Search archived threads", onChange: setQuery }}
         filters={menu}
       />
-      <SettingsPage>
+      <SettingsPage
+        refreshControl={{ refreshing: archive.isLoading && groups.length > 0, onRefresh: refresh }}
+      >
         {archive.error === null ? null : (
           <GroupedSection key="error" title="Could not load every archive">
             <GroupedRow title={archive.error} tint={theme.danger} />
@@ -242,9 +271,7 @@ export function ArchiveScreen() {
               icon="arrow.clockwise"
               title="Try again"
               tint={theme.primary}
-              onPress={() => {
-                for (const id of environmentIds) appAtomRegistry.refresh(archivedSnapshotAtom(id));
-              }}
+              onPress={refresh}
             />
           </GroupedSection>
         )}
@@ -279,9 +306,14 @@ export function ArchiveScreen() {
                   const subtitle = [environmentLabel, thread.branch].filter(
                     (part): part is string => Boolean(part),
                   );
-                  return (
+                  const key = `${thread.environmentId}:${thread.id}`;
+                  const canOperate = readEnvironmentScope(
+                    thread.environmentId,
+                    AuthOrchestrationOperateScope,
+                  );
+                  const row = (
                     <GroupedRow
-                      key={`${thread.environmentId}:${thread.id}`}
+                      key={key}
                       icon="archivebox.fill"
                       iconColor={theme.iconMuted}
                       title={thread.title}
@@ -289,6 +321,21 @@ export function ArchiveScreen() {
                       detail={relativeTime(thread.archivedAt ?? thread.updatedAt, nowMs)}
                       onPress={() => void openThreadActions(thread)}
                     />
+                  );
+                  if (!canOperate) return row;
+                  return (
+                    <SwipeActions
+                      key={key}
+                      actions={swipeActions(thread)}
+                      resetKey={key}
+                      background={theme.groupedCard}
+                      onAction={async (id) => {
+                        if (id === "unarchive") return runThreadAction("unarchive", thread);
+                        return confirmDelete(thread);
+                      }}
+                    >
+                      {row}
+                    </SwipeActions>
                   );
                 })}
               </GroupedSection>
