@@ -430,10 +430,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
           { orgId, agentId, wakeupId: previous.wakeupId },
           confined.chatId,
         ))));
+  const compactedSince =
+    prior?.compacted === true || history.some((member) => member.compactedAfterPrevious === 1);
   const confinedProof =
     confined === undefined ||
     previous === undefined ||
-    (previousCursor !== undefined &&
+    (!compactedSince &&
+      previousCursor !== undefined &&
       (yield* confinedTranscriptProven({
         orgId,
         agentId,
@@ -469,8 +472,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     companyGapMs,
     contextTokens: last?.contextTokens ?? null,
     ...(input.compactAtTokens === undefined ? {} : { compactAtTokens: input.compactAtTokens }),
-    compactedSince:
-      prior?.compacted === true || history.some((member) => member.compactedAfterPrevious === 1),
+    compactedSince,
     conversationTokens,
     ...(input.summaryAvailable === undefined ? {} : { summaryAvailable: input.summaryAvailable }),
     sameModel: fingerprint.model === priorFingerprint?.model,

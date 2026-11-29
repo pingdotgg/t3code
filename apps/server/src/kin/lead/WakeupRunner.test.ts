@@ -3688,7 +3688,7 @@ describe("WakeupRunner", () => {
       }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
   );
 
-  it.effect.each(["standing", "edited", "other_chat", "marked"] as const)(
+  it.effect.each(["standing", "edited", "other_chat", "marked", "compacted"] as const)(
     "a confined transcript finishes when its safe briefing no longer proves it: %s",
     (reason) => {
       let current = "Invented team briefing";
@@ -3707,6 +3707,7 @@ describe("WakeupRunner", () => {
           assert.deepStrictEqual(yield* sql`SELECT * FROM kin_session_seen`, []);
           mark = Effect.void;
         }
+        if (reason === "compacted") assert.strictEqual((yield* carryRows)[0]?.compacted, 1);
         if (reason === "standing") current = "Different audience-safe briefing";
         if (reason === "edited")
           yield* sql`UPDATE kin_messages SET edited_at = '2026-11-29', change_seq = 9 WHERE message_id = 'tidewater-first'`;
@@ -3715,12 +3716,13 @@ describe("WakeupRunner", () => {
         yield* wake("tidewater-second", "room");
         assert.include((yield* carryRows).at(-1), {
           sent: "fresh",
-          reason: reason === "edited" ? "standing" : reason,
+          reason: reason === "edited" || reason === "compacted" ? "standing" : reason,
         });
       }).pipe(
         Effect.provide(
           carryHarness({
             standingParts: () => [current],
+            ...(reason === "compacted" ? { compactsOn: 1 } : {}),
             beforeTurn: () => mark,
           }),
         ),
