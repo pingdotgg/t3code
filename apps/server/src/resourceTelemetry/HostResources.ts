@@ -1,5 +1,15 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type {
+  HostPressure,
+  HostPressureAgent,
+  HostPressureLevel,
+  HostPressureSevereSince,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts";
+import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
+import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -8,11 +18,23 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import * as Config from "../config.ts";
+import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
 export class HostResources extends Context.Service<
   HostResources,
-  { readonly read: Effect.Effect<HostResourcesSnapshot> }
+  {
+    readonly read: Effect.Effect<HostResourcesSnapshot>;
+    /** Changes only; samples while someone listens. */
+    readonly pressure: Stream.Stream<HostPressure>;
+    /** The latest pressure, sampling once when nobody listens. */
+    readonly readPressure: Effect.Effect<HostPressure>;
+  }
 >()("t3/resourceTelemetry/HostResources") {}
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
@@ -65,6 +87,175 @@ function darwinAvailableMemory(output: string): number | null {
   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 
+/** A PSI file's `some` or `full` average over 10 or 60 s, in percent. */
+export function psiAverage(
+  text: string,
+  kind: "some" | "full",
+  window: "avg10" | "avg60",
+): number | null {
+  const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
+  return value === undefined ? null : Number(value);
+}
+
+export interface PressureSample {
+  /** Linux PSI avg10 percentages for memory. */
+  readonly memorySome: number | null;
+  readonly memoryFull: number | null;
+  readonly agentsMemoryFull: number | null;
+  /** Linux MemAvailable over MemTotal. */
+  readonly memoryAvailableShare: number | null;
+  /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
+  readonly darwinMemoryLevel: number | null;
+  /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
+  readonly cpuSome: number | null;
+  readonly ioFull: number | null;
+  /** One-minute load average per CPU, where PSI is missing. */
+  readonly loadPerCpu: number | null;
+  /** Share of CPU time idle since the previous sample. */
+  readonly cpuIdle: number | null;
+  readonly diskFreeBytes: number | null;
+  readonly diskTotalBytes: number | null;
+}
+
+export interface PressureLevels {
+  readonly memory: HostPressureLevel;
+  readonly cpu: HostPressureLevel;
+  readonly io: HostPressureLevel;
+  readonly disk: HostPressureLevel;
+}
+
+export const CALM: PressureLevels = { memory: "none", cpu: "none", io: "none", disk: "none" };
+
+const RANK = { none: 0, elevated: 1, severe: 2 } as const;
+// A level is left only well below where it was entered, so it does not flicker.
+const EXIT_RATIO = 0.4;
+const SATURATED_CPU_IDLE = 0.1;
+const SHORT_MEMORY_SHARE = 0.1;
+const GiB = 1024 ** 3;
+
+const worst = (levels: ReadonlyArray<HostPressureLevel>): HostPressureLevel =>
+  levels.reduce((left, right) => (RANK[right] > RANK[left] ? right : left), "none");
+
+function grade(
+  previous: HostPressureLevel,
+  value: number | null,
+  elevated: number,
+  severe: number,
+): HostPressureLevel {
+  if (value === null) return "none";
+  const holds = (level: HostPressureLevel, threshold: number) =>
+    value >= (RANK[previous] >= RANK[level] ? threshold * EXIT_RATIO : threshold);
+  if (holds("severe", severe)) return "severe";
+  return holds("elevated", elevated) ? "elevated" : "none";
+}
+
+/** Load counts as CPU overload only while the CPUs are nearly all busy, with the same hysteresis. */
+function loadLevel(
+  previous: HostPressureLevel,
+  loadPerCpu: number,
+  idle: number,
+): HostPressureLevel {
+  const level = grade(previous, loadPerCpu, 1.5, 3);
+  const busy = (at: HostPressureLevel) =>
+    idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
+  if (level === "severe" && busy("severe")) return "severe";
+  return level !== "none" && busy("elevated") ? "elevated" : "none";
+}
+
+function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
+  const below = (level: HostPressureLevel, limit: number) =>
+    free < (RANK[previous] >= RANK[level] ? limit * 1.25 : limit);
+  if (below("severe", Math.min(5 * GiB, total * 0.05))) return "severe";
+  return below("elevated", Math.min(20 * GiB, total * 0.15)) ? "elevated" : "none";
+}
+
+/**
+ * `full` means every task waited. The agents slice is throttled first, so it gets looser
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so beside
+ * the slice it counts only while memory is short. An unreadable kind keeps its level.
+ */
+export function nextPressureLevels(
+  previous: PressureLevels,
+  sample: PressureSample,
+): PressureLevels {
+  const memoryRead =
+    sample.memorySome !== null ||
+    sample.memoryFull !== null ||
+    sample.agentsMemoryFull !== null ||
+    sample.darwinMemoryLevel !== null;
+  // No hysteresis: the memory level also follows the agents slice, so it cannot hold this gate open.
+  const hostMemoryCounts =
+    sample.agentsMemoryFull === null ||
+    sample.memoryAvailableShare === null ||
+    sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
+  const memory = memoryRead
+    ? worst([
+        hostMemoryCounts
+          ? grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY)
+          : "none",
+        hostMemoryCounts ? grade(previous.memory, sample.memoryFull, 2, 10) : "none",
+        grade(previous.memory, sample.agentsMemoryFull, 5, 20),
+        sample.darwinMemoryLevel === null
+          ? "none"
+          : sample.darwinMemoryLevel >= 4
+            ? "severe"
+            : sample.darwinMemoryLevel >= 2
+              ? "elevated"
+              : "none",
+      ])
+    : previous.memory;
+  const cpu =
+    sample.cpuSome !== null
+      ? grade(previous.cpu, sample.cpuSome, 25, 60)
+      : sample.loadPerCpu !== null && sample.cpuIdle !== null
+        ? loadLevel(previous.cpu, sample.loadPerCpu, sample.cpuIdle)
+        : previous.cpu;
+  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const disk =
+    sample.diskFreeBytes === null || sample.diskTotalBytes === null
+      ? previous.disk
+      : diskLevel(previous.disk, sample.diskFreeBytes, sample.diskTotalBytes);
+  return { memory, cpu, io, disk };
+}
+
+const PRESSURE_INTERVAL = "5 seconds";
+// Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
+const EPISODE_GAP_MS = 30_000;
+const MAX_UNREAD_PRESSURE_SAMPLES = 6;
+const HEAVIEST_AGENT_COUNT = 3;
+const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+
+/** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
+export function roundCoarsely(bytes: number): number {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 0;
+  const step = 2 ** Math.max(20, Math.floor(Math.log2(bytes)) - 3);
+  return Math.ceil(bytes / step) * step;
+}
+
+/** Half a core below two cores, whole cores above; a busy agent never reads as 0 cores. */
+function roundCores(cores: number): number {
+  if (!Number.isFinite(cores) || cores <= 0) return 0;
+  return cores < 2 ? Math.max(0.5, Math.round(cores * 2) / 2) : Math.round(cores);
+}
+
+/** Ranked by exact size: rounding first would tie close agents and could drop the largest. */
+export function heaviestAgents(
+  agents: ReadonlyArray<HostPressureAgent>,
+  by: "memory" | "cpu",
+): ReadonlyArray<HostPressureAgent> {
+  const size = (agent: HostPressureAgent) =>
+    by === "memory" ? agent.memoryBytes : (agent.cpuCores ?? 0);
+  return agents
+    .filter((agent) => size(agent) > 0)
+    .toSorted((left, right) => size(right) - size(left))
+    .slice(0, HEAVIEST_AGENT_COUNT)
+    .map((agent) => ({
+      ...agent,
+      memoryBytes: roundCoarsely(agent.memoryBytes),
+      cpuCores: agent.cpuCores === null ? null : roundCores(agent.cpuCores),
+    }));
+}
+
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
@@ -74,8 +265,216 @@ const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const agentScope = yield* AgentScope.AgentScope;
+  const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
+  const config = yield* Config.ServerConfig;
+  const levels = yield* Ref.make(CALM);
+  const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const lastSampledAt = yield* Ref.make<number | null>(null);
+  const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
+  const lastHostCpu = yield* Ref.make<
+    (ReturnType<typeof readCpu> & { readonly at: number }) | null
+  >(null);
+  const lastAgentCpu = yield* Ref.make<{
+    readonly at: number;
+    readonly usage: ReadonlyMap<string, number>;
+  } | null>(null);
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+
+  // libuv cannot cancel a started `statfs`, so a hung mount gets at most one in flight.
+  const pendingStatfs = new Set<string>();
+  const readDiskSpace = (directory: string) =>
+    Effect.promise(() => {
+      if (pendingStatfs.has(directory)) return Promise.resolve(null);
+      pendingStatfs.add(directory);
+      // An unreadable volume is reported as unknown, not as an error.
+      return NodeFSP.statfs(directory)
+        .catch(() => null)
+        .finally(() => pendingStatfs.delete(directory));
+    }).pipe(
+      // A hung network mount must not hold the sample.
+      Effect.timeoutOption("1 second"),
+      Effect.map((stats) =>
+        stats._tag === "Some" && stats.value !== null
+          ? {
+              free: stats.value.bavail * stats.value.bsize,
+              total: stats.value.blocks * stats.value.bsize,
+            }
+          : null,
+      ),
+    );
+
+  // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
+  const diskSpace = Effect.gen(function* () {
+    const previous = (yield* Ref.get(levels)).disk;
+    const volumes = yield* Effect.forEach(
+      [...new Set([config.baseDir, config.worktreesDir])],
+      readDiskSpace,
+      { concurrency: "unbounded" },
+    );
+    const rank = (volume: { free: number; total: number }) =>
+      RANK[diskLevel(previous, volume.free, volume.total)];
+    return volumes.reduce<{ free: number; total: number } | null>(
+      (chosen, volume) =>
+        volume !== null &&
+        (chosen === null ||
+          rank(volume) > rank(chosen) ||
+          (rank(volume) === rank(chosen) && volume.free < chosen.free))
+          ? volume
+          : chosen,
+      null,
+    );
+  });
+
+  // Untraced: it runs every few seconds while a client listens.
+  const samplePressure = Effect.fnUntraced(function* () {
+    const linux = platform === "linux";
+    const agents = linux ? yield* agentScope.controlGroups : undefined;
+    const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
+    const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
+    const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
+    const agentsPsi =
+      agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
+    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
+    const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
+    const darwinMemoryLevel =
+      platform === "darwin"
+        ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const cpuSome = psiAverage(cpuPsi, "some", "avg60");
+    // Windows reports a zero load average, which would read as calm.
+    const loadPerCpu =
+      cpuSome === null && platform !== "win32"
+        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
+        : null;
+    // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
+    // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
+    const hostCpu =
+      loadPerCpu === null ? null : { ...readCpu(), at: yield* Clock.currentTimeMillis };
+    const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
+    const cpuIdle =
+      hostCpu !== null &&
+      lastCpu !== null &&
+      hostCpu.at - lastCpu.at <= CPU_SAMPLE_MAX_AGE_MS &&
+      lastCpu.count === hostCpu.count &&
+      hostCpu.total > lastCpu.total &&
+      hostCpu.idle >= lastCpu.idle
+        ? (hostCpu.idle - lastCpu.idle) / (hostCpu.total - lastCpu.total)
+        : null;
+    const disk = yield* diskSpace;
+    const sample: PressureSample = {
+      memorySome: psiAverage(memoryPsi, "some", "avg10"),
+      memoryFull: psiAverage(memoryPsi, "full", "avg10"),
+      agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
+      memoryAvailableShare:
+        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+          ? null
+          : Number(memoryAvailable) / Number(memoryTotal),
+      darwinMemoryLevel,
+      cpuSome,
+      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      loadPerCpu,
+      cpuIdle,
+      diskFreeBytes: disk?.free ?? null,
+      diskTotalBytes: disk?.total ?? null,
+    };
+    const unread = yield* Ref.updateAndGet(unreadSamples, (counts) => ({
+      memory:
+        sample.memorySome === null &&
+        sample.memoryFull === null &&
+        sample.agentsMemoryFull === null &&
+        darwinMemoryLevel === null
+          ? counts.memory + 1
+          : 0,
+      cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
+      io: sample.ioFull === null ? counts.io + 1 : 0,
+      disk: disk === null ? counts.disk + 1 : 0,
+    }));
+    const graded = nextPressureLevels(yield* Ref.get(levels), sample);
+    // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
+    const next = {
+      memory: unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,
+      cpu: unread.cpu >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.cpu,
+      io: unread.io >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.io,
+      disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
+    } satisfies PressureLevels;
+    yield* Ref.set(levels, next);
+    const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    const since = yield* Ref.updateAndGet(severeSince, (previous) =>
+      Object.fromEntries(
+        HOST_PRESSURE_KINDS.flatMap((kind) =>
+          next[kind] === "severe"
+            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
+            : [],
+        ),
+      ),
+    );
+
+    // CPU use is a difference of two readings, so it is read every sample while the scopes exist.
+    const cpuUsage = new Map(
+      agents === undefined
+        ? []
+        : yield* Effect.forEach(agents.scopes, (scope) =>
+            readFile(`/sys/fs/cgroup${scope.path}/cpu.stat`).pipe(
+              Effect.map(
+                (stat) => [scope.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const,
+              ),
+            ),
+          ),
+    );
+    const previousCpu = yield* Ref.getAndSet(lastAgentCpu, {
+      at: now,
+      usage: new Map(
+        [...cpuUsage].flatMap(([path, usage]) => (usage === null ? [] : [[path, usage] as const])),
+      ),
+    });
+    const elapsedMicros =
+      previousCpu === null || now - previousCpu.at > CPU_SAMPLE_MAX_AGE_MS
+        ? null
+        : (now - previousCpu.at) * 1000;
+    // The more pressured resource names the culprits; `hostPressureRanking` mirrors this.
+    const rankBy =
+      next.memory === "none" && next.cpu === "none"
+        ? null
+        : RANK[next.cpu] > RANK[next.memory]
+          ? "cpu"
+          : "memory";
+    const agentUsage =
+      rankBy === null || agents === undefined
+        ? []
+        : yield* Effect.forEach(agents.scopes, (scope) =>
+            readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
+              Effect.map((text): HostPressureAgent => {
+                const usage = cpuUsage.get(scope.path);
+                const before = previousCpu?.usage.get(scope.path);
+                return {
+                  threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
+                  agent: scope.agent,
+                  memoryBytes: Number(text.trim()) || 0,
+                  cpuCores:
+                    elapsedMicros === null ||
+                    elapsedMicros <= 0 ||
+                    usage === null ||
+                    usage === undefined ||
+                    before === undefined
+                      ? null
+                      : Math.max(0, usage - before) / elapsedMicros,
+                };
+              }),
+            ),
+          );
+    return {
+      ...next,
+      diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
+      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+      severeSince: since,
+    } satisfies HostPressure;
+  });
 
   const sample = Effect.fn("HostResources.sample")(function* () {
     // cgroup v2 only; limits of the server's own cgroup, which is `/` inside a container.
@@ -172,12 +571,15 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
+    const disk = yield* diskSpace;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
+      diskFreeBytes: disk?.free ?? null,
+      diskTotalBytes: disk?.total ?? null,
     };
   });
 
@@ -186,7 +588,17 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  return HostResources.of({ read: Cache.get(cache, "host") });
+  const pressure = yield* Stream.fromEffectSchedule(
+    samplePressure(),
+    Schedule.spaced(PRESSURE_INTERVAL),
+  ).pipe(
+    Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
+  const readPressure = Stream.runHead(pressure).pipe(
+    Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
+  );
+  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());
