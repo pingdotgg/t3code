@@ -22,6 +22,7 @@ import {
   useBotsEnvironmentIds,
   usePrimaryBotsEnvironmentId,
 } from "../../state/bots";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -87,6 +88,12 @@ export function BotWorkspaceView() {
   const restoreBot = useAtomCommand(botsEnvironment.restore, { reportFailure: false });
 
   const bot = botQuery.data?.bot ?? null;
+  const allProjects = useProjects();
+  const defaultProjectId =
+    bot?.assignedProjectIds[0] ??
+    (environmentId !== null
+      ? allProjects.find((project) => project.environmentId === environmentId)?.id
+      : undefined);
   const requestedThreadId = parseOptionalNonEmptyId(search.thread, ThreadId.make);
   const activeThreadId = requestedThreadId ?? bot?.mainThreadId ?? null;
 
@@ -121,7 +128,10 @@ export function BotWorkspaceView() {
     setStartingThread(true);
     const result = await ensureMainThread({
       environmentId,
-      input: { botId },
+      input: {
+        botId,
+        ...(defaultProjectId !== undefined ? { projectId: defaultProjectId } : {}),
+      },
     });
     setStartingThread(false);
     if (result._tag === "Failure") {
@@ -317,6 +327,7 @@ export function BotWorkspaceView() {
               threadId={activeThreadId}
               routeKind="server"
               reserveTitleBarControlInset={false}
+              showWorkspaceTitlebarControls={false}
             />
           ) : (
             <Empty className="flex-1">

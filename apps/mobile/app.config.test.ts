@@ -14,6 +14,8 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
       "MNCODE_APPLE_TEAM_ID",
       "MNCODE_MOBILE_UPDATES_URL",
       "T3CODE_MOBILE_UPDATES_ENABLED",
+      "T3CODE_IOS_PERSONAL_TEAM",
+      "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
     ]) {
       const value = process.env[key];
       if (value !== undefined) {
@@ -89,8 +91,27 @@ it("supports MNCODE_IOS_BUNDLE_ID, MNCODE_APPLE_TEAM_ID, and explicit OTA opt-in
   expect(config.ios?.bundleIdentifier).toBe("com.mneves.mncode");
   expect(config.ios?.appleTeamId).toBe("TEAM123456");
   expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
+    "$(AppIdentifierPrefix)com.t3tools.t3code",
     "$(AppIdentifierPrefix)com.mneves.mncode",
   ]);
   expect(config.updates?.enabled).toBe(true);
   expect(config.updates?.url).toBe("https://u.expo.dev/custom-mncode-project");
+});
+
+it("never points a fork build at the upstream OTA feed, even with the legacy opt-in flag", async () => {
+  const config = await loadConfig("production", { T3CODE_MOBILE_UPDATES_ENABLED: "1" });
+  expect(config.updates?.enabled).toBe(false);
+  expect(config.updates?.url).toBeUndefined();
+});
+
+it("keeps the existing keychain group first for Personal Team builds", async () => {
+  const config = await loadConfig("development", {
+    T3CODE_IOS_PERSONAL_TEAM: "1",
+    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.mncode.dev",
+  });
+  expect(config.ios?.bundleIdentifier).toBe("com.example.mncode.dev");
+  expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
+    "$(AppIdentifierPrefix)com.t3tools.t3code.dev",
+    "$(AppIdentifierPrefix)com.example.mncode.dev",
+  ]);
 });

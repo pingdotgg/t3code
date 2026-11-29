@@ -9,7 +9,7 @@ import type {
   ScheduledTaskUpsertSchedule,
   ThreadId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { ClockIcon, PlayIcon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -40,6 +40,8 @@ export function BotRoutinesTab({
   readonly onSelectThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
+  const resolveMessages = useMessages();
   const routinesQuery = useEnvironmentQuery(
     botsEnvironment.routinesList({ environmentId, input: { botId: bot.id } }),
   );
@@ -348,7 +350,10 @@ export function BotRoutinesTab({
                 }}
               >
                 <SelectTrigger size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {selectableProjects.find((project) => project.id === effectiveProjectId)
+                      ?.title ?? effectiveProjectId}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {selectableProjects.map((project) => (
@@ -371,7 +376,17 @@ export function BotRoutinesTab({
                 }}
               >
                 <SelectTrigger size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {triggerKind === "interval" ? (
+                      <T>Interval</T>
+                    ) : triggerKind === "fixed_time" ? (
+                      <T>Fixed time</T>
+                    ) : triggerKind === "once" ? (
+                      <T>Once</T>
+                    ) : (
+                      <T>Webhook</T>
+                    )}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   <SelectItem value="interval">
@@ -459,7 +474,11 @@ export function BotRoutinesTab({
                 }}
               >
                 <SelectTrigger size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {playbooks.find((playbook) => playbook.slug === playbookSlug)?.title ?? (
+                      <T>None</T>
+                    )}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   <SelectItem value={NO_PLAYBOOK_VALUE}>
@@ -523,7 +542,7 @@ export function BotRoutinesTab({
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <Badge size="sm" variant="secondary">
-                      {formatRoutineScheduleSummary(routine.task.schedule)}
+                      {formatRoutineScheduleSummary(routine.task.schedule, resolveMessages, locale)}
                     </Badge>
                     {routine.playbookSlug ? (
                       <Badge size="sm" variant="outline">

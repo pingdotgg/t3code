@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { parsePersistedState } from "../../uiStateStore";
 import { matchComposerBotItems } from "../chat/composerBotMentions";
 import {
+  botThreadOriginLabel,
   buildBotAvatar,
   detectMemoryWriteConflict,
   formatRoutineScheduleSummary,
@@ -73,6 +74,39 @@ describe("Web Bots UI helpers and integration logic", () => {
 
     const filtered = filterOutBotOwnedSidebarThreads(threads, ownedIds);
     expect(filtered.map((thread) => thread.id)).toEqual([ThreadId.make("thread-normal")]);
+  });
+
+  it("hides routine/handoff-started threads of active bots and returns archived bots' threads to Projects Mode", () => {
+    const active = makeBot({ id: BotId.make("bot-active"), mainThreadId: ThreadId.make("t-a") });
+    const archived = makeBot({
+      id: BotId.make("bot-archived"),
+      mainThreadId: ThreadId.make("t-b"),
+      archivedAt: "2026-11-02T00:00:00.000Z",
+    });
+    const link = (botId: string, threadId: string, kind: BotManagedThreadLink["kind"]) => ({
+      botId: BotId.make(botId),
+      threadId: ThreadId.make(threadId),
+      kind,
+      parentThreadId: null,
+      createdAt: "2026-11-01T00:00:00.000Z",
+    });
+    const ownedIds = collectBotOwnedThreadIds(
+      [active, archived],
+      [
+        link("bot-active", "t-routine", "routine"),
+        link("bot-active", "t-handoff", "handoff"),
+        link("bot-archived", "t-archived-routine", "routine"),
+      ],
+    );
+    const threads = ["t-user", "t-a", "t-routine", "t-handoff", "t-b", "t-archived-routine"].map(
+      (id) => ({ id: ThreadId.make(id), parentThreadId: null }),
+    );
+
+    expect(filterOutBotOwnedSidebarThreads(threads, ownedIds).map((thread) => thread.id)).toEqual([
+      "t-user",
+      "t-b",
+      "t-archived-routine",
+    ]);
   });
 
   it("groups nested bot threads deterministically across main, routine, and handoff origins", () => {
@@ -196,6 +230,33 @@ describe("Web Bots UI helpers and integration logic", () => {
     expect(formatRoutineScheduleSummary({ type: "fixed_time", timeOfDay: "09:30" })).toBe(
       "At 09:30 daily",
     );
+    expect(
+      formatRoutineScheduleSummary({
+        type: "fixed_time",
+        timeOfDay: "09:30",
+        weekdays: [1, 3, 5],
+      }),
+    ).toBe("At 09:30 (Mon, Wed, Fri)");
+    const ptWeekdays = [1, 3, 5]
+      .map((day) =>
+        new Intl.DateTimeFormat("pt-BR", { weekday: "short", timeZone: "UTC" }).format(
+          new Date(Date.UTC(2024, 0, 7 + day)),
+        ),
+      )
+      .join(", ");
+    expect(
+      formatRoutineScheduleSummary(
+        {
+          type: "fixed_time",
+          timeOfDay: "09:30",
+          weekdays: [1, 3, 5],
+        },
+        undefined,
+        "pt-BR",
+      ),
+    ).toBe(`At 09:30 (${ptWeekdays})`);
+    expect(botThreadOriginLabel("routine")).toBe("Routine");
+    expect(botThreadOriginLabel("descendant")).toBe("Nested");
     expect(
       formatRoutineScheduleSummary({
         type: "webhook",

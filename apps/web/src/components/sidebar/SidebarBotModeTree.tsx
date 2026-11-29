@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { groupBotNestedThreads } from "@t3tools/client-runtime/state/bots";
 import type { BotSummary, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -18,6 +18,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import {
   botsEnvironment,
+  SIDEBAR_BOT_THREADS_LIMIT,
   useBotEditorDialogStore,
   useBotSummaries,
   usePrimaryBotsEnvironmentId,
@@ -27,7 +28,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUiStateStore } from "../../uiStateStore";
 import { BotAvatar } from "../bots/BotAvatar";
-import { totalBotAttentionCount } from "../bots/botUiHelpers";
+import { botThreadOriginLabel, totalBotAttentionCount } from "../bots/botUiHelpers";
 import { useHatchBotAction } from "../bots/useHatchBotAction";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -279,8 +280,12 @@ function SidebarBotNestedThreads({
   readonly onSelectThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const resolveMessages = useMessages();
   const threadsQuery = useEnvironmentQuery(
-    botsEnvironment.threadsList({ environmentId, input: { botId: bot.id, limit: 50 } }),
+    botsEnvironment.threadsList({
+      environmentId,
+      input: { botId: bot.id, limit: SIDEBAR_BOT_THREADS_LIMIT },
+    }),
   );
   const allShells = useQuietThreadShells();
   const envThreads = allShells.filter((shell) => shell.environmentId === environmentId);
@@ -321,7 +326,9 @@ function SidebarBotNestedThreads({
               <MessageSquareIcon className="size-3 shrink-0 opacity-70" />
               <span className="min-w-0 flex-1 truncate">{title}</span>
               {entry.origin !== "descendant" ? (
-                <span className="shrink-0 text-3xs uppercase opacity-60">{entry.origin}</span>
+                <span className="shrink-0 text-3xs uppercase opacity-60">
+                  {botThreadOriginLabel(entry.origin, resolveMessages)}
+                </span>
               ) : null}
             </button>
           </li>

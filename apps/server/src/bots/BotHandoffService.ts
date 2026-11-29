@@ -1,24 +1,27 @@
 import {
   BotHandoffId,
   BotOperationError,
+  ThreadId,
   type BotHandoff,
   type BotHandoffCancelInput,
   type BotHandoffCreateInput,
   type BotId,
   type MessageId,
   type RunId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { checkAutonomousRunBudget } from "./BotFactoryPolicy.ts";
 import { redactBotSummaryText } from "./BotMemoryService.ts";
+import * as BotService from "./BotService.ts";
 import { transitionBotHandoff, validateHandoffCreation } from "./BotStateMachines.ts";
 import * as BotStore from "./BotStore.ts";
 
@@ -61,6 +64,8 @@ const mapStoreError = (cause: BotStore.BotStoreError) =>
 
 const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
+  const botService = yield* BotService.BotService;
+  const orchestratorOpt = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const random = yield* SecureRandom.SecureRandom;
   const lock = yield* Semaphore.make(1);
 
@@ -148,6 +153,28 @@ const make = Effect.gen(function* () {
             });
           }
 
+          const sourceShell = Option.isSome(orchestratorOpt)
+            ? yield* orchestratorOpt.value
+                .getThreadShell(input.sourceThreadId)
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+          const sourceProjectId = sourceShell?.projectId;
+          const projectId =
+            sourceProjectId !== undefined &&
+            (toBot.assignedProjectIds.length === 0 ||
+              toBot.assignedProjectIds.includes(sourceProjectId))
+              ? sourceProjectId
+              : (toBot.assignedProjectIds[0] ??
+                (toBot.assignedProjectIds.length === 0
+                  ? fromBot.assignedProjectIds[0]
+                  : undefined));
+          if (projectId === undefined) {
+            return yield* new BotOperationError({
+              code: "invalid_request",
+              message: `Pick a project or assign one to bot "@${toBot.handle}" before creating a handoff.`,
+            });
+          }
+
           // Enforce per-bot hourly autonomous run cap.
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
@@ -193,7 +220,64 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(mapStoreError));
 
-          return handoff;
+          const candidateTargetThreadId = ThreadId.make(`thread_${yield* random.uuidV4()}`);
+          const workingStatus = transitionBotHandoff(handoff.status, { type: "start" });
+          if (Result.isFailure(workingStatus)) {
+            return yield* new BotOperationError({
+              code: "conflict",
+              message: `Cannot start handoff from status "${handoff.status}".`,
+            });
+          }
+          const workingHandoff: BotHandoff = {
+            ...handoff,
+            status: workingStatus.success,
+            targetThreadId: candidateTargetThreadId,
+            updatedAt: nowIso,
+          };
+          yield* store.upsertHandoff(workingHandoff).pipe(Effect.mapError(mapStoreError));
+
+          const launchedResult = yield* Effect.result(
+            botService.launchThread(
+              {
+                botId: toBot.id,
+                projectId,
+                kind: "handoff",
+                parentThreadId: input.sourceThreadId,
+                title: `Handoff from @${fromBot.handle}`,
+                prompt: input.prompt,
+              },
+              {
+                skipRateLimit: true,
+                threadId: candidateTargetThreadId,
+              },
+            ),
+          );
+          if (Result.isFailure(launchedResult)) {
+            const failNowIso = DateTime.formatIso(yield* DateTime.now);
+            const failedStatus = transitionBotHandoff(workingHandoff.status, { type: "fail" });
+            const failedHandoff: BotHandoff = {
+              ...workingHandoff,
+              status: Result.isSuccess(failedStatus) ? failedStatus.success : "failed",
+              targetThreadId: null,
+              summary: redactBotSummaryText(launchedResult.failure.message).slice(0, 400),
+              updatedAt: failNowIso,
+              completedAt: failNowIso,
+            };
+            yield* store.upsertHandoff(failedHandoff).pipe(Effect.mapError(mapStoreError));
+            return yield* launchedResult.failure;
+          }
+
+          if (launchedResult.success.threadId !== candidateTargetThreadId) {
+            const finalHandoff: BotHandoff = {
+              ...workingHandoff,
+              targetThreadId: launchedResult.success.threadId,
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+            yield* store.upsertHandoff(finalHandoff).pipe(Effect.mapError(mapStoreError));
+            return finalHandoff;
+          }
+
+          return workingHandoff;
         }),
       );
     },

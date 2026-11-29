@@ -92,6 +92,11 @@ export function transitionRun(
   run: OrchestrationV2Run,
   patch: RunTransitionPatch,
 ): OrchestrationV2Run {
+  if (run.status !== patch.status && !canTransitionRunStatus(run.status, patch.status)) {
+    throw new Error(
+      `Illegal OrchestrationV2Run status transition: ${run.status} -> ${patch.status}`,
+    );
+  }
   if (
     patch.status === "completed" ||
     patch.status === "failed" ||

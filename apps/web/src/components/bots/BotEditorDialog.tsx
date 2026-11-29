@@ -455,7 +455,15 @@ function BotEditorDialogForm({
               }}
             >
               <SelectTrigger>
-                <SelectValue />
+                <SelectValue>
+                  {defaultRuntimeMode === RUNTIME_MODE_DEFAULT ? (
+                    <T>Inherit environment default</T>
+                  ) : defaultRuntimeMode === "approval-required" ? (
+                    <T>Approval required</T>
+                  ) : (
+                    <T>Full access</T>
+                  )}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value={RUNTIME_MODE_DEFAULT}>

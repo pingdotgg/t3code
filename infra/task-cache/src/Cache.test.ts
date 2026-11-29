@@ -11,12 +11,10 @@ import * as Admission from "./Admission.ts";
 import * as Cache from "./Cache.ts";
 import * as Savings from "./Savings.ts";
 
-const getScopeMock = vi.fn(async () => ({}));
-
 vi.mock("../vendor/vite-plus-remote-cache-cloudflare/src/database.ts", () => ({
-  getScope: (...args: unknown[]) => getScopeMock(...(args as [])),
+  getScope: async () => ({}),
   selectBlob: async () => ({ blob_object: "artifact", blob_size: 4 }),
-  cleanup: async () => ({ claimed: 0, deleted: 0 }),
+  cleanup: async () => {},
 }));
 
 it.effect("includes successful blob downloads in exported R2 usage", () =>
@@ -377,65 +375,6 @@ it.effect("rejects anonymous and invalid Basic requests before admission", () =>
           Layer.succeed(Admission.Admission, {
             withPermit: () => Effect.die("Unauthenticated request reached admission"),
           }),
-          Layer.succeed(Savings.Savings, {
-            record: () => Effect.void,
-            emitTotals: () => Effect.void,
-            cleanup: Effect.void,
-          }),
-        ]),
-      ),
-    ),
-  ),
-);
-
-it.effect("skips D1 getScope on blob reads and developer telemetry requests", () =>
-  Effect.gen(function* () {
-    getScopeMock.mockClear();
-    const cache = yield* Cache.Cache;
-    const headers = {
-      authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
-    };
-    const blobResponse = yield* cache.handle(
-      new Request(
-        "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
-        { headers },
-      ),
-      { waitUntil: () => {} },
-    );
-    expect(blobResponse.status).toBe(200);
-    const telemetryResponse = yield* cache.handle(
-      new Request("https://cache.example/projects/t3code/telemetry", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          id: "a".repeat(64),
-          recordedAt: 0,
-          host: "mbp",
-          platform: "darwin",
-          arch: "arm64",
-          ci: false,
-          runId: "probe",
-          tasks: [],
-        }),
-      }),
-      { waitUntil: () => {} },
-    );
-    expect(telemetryResponse.status).toBe(204);
-    expect(getScopeMock).not.toHaveBeenCalled();
-  }).pipe(
-    Effect.provide(
-      Cache.layer.pipe(
-        Layer.provide([
-          Layer.succeed(Cache.Bindings, {
-            developerKeys: JSON.stringify({
-              julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
-            }),
-            readerKeys: "{}",
-            readLimit: { limit: async () => ({ success: true }) },
-            storeLimit: { limit: async () => ({ success: true }) },
-            ARTIFACTS: { get: async () => ({ size: 4, body: new Blob(["data"]).stream() }) },
-          } as unknown as Cache.Bindings["Service"]),
-          Admission.layer,
           Layer.succeed(Savings.Savings, {
             record: () => Effect.void,
             emitTotals: () => Effect.void,

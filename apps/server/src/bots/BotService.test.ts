@@ -10,16 +10,26 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import * as TestClock from "effect/testing/TestClock";
+
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskDispatchHooks from "../scheduledTasks/ScheduledTaskDispatchHooks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import * as BotService from "./BotService.ts";
@@ -94,18 +104,20 @@ const makeLayer = (
             },
           ] as never),
         });
+  let launchSeq = 0;
   const threadLaunchLayer =
     mocks === undefined
       ? Layer.empty
       : Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) => {
+            launchSeq += 1;
             mocks.capturedThreadLaunches?.push(
               input.initialMessage === undefined
                 ? {}
                 : { initialMessage: { text: input.initialMessage.text } },
             );
             return Effect.succeed({
-              threadId: ThreadId.make(`launched-${mocks.capturedThreadLaunches?.length ?? 1}`),
+              threadId: ThreadId.make(`launched-${launchSeq}`),
             } as never);
           },
         });
@@ -121,7 +133,8 @@ const makeLayer = (
   const base = Layer.mergeAll(BotStore.layer, BotMemoryService.layer).pipe(
     Layer.provideMerge(deps),
   );
-  return Layer.mergeAll(BotService.layer, BotHandoffService.layer).pipe(Layer.provideMerge(base));
+  const serviceLayer = BotService.layer.pipe(Layer.provideMerge(base));
+  return BotHandoffService.layer.pipe(Layer.provideMerge(serviceLayer));
 };
 
 describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads & rate cap", () => {
@@ -182,6 +195,7 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
               name: "Release Scout v2",
               handle: "release-scout",
               rolePrompt: "Replacement scout.",
+              assignedProjectIds: [projA],
             });
             assert.equal(replacement.handle, "release-scout");
             const restoreCollision = yield* Effect.exit(
@@ -196,6 +210,8 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
               sourceThreadId: ThreadId.make("t-1"),
               prompt: "Task 1",
             });
+            assert.equal(h1.status, "working");
+            assert.isNotNull(h1.targetThreadId);
             yield* handoffs.cancel({ handoffId: h1.id });
             const h2 = yield* handoffs.create({
               fromBotId: hatch.id,
@@ -214,15 +230,40 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
             );
             assert.isTrue(Exit.isFailure(thirdExit));
 
+            // Terminal handoffs do not block reverse handoffs as cycles.
+            yield* bots.updateSettings({ maxAutonomousRunsPerHour: 20 });
+            const reverseHandoff = yield* handoffs.create({
+              fromBotId: replacement.id,
+              toBotIdOrHandle: hatch.handle,
+              sourceThreadId: ThreadId.make("t-rev"),
+              prompt: "Reverse after cancel",
+            });
+            assert.equal(reverseHandoff.status, "working");
+            yield* handoffs.complete({ handoffId: reverseHandoff.id, summary: "Done." });
+
+            // Finding 3: all-projects bot with no project fails with invalid_request (never invents a thread id).
+            const allProjects = yield* bots.create({
+              name: "All Projects",
+              rolePrompt: "No default project.",
+            });
+            const missingMainProjectExit = yield* Effect.exit(
+              bots.ensureMainThread({ botId: allProjects.id }),
+            );
+            assert.isTrue(Exit.isFailure(missingMainProjectExit));
+            const missingLaunchProjectExit = yield* Effect.exit(
+              bots.launchThread({ botId: allProjects.id, title: "Need project", prompt: "Go" }),
+            );
+            assert.isTrue(Exit.isFailure(missingLaunchProjectExit));
+
             const listed = yield* bots.list();
-            assert.equal(listed.bots.length, 2);
+            assert.equal(listed.bots.length, 3);
 
             // B-06: Deleting a bot cleans up its memoryRoot directory on disk.
             const workerMemoryRoot = worker.memoryRoot;
             assert.isTrue(yield* fs.exists(workerMemoryRoot));
             assert.isTrue(yield* bots.delete(worker.id));
             assert.isFalse(yield* fs.exists(workerMemoryRoot));
-          }).pipe(Effect.provide(makeLayer(tmpDir)));
+          }).pipe(Effect.provide(makeLayer(tmpDir, {})));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -350,14 +391,29 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
 
             // B-02: Omitting parentHandoffId on a handoff target thread still auto-resolves depth & enforces BOT_MAX_HANDOFF_DEPTH (4).
             yield* bots.updateSettings({ maxAutonomousRunsPerHour: 50 });
-            const w3 = yield* bots.create({ name: "Worker C", rolePrompt: "C" });
-            const w4 = yield* bots.create({ name: "Worker D", rolePrompt: "D" });
-            const w5 = yield* bots.create({ name: "Worker E", rolePrompt: "E" });
-            const w6 = yield* bots.create({ name: "Worker F", rolePrompt: "F" });
+            const w3 = yield* bots.create({
+              name: "Worker C",
+              rolePrompt: "C",
+              assignedProjectIds: [projA],
+            });
+            const w4 = yield* bots.create({
+              name: "Worker D",
+              rolePrompt: "D",
+              assignedProjectIds: [projA],
+            });
+            const w5 = yield* bots.create({
+              name: "Worker E",
+              rolePrompt: "E",
+              assignedProjectIds: [projA],
+            });
+            const w6 = yield* bots.create({
+              name: "Worker F",
+              rolePrompt: "F",
+              assignedProjectIds: [projA],
+            });
             const chainBots = [workerA, workerB, w3, w4, w5, w6];
             let currentSourceThread = ThreadId.make("t-handoff-root");
             for (let hop = 0; hop < 4; hop += 1) {
-              const nextThread = ThreadId.make(`t-handoff-hop-${hop + 1}`);
               const created = yield* handoffs.create({
                 fromBotId: chainBots[hop]!.id,
                 toBotIdOrHandle: chainBots[hop + 1]!.id,
@@ -366,8 +422,9 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
                 // Deliberately omit parentHandoffId on hops > 0 to prove server auto-resolves it.
               });
               assert.equal(created.depth, hop + 1);
-              yield* handoffs.start({ handoffId: created.id, targetThreadId: nextThread });
-              currentSourceThread = nextThread;
+              assert.equal(created.status, "working");
+              assert.isNotNull(created.targetThreadId);
+              currentSourceThread = created.targetThreadId!;
             }
             const depth5Exit = yield* Effect.exit(
               handoffs.create({
@@ -387,6 +444,258 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
               }),
             ),
           );
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "scheduled routine firings link thread as routine before first turn, inject live playbook/memory context, and enforce budget",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "mncode-bot-sched-" });
+          yield* TestClock.setTime(Date.parse("2026-11-29T10:00:00.000Z"));
+
+          const capturedLaunches: Array<{
+            readonly threadId: ThreadId | undefined;
+            readonly linkKindAtLaunchTime: string | null;
+            readonly prompt: string;
+          }> = [];
+
+          const baseDeps = Layer.mergeAll(
+            SqlitePersistence.layerMemory,
+            Layer.succeed(ServerConfig.ServerConfig, {
+              stateDir: tmpDir,
+              secretsDir: tmpDir,
+            } as ServerConfig.ServerConfig["Service"]),
+            NodeCrypto.layer,
+            NodeServices.layer,
+            Scheduler.layer,
+            ScheduledTaskDispatchHooks.layer,
+            Layer.succeed(
+              ScheduledTaskService.ScheduledTaskWebhookOrigin,
+              Effect.succeed({ relayHookBaseUrl: null }),
+            ),
+            ManagedPolicy.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([
+                {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  status: "ready",
+                  enabled: true,
+                  models: [{ slug: "gpt-5", isDefault: true }],
+                },
+              ] as never),
+            }),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: tmpDir,
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          );
+
+          const botsAndStoreBase = Layer.mergeAll(BotStore.layer, BotMemoryService.layer).pipe(
+            Layer.provideMerge(baseDeps),
+          );
+
+          // Capture BotStore inside launch mock by reading bot_thread_links via a shared ref.
+          let readLinkKind: (threadId: ThreadId) => Effect.Effect<string | null> = () =>
+            Effect.succeed(null);
+          const firstLaunched = yield* Deferred.make<void>();
+          const launchLayer = Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Effect.gen(function* () {
+                const threadId =
+                  input.threadId ?? ThreadId.make(`fallback-${capturedLaunches.length}`);
+                const linkKindAtLaunchTime = yield* readLinkKind(threadId);
+                capturedLaunches.push({
+                  threadId: input.threadId,
+                  linkKindAtLaunchTime,
+                  prompt: input.initialMessage?.text ?? "",
+                });
+                yield* Deferred.succeed(firstLaunched, undefined);
+                return { threadId, resumed: false } as never;
+              }),
+          });
+
+          const schedulerAndBots = Layer.mergeAll(
+            ScheduledTaskService.layer.pipe(Layer.provideMerge(launchLayer)),
+          ).pipe(Layer.provideMerge(botsAndStoreBase));
+
+          const fullLayer = BotService.layer.pipe(
+            Layer.provideMerge(launchLayer),
+            Layer.provideMerge(schedulerAndBots),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runMncodeMigrations();
+            const bots = yield* BotService.BotService;
+            const store = yield* BotStore.BotStore;
+            const memory = yield* BotMemoryService.BotMemoryService;
+            readLinkKind = (threadId) =>
+              store.getThreadLink(threadId).pipe(
+                Effect.map((link) => link?.kind ?? null),
+                Effect.orElseSucceed(() => null),
+              );
+
+            const projA = ProjectId.make("proj-a");
+            const bot = yield* bots.create({
+              name: "Ops Reviewer",
+              rolePrompt: "# Ops Reviewer\nInspect repo health.",
+              assignedProjectIds: [projA],
+            });
+            yield* memory.writeFile(bot, {
+              relativePath: "MEMORY.md",
+              content: "- Always check CI flakes",
+            });
+            yield* memory.savePlaybook(bot, {
+              slug: "daily-ops",
+              title: "Daily Ops",
+              content: "Playbook v1: check disk",
+            });
+            const routine = yield* bots.upsertRoutine({
+              botId: bot.id,
+              title: "Hourly Ops",
+              prompt: "Follow routine notes.",
+              projectId: projA,
+              schedule: { type: "interval", everyMs: 60_000 },
+              enabled: true,
+              playbookSlug: "daily-ops",
+            });
+
+            // Let scheduler finish initial idle poll, then save playbook v2 and advance past interval.
+            yield* TestClock.adjust("6 seconds");
+            yield* memory.savePlaybook(bot, {
+              slug: "daily-ops",
+              title: "Daily Ops",
+              content: "Playbook v2: check disk AND memory",
+            });
+
+            // Advance TestClock so ScheduledTaskService records due time and fires the interval on schedule.
+            yield* TestClock.adjust("6 seconds");
+            yield* TestClock.adjust("60 seconds");
+            yield* Deferred.await(firstLaunched);
+
+            assert.isAbove(capturedLaunches.length, 0, "Scheduled routine must dispatch");
+            const firstLaunch = capturedLaunches[0]!;
+            assert.equal(
+              firstLaunch.linkKindAtLaunchTime,
+              "routine",
+              "Thread must be linked as kind=routine BEFORE its first turn launches",
+            );
+            assert.include(firstLaunch.prompt, '<bot_identity trust="trusted">');
+            assert.include(firstLaunch.prompt, "Always check CI flakes");
+            assert.include(firstLaunch.prompt, "Playbook v2: check disk AND memory");
+            assert.notInclude(firstLaunch.prompt, "Playbook v1: check disk");
+
+            // Budget enforcement: set hourly cap to 1 (already spent 1 on the scheduled firing above).
+            yield* bots.updateSettings({ maxAutonomousRunsPerHour: 1 });
+            yield* TestClock.adjust("6 seconds");
+            yield* TestClock.adjust("60 seconds");
+            yield* TestClock.adjust("6 seconds");
+            assert.equal(
+              capturedLaunches.length,
+              1,
+              "Hourly autonomous cap must block further scheduled routine firings",
+            );
+            const listedRoutines = yield* bots.listRoutines(bot.id);
+            const updatedRoutine = listedRoutines.find(
+              (r) => r.scheduledTaskId === routine.scheduledTaskId,
+            );
+            assert.equal(updatedRoutine?.task.lastRunStatus, "failed");
+          }).pipe(Effect.provide(fullLayer));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "transitions handoff to failed when target thread launch fails and allows reverse handoff",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "mncode-bot-handoff-fail-" });
+          let shouldFailLaunch = true;
+
+          const deps = Layer.mergeAll(
+            NodeSqliteClient.layer({ filename: ":memory:" }),
+            Layer.succeed(ServerConfig.ServerConfig, {
+              stateDir: tmpDir,
+              secretsDir: tmpDir,
+            } as ServerConfig.ServerConfig["Service"]),
+            NodeCrypto.layer,
+            NodeServices.layer,
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([
+                {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  status: "ready",
+                  enabled: true,
+                  models: [{ slug: "gpt-5", isDefault: true }],
+                },
+              ] as never),
+            }),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: (input) =>
+                shouldFailLaunch
+                  ? Effect.fail({ message: "synthetic launch failure" } as never)
+                  : Effect.succeed({
+                      threadId: input.threadId ?? ThreadId.make("recovered-thread"),
+                      resumed: false,
+                    } as never),
+            }),
+          );
+          const base = Layer.mergeAll(BotStore.layer, BotMemoryService.layer).pipe(
+            Layer.provideMerge(deps),
+          );
+          const layer = BotHandoffService.layer.pipe(
+            Layer.provideMerge(BotService.layer.pipe(Layer.provideMerge(base))),
+          );
+
+          yield* Effect.gen(function* () {
+            yield* runMncodeMigrations();
+            const bots = yield* BotService.BotService;
+            const handoffs = yield* BotHandoffService.BotHandoffService;
+            const projA = ProjectId.make("proj-a");
+            const botA = yield* bots.create({
+              name: "Alpha",
+              rolePrompt: "Alpha",
+              assignedProjectIds: [projA],
+            });
+            const botB = yield* bots.create({
+              name: "Beta",
+              rolePrompt: "Beta",
+              assignedProjectIds: [projA],
+            });
+
+            const failedExit = yield* Effect.exit(
+              handoffs.create({
+                fromBotId: botA.id,
+                toBotIdOrHandle: botB.handle,
+                sourceThreadId: ThreadId.make("t-src"),
+                prompt: "Should fail",
+              }),
+            );
+            assert.isTrue(Exit.isFailure(failedExit));
+            const listed = yield* handoffs.list({ botId: botB.id });
+            assert.equal(listed.length, 1);
+            assert.equal(listed[0]?.status, "failed");
+            assert.isNull(listed[0]?.targetThreadId);
+            assert.isNotNull(listed[0]?.completedAt);
+
+            // Failed handoff must not count as active or block reverse handoff.
+            shouldFailLaunch = false;
+            const reverse = yield* handoffs.create({
+              fromBotId: botB.id,
+              toBotIdOrHandle: botA.handle,
+              sourceThreadId: ThreadId.make("t-rev"),
+              prompt: "Reverse succeeds",
+            });
+            assert.equal(reverse.status, "working");
+            assert.isNotNull(reverse.targetThreadId);
+          }).pipe(Effect.provide(layer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

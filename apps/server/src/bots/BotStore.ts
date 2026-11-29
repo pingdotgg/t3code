@@ -84,6 +84,7 @@ export class BotStore extends Context.Service<
     readonly deleteBot: (botId: BotId) => Effect.Effect<boolean, BotStoreError>;
 
     readonly linkThread: (link: BotManagedThreadLink) => Effect.Effect<void, BotStoreError>;
+    readonly unlinkThread: (threadId: ThreadId) => Effect.Effect<void, BotStoreError>;
     readonly getThreadLink: (
       threadId: ThreadId,
     ) => Effect.Effect<BotManagedThreadLink | null, BotStoreError>;
@@ -145,11 +146,13 @@ export class BotStore extends Context.Service<
       readonly createdAt: string;
     }) => Effect.Effect<void, BotStoreError>;
 
+    readonly findRouterCursor: (key: string) => Effect.Effect<number | null, BotStoreError>;
     readonly getRouterCursor: (key: string) => Effect.Effect<number, BotStoreError>;
     readonly setRouterCursor: (
       key: string,
       lastSequence: number,
     ) => Effect.Effect<void, BotStoreError>;
+    readonly latestOrchestrationEventSequence: () => Effect.Effect<number, BotStoreError>;
 
     readonly getSettingJson: (key: string) => Effect.Effect<string | null, BotStoreError>;
     readonly setSettingJson: (key: string, valueJson: string) => Effect.Effect<void, BotStoreError>;
@@ -260,6 +263,15 @@ const make = Effect.gen(function* () {
           kind = excluded.kind,
           parent_thread_id = excluded.parent_thread_id
       `.pipe(Effect.mapError(storeError("linkThread")));
+      yield* notifyChanged();
+    },
+  );
+
+  const unlinkThread: BotStore["Service"]["unlinkThread"] = Effect.fn("BotStore.unlinkThread")(
+    function* (threadId) {
+      yield* sql`DELETE FROM bot_thread_links WHERE thread_id = ${threadId}`.pipe(
+        Effect.mapError(storeError("unlinkThread")),
+      );
       yield* notifyChanged();
     },
   );
@@ -717,14 +729,34 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.mapError(storeError("recordFactoryCreation")));
   });
 
-  const getRouterCursor: BotStore["Service"]["getRouterCursor"] = Effect.fn(
-    "BotStore.getRouterCursor",
+  const findRouterCursor: BotStore["Service"]["findRouterCursor"] = Effect.fn(
+    "BotStore.findRouterCursor",
   )(function* (key) {
     const rows = yield* sql<{ readonly last_sequence: number }>`
       SELECT last_sequence FROM bot_router_cursor WHERE key = ${key}
-    `.pipe(Effect.mapError(storeError("getRouterCursor")));
-    return rows[0]?.last_sequence ?? 0;
+    `.pipe(Effect.mapError(storeError("findRouterCursor")));
+    return rows[0]?.last_sequence ?? null;
   });
+
+  const getRouterCursor: BotStore["Service"]["getRouterCursor"] = Effect.fn(
+    "BotStore.getRouterCursor",
+  )(function* (key) {
+    return (yield* findRouterCursor(key)) ?? 0;
+  });
+
+  const latestOrchestrationEventSequence: BotStore["Service"]["latestOrchestrationEventSequence"] =
+    Effect.fn("BotStore.latestOrchestrationEventSequence")(function* () {
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_events'
+      `.pipe(Effect.mapError(storeError("latestOrchestrationEventSequence.tables")));
+      if (tables.length === 0) return 0;
+      const rows = yield* sql<{ readonly sequence: number | null }>`
+        SELECT MAX(sequence) AS sequence
+        FROM orchestration_events
+        WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+      `.pipe(Effect.mapError(storeError("latestOrchestrationEventSequence")));
+      return rows[0]?.sequence ?? 0;
+    });
 
   const setRouterCursor: BotStore["Service"]["setRouterCursor"] = Effect.fn(
     "BotStore.setRouterCursor",
@@ -808,6 +840,7 @@ const make = Effect.gen(function* () {
     upsertBot,
     deleteBot,
     linkThread,
+    unlinkThread,
     getThreadLink,
     listBotThreads,
     linkSchedule,
@@ -826,8 +859,10 @@ const make = Effect.gen(function* () {
     findActiveHandoffByTargetThread,
     countOpenHandoffsForRoot,
     recordFactoryCreation,
+    findRouterCursor,
     getRouterCursor,
     setRouterCursor,
+    latestOrchestrationEventSequence,
     getSettingJson,
     setSettingJson,
     getGlobalSettings,

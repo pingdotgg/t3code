@@ -4,6 +4,7 @@ import {
   type BotInboxDismissInput,
   type BotInboxItem,
   type BotInboxRespondInput,
+  type BotManagedThreadLink,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2StoredEvent,
@@ -21,10 +22,14 @@ import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as BotHandoffService from "./BotHandoffService.ts";
 import * as BotMemoryService from "./BotMemoryService.ts";
 import { redactBotSummaryText } from "./BotMemoryService.ts";
+import { extractBotMentions } from "./BotMentionParser.ts";
+import * as BotService from "./BotService.ts";
 import { isSilentBotReply, transitionBotInboxItem } from "./BotStateMachines.ts";
 import * as BotStore from "./BotStore.ts";
 
@@ -32,6 +37,7 @@ export const BOT_ROUTER_CURSOR_KEY = "orchestration-v2-events";
 const MAX_CACHED_THREADS = 512;
 const MAX_SILENT_MARKERS = 1_024;
 const MAX_PROCESSED_TERMINAL_RUNS = 2_048;
+const MAX_PROCESSED_MENTION_MESSAGES = 2_048;
 const MAX_CACHED_REPLY_CHARS = 2_048;
 
 function boundedSetAdd<T>(set: Set<T>, value: T, maxSize: number): void {
@@ -95,14 +101,18 @@ const mapStoreError = (cause: BotStore.BotStoreError) =>
 const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const memory = yield* BotMemoryService.BotMemoryService;
+  const botService = yield* BotService.BotService;
   const handoffs = yield* BotHandoffService.BotHandoffService;
   const random = yield* SecureRandom.SecureRandom;
   const orchestratorOpt = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+  const eventStoreOpt = yield* Effect.serviceOption(EventStore.EventStoreV2);
+  const eventSinkOpt = yield* Effect.serviceOption(EventSink.EventSinkV2);
 
   // Tracks explicit `bot_routine_no_update` tool calls & latest assistant replies per thread.
   const silentThreadMarkers = new Set<string>();
   const latestAssistantTextByThread = new Map<ThreadId, string>();
   const processedTerminalRuns = new Set<string>();
+  const processedMentionMessageIds = new Set<string>();
 
   const markRunSilent: BotEventRouter["Service"]["markRunSilent"] = Effect.fn(
     "BotEventRouter.markRunSilent",
@@ -112,6 +122,96 @@ const make = Effect.gen(function* () {
       boundedSetAdd(silentThreadMarkers, input.threadId, MAX_SILENT_MARKERS);
     }),
   );
+
+  const routeUserMessageMentions = Effect.fn("BotEventRouter.routeUserMessageMentions")(function* (
+    event: Extract<OrchestrationV2DomainEvent, { readonly type: "message.updated" }>,
+    link: BotManagedThreadLink | null,
+  ) {
+    const msg = event.payload;
+    if (
+      msg.role !== "user" ||
+      msg.createdBy !== "user" ||
+      msg.streaming ||
+      msg.scheduledTaskId !== undefined ||
+      msg.senderThreadId !== undefined ||
+      msg.linkedSender !== undefined
+    ) {
+      return false;
+    }
+    if (link !== null && (link.kind === "routine" || link.kind === "handoff")) {
+      return false;
+    }
+    if (processedMentionMessageIds.has(msg.id)) {
+      return false;
+    }
+    boundedSetAdd(processedMentionMessageIds, msg.id, MAX_PROCESSED_MENTION_MESSAGES);
+
+    const handles = extractBotMentions(msg.text);
+    if (handles.length === 0) {
+      return false;
+    }
+
+    const sourceShell = Option.isSome(orchestratorOpt)
+      ? yield* orchestratorOpt.value
+          .getThreadShell(event.threadId)
+          .pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const sourceProjectId = sourceShell?.projectId;
+
+    let routedAny = false;
+    for (const handle of handles) {
+      const targetBot = yield* store.getBotByHandle(handle).pipe(Effect.mapError(mapStoreError));
+      if (targetBot === null) continue;
+      if (link !== null && targetBot.id === link.botId) continue;
+      if (
+        sourceProjectId !== undefined &&
+        targetBot.assignedProjectIds.length > 0 &&
+        !targetBot.assignedProjectIds.includes(sourceProjectId)
+      ) {
+        continue;
+      }
+      const projectId = sourceProjectId ?? targetBot.assignedProjectIds[0];
+      if (projectId === undefined) continue;
+
+      if (link !== null) {
+        const created = yield* handoffs
+          .create({
+            fromBotId: link.botId,
+            toBotIdOrHandle: targetBot.handle,
+            sourceThreadId: event.threadId,
+            prompt: msg.text,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchTags({
+              BotOperationError: () => Effect.succeed(false),
+            }),
+          );
+        if (created) routedAny = true;
+      } else {
+        const launched = yield* botService
+          .launchThread(
+            {
+              botId: targetBot.id,
+              projectId,
+              kind: "handoff",
+              parentThreadId: event.threadId,
+              title: `@${targetBot.handle}`,
+              prompt: msg.text,
+            },
+            { enforceRateLimit: true, autonomousSource: "handoff" },
+          )
+          .pipe(
+            Effect.as(true),
+            Effect.catchTags({
+              BotOperationError: () => Effect.succeed(false),
+            }),
+          );
+        if (launched) routedAny = true;
+      }
+    }
+    return routedAny;
+  });
 
   const handleEvent: BotEventRouter["Service"]["handleEvent"] = Effect.fn(
     "BotEventRouter.handleEvent",
@@ -133,22 +233,34 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapStoreError));
 
     const link = yield* store.getThreadLink(event.threadId).pipe(Effect.mapError(mapStoreError));
-    if (link === null) {
-      yield* advanceCursor();
-      return { handled: false, suppressedSilent: false };
-    }
 
     if (event.type === "message.updated") {
       if (event.payload.role === "assistant") {
+        if (link === null) {
+          yield* advanceCursor();
+          return { handled: false, suppressedSilent: false };
+        }
         boundedMapSet(
           latestAssistantTextByThread,
           event.threadId,
           event.payload.text.slice(0, MAX_CACHED_REPLY_CHARS),
           MAX_CACHED_THREADS,
         );
+        yield* advanceCursor();
+        return { handled: true, suppressedSilent: false };
+      }
+      if (event.payload.role === "user") {
+        const routedMentions = yield* routeUserMessageMentions(event, link);
+        yield* advanceCursor();
+        return { handled: link !== null || routedMentions, suppressedSilent: false };
       }
       yield* advanceCursor();
-      return { handled: true, suppressedSilent: false };
+      return { handled: link !== null, suppressedSilent: false };
+    }
+
+    if (link === null) {
+      yield* advanceCursor();
+      return { handled: false, suppressedSilent: false };
     }
 
     const bot = yield* store.getBot(link.botId).pipe(Effect.mapError(mapStoreError));
@@ -399,9 +511,20 @@ const make = Effect.gen(function* () {
   const start: BotEventRouter["Service"]["start"] = Effect.fn("BotEventRouter.start")(function* () {
     if (Option.isNone(orchestratorOpt)) return;
     const orchestrator = orchestratorOpt.value;
-    const afterSequence = yield* store
-      .getRouterCursor(BOT_ROUTER_CURSOR_KEY)
-      .pipe(Effect.orElseSucceed(() => 0));
+    const existingCursor = yield* store
+      .findRouterCursor(BOT_ROUTER_CURSOR_KEY)
+      .pipe(Effect.orElseSucceed(() => null));
+    let afterSequence: number;
+    if (existingCursor !== null) {
+      afterSequence = existingCursor;
+    } else {
+      afterSequence = Option.isSome(eventStoreOpt)
+        ? yield* eventStoreOpt.value.latestSequence().pipe(Effect.orElseSucceed(() => 0))
+        : Option.isSome(eventSinkOpt)
+          ? yield* eventSinkOpt.value.latestSequence().pipe(Effect.orElseSucceed(() => 0))
+          : yield* store.latestOrchestrationEventSequence().pipe(Effect.orElseSucceed(() => 0));
+      yield* store.setRouterCursor(BOT_ROUTER_CURSOR_KEY, afterSequence).pipe(Effect.ignore);
+    }
     const fiber = yield* orchestrator.streamStoredEventsFrom({ afterSequence }).pipe(
       Stream.runForEach((stored: OrchestrationV2StoredEvent) =>
         handleEvent(stored.event, stored.sequence).pipe(Effect.ignore),

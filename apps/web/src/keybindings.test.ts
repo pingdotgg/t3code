@@ -973,6 +973,59 @@ describe("isSidebarToggleShortcut", () => {
   });
 });
 
+describe("Bot Mode toggle shortcut", () => {
+  const chord = (modifiers: Partial<ShortcutEventLike>) =>
+    event({ key: "b", altKey: true, shiftKey: true, ...modifiers });
+
+  it("resolves through the keybinding registry with the platform's mod key", () => {
+    assert.strictEqual(
+      resolveShortcutCommand(chord({ metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+      }),
+      "sidebar.toggleBotMode",
+    );
+    assert.isNull(
+      resolveShortcutCommand(chord({ ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+      }),
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(chord({ ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+      }),
+      "sidebar.toggleBotMode",
+    );
+  });
+
+  it("leaves Mod+Shift+B to the thread panel", () => {
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "b", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel" },
+      ),
+      "threadPanel.toggle",
+    );
+  });
+
+  it("labels the binding for the current platform", () => {
+    const mac = shortcutLabelForCommand(
+      DEFAULT_RESOLVED_KEYBINDINGS,
+      "sidebar.toggleBotMode",
+      "MacIntel",
+    );
+    const windows = shortcutLabelForCommand(
+      DEFAULT_RESOLVED_KEYBINDINGS,
+      "sidebar.toggleBotMode",
+      "Win32",
+    );
+    assert.isNotNull(mac);
+    assert.isNotNull(windows);
+    assert.notInclude(mac!, "Mod");
+    assert.notStrictEqual(mac, windows);
+  });
+});
+
 describe("composer and pull request shortcuts", () => {
   it("uses the dictation chord outside the terminal and preserves terminal split", () => {
     const chord = event({ key: "d", ctrlKey: true, shiftKey: true });

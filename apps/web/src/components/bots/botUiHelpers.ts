@@ -1,3 +1,4 @@
+import type { BotNestedThreadOrigin } from "@t3tools/client-runtime/state/bots";
 import type {
   BotActivityStatus,
   BotAvatar,
@@ -6,7 +7,8 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { m } from "../../i18n/messages";
+import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import { weekdayShortLabel } from "../settings/scheduledTasksSettings.logic";
 
 const BOT_WORKSPACE_TABS = [
   "threads",
@@ -204,36 +206,58 @@ export function detectMemoryWriteConflict(error: unknown): MemoryWriteConflictIn
   };
 }
 
-export function formatRoutineScheduleSummary(schedule: ScheduledTaskSchedule): string {
+export function botThreadOriginLabel(
+  origin: BotNestedThreadOrigin,
+  resolve: MessageResolver = m,
+): string {
+  switch (origin) {
+    case "main":
+      return resolve(msg("Main", { $context: "bot thread origin badge" }));
+    case "managed":
+      return resolve(msg("Managed", { $context: "bot thread origin badge" }));
+    case "routine":
+      return resolve(msg("Routine", { $context: "bot thread origin badge" }));
+    case "handoff":
+      return resolve(msg("Handoff", { $context: "bot thread origin badge" }));
+    case "descendant":
+      return resolve(msg("Nested", { $context: "bot thread origin badge" }));
+  }
+}
+
+export function formatRoutineScheduleSummary(
+  schedule: ScheduledTaskSchedule,
+  resolve: MessageResolver = m,
+  locale: string = getActiveLocale(),
+): string {
   switch (schedule.type) {
     case "interval": {
       const minutes = Math.max(1, Math.round(schedule.everyMs / 60_000));
       if (minutes % 60 === 0) {
         const hours = minutes / 60;
-        return hours === 1 ? m(msg("Every hour")) : m(msg("Every {hours}h"), { hours });
+        return hours === 1 ? resolve(msg("Every hour")) : resolve(msg("Every {hours}h"), { hours });
       }
-      return minutes === 1 ? m(msg("Every minute")) : m(msg("Every {minutes}m"), { minutes });
+      return minutes === 1
+        ? resolve(msg("Every minute"))
+        : resolve(msg("Every {minutes}m"), { minutes });
     }
     case "fixed_time": {
       if (schedule.weekdays && schedule.weekdays.length > 0 && schedule.weekdays.length < 7) {
-        return m(msg("At {time} ({days})"), {
+        return resolve(msg("At {time} ({days})"), {
           time: schedule.timeOfDay,
-          days: schedule.weekdays.map(formatWeekdayShort).join(", "),
+          days: schedule.weekdays
+            .map((day) => (day >= 0 && day <= 6 ? weekdayShortLabel(day, locale) : String(day)))
+            .join(", "),
         });
       }
-      return m(msg("At {time} daily"), { time: schedule.timeOfDay });
+      return resolve(msg("At {time} daily"), { time: schedule.timeOfDay });
     }
     case "once":
-      return m(msg("Once at {runAt}"), { runAt: schedule.runAt });
+      return resolve(msg("Once at {runAt}"), { runAt: schedule.runAt });
     case "webhook":
       return schedule.signature
-        ? m(msg("Webhook ({header})"), { header: schedule.signature.header })
-        : m(msg("Webhook trigger"));
+        ? resolve(msg("Webhook ({header})"), { header: schedule.signature.header })
+        : resolve(msg("Webhook trigger"));
   }
-}
-
-function formatWeekdayShort(day: number): string {
-  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day] ?? String(day);
 }
 
 export function totalBotAttentionCount(

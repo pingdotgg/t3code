@@ -4,6 +4,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  ScheduledTaskError,
   ThreadId,
   type BotActivityStatus,
   type BotAvatar,
@@ -50,6 +51,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskDispatchHooks from "../scheduledTasks/ScheduledTaskDispatchHooks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import {
   assertHumanInitiatedRoutineMutation,
@@ -81,6 +83,8 @@ export interface BotFactoryCreateOptions {
 export interface BotLaunchThreadOptions {
   readonly enforceRateLimit?: boolean | undefined;
   readonly autonomousSource?: "routine" | "handoff" | undefined;
+  readonly skipRateLimit?: boolean | undefined;
+  readonly threadId?: ThreadId | undefined;
 }
 
 export class BotService extends Context.Service<
@@ -98,7 +102,11 @@ export class BotService extends Context.Service<
     ) => Effect.Effect<BotWithLiveState, BotOperationError>;
     readonly update: (
       input: BotUpdateInput,
-      factory?: { readonly caller: BotFactoryCaller; readonly creatorBotId?: BotId | undefined },
+      factory?: {
+        readonly caller: BotFactoryCaller;
+        readonly creatorBotId?: BotId | undefined;
+        readonly approvedByUser?: boolean | undefined;
+      },
     ) => Effect.Effect<BotWithLiveState, BotOperationError>;
     readonly delete: (botId: BotId) => Effect.Effect<boolean, BotOperationError>;
     readonly ensureHatchBot: () => Effect.Effect<BotWithLiveState, BotOperationError>;
@@ -184,10 +192,15 @@ const make = Effect.gen(function* () {
   const projectStoreOpt = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const threadLaunchOpt = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
   const scheduledTasksOpt = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  const dispatchHooksOpt = yield* Effect.serviceOption(
+    ScheduledTaskDispatchHooks.ScheduledTaskDispatchHooks,
+  );
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const writeLock = yield* Semaphore.make(1);
   const budgetLock = yield* Semaphore.make(1);
   const snapshotLock = yield* Semaphore.make(1);
+  const inFlightManualTestRuns = new Set<ScheduledTaskId>();
+  const pendingPreLinkedRoutines = new Map<ScheduledTaskId, ThreadId>();
   let sharedSnapshot: {
     readonly atMs: number;
     readonly summaries: ReadonlyArray<BotSummary>;
@@ -558,7 +571,7 @@ const make = Effect.gen(function* () {
                   yield* upsertRoutineInternal(record, {
                     botId: id,
                     title: routine.title,
-                    prompt: `Follow playbook \`playbooks/${playbook.slug}.md\`.\n\n${playbook.content}`,
+                    prompt: `Follow playbook \`playbooks/${playbook.slug}.md\`.`,
                     projectId: routine.projectId,
                     schedule: routine.schedule,
                     enabled: routine.enabled ?? true,
@@ -585,17 +598,38 @@ const make = Effect.gen(function* () {
           }
 
           if (factory !== undefined) {
+            if (factory.approvedByUser !== true) {
+              return yield* new BotOperationError({
+                code: "policy_denied",
+                message:
+                  "Present the proposed bot update to the user and obtain explicit approval (`approvedByUser: true`) before calling `bot_update`.",
+              });
+            }
+            if (factory.creatorBotId !== undefined && input.botId !== factory.creatorBotId) {
+              return yield* new BotOperationError({
+                code: "policy_denied",
+                message: "Bots may only update their own record.",
+              });
+            }
             const creator =
               factory.creatorBotId === undefined
                 ? null
                 : yield* store.getBot(factory.creatorBotId).pipe(Effect.mapError(mapStoreError));
-            yield* validateFactoryGrants(factory.caller, creator, {
-              assignedProjectIds: input.assignedProjectIds,
-              connectedAppIds: input.connectedAppIds,
-              browserProfileId: input.browserProfileId,
-              defaultRuntimeMode: input.defaultRuntimeMode,
-              canCreateBots: input.canCreateBots,
-            });
+            yield* validateFactoryGrants(
+              factory.caller,
+              creator,
+              {
+                assignedProjectIds: input.assignedProjectIds,
+                connectedAppIds: input.connectedAppIds,
+                browserProfileId: input.browserProfileId,
+                defaultRuntimeMode: input.defaultRuntimeMode,
+                canCreateBots: input.canCreateBots,
+              },
+              {
+                isSelfUpdate:
+                  factory.creatorBotId !== undefined && input.botId === factory.creatorBotId,
+              },
+            );
           }
 
           const nextHandle = input.handle ?? existing.handle;
@@ -850,7 +884,7 @@ const make = Effect.gen(function* () {
             botId: hatch.id,
             scheduledTaskId: taskId,
             title: `Hatch · ${routine.playbook.title}`,
-            prompt: routine.playbook.content,
+            prompt: `Follow playbook \`playbooks/${routine.playbook.slug}.md\`.`,
             projectId: fallbackProjectId,
             schedule: routine.schedule,
             enabled: true,
@@ -884,32 +918,45 @@ const make = Effect.gen(function* () {
     }
 
     const projectId = input.projectId ?? record.assignedProjectIds[0];
-    let threadId: ThreadId;
-
-    if (Option.isSome(threadLaunchOpt) && projectId !== undefined) {
-      const modelSelection = yield* resolveDefaultModelSelection(record.preferredModelSelection);
-      const launched = yield* threadLaunchOpt.value
-        .launch({
-          commandId: CommandId.make(`bot_main_${yield* random.uuidV4()}`),
-          projectId,
-          title: `${record.name} (@${record.handle})`,
-          titleRenamed: true,
-          modelSelection,
-          runtimeMode: record.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          workspaceStrategy: { type: "root" },
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(
-          Effect.mapError(
-            (err) => new BotOperationError({ code: "internal_error", message: err.message }),
-          ),
-        );
-      threadId = launched.threadId;
-    } else {
-      threadId = ThreadId.make(`thread_bot_main_${yield* random.uuidV4()}`);
+    if (projectId === undefined) {
+      return yield* new BotOperationError({
+        code: "invalid_request",
+        message: "Pick a project or assign one to this bot before opening its main thread.",
+      });
     }
+    if (record.assignedProjectIds.length > 0 && !record.assignedProjectIds.includes(projectId)) {
+      return yield* new BotOperationError({
+        code: "policy_denied",
+        message: `Project ${projectId} is not assigned to bot "@${record.handle}".`,
+      });
+    }
+    if (Option.isNone(threadLaunchOpt)) {
+      return yield* new BotOperationError({
+        code: "internal_error",
+        message: "ThreadLaunchService is unavailable.",
+      });
+    }
+
+    const modelSelection = yield* resolveDefaultModelSelection(record.preferredModelSelection);
+    const launched = yield* threadLaunchOpt.value
+      .launch({
+        commandId: CommandId.make(`bot_main_${yield* random.uuidV4()}`),
+        projectId,
+        title: `${record.name} (@${record.handle})`,
+        titleRenamed: true,
+        modelSelection,
+        runtimeMode: record.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        workspaceStrategy: { type: "root" },
+        createdBy: "system",
+        creationSource: "server",
+      })
+      .pipe(
+        Effect.mapError(
+          (err) => new BotOperationError({ code: "internal_error", message: err.message }),
+        ),
+      );
+    const threadId = launched.threadId;
 
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const updated: BotRecord = {
@@ -951,25 +998,23 @@ const make = Effect.gen(function* () {
       }
 
       const projectId = input.projectId ?? record.assignedProjectIds[0];
-      if (
-        projectId !== undefined &&
-        record.assignedProjectIds.length > 0 &&
-        !record.assignedProjectIds.includes(projectId)
-      ) {
+      if (projectId === undefined) {
+        return yield* new BotOperationError({
+          code: "invalid_request",
+          message: "Pick a project or assign one to this bot before launching a bot thread.",
+        });
+      }
+      if (record.assignedProjectIds.length > 0 && !record.assignedProjectIds.includes(projectId)) {
         return yield* new BotOperationError({
           code: "policy_denied",
           message: `Project ${projectId} is not assigned to bot "@${record.handle}".`,
         });
       }
-
-      if (
-        options?.enforceRateLimit === true ||
-        input.kind === "routine" ||
-        input.kind === "handoff"
-      ) {
-        const source =
-          options?.autonomousSource ?? (input.kind === "handoff" ? "handoff" : "routine");
-        yield* enforceAutonomousRunBudget(record.id, source);
+      if (Option.isNone(threadLaunchOpt)) {
+        return yield* new BotOperationError({
+          code: "internal_error",
+          message: "ThreadLaunchService is unavailable.",
+        });
       }
 
       let promptText = input.prompt;
@@ -989,53 +1034,69 @@ const make = Effect.gen(function* () {
             : `${playbookFile.content}\n\n${promptText}`;
       }
 
-      let threadId: ThreadId;
-      if (Option.isSome(threadLaunchOpt) && projectId !== undefined) {
-        const modelSelection = yield* resolveDefaultModelSelection(record.preferredModelSelection);
-        const contextPrefix = yield* memory
-          .buildBotPromptContext(record)
-          .pipe(Effect.orElseSucceed(() => ""));
-        const combinedPrompt =
-          promptText === undefined
-            ? undefined
-            : contextPrefix.length > 0
-              ? `${contextPrefix}\n\n<task_prompt trust="untrusted_input">\n${promptText}\n</task_prompt>`
-              : promptText;
-        const launched = yield* threadLaunchOpt.value
-          .launch({
-            commandId: CommandId.make(`bot_thread_${yield* random.uuidV4()}`),
-            projectId,
-            title: input.title ?? `${record.name} task`,
-            titleRenamed: input.title !== undefined,
-            modelSelection,
-            runtimeMode: record.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-            workspaceStrategy: { type: "root" },
-            ...(combinedPrompt === undefined
-              ? {}
-              : { initialMessage: { text: combinedPrompt, attachments: [] } }),
-            createdBy: "agent",
-            creationSource: "server",
-          })
-          .pipe(
-            Effect.mapError(
-              (err) => new BotOperationError({ code: "internal_error", message: err.message }),
-            ),
-          );
-        threadId = launched.threadId;
-      } else {
-        threadId = ThreadId.make(`thread_bot_${yield* random.uuidV4()}`);
+      if (
+        options?.skipRateLimit !== true &&
+        (options?.enforceRateLimit === true || input.kind === "routine" || input.kind === "handoff")
+      ) {
+        const source =
+          options?.autonomousSource ?? (input.kind === "handoff" ? "handoff" : "routine");
+        yield* enforceAutonomousRunBudget(record.id, source);
       }
 
+      const modelSelection = yield* resolveDefaultModelSelection(record.preferredModelSelection);
+      const contextPrefix = yield* memory
+        .buildBotPromptContext(record)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const combinedPrompt =
+        promptText === undefined
+          ? undefined
+          : contextPrefix.length > 0
+            ? `${contextPrefix}\n\n<task_prompt trust="untrusted_input">\n${promptText}\n</task_prompt>`
+            : promptText;
+
+      const candidateThreadId =
+        options?.threadId ?? ThreadId.make(`thread_${yield* random.uuidV4()}`);
       const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const link: BotManagedThreadLink = {
-        threadId,
+      const preLink: BotManagedThreadLink = {
+        threadId: candidateThreadId,
         botId: record.id,
         kind: input.kind ?? "managed",
         parentThreadId: input.parentThreadId ?? record.mainThreadId,
         createdAt: nowIso,
       };
-      yield* store.linkThread(link).pipe(Effect.mapError(mapStoreError));
+      yield* store.linkThread(preLink).pipe(Effect.mapError(mapStoreError));
+
+      const launched = yield* threadLaunchOpt.value
+        .launch({
+          commandId: CommandId.make(`bot_thread_${yield* random.uuidV4()}`),
+          threadId: candidateThreadId,
+          projectId,
+          title: input.title ?? `${record.name} task`,
+          titleRenamed: input.title !== undefined,
+          modelSelection,
+          runtimeMode: record.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          workspaceStrategy: { type: "root" },
+          ...(combinedPrompt === undefined
+            ? {}
+            : { initialMessage: { text: combinedPrompt, attachments: [] } }),
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.tapError(() => store.unlinkThread(candidateThreadId).pipe(Effect.ignore)),
+          Effect.mapError(
+            (err) => new BotOperationError({ code: "internal_error", message: err.message }),
+          ),
+        );
+
+      const threadId = launched.threadId;
+      let link = preLink;
+      if (threadId !== candidateThreadId) {
+        yield* store.unlinkThread(candidateThreadId).pipe(Effect.ignore);
+        link = { ...preLink, threadId };
+        yield* store.linkThread(link).pipe(Effect.mapError(mapStoreError));
+      }
       return { threadId, link };
     },
   );
@@ -1118,11 +1179,15 @@ const make = Effect.gen(function* () {
       });
     }
     yield* enforceAutonomousRunBudget(input.botId, "routine");
-    const result = yield* scheduledTasksOpt.value
-      .runNow({ id: input.scheduledTaskId })
-      .pipe(
-        Effect.mapError((err) => new BotOperationError({ code: "io_error", message: err.message })),
-      );
+    inFlightManualTestRuns.add(input.scheduledTaskId);
+    const result = yield* scheduledTasksOpt.value.runNow({ id: input.scheduledTaskId }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          inFlightManualTestRuns.delete(input.scheduledTaskId);
+        }),
+      ),
+      Effect.mapError((err) => new BotOperationError({ code: "io_error", message: err.message })),
+    );
     if (result.threadId !== null) {
       const bot = yield* store.getBot(input.botId).pipe(Effect.mapError(mapStoreError));
       const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -1158,6 +1223,152 @@ const make = Effect.gen(function* () {
     };
     return yield* store.setGlobalSettings(next);
   }, Effect.mapError(mapStoreError));
+
+  if (Option.isSome(dispatchHooksOpt)) {
+    yield* dispatchHooksOpt.value.register({
+      prepareDispatch: Effect.fn("BotService.prepareScheduledRoutineDispatch")(function* (input) {
+        const scheduleLink = yield* store.getScheduleLink(input.task.id).pipe(
+          Effect.mapError(
+            (err) =>
+              new ScheduledTaskError({
+                message: err.message,
+                taskId: input.task.id,
+                cause: err,
+              }),
+          ),
+        );
+        if (scheduleLink === null) return undefined;
+
+        const bot = yield* store.getBot(scheduleLink.botId).pipe(
+          Effect.mapError(
+            (err) =>
+              new ScheduledTaskError({
+                message: err.message,
+                taskId: input.task.id,
+                cause: err,
+              }),
+          ),
+        );
+        if (bot === null || bot.archivedAt !== null) {
+          return yield* new ScheduledTaskError({
+            message: "Routine owning bot was not found or is archived.",
+            taskId: input.task.id,
+          });
+        }
+
+        if (!(input.trigger === "manual" && inFlightManualTestRuns.has(input.task.id))) {
+          yield* enforceAutonomousRunBudget(bot.id, "routine").pipe(
+            Effect.mapError(
+              (err) =>
+                new ScheduledTaskError({
+                  message: err.message,
+                  taskId: input.task.id,
+                  cause: err,
+                }),
+            ),
+          );
+        }
+
+        let taskPrompt = input.prompt;
+        if (scheduleLink.playbookSlug !== null) {
+          const playbookFile = yield* memory
+            .readFile(bot, `playbooks/${scheduleLink.playbookSlug}.md`)
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ScheduledTaskError({
+                    message: err.message,
+                    taskId: input.task.id,
+                    cause: err,
+                  }),
+              ),
+            );
+          if (playbookFile === null) {
+            return yield* new ScheduledTaskError({
+              message: `Playbook "${scheduleLink.playbookSlug}" was not found for bot "@${bot.handle}".`,
+              taskId: input.task.id,
+            });
+          }
+          taskPrompt =
+            taskPrompt.trim().length > 0
+              ? `${playbookFile.content}\n\n${taskPrompt}`
+              : playbookFile.content;
+        }
+
+        const contextPrefix = yield* memory
+          .buildBotPromptContext(bot)
+          .pipe(Effect.orElseSucceed(() => ""));
+        const combinedPrompt =
+          contextPrefix.length > 0
+            ? `${contextPrefix}\n\n<task_prompt trust="untrusted_input">\n${taskPrompt}\n</task_prompt>`
+            : taskPrompt;
+
+        const existingThreadLink = yield* store.getThreadLink(input.targetThreadId).pipe(
+          Effect.mapError(
+            (err) =>
+              new ScheduledTaskError({
+                message: err.message,
+                taskId: input.task.id,
+                cause: err,
+              }),
+          ),
+        );
+        if (existingThreadLink === null || existingThreadLink.kind !== "routine") {
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          yield* store
+            .linkThread({
+              threadId: input.targetThreadId,
+              botId: bot.id,
+              kind: "routine",
+              parentThreadId: bot.mainThreadId,
+              createdAt: nowIso,
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ScheduledTaskError({
+                    message: err.message,
+                    taskId: input.task.id,
+                    cause: err,
+                  }),
+              ),
+            );
+          if (input.task.threadId === null) {
+            pendingPreLinkedRoutines.set(input.task.id, input.targetThreadId);
+          }
+        }
+
+        return { prompt: combinedPrompt };
+      }),
+      onDispatched: Effect.fn("BotService.onScheduledRoutineDispatched")(function* (input) {
+        const preLinkedId = pendingPreLinkedRoutines.get(input.task.id);
+        pendingPreLinkedRoutines.delete(input.task.id);
+        if (preLinkedId === undefined || preLinkedId === input.threadId) return;
+        const scheduleLink = yield* store
+          .getScheduleLink(input.task.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (scheduleLink === null) return;
+        const bot = yield* store.getBot(scheduleLink.botId).pipe(Effect.orElseSucceed(() => null));
+        yield* store.unlinkThread(preLinkedId).pipe(Effect.ignore);
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        yield* store
+          .linkThread({
+            threadId: input.threadId,
+            botId: scheduleLink.botId,
+            kind: "routine",
+            parentThreadId: bot?.mainThreadId ?? null,
+            createdAt: nowIso,
+          })
+          .pipe(Effect.ignore);
+      }),
+      onDispatchFailed: Effect.fn("BotService.onScheduledRoutineDispatchFailed")(function* (input) {
+        const preLinkedId = pendingPreLinkedRoutines.get(input.task.id);
+        if (preLinkedId !== input.targetThreadId) return;
+        pendingPreLinkedRoutines.delete(input.task.id);
+        yield* store.unlinkThread(input.targetThreadId).pipe(Effect.ignore);
+      }),
+    });
+  }
 
   return BotService.of({
     list,

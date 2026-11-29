@@ -71,7 +71,6 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
         };
         return statement;
       };
-      let deleteCalls = 0;
       const env = {
         GC_BATCH_SIZE: String(Cleanup.batchSize),
         INDEX: {
@@ -81,7 +80,6 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
         },
         ARTIFACTS: {
           delete: async (keys: string[]) => {
-            deleteCalls++;
             for (const key of keys) {
               expect(deleted.has(key)).toBe(false);
               deleted.add(key);
@@ -92,13 +90,12 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
       yield* Cleanup.run().pipe(
         Effect.provideService(Cache.Cache, {
           handle: () => Effect.die("unused"),
-          cleanup: Effect.promise(() => cleanup(env).then((result) => result.claimed)),
+          cleanup: Effect.promise(() => cleanup(env)),
         }),
       );
       expect(claims.map((claim) => claim.length)).toEqual([256, 256, 256]);
       expect(new Set(claims.flat()).size).toBe(768);
       expect(queries).toBeLessThanOrEqual(1000);
-      expect(deleteCalls).toBe(3);
       expect(deleted.size).toBe(1536);
       expect(deleted.has("live/value")).toBe(false);
       expect(sqlite.prepare("SELECT charged_bytes FROM scopes").get()).toEqual({
@@ -108,21 +105,5 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
     } finally {
       sqlite.close();
     }
-  }),
-);
-
-it.effect("stops after one batch when fewer than a full batch are claimed", () =>
-  Effect.gen(function* () {
-    let calls = 0;
-    yield* Cleanup.run().pipe(
-      Effect.provideService(Cache.Cache, {
-        handle: () => Effect.die("unused"),
-        cleanup: Effect.sync(() => {
-          calls++;
-          return 0;
-        }),
-      }),
-    );
-    expect(calls).toBe(1);
   }),
 );

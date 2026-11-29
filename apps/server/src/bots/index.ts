@@ -17,11 +17,11 @@ export * as BotStore from "./BotStore.ts";
 
 const baseLayer = Layer.mergeAll(BotStore.layer, BotMemoryService.layer);
 
-const handoffAndAppsLayer = Layer.mergeAll(
-  BotHandoffService.layer,
-  BotConnectedAppsService.layer,
-  BotService.layer,
-).pipe(Layer.provideMerge(baseLayer));
+const serviceAndAppsLayer = Layer.mergeAll(BotConnectedAppsService.layer, BotService.layer).pipe(
+  Layer.provideMerge(baseLayer),
+);
+
+const handoffAndAppsLayer = BotHandoffService.layer.pipe(Layer.provideMerge(serviceAndAppsLayer));
 
 const routerLayer = BotEventRouter.layer.pipe(Layer.provideMerge(handoffAndAppsLayer));
 

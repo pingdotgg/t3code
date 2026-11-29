@@ -246,6 +246,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const botOverview = useBotOverview(botsEnvironmentId, false);
   const sidebarMode = useUiStateStore((store) => store.sidebarMode);
   const toggleSidebarMode = useUiStateStore((store) => store.toggleSidebarMode);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const botModeShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggleBotMode");
+  const botModeLabel =
+    sidebarMode === "bots" ? gt("Switch to Projects Mode") : gt("Switch to Bot Mode");
   const botAttentionCount = botOverview.unreadCount;
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -310,9 +314,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 </span>
               }
               label={
-                sidebarMode === "bots"
-                  ? gt("Switch to Projects Mode (Mod+Shift+B)")
-                  : gt("Switch to Bot Mode (Mod+Shift+B)")
+                botModeShortcutLabel ? `${botModeLabel} (${botModeShortcutLabel})` : botModeLabel
               }
               onClick={handleToggleBotsMode}
             />

@@ -6,8 +6,15 @@ import {
   isBotsCapabilityEnabled,
   type BotEnvironmentOverview,
 } from "@t3tools/client-runtime/state/bots";
-import type { BotId, BotListInput, BotSummary, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type {
+  BotId,
+  BotListInput,
+  BotManagedThreadLink,
+  BotSummary,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -24,6 +31,8 @@ const EMPTY_THREAD_ID_SET: ReadonlySet<ThreadId> = new Set();
 
 const DEFAULT_ACTIVE_INPUT: BotListInput = { includeArchived: false };
 const DEFAULT_ALL_INPUT: BotListInput = { includeArchived: true };
+/** Shared by the Bot Mode tree and Projects Mode filtering so both read one cached query per bot. */
+export const SIDEBAR_BOT_THREADS_LIMIT = 50;
 
 /** Connected environments whose server exposes the Bots capability. */
 export function useBotsEnvironmentIds(): ReadonlyArray<EnvironmentId> {
@@ -89,7 +98,18 @@ const botOwnedThreadIdsAcrossEnvsAtom = Atom.family((envIdsKey: string) => {
     const merged = new Set<ThreadId>();
     for (const environmentId of envIds) {
       const bots = get(botsEnvironment.summariesAtom(environmentId, DEFAULT_ALL_INPUT));
-      const ids = collectBotOwnedThreadIds(bots);
+      const links: Array<BotManagedThreadLink> = [];
+      for (const bot of bots) {
+        if (bot.archivedAt !== null) continue;
+        const result = get(
+          botsEnvironment.threadsList({
+            environmentId,
+            input: { botId: bot.id, limit: SIDEBAR_BOT_THREADS_LIMIT },
+          }),
+        );
+        if (AsyncResult.isSuccess(result)) links.push(...result.value.threads);
+      }
+      const ids = collectBotOwnedThreadIds(bots, links);
       for (const id of ids) {
         merged.add(id);
       }
@@ -98,7 +118,7 @@ const botOwnedThreadIdsAcrossEnvsAtom = Atom.family((envIdsKey: string) => {
   }).pipe(Atom.withLabel(`web-bots:owned-thread-ids:${envIdsKey}`));
 });
 
-/** Collects bot-owned main thread IDs across all bots-enabled environments for Projects Mode filtering. */
+/** Collects threads owned by active bots across all bots-enabled environments for Projects Mode filtering. */
 export function useAllBotOwnedThreadIds(): ReadonlySet<ThreadId> {
   const botsEnvironmentIds = useBotsEnvironmentIds();
   const key = botsEnvironmentIds.length === 0 ? "" : [...botsEnvironmentIds].toSorted().join("\n");

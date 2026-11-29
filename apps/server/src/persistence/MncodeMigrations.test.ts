@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations, skippedV2Migrations } from "./Migrations.ts";
@@ -76,7 +78,7 @@ describe("MncodeMigrations", () => {
           ],
         );
 
-        // 7. Verify all 7 performance indexes from Mncode002_PerfIndexes were created.
+        // 7. Verify all 7 performance indexes from Mncode003_PerfIndexes were created.
         const perfIndexes = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
           WHERE type = 'index' AND name LIKE 'mncode_%'
@@ -93,6 +95,64 @@ describe("MncodeMigrations", () => {
             "mncode_workflow_waits_deadline_idx",
             "mncode_workflow_waits_woke_idx",
           ],
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("shares the ledger the agent control plane already wrote into live databases", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`
+        CREATE TABLE mncode_migrations (
+          migration_id INTEGER PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        INSERT INTO mncode_migrations (migration_id, name, applied_at)
+        VALUES (1, 'AgentControlPlane', '2026-11-28T00:00:00.000Z')
+      `;
+
+      const executed = yield* runMncodeMigrations();
+      assert.deepEqual(
+        executed.map(([id, name]) => [id, name]),
+        [
+          [2, "Bots"],
+          [3, "PerfIndexes"],
+        ],
+      );
+      const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM mncode_migrations ORDER BY migration_id ASC
+      `;
+      assert.deepEqual(
+        ledger.map((row) => [row.migration_id, row.name]),
+        [
+          [1, "AgentControlPlane"],
+          [2, "Bots"],
+          [3, "PerfIndexes"],
+        ],
+      );
+      const botsTable =
+        yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bots'`;
+      assert.equal(botsTable.length, 1);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "refuses to boot when another fork branch recorded a different migration under our id",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMncodeMigrations();
+        yield* sql`UPDATE mncode_migrations SET name = 'SomethingElse' WHERE migration_id = 2`;
+
+        const exit = yield* Effect.exit(runMncodeMigrations());
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(
+          String(Cause.squash((exit as Exit.Failure<unknown, unknown>).cause)),
+          "SomethingElse",
         );
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

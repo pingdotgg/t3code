@@ -107,18 +107,22 @@ export function summarizeBotEnvironment(bots: ReadonlyArray<BotSummary>): BotEnv
   };
 }
 
+/** Threads Bot Mode nests under an active bot; an archived bot's threads go back to Projects Mode. */
 export function collectBotOwnedThreadIds(
-  bots: ReadonlyArray<Pick<BotSummary, "mainThreadId">>,
-  managedLinks: ReadonlyArray<Pick<BotManagedThreadLink, "threadId">> = [],
+  bots: ReadonlyArray<Pick<BotSummary, "id" | "mainThreadId" | "archivedAt">>,
+  managedLinks: ReadonlyArray<Pick<BotManagedThreadLink, "threadId" | "botId">> = [],
 ): ReadonlySet<ThreadId> {
   const ids = new Set<ThreadId>();
+  const activeBotIds = new Set<BotId>();
   for (const bot of bots) {
+    if (bot.archivedAt !== null) continue;
+    activeBotIds.add(bot.id);
     if (bot.mainThreadId !== null) {
       ids.add(bot.mainThreadId);
     }
   }
   for (const link of managedLinks) {
-    ids.add(link.threadId);
+    if (activeBotIds.has(link.botId)) ids.add(link.threadId);
   }
   return ids;
 }
@@ -523,6 +527,7 @@ export interface CreateBotEnvironmentAtomsOptions {
 }
 
 const DEFAULT_BOT_LIST_INPUT: BotListInput = {};
+const ALL_BOTS_LIVE_INPUT: BotListInput = { includeArchived: true };
 
 export function createBotEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -555,6 +560,16 @@ export function createBotEnvironmentAtoms<R, E>(
   const settingsRevisionAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.withLabel(`environment-data:bots:rev:settings:${environmentId}`)),
   );
+
+  const revisionAtoms = {
+    bots: botsRevisionAtom,
+    inbox: inboxRevisionAtom,
+    threads: threadsRevisionAtom,
+    memory: memoryRevisionAtom,
+    playbooks: playbooksRevisionAtom,
+    routines: routinesRevisionAtom,
+    handoffs: handoffsRevisionAtom,
+  };
 
   const bump = (
     registry: AtomRegistry.AtomRegistry,
@@ -597,16 +612,74 @@ export function createBotEnvironmentAtoms<R, E>(
   const emptySummariesAtom = Atom.make<ReadonlyArray<BotSummary>>([]).pipe(
     Atom.withLabel("environment-data:bots:summaries:empty"),
   );
+  // One stream per environment carries archived bots too; narrower views filter it locally.
+  const allSummariesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<BotSummary>>((get) => {
+      const result = get(live({ environmentId, input: ALL_BOTS_LIVE_INPUT }));
+      return AsyncResult.isSuccess(result) ? result.value.bots : [];
+    }).pipe(Atom.withLabel(`environment-data:bots:summaries:all:${environmentId}`)),
+  );
   const summariesAtom = Atom.family((key: string) => {
     const { environmentId, input } = JSON.parse(key) as {
       readonly environmentId: EnvironmentId;
       readonly input: BotListInput;
     };
+    const all = allSummariesAtom(environmentId);
+    if (input.includeArchived === true) return all;
     return Atom.make<ReadonlyArray<BotSummary>>((get) => {
-      const result = get(live({ environmentId, input }));
-      return AsyncResult.isSuccess(result) ? result.value.bots : [];
+      const bots = get(all);
+      const active = bots.filter((bot) => bot.archivedAt === null);
+      return active.length === bots.length ? bots : active;
     }).pipe(Atom.withLabel(`environment-data:bots:summaries:${key}`));
   });
+
+  // Changes whenever the live stream reports new activity for a bot, so per-bot queries refetch
+  // work the bot did server-side without polling or another stream.
+  const botLiveSignatureAtom = Atom.family((key: string) => {
+    const { environmentId, botId } = JSON.parse(key) as {
+      readonly environmentId: EnvironmentId;
+      readonly botId: BotId;
+    };
+    return Atom.make((get) => {
+      const bot = get(allSummariesAtom(environmentId)).find((entry) => entry.id === botId);
+      return bot === undefined
+        ? null
+        : [
+            bot.updatedAt,
+            bot.archivedAt,
+            bot.activity,
+            bot.activeThreadsCount,
+            bot.unreadCount,
+            bot.pendingApprovalsCount,
+            bot.pendingQuestionsCount,
+          ].join("|");
+    }).pipe(Atom.withLabel(`environment-data:bots:live-signature:${key}`));
+  });
+  const perBotRefreshTrigger = Atom.family((key: string) => {
+    const { environmentId, botId, revision } = JSON.parse(key) as {
+      readonly environmentId: EnvironmentId;
+      readonly botId: BotId;
+      readonly revision: keyof typeof revisionAtoms;
+    };
+    const revisionAtom = revisionAtoms[revision](environmentId);
+    const signature = botLiveSignatureAtom(JSON.stringify({ environmentId, botId }));
+    return Atom.make((get) => `${get(revisionAtom)}#${get(signature) ?? ""}`).pipe(
+      Atom.withLabel(`environment-data:bots:refresh:${key}`),
+    );
+  });
+  const perBotTrigger =
+    (revision: keyof typeof revisionAtoms) =>
+    (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly botId: BotId };
+    }) =>
+      perBotRefreshTrigger(
+        JSON.stringify({
+          environmentId: target.environmentId,
+          botId: target.input.botId,
+          revision,
+        }),
+      );
 
   const emptyOverviewAtom = Atom.make<BotEnvironmentOverview>(EMPTY_BOT_ENVIRONMENT_OVERVIEW).pipe(
     Atom.withLabel("environment-data:bots:overview:empty"),
@@ -627,9 +700,7 @@ export function createBotEnvironmentAtoms<R, E>(
   );
   const botMainThreadIdsAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) return emptyMainThreadIdsAtom;
-    const overview = overviewAtom(
-      JSON.stringify({ environmentId, input: { includeArchived: true } }),
-    );
+    const overview = overviewAtom(JSON.stringify({ environmentId, input: ALL_BOTS_LIVE_INPUT }));
     return Atom.make<ReadonlySet<ThreadId>>((get) => get(overview).mainThreadIds).pipe(
       Atom.withLabel(`environment-data:bots:main-thread-ids:${environmentId}`),
     );
@@ -644,49 +715,49 @@ export function createBotEnvironmentAtoms<R, E>(
   const get = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:get",
     tag: WS_METHODS.botsGet,
-    refreshTrigger: ({ environmentId }) => botsRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("bots"),
   });
 
   const inboxList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:inbox:list",
     tag: WS_METHODS.botsInboxList,
-    refreshTrigger: ({ environmentId }) => inboxRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("inbox"),
   });
 
   const threadsList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:threads:list",
     tag: WS_METHODS.botsThreadsList,
-    refreshTrigger: ({ environmentId }) => threadsRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("threads"),
   });
 
   const memoryList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:memory:list",
     tag: WS_METHODS.botsMemoryList,
-    refreshTrigger: ({ environmentId }) => memoryRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("memory"),
   });
 
   const memoryRead = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:memory:read",
     tag: WS_METHODS.botsMemoryRead,
-    refreshTrigger: ({ environmentId }) => memoryRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("memory"),
   });
 
   const playbooksList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:playbooks:list",
     tag: WS_METHODS.botsPlaybooksList,
-    refreshTrigger: ({ environmentId }) => playbooksRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("playbooks"),
   });
 
   const routinesList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:routines:list",
     tag: WS_METHODS.botsRoutinesList,
-    refreshTrigger: ({ environmentId }) => routinesRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("routines"),
   });
 
   const handoffsList = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:handoffs:list",
     tag: WS_METHODS.botsHandoffsList,
-    refreshTrigger: ({ environmentId }) => handoffsRevisionAtom(environmentId),
+    refreshTrigger: perBotTrigger("handoffs"),
   });
 
   const connectedAppsCatalog = createGuardedEnvironmentRpcQueryAtomFamily(runtime, {

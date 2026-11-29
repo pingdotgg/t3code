@@ -38,6 +38,7 @@ export const validateFactoryGrants = Effect.fn("BotFactoryPolicy.validateFactory
     "assignedProjectIds" | "connectedAppIds" | "browserProfileId" | "canCreateBots"
   > | null,
   grants: BotFactoryRequestedGrants,
+  options?: { readonly isSelfUpdate?: boolean | undefined },
 ) {
   if (caller.origin === "routine_run" || caller.origin === "bot_handoff") {
     return yield* new BotOperationError({
@@ -46,7 +47,7 @@ export const validateFactoryGrants = Effect.fn("BotFactoryPolicy.validateFactory
     });
   }
 
-  if (creator !== null && creator.canCreateBots !== true) {
+  if (creator !== null && options?.isSelfUpdate !== true && creator.canCreateBots !== true) {
     return yield* new BotOperationError({
       code: "policy_denied",
       message: "The calling bot does not have `canCreateBots` permission to create or modify bots.",
@@ -57,6 +58,18 @@ export const validateFactoryGrants = Effect.fn("BotFactoryPolicy.validateFactory
     return yield* new BotOperationError({
       code: "policy_denied",
       message: "Factory creation cannot grant `canCreateBots`.",
+    });
+  }
+
+  if (
+    creator !== null &&
+    creator.assignedProjectIds.length > 0 &&
+    grants.assignedProjectIds !== undefined &&
+    grants.assignedProjectIds.length === 0
+  ) {
+    return yield* new BotOperationError({
+      code: "policy_denied",
+      message: "A project-scoped bot cannot grant all-project access.",
     });
   }
 

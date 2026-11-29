@@ -100,7 +100,7 @@ export function BotHandoffsTab({
     setCancellingId(handoff.id);
     const result = await cancelHandoff({
       environmentId,
-      input: { handoffId: handoff.id, reason: "Cancelled by user" },
+      input: { handoffId: handoff.id },
     });
     setCancellingId(null);
     if (result._tag === "Failure") {
@@ -139,7 +139,12 @@ export function BotHandoffsTab({
                 }}
               >
                 <SelectTrigger size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {(() => {
+                      const peer = peerBots.find((entry) => entry.handle === effectiveTargetHandle);
+                      return peer ? `${peer.name} (@${peer.handle})` : effectiveTargetHandle;
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {peerBots.map((peer) => (

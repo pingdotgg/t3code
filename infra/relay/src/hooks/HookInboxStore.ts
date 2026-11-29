@@ -115,7 +115,6 @@ export const migrate = Effect.gen(function* () {
     )
   `;
   yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_hook ON held_hooks (hook_key)`;
-  yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_received_at ON held_hooks (received_at)`;
 
   yield* sql`
     CREATE TABLE IF NOT EXISTS held_hooks_target (
@@ -131,18 +130,15 @@ const setTarget = Effect.fn("HookInboxStore.setTarget")(function* (
   options: { readonly resetFailures: boolean },
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* options.resetFailures
-    ? sql<{ readonly failures: number }>`
+  yield* options.resetFailures
+    ? sql`
           INSERT INTO held_hooks_target (id, base_url) VALUES (1, ${baseUrl})
           ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, failures = 0
-          RETURNING failures
         `
-    : sql<{ readonly failures: number }>`
+    : sql`
           INSERT INTO held_hooks_target (id, base_url) VALUES (1, ${baseUrl})
           ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url
-          RETURNING failures
         `;
-  return rows[0]?.failures ?? 0;
 });
 
 const readTarget = Effect.gen(function* () {
@@ -195,13 +191,14 @@ export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, 
     yield* Effect.annotateCurrentSpan({ "relay.inbox.refused": yield* refusalReason(hook) });
     return null;
   }
-  const failures = yield* setTarget(baseUrl, { resetFailures: false });
+  yield* setTarget(baseUrl, { resetFailures: false });
+  const target = yield* readTarget;
   const backlog = yield* backlogSize;
   yield* Effect.annotateCurrentSpan({
     "relay.inbox.held_count": backlog.count,
     "relay.inbox.held_bytes": backlog.bytes,
   });
-  return (yield* Clock.currentTimeMillis) + (yield* retryDelayMs(failures));
+  return (yield* Clock.currentTimeMillis) + (yield* retryDelayMs(target?.failures ?? 0));
 });
 
 const backlogSize = Effect.gen(function* () {
@@ -325,24 +322,6 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
         headers: headers.value,
         body: row.body,
       });
-      if (outcome === "delivered") {
-        // Atomically verify the row survived concurrent clear and delete it in one SQLite round-trip.
-        const removed = yield* sql<{ readonly seq: number }>`
-          DELETE FROM held_hooks WHERE seq = ${row.seq} RETURNING seq
-        `;
-        if (removed.length === 0) {
-          yield* annotateRun("cleared");
-          return null;
-        }
-        if (failures !== 0) {
-          failures = 0;
-          yield* resetFailures;
-        }
-        delivered += 1;
-        const receivedAtMs = DateTime.toEpochMillis(DateTime.makeUnsafe(row.received_at));
-        longestWaitMs = Math.max(longestWaitMs, startedAt - receivedAtMs);
-        continue;
-      }
       // A cleared request must neither advance this run nor schedule a retry.
       if (!(yield* stillHeld(row.seq))) {
         yield* annotateRun("cleared");
@@ -357,7 +336,14 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
         failures = 0;
         yield* resetFailures;
       }
-      busyHooks.add(row.hook_key);
+      if (outcome === "busy") {
+        busyHooks.add(row.hook_key);
+        continue;
+      }
+      yield* sql`DELETE FROM held_hooks WHERE id = ${row.id}`;
+      delivered += 1;
+      const receivedAtMs = DateTime.toEpochMillis(DateTime.makeUnsafe(row.received_at));
+      longestWaitMs = Math.max(longestWaitMs, startedAt - receivedAtMs);
     }
     batch = yield* readPage(batch.at(-1)!.seq, busyHooks);
   }

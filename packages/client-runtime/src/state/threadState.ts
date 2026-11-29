@@ -49,7 +49,6 @@ export function validateEnvironmentThreadState(state: EnvironmentThreadState): s
       return null;
     case "deleted":
       if (Option.isSome(state.data)) return "deleted thread state must not carry projection data";
-      if (Option.isSome(state.error)) return "deleted thread state must not carry an error";
       return null;
     case "synchronizing":
       return null;

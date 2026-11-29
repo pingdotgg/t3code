@@ -78,6 +78,7 @@ import {
   dedupeError,
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
+import * as ScheduledTaskDispatchHooks from "./ScheduledTaskDispatchHooks.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -498,6 +499,9 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const dispatchHooksOpt = yield* Effect.serviceOption(
+      ScheduledTaskDispatchHooks.ScheduledTaskDispatchHooks,
+    );
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
@@ -1083,12 +1087,18 @@ export const layer = Layer.effect(
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
+        const hooks = Option.isSome(dispatchHooksOpt) ? yield* dispatchHooksOpt.value.list() : [];
+        const candidateThreadId =
+          active.threadId === null
+            ? ThreadId.make(`thread_${yield* random.uuidV4()}`)
+            : ThreadId.make(active.threadId);
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
         const sendBound = (
           threadId: ThreadId,
           projectId: ProjectId,
+          dispatchPrompt: string,
           retries: number,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
@@ -1098,7 +1108,7 @@ export const layer = Layer.effect(
               threadId,
               messageId,
               scheduledTaskId: active.id,
-              text: prompt,
+              text: dispatchPrompt,
               attachments: [],
               mode: "queue",
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
@@ -1115,49 +1125,69 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1),
+                            : sendBound(threadId, shell.projectId, dispatchPrompt, retries - 1),
                         ),
                       ),
               }),
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
-          active.threadId === null
-            ? yield* Effect.exit(
-                threadLaunch
-                  .launch({
-                    commandId,
-                    projectId: active.projectId,
-                    title: active.title,
-                    titleRenamed: true,
-                    modelSelection: active.modelSelection,
-                    runtimeMode: active.runtimeMode,
-                    interactionMode: active.interactionMode,
-                    workspaceStrategy: active.workspaceStrategy,
-                    initialMessage: {
-                      messageId,
-                      scheduledTaskId: active.id,
-                      text: prompt,
-                      attachments: [],
-                    },
-                    createdBy: active.createdBy,
-                    creationSource: active.creationSource,
-                  })
-                  .pipe(
-                    Effect.map((launched) => launched.threadId),
-                    Effect.tap((threadId) =>
-                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                    ),
+        const result = yield* Effect.exit(
+          Effect.gen(function* () {
+            let dispatchPrompt = prompt;
+            for (const hook of hooks) {
+              if (hook.prepareDispatch === undefined) continue;
+              const prepared = yield* hook.prepareDispatch({
+                task: active,
+                trigger,
+                prompt: dispatchPrompt,
+                targetThreadId: candidateThreadId,
+                projectId: active.projectId,
+              });
+              if (prepared !== undefined && prepared.prompt !== undefined) {
+                dispatchPrompt = prepared.prompt;
+              }
+            }
+
+            if (active.threadId === null) {
+              return yield* threadLaunch
+                .launch({
+                  commandId,
+                  ...(hooks.length > 0 ? { threadId: candidateThreadId } : {}),
+                  projectId: active.projectId,
+                  title: active.title,
+                  titleRenamed: true,
+                  modelSelection: active.modelSelection,
+                  runtimeMode: active.runtimeMode,
+                  interactionMode: active.interactionMode,
+                  workspaceStrategy: active.workspaceStrategy,
+                  initialMessage: {
+                    messageId,
+                    scheduledTaskId: active.id,
+                    text: dispatchPrompt,
+                    attachments: [],
+                  },
+                  createdBy: active.createdBy,
+                  creationSource: active.creationSource,
+                })
+                .pipe(
+                  Effect.map((launched) => launched.threadId),
+                  Effect.tap((threadId) =>
+                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
                   ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
-                ),
-              );
+                );
+            }
+
+            // The stored selection only seeds fresh threads. A bound run
+            // follows the thread's current provider, so it passes none.
+            return yield* sendBound(
+              ThreadId.make(active.threadId),
+              active.projectId,
+              dispatchPrompt,
+              2,
+            ).pipe(Effect.as(ThreadId.make(active.threadId)));
+          }),
+        );
 
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
@@ -1165,6 +1195,27 @@ export const layer = Layer.effect(
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value : null;
+        if (hooks.length > 0) {
+          if (runSucceeded && threadId !== null) {
+            for (const hook of hooks) {
+              if (hook.onDispatched !== undefined) {
+                yield* hook.onDispatched({ task: active, trigger, threadId }).pipe(Effect.ignore);
+              }
+            }
+          } else if (!runSucceeded && active.threadId === null) {
+            for (const hook of hooks) {
+              if (hook.onDispatchFailed !== undefined) {
+                yield* hook
+                  .onDispatchFailed({
+                    task: active,
+                    trigger,
+                    targetThreadId: candidateThreadId,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }
+          }
+        }
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.

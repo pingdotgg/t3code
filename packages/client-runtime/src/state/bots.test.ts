@@ -322,6 +322,160 @@ describe("bots pure UI projections", () => {
   });
 });
 
+function makeBotsHarness(client: RpcSession["client"]) {
+  return Effect.gen(function* () {
+    const sessionRef = yield* SubscriptionRef.make(Option.some({ client } as RpcSession));
+    const stateRef = yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connected",
+      lastFailure: null,
+    });
+    const supervisor = EnvironmentSupervisor.of({
+      target: { environmentId: ENV_ID, label: "Local" },
+      session: sessionRef,
+      state: stateRef,
+    } as unknown as EnvironmentSupervisor["Service"]);
+    const envRegistry = EnvironmentRegistry.of({
+      run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+      followStream: (_id, stream) =>
+        Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+    } as Pick<
+      EnvironmentRegistry["Service"],
+      "run" | "followStream"
+    > as unknown as EnvironmentRegistry["Service"]);
+    const serverConfigAtom = Atom.make<Pick<ServerConfig, "bots"> | null>({ bots: true });
+    const bots = createBotEnvironmentAtoms(
+      Atom.runtime(Layer.succeed(EnvironmentRegistry, envRegistry)),
+      { serverConfigValueAtom: () => serverConfigAtom },
+    );
+    const registry = yield* Effect.acquireRelease(
+      Effect.sync(() => AtomRegistry.make()),
+      (reg) => Effect.sync(() => reg.dispose()),
+    );
+    registry.mount(sessions(ENV_ID));
+    registry.set(
+      sessions(ENV_ID),
+      AsyncResult.success(makeSessionState([AuthOrchestrationReadScope])),
+    );
+    return { bots, registry };
+  });
+}
+
+describe("createBotEnvironmentAtoms live state sharing", () => {
+  it.effect("serves active and archived views from one includeArchived subscription", () =>
+    Effect.gen(function* () {
+      const liveQueue = yield* Queue.unbounded<BotListResult>();
+      const subscribeInputs: Array<unknown> = [];
+      const client = {
+        [WS_METHODS.botsSubscribe]: (input: unknown) => {
+          subscribeInputs.push(input);
+          return Stream.fromQueue(liveQueue);
+        },
+      } as unknown as RpcSession["client"];
+      const { bots, registry } = yield* makeBotsHarness(client);
+
+      const active = yield* Queue.unbounded<ReadonlyArray<BotSummary>>();
+      const all = yield* Queue.unbounded<ReadonlyArray<BotSummary>>();
+      const stopActive = registry.subscribe(
+        bots.summariesAtom(ENV_ID, { includeArchived: false }),
+        (list) => {
+          if (list.length > 0) Queue.offerUnsafe(active, list);
+        },
+      );
+      const stopAll = registry.subscribe(
+        bots.summariesAtom(ENV_ID, { includeArchived: true }),
+        (list) => {
+          if (list.length > 0) Queue.offerUnsafe(all, list);
+        },
+      );
+      const stopMainIds = registry.subscribe(bots.botMainThreadIdsAtom(ENV_ID), () => {});
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stopActive();
+          stopAll();
+          stopMainIds();
+        }),
+      );
+
+      yield* Queue.offer(liveQueue, {
+        bots: [
+          makeBotSummary({ id: "b1", handle: "ops", name: "Ops" }),
+          makeBotSummary({
+            id: "b2",
+            handle: "old",
+            name: "Old",
+            archivedAt: IsoDateTime.make("2026-11-02T00:00:00.000Z"),
+          }),
+        ],
+      });
+      expect((yield* Queue.take(all)).map((bot) => bot.id)).toEqual(["b1", "b2"]);
+      expect((yield* Queue.take(active)).map((bot) => bot.id)).toEqual(["b1"]);
+      expect(subscribeInputs).toEqual([{ includeArchived: true }]);
+    }),
+  );
+
+  it.effect("refetches a bot's tab queries when the live stream reports that bot changed", () =>
+    Effect.gen(function* () {
+      const liveQueue = yield* Queue.unbounded<BotListResult>();
+      const inboxReads: Array<unknown> = [];
+      const client = {
+        [WS_METHODS.botsSubscribe]: () => Stream.fromQueue(liveQueue),
+        [WS_METHODS.botsInboxList]: (input: unknown) =>
+          Effect.sync(() => {
+            inboxReads.push(input);
+            return { items: [] };
+          }),
+      } as unknown as RpcSession["client"];
+      const { bots, registry } = yield* makeBotsHarness(client);
+
+      const summaries = yield* Queue.unbounded<ReadonlyArray<BotSummary>>();
+      const stopSummaries = registry.subscribe(
+        bots.summariesAtom(ENV_ID, { includeArchived: true }),
+        (list) => {
+          if (list.length > 0) Queue.offerUnsafe(summaries, list);
+        },
+      );
+      const working = [
+        makeBotSummary({ id: "b1", handle: "ops", name: "Ops", activity: "working" }),
+        makeBotSummary({ id: "b2", handle: "qa", name: "QA" }),
+      ];
+      yield* Queue.offer(liveQueue, { bots: working });
+      yield* Queue.take(summaries);
+
+      const loads = yield* Queue.unbounded<number>();
+      const stopInbox = registry.subscribe(
+        bots.inboxList({ environmentId: ENV_ID, input: { botId: BotId.make("b1") } }),
+        (result) => {
+          if (AsyncResult.isSuccess(result) && !result.waiting) {
+            Queue.offerUnsafe(loads, inboxReads.length);
+          }
+        },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stopInbox();
+          stopSummaries();
+        }),
+      );
+      expect(yield* Queue.take(loads)).toBe(1);
+
+      // Another bot changing leaves b1's inbox alone.
+      yield* Queue.offer(liveQueue, {
+        bots: [working[0]!, { ...working[1]!, unreadCount: 2 }],
+      });
+      yield* Queue.take(summaries);
+      expect(inboxReads).toHaveLength(1);
+
+      // b1 finishing its run server-side refetches its inbox.
+      yield* Queue.offer(liveQueue, {
+        bots: [{ ...working[0]!, activity: "idle", unreadCount: 1 }, working[1]!],
+      });
+      yield* Queue.take(summaries);
+      expect(yield* Queue.take(loads)).toBe(2);
+    }),
+  );
+});
+
 describe("createBotEnvironmentAtoms reactive streams, permissions & commands", () => {
   it.effect(
     "streams live BotSummary updates, enforces client RPC permission scopes (incl. F-06), and refreshes queries on mutations",

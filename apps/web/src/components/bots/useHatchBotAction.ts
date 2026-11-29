@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { botsEnvironment } from "../../state/bots";
+import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useUiStateStore } from "../../uiStateStore";
@@ -20,6 +21,7 @@ export function useHatchBotAction() {
   const messages = useMessages();
   const navigate = useNavigate();
   const setSidebarMode = useUiStateStore((store) => store.setSidebarMode);
+  const allProjects = useProjects();
   const fetchAllBots = useAtomQueryRunner(botsEnvironment.list, {
     reportFailure: false,
     refresh: true,
@@ -98,13 +100,19 @@ export function useHatchBotAction() {
       }
     }
 
-    const ensured = await ensureMainThread({
-      environmentId,
-      input: { botId: targetBotId },
-    });
+    const defaultProjectId =
+      existing?.assignedProjectIds[0] ??
+      allProjects.find((project) => project.environmentId === environmentId)?.id;
+    const ensured =
+      defaultProjectId !== undefined
+        ? await ensureMainThread({
+            environmentId,
+            input: { botId: targetBotId, projectId: defaultProjectId },
+          })
+        : null;
     setIsHatching(false);
 
-    if (ensured._tag === "Failure") {
+    if (ensured !== null && ensured._tag === "Failure") {
       const failure = squashAtomCommandFailure(ensured);
       toastManager.add({
         type: "error",
@@ -120,7 +128,9 @@ export function useHatchBotAction() {
       params: { botId: targetBotId },
       search: {
         env: environmentId,
-        ...(ensured._tag === "Success" ? { thread: ensured.value.threadId } : {}),
+        ...(ensured !== null && ensured._tag === "Success"
+          ? { thread: ensured.value.threadId }
+          : {}),
       },
     });
   };

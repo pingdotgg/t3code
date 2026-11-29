@@ -83,10 +83,16 @@ const BotCreateTool = Tool.make("bot_create", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const BotUpdateParameters = Schema.Struct({
+  ...BotFactoryUpdateInput.fields,
+  approvedByUser: Schema.optional(Schema.Boolean),
+});
+
 const BotUpdateTool = Tool.make("bot_update", {
   ...shared,
-  description: "Update a bot's config or archive state within creator grant bounds.",
-  parameters: BotFactoryUpdateInput,
+  description:
+    "Update a bot's config or archive state after user approval (approvedByUser:true). Bots may only update their own record; blocked in routines/handoffs.",
+  parameters: BotUpdateParameters,
   success: Schema.Struct({ id: BotId, handle: BotHandle }),
 })
   .annotate(Tool.Title, "Update bot")

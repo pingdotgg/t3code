@@ -963,14 +963,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (countWatchers > 0) {
           yield* PubSub.publish(countsBroadcast, yield* store.counts);
         }
-      }),
+      }).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.logWarning("Workflow broadcast fanout failed", cause),
+        ),
+      ),
     ),
     Stream.runDrain,
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.void
-        : Effect.logWarning("Workflow broadcast fanout failed", cause),
-    ),
     Effect.forkIn(scope),
   );
 

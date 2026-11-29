@@ -25,8 +25,10 @@ import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { runMncodeMigrations } from "../../../persistence/MncodeMigrations.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -44,11 +46,30 @@ const makeServerLayer = (stateDir: string, projectIds: ReadonlyArray<ProjectId>)
     listShells: () =>
       Effect.succeed(projectIds.map((id) => ({ id, name: id, workspaceRoot: stateDir })) as never),
   });
+  const launchLayer = Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+    launch: (input) =>
+      Effect.succeed({
+        threadId: input.threadId ?? ThreadId.make("t-launched-handoff"),
+        resumed: false,
+      } as never),
+  });
+  const providerLayer = Layer.mock(ProviderRegistry.ProviderRegistry)({
+    getProviders: Effect.succeed([
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        status: "ready",
+        enabled: true,
+        models: [{ slug: "gpt-5", isDefault: true }],
+      },
+    ] as never),
+  });
   const deps = Layer.mergeAll(
     sqlite,
     configLayer,
     envLayer,
     projectStoreLayer,
+    launchLayer,
+    providerLayer,
     NodeCrypto.layer,
     NodeServices.layer,
   );
@@ -56,11 +77,10 @@ const makeServerLayer = (stateDir: string, projectIds: ReadonlyArray<ProjectId>)
   const base = Layer.mergeAll(BotStore.layer, BotMemoryService.layer).pipe(
     Layer.provideMerge(secrets),
   );
-  const mid = Layer.mergeAll(
-    BotService.layer,
-    BotHandoffService.layer,
-    BotConnectedAppsService.layer,
-  ).pipe(Layer.provideMerge(base));
+  const serviceAndApps = Layer.mergeAll(BotService.layer, BotConnectedAppsService.layer).pipe(
+    Layer.provideMerge(base),
+  );
+  const mid = BotHandoffService.layer.pipe(Layer.provideMerge(serviceAndApps));
   return BotEventRouter.layer.pipe(Layer.provideMerge(mid));
 };
 
@@ -131,6 +151,7 @@ describe("Bots MCP toolkit adversarial security guards (B-01, B-02, B-03)", () =
             yield* runMncodeMigrations();
             const bots = yield* BotService.BotService;
             const store = yield* BotStore.BotStore;
+            const memory = yield* BotMemoryService.BotMemoryService;
             const handoffs = yield* BotHandoffService.BotHandoffService;
 
             const hatch = yield* bots.ensureHatchBot();
@@ -250,10 +271,96 @@ describe("Bots MCP toolkit adversarial security guards (B-01, B-02, B-03)", () =
 
             const crossBotUpdate = (yield* callBotTool(
               "bot_update",
-              { botId: hatch.id, rolePrompt: "Hijacked Hatch" },
+              { botId: hatch.id, rolePrompt: "Hijacked Hatch", approvedByUser: true },
               threadCallerScope(workerAMainThread),
             )) as { code?: string };
             assert.equal(crossBotUpdate.code, "invalid_request");
+
+            // Finding 4: Even a `canCreateBots` bot (@hatch) MUST NOT update other existing bots.
+            const factoryCrossBotUpdate = (yield* callBotTool(
+              "bot_update",
+              { botId: workerA.id, rolePrompt: "Rewritten by Hatch", approvedByUser: true },
+              threadCallerScope(hatchMainThread),
+            )) as { code?: string };
+            assert.equal(factoryCrossBotUpdate.code, "invalid_request");
+
+            // Finding 4: bot_update from human_thread MUST require approvedByUser: true.
+            const humanThreadId = ThreadId.make("t-human-plain");
+            const unapprovedHumanUpdate = (yield* callBotTool(
+              "bot_update",
+              { botId: workerA.id, title: "Updated without approval" },
+              threadCallerScope(humanThreadId),
+            )) as { code?: string };
+            assert.equal(unapprovedHumanUpdate.code, "invalid_request");
+
+            const approvedHumanUpdate = (yield* callBotTool(
+              "bot_update",
+              { botId: workerA.id, title: "Approved Human Update", approvedByUser: true },
+              threadCallerScope(humanThreadId),
+            )) as { id?: string; handle?: string };
+            assert.equal(approvedHumanUpdate.id, workerA.id);
+
+            // Finding 4: bot_memory_read and bot_playbook_list from any bot context MUST target only the caller's own bot.
+            yield* memory.writeFile(workerB, {
+              relativePath: "MEMORY.md",
+              content: "Secret worker B notes",
+            });
+            yield* memory.savePlaybook(workerB, {
+              slug: "b-secret",
+              title: "Worker B Playbook",
+              content: "Secret playbook",
+            });
+            for (const botCallerThread of [
+              workerAMainThread,
+              hatchRoutineThread,
+              routineManagedChild,
+            ]) {
+              const crossRead = (yield* callBotTool(
+                "bot_memory_read",
+                { botId: workerB.id, relativePath: "MEMORY.md" },
+                threadCallerScope(botCallerThread),
+              )) as { code?: string };
+              assert.equal(crossRead.code, "invalid_request");
+
+              const crossPlaybooks = (yield* callBotTool(
+                "bot_playbook_list",
+                { botId: workerB.id },
+                threadCallerScope(botCallerThread),
+              )) as { code?: string };
+              assert.equal(crossPlaybooks.code, "invalid_request");
+            }
+            const ownRead = (yield* callBotTool(
+              "bot_memory_read",
+              { botId: workerB.id, relativePath: "MEMORY.md" },
+              threadCallerScope(workerBHandoffThread),
+            )) as { file?: { content: string } };
+            assert.equal(ownRead.file?.content, "Secret worker B notes");
+
+            // Finding 4: Lineage deeper than 16 hops MUST fail closed (deny mutations, never fall back to human_thread).
+            let deepParent = workerAMainThread;
+            for (let depth = 1; depth <= 18; depth += 1) {
+              const deepChild = ThreadId.make(`t-deep-${depth}`);
+              yield* store.linkThread({
+                threadId: deepChild,
+                botId: hatch.id,
+                kind: "managed",
+                parentThreadId: deepParent,
+                createdAt: nowIso,
+              });
+              deepParent = deepChild;
+            }
+            const deepCreate = (yield* callBotTool(
+              "bot_create",
+              { name: "Deep Bot", rolePrompt: "Should fail closed", approvedByUser: true },
+              threadCallerScope(deepParent),
+            )) as { code?: string };
+            assert.equal(deepCreate.code, "invalid_request");
+            const deepMemWrite = (yield* callBotTool(
+              "bot_memory_write",
+              { botId: hatch.id, relativePath: "MEMORY.md", content: "Deep write" },
+              threadCallerScope(deepParent),
+            )) as { code?: string };
+            assert.equal(deepMemWrite.code, "invalid_request");
 
             const identityOverwrite = (yield* callBotTool(
               "bot_memory_write",
@@ -322,17 +429,17 @@ describe("Bots MCP toolkit adversarial security guards (B-01, B-02, B-03)", () =
               sourceThreadId: workerAMainThread,
               prompt: "Initial hop",
             });
-            yield* handoffs.start({ handoffId: h1.id, targetThreadId: workerBHandoffThread });
+            const h1TargetThread = h1.targetThreadId!;
 
             const h2Result = (yield* callBotTool(
               "bot_handoff_create",
               {
                 fromBotId: workerB.id,
                 toBotIdOrHandle: hatch.handle,
-                sourceThreadId: workerBHandoffThread,
+                sourceThreadId: h1TargetThread,
                 prompt: "Second hop omitting parentHandoffId",
               },
-              threadCallerScope(workerBHandoffThread),
+              threadCallerScope(h1TargetThread),
             )) as { handoff?: { depth: number; rootHandoffId: string | null } };
             assert.equal(h2Result.handoff?.depth, 2);
             assert.equal(h2Result.handoff?.rootHandoffId, h1.id);

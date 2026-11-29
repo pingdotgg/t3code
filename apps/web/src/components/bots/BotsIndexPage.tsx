@@ -90,7 +90,10 @@ export function BotsIndexPage() {
                 }}
               >
                 <SelectTrigger size="xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {botsEnvironments.find((env) => env.environmentId === environmentId)?.label ??
+                      environmentId}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {botsEnvironments.map((env) => (

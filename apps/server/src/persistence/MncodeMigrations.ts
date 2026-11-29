@@ -2,12 +2,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import Mncode001Bots from "./Migrations/Mncode001_Bots.ts";
-import Mncode002PerfIndexes from "./Migrations/Mncode002_PerfIndexes.ts";
+import Mncode002Bots from "./Migrations/Mncode002_Bots.ts";
+import Mncode003PerfIndexes from "./Migrations/Mncode003_PerfIndexes.ts";
 
+// One id sequence and one table schema for every fork branch: id 1 is AgentControlPlane
+// (feat/agent-control-plane), which already wrote this ledger into live databases.
 const mncodeMigrationEntries = [
-  [1, "Mncode001_Bots", Mncode001Bots],
-  [2, "Mncode002_PerfIndexes", Mncode002PerfIndexes],
+  [2, "Bots", Mncode002Bots],
+  [3, "PerfIndexes", Mncode003PerfIndexes],
 ] as const;
 
 export const mncodeMigrationManifest = mncodeMigrationEntries.map(
@@ -36,9 +38,9 @@ export const runMncodeMigrations = Effect.fn("runMncodeMigrations")(function* ()
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     CREATE TABLE IF NOT EXISTS mncode_migrations (
-      migration_id INTEGER PRIMARY KEY,
+      migration_id INTEGER PRIMARY KEY NOT NULL,
       name TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      applied_at TEXT NOT NULL
     )
   `;
 
@@ -46,6 +48,19 @@ export const runMncodeMigrations = Effect.fn("runMncodeMigrations")(function* ()
     SELECT migration_id, name FROM mncode_migrations
   `;
 
+  const knownNames = new Map<number, string>(
+    mncodeMigrationEntries.map(([id, name]) => [id, name]),
+  );
+  for (const row of recordedRows) {
+    const expected = knownNames.get(row.migration_id);
+    if (expected !== undefined && expected !== row.name) {
+      return yield* Effect.die(
+        new Error(
+          `mncode_migrations id ${row.migration_id} is recorded as "${row.name}" but this build expects "${expected}"; two fork branches claimed the same id.`,
+        ),
+      );
+    }
+  }
   const appliedIds = new Set(recordedRows.map((row) => row.migration_id));
   const executed: Array<readonly [id: number, name: string]> = [];
 
@@ -56,7 +71,7 @@ export const runMncodeMigrations = Effect.fn("runMncodeMigrations")(function* ()
       Effect.gen(function* () {
         yield* migration;
         yield* sql`
-          INSERT INTO mncode_migrations (migration_id, name, created_at)
+          INSERT INTO mncode_migrations (migration_id, name, applied_at)
           VALUES (${id}, ${name}, ${nowIso})
         `;
       }),

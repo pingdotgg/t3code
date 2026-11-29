@@ -104,6 +104,7 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -1161,27 +1162,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? rawThreads
       : filterOutBotOwnedSidebarThreads(rawThreads, botOwnedThreadIds);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the global Mod+Shift+B shortcut to toggle Bot Mode when Bots are enabled
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the Bot Mode keybinding with the shared shortcut dispatcher while Bots are enabled
   useEffect(() => {
     if (!botsEnabled) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
-      if (event.key.toLowerCase() !== "b") return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      toggleSidebarMode();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
+    return registerCommands({
+      "sidebar.toggleBotMode": (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        toggleSidebarMode();
+      },
+    });
   }, [botsEnabled, toggleSidebarMode]);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =

@@ -127,8 +127,8 @@ export const installBootConfig = Effect.fn("desktop.ipc.window.installBootConfig
         const preferredSystemLanguages = yield* electronApp.preferredSystemLanguages;
         const currentWindow = yield* electronWindow.currentMainOrFirst;
         const localEnvironmentEnabled = (yield* appSettings.get).localEnvironmentEnabled;
-        const legacyLocalStorage = Option.getOrNull(yield* legacy.take);
         const localEnvironmentBootstraps = yield* readLocalEnvironmentBootstraps();
+        const legacyLocalStorage = Option.getOrNull(yield* legacy.take);
 
         return {
           legacyLocalStorage,

@@ -260,7 +260,9 @@ export function BotConnectedAppsTab({
                         }}
                       >
                         <SelectTrigger size="sm">
-                          <SelectValue />
+                          <SelectValue>
+                            {currentScope === "read" ? <T>Read only</T> : <T>Read & write</T>}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="read">

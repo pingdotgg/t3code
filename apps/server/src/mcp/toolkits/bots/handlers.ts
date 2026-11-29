@@ -59,20 +59,33 @@ const resolveThreadOriginFromLineage = Effect.fn("botsMcp.resolveThreadOriginFro
     const directLink = yield* store.getThreadLink(threadId);
     let current = directLink;
     let origin: BotMutationOrigin = "human_thread";
-    const visited = new Set<ThreadId>();
+    const visited = new Set<ThreadId>([threadId]);
+    let reachedRoot = current === null;
     for (let step = 0; step < MAX_LINEAGE_DEPTH && current !== null; step += 1) {
       if (current.kind === "routine") {
         origin = "routine_run";
+        reachedRoot = true;
         break;
       }
       if (current.kind === "handoff") {
         origin = "bot_handoff";
       }
-      if (current.parentThreadId === null || visited.has(current.parentThreadId)) {
+      if (current.parentThreadId === null) {
+        reachedRoot = true;
+        break;
+      }
+      if (visited.has(current.parentThreadId)) {
         break;
       }
       visited.add(current.parentThreadId);
       current = yield* store.getThreadLink(current.parentThreadId);
+      if (current === null) {
+        reachedRoot = true;
+        break;
+      }
+    }
+    if (!reachedRoot && origin === "human_thread") {
+      origin = "bot_handoff";
     }
     return { origin, threadLink: directLink };
   },
@@ -183,20 +196,23 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   ),
   bot_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      if (input.approvedByUser !== true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Present the proposed bot update to the user and obtain explicit approval (`approvedByUser: true`) before calling `bot_update`.",
+        });
+      }
       const { caller, creatorBotId } = yield* resolveFactoryCaller;
       if (creatorBotId !== undefined && input.botId !== creatorBotId) {
-        const store = yield* BotStore.BotStore;
-        const creator = yield* store.getBot(creatorBotId).pipe(Effect.mapError(mapStoreError));
-        if (creator?.canCreateBots !== true) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "A bot may only update its own record unless it holds `canCreateBots`.",
-          });
-        }
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A bot may only update its own record.",
+        });
       }
       const bots = yield* BotService.BotService;
       const updated = yield* bots
-        .update(input, { caller, creatorBotId })
+        .update(input, { caller, creatorBotId, approvedByUser: input.approvedByUser })
         .pipe(Effect.mapError(mapBotError));
       return { id: updated.id, handle: updated.handle };
     }),
@@ -273,6 +289,13 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   ),
   bot_memory_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const ctx = yield* resolveBotCallerContext;
+      if (ctx.callerBotId !== undefined && input.botId !== ctx.callerBotId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A bot may only read its own memory files.",
+        });
+      }
       const store = yield* BotStore.BotStore;
       const memory = yield* BotMemoryService.BotMemoryService;
       const bot = yield* store.getBot(input.botId).pipe(Effect.mapError(mapStoreError));
@@ -325,6 +348,13 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
   ),
   bot_playbook_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const ctx = yield* resolveBotCallerContext;
+      if (ctx.callerBotId !== undefined && input.botId !== ctx.callerBotId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A bot may only list its own playbooks.",
+        });
+      }
       const store = yield* BotStore.BotStore;
       const memory = yield* BotMemoryService.BotMemoryService;
       const bot = yield* store.getBot(input.botId).pipe(Effect.mapError(mapStoreError));

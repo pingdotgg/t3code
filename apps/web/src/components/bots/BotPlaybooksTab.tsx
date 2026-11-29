@@ -209,7 +209,10 @@ export function BotPlaybooksTab({
             }}
           >
             <SelectTrigger id="bot-playbook-run-project" size="sm">
-              <SelectValue />
+              <SelectValue>
+                {selectableProjects.find((project) => project.id === effectiveRunProjectId)
+                  ?.title ?? <T>Bot default workspace</T>}
+              </SelectValue>
             </SelectTrigger>
             <SelectPopup>
               <SelectItem value={DEFAULT_PROJECT_VALUE}>

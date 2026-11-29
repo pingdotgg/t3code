@@ -249,15 +249,6 @@ const make = Effect.gen(function* () {
     const offset =
       collected.length === 0 ? 0 : (slot * MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT) % collected.length;
     const uniqueExpired = [...collected.slice(offset), ...collected.slice(0, offset)];
-    if (uniqueExpired.length === 0) {
-      return {
-        ...emptyResult(mode, legacyMode),
-        listRequests,
-        totalDown: totals.down,
-        totalInactive: totals.inactive,
-        truncated,
-      };
-    }
     const recorded = yield* allocations.listByTunnelNames(
       uniqueExpired.map(({ tunnel }) => tunnel.name),
     );

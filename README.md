@@ -34,7 +34,7 @@ Persistent, workspace-aware agents integrated into mncode's server, web, desktop
 - **Nested threads:** threads created by a bot nest cleanly underneath the bot's main thread and project context.
 - **`@mentions` &amp; loop-safe handoffs:** mention `@bot` in any thread to hand off work between bots with bounded delegation depth, cycle prevention, and coalesced completion notifications.
 - **Bot Mode:** toggle the sidebar into a dedicated Bot Mode layout alongside standard Projects Mode across web, desktop, and mobile.
-- **Connected apps:** bind GitHub, Linear, and standard MCP servers per bot under explicit least-privilege policy.
+- **Connected apps:** configure per-bot GitHub, Linear, and Streamable HTTP MCP catalog entries with write-only secret storage and URL validation (runtime MCP injection into provider sessions is planned).
 
 ### Local-first inference &amp; in-app MLX fine-tuning
 
@@ -45,7 +45,7 @@ Persistent, workspace-aware agents integrated into mncode's server, web, desktop
 
 - **Multi-account rotation &amp; SSH resilience:** client-scoped account rotation for new threads (`Settings → Providers → Account rotation`, model-scoped quota windows, duplicate-login deduplication, and fallback model routing) and SSH server runtime upload (`scripts/mvn-build-remote-runtime.sh`) with fallback to already-installed runtimes.
 - **Web, Desktop &amp; Mobile `mncode` apps:** consistent `mncode` branding across web, Electron desktop, and React Native mobile (accepting `mncode://` alongside `t3code://` pairing links), Two-Tone Dark + OLED themes, and title-first sidebar cards with collapsible `Settled`.
-- **Security audit &amp; formal verification (`v0.1.13-pr.16076.35`):** 25/25 full-layer security findings resolved across server, Bots MCP/WS, Web, Desktop, Mobile, and CI (SSRF/IMDS IP pinning, least-privilege bot factory lattice, read-only Hatch healthchecks, symlink-jailed memory, secret redaction across transcripts/inbox/datasets, tightened Electron CSP &amp; mobile WebView confinement), backed by explicit finite state machines and BFS/property-based formal verification suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
+- **Security hardening &amp; state-machine verification (`v0.1.13-pr.16076.35`):** hardened SSRF/IMDS checks, least-privilege bot factory and cross-bot authorization guards, read-only Hatch healthchecks, symlink-jailed memory, secret redaction, tightened Electron CSP, and mobile WebView/URL scheme confinement, backed by explicit state machines and property/BFS test suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
 
 ## Building and running from source
 
@@ -76,7 +76,7 @@ pnpm install
 
 ### Mobile app (`apps/mobile`)
 
-The mobile client builds from `apps/mobile` using Expo (`mncode` display name and `mncode://` deep links, while keeping `t3code://` pairing compatibility). Fork builds disable upstream OTA update feeds unless explicitly opted in. Override personal signing via `MNCODE_IOS_BUNDLE_ID` / `MNCODE_APPLE_TEAM_ID` (or `T3CODE_IOS_PERSONAL_TEAM=1`) and run `expo prebuild --clean` before native Xcode/Gradle builds.
+The mobile client builds from `apps/mobile` using Expo (`mncode` display name and `mncode://` deep links, while keeping `t3code://` pairing compatibility). Fork builds disable upstream OTA update feeds unless `MNCODE_MOBILE_UPDATES_URL` is explicitly set. Override personal signing via `MNCODE_IOS_BUNDLE_ID` / `MNCODE_APPLE_TEAM_ID` (or `T3CODE_IOS_PERSONAL_TEAM=1`) and run `expo prebuild --clean` before native Xcode/Gradle builds.
 
 ### Sign in to an agent
 
@@ -95,7 +95,7 @@ mncode drives the coding agents already installed and signed in on your machine 
 
 ## Alongside T3 Code
 
-- **Independent fork &amp; branding:** mncode uses its own branding (`mncode`), independent fork builds, and its own repository (`mneves75/mncode`). It never uses T3 Code's official update feeds, domains (`t3.codes`, `app.t3.codes`), npm package, or app store listings.
+- **Independent fork &amp; branding:** mncode uses its own display branding (`mncode`), independent fork builds, and its own repository (`mneves75/mncode`), and never pulls upstream Expo OTA update feeds unless `MNCODE_MOBILE_UPDATES_URL` is explicitly configured. Existing mobile bundle IDs, desktop safe-storage names, and upstream-hosted `t3.codes` / `app.t3.codes` link/auth references are kept where needed so existing local installs and pairing flows continue working.
 - **Issues &amp; contributions:** report mncode issues and open pull requests in [`mneves75/mncode`](https://github.com/mneves75/mncode), never upstream at `pingdotgg/t3code`.
 
 ## License &amp; Trademarks

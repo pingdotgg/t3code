@@ -22,11 +22,8 @@ const customAppleTeamId = repoEnv.MNCODE_APPLE_TEAM_ID?.trim();
 const customUpdatesUrl = repoEnv.MNCODE_MOBILE_UPDATES_URL?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/;
-const UPSTREAM_EXPO_UPDATES_URL = "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454";
-const updatesEnabled = customUpdatesUrl
-  ? repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0"
-  : repoEnv.T3CODE_MOBILE_UPDATES_ENABLED === "1";
-const updatesUrl = updatesEnabled ? (customUpdatesUrl ?? UPSTREAM_EXPO_UPDATES_URL) : undefined;
+const updatesEnabled = Boolean(customUpdatesUrl) && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0";
+const updatesUrl = updatesEnabled ? customUpdatesUrl : undefined;
 
 // Compiled into the native project. Without a relay, Observe's native side could dispatch to
 // Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
@@ -291,7 +288,13 @@ const config: ExpoConfig = {
       `applinks:${HOSTED_APP_HOST}`,
     ],
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
+      "keychain-access-groups":
+        iosBundleIdentifier === variant.iosBundleIdentifier
+          ? [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`]
+          : [
+              `$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`,
+              `$(AppIdentifierPrefix)${iosBundleIdentifier}`,
+            ],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [

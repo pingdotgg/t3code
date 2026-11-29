@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { groupBotNestedThreads } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { BotWithLiveState, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { MessageSquareIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -18,6 +18,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { botThreadOriginLabel } from "./botUiHelpers";
 
 const NO_PROJECT_VALUE = "__none__";
 const NO_PLAYBOOK_VALUE = "__none__";
@@ -34,6 +35,7 @@ export function BotThreadsTab({
   readonly onSelectThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const resolveMessages = useMessages();
   const threadsQuery = useEnvironmentQuery(
     botsEnvironment.threadsList({ environmentId, input: { botId: bot.id, limit: 100 } }),
   );
@@ -129,7 +131,10 @@ export function BotThreadsTab({
               }}
             >
               <SelectTrigger id="bot-launch-project" size="sm">
-                <SelectValue />
+                <SelectValue>
+                  {selectableProjects.find((project) => project.id === effectiveProjectId)
+                    ?.title ?? <T>Bot default workspace</T>}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value={NO_PROJECT_VALUE}>
@@ -156,7 +161,10 @@ export function BotThreadsTab({
                 }}
               >
                 <SelectTrigger id="bot-launch-playbook" size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {playbooks.find((playbook) => playbook.slug === selectedPlaybookSlug)
+                      ?.title ?? <T>None</T>}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   <SelectItem value={NO_PLAYBOOK_VALUE}>
@@ -254,7 +262,7 @@ export function BotThreadsTab({
                     <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-medium">{threadTitle}</span>
                     <Badge size="sm" variant="outline">
-                      {entry.origin}
+                      {botThreadOriginLabel(entry.origin, resolveMessages)}
                     </Badge>
                   </button>
                 </li>

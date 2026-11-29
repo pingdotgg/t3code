@@ -429,39 +429,25 @@ export const layerMetadataApi = HttpApiBuilder.group(
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
-    const appendPublicMetadataCacheHeader = HttpEffect.appendPreResponseHandler(
-      (_request, response) =>
-        Effect.succeed(
-          HttpServerResponse.setHeader(
-            response,
-            "cache-control",
-            "public, max-age=3600, stale-while-revalidate=86400",
-          ),
-        ),
-    );
     return handlers
       .handle("authorizationServer", () =>
-        appendPublicMetadataCacheHeader.pipe(
-          Effect.as({
-            issuer,
-            token_endpoint: `${issuer}/v1/client/dpop-token`,
-            grant_types_supported: ["urn:ietf:params:oauth:grant-type:token-exchange"],
-            token_endpoint_auth_methods_supported: ["none"],
-            dpop_signing_alg_values_supported: ["ES256"],
-            scopes_supported: scopes,
-          }),
-        ),
+        Effect.succeed({
+          issuer,
+          token_endpoint: `${issuer}/v1/client/dpop-token`,
+          grant_types_supported: ["urn:ietf:params:oauth:grant-type:token-exchange"],
+          token_endpoint_auth_methods_supported: ["none"],
+          dpop_signing_alg_values_supported: ["ES256"],
+          scopes_supported: scopes,
+        }),
       )
       .handle("protectedResource", () =>
-        appendPublicMetadataCacheHeader.pipe(
-          Effect.as({
-            resource: issuer,
-            authorization_servers: [issuer],
-            scopes_supported: scopes,
-            dpop_bound_access_tokens_required: true,
-            dpop_signing_alg_values_supported: ["ES256"],
-          }),
-        ),
+        Effect.succeed({
+          resource: issuer,
+          authorization_servers: [issuer],
+          scopes_supported: scopes,
+          dpop_bound_access_tokens_required: true,
+          dpop_signing_alg_values_supported: ["ES256"],
+        }),
       );
   }),
 );
