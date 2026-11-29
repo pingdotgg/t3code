@@ -1018,19 +1018,13 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     discoveryState.data,
     environment?.offeredSourceControlProviders,
   );
-  const {
-    isBrowseNavigating,
-    navigateToBrowsePath,
-    pathInput,
-    setPathInput,
-    resetPathInput,
-    readBrowseInteractionGeneration,
-  } = useBrowsePathInput(environment, {
+  const pathState = useBrowsePathInput(environment, {
     defaultDirectoryPath:
       environment?.newProjectsRoot == null
         ? null
         : ensureBrowseDirectoryPath(environment.newProjectsRoot),
   });
+  const { isBrowseNavigating, pathInput, resetPathInput } = pathState;
   const [locationOpen, setLocationOpen] = useState(false);
   const supportsParentPath = environment?.supportsNewProjectParentPath === true;
   const browse = useFolderBrowse(environment, pathInput, {
@@ -1376,15 +1370,9 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             <FolderBrowser
               environment={environment}
               browse={browse}
-              pathField={{
-                value: pathInput,
-                onChangeText: setPathInput,
-                placeholder: "~/projects",
-              }}
+              pathState={pathState}
+              pathField={{ placeholder: "~/projects" }}
               revealsPathField={customLocationError !== null}
-              navigateToBrowsePath={navigateToBrowsePath}
-              readBrowseInteractionGeneration={readBrowseInteractionGeneration}
-              isBrowseNavigating={isBrowseNavigating}
               onCreatingFolderChange={setIsCreatingFolder}
               onFolderNavigated={shellScroll.scrollToTop}
               missingFolderHint={
@@ -1436,14 +1424,8 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
   );
   const navigation = useNavigation();
   const createProject = useCreateProject(environment);
-  const {
-    isBrowseNavigating,
-    navigateToBrowsePath,
-    pathInput,
-    setPathInput,
-    readBrowseInteractionGeneration,
-    resolveHomePath,
-  } = useBrowsePathInput(environment);
+  const pathState = useBrowsePathInput(environment);
+  const { isBrowseNavigating, pathInput, resolveHomePath } = pathState;
   const browse = useFolderBrowse(environment, pathInput);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
@@ -1502,11 +1484,9 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
           <FolderBrowser
             environment={environment}
             browse={browse}
-            pathField={{ value: pathInput, onChangeText: setPathInput, onSubmit: submitPath }}
+            pathState={pathState}
+            pathField={{ onSubmit: submitPath }}
             revealsPathField={error !== null}
-            navigateToBrowsePath={navigateToBrowsePath}
-            readBrowseInteractionGeneration={readBrowseInteractionGeneration}
-            isBrowseNavigating={isBrowseNavigating}
             onCreatingFolderChange={setIsCreatingFolder}
             onFolderNavigated={shellScroll.scrollToTop}
             missingFolderHint={
@@ -1559,17 +1539,11 @@ export function AddProjectDestinationScreen(props: {
       ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
       : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
-  const {
-    isBrowseNavigating,
-    navigateToBrowsePath,
-    pathInput,
-    setPathInput,
-    readBrowseInteractionGeneration,
-    resolveHomePath,
-  } = useBrowsePathInput(environment, {
+  const pathState = useBrowsePathInput(environment, {
     pinnedDirectoryName: cloneDirectoryName,
     cloneDirectoryPath: ghqDirectoryPath ?? repositoryName,
   });
+  const { isBrowseNavigating, pathInput, resolveHomePath } = pathState;
   const browse = useFolderBrowse(environment, pathInput, {
     pinnedDirectoryName: cloneDirectoryName,
   });
@@ -1708,11 +1682,9 @@ export function AddProjectDestinationScreen(props: {
           <FolderBrowser
             environment={environment}
             browse={browse}
-            pathField={{ value: pathInput, onChangeText: setPathInput, onSubmit: submitPath }}
+            pathState={pathState}
+            pathField={{ onSubmit: submitPath }}
             revealsPathField={error !== null}
-            navigateToBrowsePath={navigateToBrowsePath}
-            readBrowseInteractionGeneration={readBrowseInteractionGeneration}
-            isBrowseNavigating={isBrowseNavigating}
             onCreatingFolderChange={setIsCreatingFolder}
             onFolderNavigated={shellScroll.scrollToTop}
             missingFolderHint={

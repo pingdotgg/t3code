@@ -35,47 +35,43 @@ export function makeBoundedFsCall(maxConcurrent: number): BoundedFsCall {
 
   return <A>(run: () => Promise<A>, timeout: Duration.Input) =>
     Effect.suspend(() => {
-      if (stuck >= maxConcurrent) return Effect.succeed<BoundedFsResult<A>>(BUSY);
-      // Set the moment a slot is held, so the slot is never held without a running call.
-      let running: Promise<BoundedFsResult<A>> | undefined;
-      let settled = false;
-      let countedStuck = false;
-      const launch = () => {
-        running = Promise.resolve()
-          .then(run)
-          .then(
-            (value): BoundedFsResult<A> => ({ status: "done", value }),
-            (cause): BoundedFsResult<A> => ({ status: "failed", cause }),
-          )
-          .finally(() => {
-            settled = true;
-            if (countedStuck) stuck--;
-            releaseSlot();
-          });
+      let state: "waiting" | "running" | "stuck" | "settled" = "waiting";
+      const runSafely = async (): Promise<BoundedFsResult<A>> => {
+        try {
+          return { status: "done", value: await run() };
+        } catch (cause) {
+          return { status: "failed", cause };
+        }
       };
-      const acquire =
-        inFlight < maxConcurrent
-          ? Effect.sync(() => {
-              inFlight++;
-              launch();
-            })
-          : Effect.callback<void>((resume) => {
-              const wake = () => {
-                launch();
-                resume(Effect.void);
-              };
-              waiters.add(wake);
-              return Effect.sync(() => {
-                waiters.delete(wake);
-              });
-            });
-      return acquire.pipe(
-        Effect.andThen(Effect.promise(() => running ?? Promise.resolve(BUSY))),
+      return Effect.callback<BoundedFsResult<A>>((resume) => {
+        if (stuck >= maxConcurrent) {
+          resume(Effect.succeed(BUSY));
+          return;
+        }
+        const launch = () => {
+          state = "running";
+          void runSafely().then((result) => {
+            if (state === "stuck") stuck--;
+            state = "settled";
+            releaseSlot();
+            resume(Effect.succeed(result));
+          });
+        };
+        if (inFlight < maxConcurrent) {
+          inFlight++;
+          launch();
+          return;
+        }
+        waiters.add(launch);
+        return Effect.sync(() => {
+          waiters.delete(launch);
+        });
+      }).pipe(
         Effect.timeoutOption(timeout),
         Effect.map(
           Option.getOrElse((): BoundedFsResult<A> => {
-            if (running !== undefined && !settled) {
-              countedStuck = true;
+            if (state === "running") {
+              state = "stuck";
               stuck++;
             }
             return BUSY;

@@ -120,22 +120,21 @@ export const listFilesystemPlaces = Effect.fnUntraced(function* (input: {
       ),
     );
 
-  const favoriteCandidates: ReadonlyArray<{
-    readonly label: string;
-    readonly path: string;
-    readonly kind: FilesystemPlaceKind;
-  }> = [
-    { label: "Desktop", path: path.join(homeDir, "Desktop"), kind: "desktop" },
-    { label: "Documents", path: path.join(homeDir, "Documents"), kind: "documents" },
-    { label: "Downloads", path: path.join(homeDir, "Downloads"), kind: "downloads" },
-    platform === "darwin"
-      ? { label: "Movies", path: path.join(homeDir, "Movies"), kind: "movies" }
-      : { label: "Videos", path: path.join(homeDir, "Videos"), kind: "movies" },
-    { label: "Pictures", path: path.join(homeDir, "Pictures"), kind: "pictures" },
-    ...(platform === "darwin"
-      ? [{ label: "Applications", path: "/Applications", kind: "applications" } as const]
-      : []),
+  const homePlaces: ReadonlyArray<readonly [label: string, kind: FilesystemPlaceKind]> = [
+    ["Desktop", "desktop"],
+    ["Documents", "documents"],
+    ["Downloads", "downloads"],
+    [platform === "darwin" ? "Movies" : "Videos", "movies"],
+    ["Pictures", "pictures"],
   ];
+  const favoriteCandidates = homePlaces.map(([label, kind]) => ({
+    label,
+    kind,
+    path: path.join(homeDir, label),
+  }));
+  if (platform === "darwin") {
+    favoriteCandidates.push({ label: "Applications", kind: "applications", path: "/Applications" });
+  }
   const favorites = yield* Effect.forEach(
     favoriteCandidates,
     (candidate) =>

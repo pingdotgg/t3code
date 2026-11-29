@@ -51,7 +51,6 @@ import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-
 import { isMissingBrowsePathFailure, willCreateBrowsedFolder } from "./AddProjectScreen.logic";
 import {
   Crumb,
-  CrumbSeparator,
   FolderNote,
   FolderRow,
   FolderSearchBar,
@@ -363,6 +362,7 @@ export function useBrowsePathInput(
     setPathInput,
     resetPathInput,
     navigateToBrowsePath,
+    // Advances on each path edit, tap, or host change, before the path itself updates.
     readBrowseInteractionGeneration,
     resolveHomePath,
   };
@@ -472,16 +472,17 @@ interface CreateFolderContext {
 export function FolderBrowser(props: {
   readonly environment: FolderBrowserEnvironment;
   readonly browse: FolderBrowse;
-  readonly pathField: FolderPathField;
+  readonly pathState: Pick<
+    ReturnType<typeof useBrowsePathInput>,
+    | "pathInput"
+    | "setPathInput"
+    | "navigateToBrowsePath"
+    | "readBrowseInteractionGeneration"
+    | "isBrowseNavigating"
+  >;
+  readonly pathField: Pick<FolderPathField, "placeholder" | "onSubmit">;
   /** Keeps the raw path field open, such as while the typed path has an error to fix. */
   readonly revealsPathField?: boolean;
-  readonly navigateToBrowsePath: (input: {
-    readonly browseDirectoryPath: string;
-    readonly selectedDirectoryName?: string;
-  }) => Promise<boolean>;
-  /** Moves on with every path edit, tap, or host change, even before the path updates. */
-  readonly readBrowseInteractionGeneration: () => number;
-  readonly isBrowseNavigating: boolean;
   /** Replaces the browse error when the typed folder is one that submitting will create. */
   readonly missingFolderHint?: string | null;
   /** Lets the screen hold its submit while a folder is being created. */
@@ -491,6 +492,13 @@ export function FolderBrowser(props: {
 }) {
   const { browsePath, browseState, fileAccess, filterQuery, visibleEntries, finderMode } =
     props.browse;
+  const {
+    pathInput,
+    setPathInput,
+    navigateToBrowsePath,
+    readBrowseInteractionGeneration,
+    isBrowseNavigating,
+  } = props.pathState;
   const { canReadFiles } = fileAccess;
   const environmentId = props.environment.environmentId;
   const createDirectory = useAtomCommand(filesystemEnvironment.createDirectory, {
@@ -667,6 +675,8 @@ export function FolderBrowser(props: {
     (Platform.OS !== "android" && split && paneWidth >= LABELED_NEW_FOLDER_MIN_PANE_WIDTH);
   // An error keeps the path field open, so Edit path cannot fold it away.
   const pathFieldForced = props.revealsPathField === true || browsePath.directoryPath.length === 0;
+  const canEditPath = finderMode && !pathFieldForced;
+  const editPathHint = canEditPath ? gt("Edits the folder path") : undefined;
   const crumbs = props.browse.breadcrumbs;
   const currentCrumb = crumbs.at(-1);
   const title =
@@ -716,7 +726,7 @@ export function FolderBrowser(props: {
     readonly browseDirectoryPath: string;
     readonly selectedDirectoryName?: string;
   }) => {
-    const committed = await props.navigateToBrowsePath(input);
+    const committed = await navigateToBrowsePath(input);
     if (committed) {
       props.onFolderNavigated?.();
       recordVisitedFolder(
@@ -758,7 +768,7 @@ export function FolderBrowser(props: {
   const isActiveContext = (context: CreateFolderContext) =>
     activeRef.current.environmentId === context.environmentId &&
     activeRef.current.directoryPath === context.directoryPath &&
-    props.readBrowseInteractionGeneration() === context.interactionGeneration;
+    readBrowseInteractionGeneration() === context.interactionGeneration;
 
   const createFolder = async (name: string, context: CreateFolderContext) => {
     const trimmedName = name.trim();
@@ -797,7 +807,7 @@ export function FolderBrowser(props: {
     const context: CreateFolderContext = {
       environmentId,
       directoryPath: browsePath.directoryPath,
-      interactionGeneration: props.readBrowseInteractionGeneration(),
+      interactionGeneration: readBrowseInteractionGeneration(),
     };
     Dialog.prompt({
       title: gt("New folder"),
@@ -809,15 +819,12 @@ export function FolderBrowser(props: {
     });
   };
 
-  const searchRows = folderSearch.entries.map((entry, index) => (
-    <FolderRow
-      key={entry.fullPath}
-      name={entry.name}
-      subtitle={entry.relativePath}
-      isFirst={searchedEntries.length === 0 && index === 0}
-      onPress={() => openSearchMatch(entry)}
-    />
-  ));
+  const folders = [
+    ...searchedEntries.map((entry) => ({ kind: "local" as const, entry })),
+    ...(isSearchActive
+      ? folderSearch.entries.map((entry) => ({ kind: "match" as const, entry }))
+      : []),
+  ];
   const notes = [
     isSearchActive ? folderSearch.error : null,
     isEmpty
@@ -833,8 +840,8 @@ export function FolderBrowser(props: {
   ].filter((note) => note !== null);
   const hasListRows =
     isLoading ||
-    searchedEntries.length > 0 ||
-    (isSearchActive && (searchRows.length > 0 || folderSearch.isSearching)) ||
+    folders.length > 0 ||
+    (isSearchActive && folderSearch.isSearching) ||
     notes.length > 0;
 
   const newFolderAction = !canCreateFolder ? null : labelsNewFolder ? (
@@ -843,7 +850,7 @@ export function FolderBrowser(props: {
       icon="folder.badge.plus"
       size="compact"
       loading={isCreatingFolder}
-      disabled={isCreatingFolder || props.isBrowseNavigating}
+      disabled={isCreatingFolder || isBrowseNavigating}
       onPress={promptNewFolder}
     />
   ) : (
@@ -851,7 +858,7 @@ export function FolderBrowser(props: {
       icon="folder.badge.plus"
       label={gt("New folder")}
       loading={isCreatingFolder}
-      disabled={isCreatingFolder || props.isBrowseNavigating}
+      disabled={isCreatingFolder || isBrowseNavigating}
       onPress={promptNewFolder}
     />
   );
@@ -985,42 +992,33 @@ export function FolderBrowser(props: {
             {crumbs.map((crumb, index) => {
               const isCurrent = index === crumbs.length - 1 && filterQuery.length === 0;
               return (
-                <View key={crumb.path} className="flex-row items-center">
-                  {index > 0 ? <CrumbSeparator /> : null}
-                  <Crumb
-                    label={crumbLabel(crumb, messages)}
-                    icon={
-                      index === 0
-                        ? crumb.kind === "home"
-                          ? "house"
-                          : driveIcon(crumb.path)
-                        : undefined
-                    }
-                    tone={isCurrent ? "current" : "ancestor"}
-                    disabled={isCurrent && (!finderMode || pathFieldForced)}
-                    accessibilityHint={
-                      isCurrent && finderMode && !pathFieldForced
-                        ? gt("Edits the folder path")
-                        : undefined
-                    }
-                    onPress={() => (isCurrent ? setEditingPath(true) : openDirectory(crumb.path))}
-                  />
-                </View>
+                <Crumb
+                  key={crumb.path}
+                  separator={index > 0}
+                  label={crumbLabel(crumb, messages)}
+                  icon={
+                    index === 0
+                      ? crumb.kind === "home"
+                        ? "house"
+                        : driveIcon(crumb.path)
+                      : undefined
+                  }
+                  tone={isCurrent ? "current" : "ancestor"}
+                  disabled={isCurrent && !canEditPath}
+                  accessibilityHint={isCurrent ? editPathHint : undefined}
+                  onPress={() => (isCurrent ? setEditingPath(true) : openDirectory(crumb.path))}
+                />
               );
             })}
             {filterQuery.length > 0 ? (
-              <View className="flex-row items-center">
-                <CrumbSeparator />
-                <Crumb
-                  label={filterQuery}
-                  tone="pending"
-                  disabled={!finderMode || pathFieldForced}
-                  accessibilityHint={
-                    finderMode && !pathFieldForced ? gt("Edits the folder path") : undefined
-                  }
-                  onPress={() => setEditingPath(true)}
-                />
-              </View>
+              <Crumb
+                separator
+                label={filterQuery}
+                tone="pending"
+                disabled={!canEditPath}
+                accessibilityHint={editPathHint}
+                onPress={() => setEditingPath(true)}
+              />
             ) : null}
           </ScrollView>
           {finderMode ? (
@@ -1039,7 +1037,12 @@ export function FolderBrowser(props: {
         </View>
       ) : null}
       {showsPathField ? (
-        <ProjectPathInput {...props.pathField} autoFocus={finderMode && editingPath} />
+        <ProjectPathInput
+          {...props.pathField}
+          value={pathInput}
+          onChangeText={setPathInput}
+          autoFocus={finderMode && editingPath}
+        />
       ) : null}
       {canReadFiles && browsePath.directoryPath.length > 0 ? (
         <FolderSearchBar
@@ -1071,7 +1074,7 @@ export function FolderBrowser(props: {
               ? "overflow-hidden rounded-2xl border border-border-subtle"
               : "overflow-hidden rounded-[24px] bg-grouped-card",
             // A slow host answers late; the tap still shows it landed.
-            props.isBrowseNavigating && "opacity-60",
+            isBrowseNavigating && "opacity-60",
           )}
         >
           {isLoading ? (
@@ -1079,39 +1082,34 @@ export function FolderBrowser(props: {
               <AppActivityIndicator colorClassName="accent-icon-muted" />
             </View>
           ) : null}
-          {searchedEntries.map((entry, index) => (
+          {folders.map(({ kind, entry }, index) => (
             <FolderRow
               key={entry.fullPath}
               name={entry.name}
+              subtitle={kind === "match" ? entry.relativePath : undefined}
               isFirst={index === 0}
               onPress={() =>
-                leaveFolder({
-                  browseDirectoryPath: browsePath.directoryPath,
-                  selectedDirectoryName: entry.name,
-                })
+                kind === "match"
+                  ? openSearchMatch(entry)
+                  : leaveFolder({
+                      browseDirectoryPath: browsePath.directoryPath,
+                      selectedDirectoryName: entry.name,
+                    })
               }
             />
           ))}
-          {isSearchActive ? searchRows : null}
           {isSearchActive && folderSearch.isSearching && folderSearch.entries.length === 0 ? (
             <View
               className={cn(
                 "items-center py-4",
-                searchedEntries.length > 0 && "border-t border-border-subtle",
+                folders.length > 0 && "border-t border-border-subtle",
               )}
             >
               <AppActivityIndicator colorClassName="accent-icon-muted" />
             </View>
           ) : null}
           {notes.map((note, index) => (
-            <FolderNote
-              key={note}
-              isFirst={
-                index === 0 &&
-                searchedEntries.length === 0 &&
-                (!isSearchActive || searchRows.length === 0)
-              }
-            >
+            <FolderNote key={note} isFirst={index === 0 && folders.length === 0}>
               {note}
             </FolderNote>
           ))}

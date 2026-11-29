@@ -257,6 +257,18 @@ const MAX_CONCURRENT_BOUNDED_FS_CALLS = 2;
 // Long enough for a slow disk to spin up, short enough that a hung mount fails visibly.
 const BROWSE_READ_DIRECTORY_TIMEOUT = Duration.seconds(5);
 
+// Split Node's default four libuv workers 2+2 so browse and places/search can each tolerate a stalled volume.
+const MAX_PENDING_BROWSE_READS = 2;
+
+const browseReadTimeout = (directory: string) =>
+  boundedFsCallError("readdir", directory, { status: "busy" });
+
+const createDirectoryError = (
+  parentPath: string,
+  failure: WorkspaceEntriesCreateDirectoryFailedError["failure"],
+  cause?: unknown,
+) => new WorkspaceEntriesCreateDirectoryFailedError({ parentPath, failure, cause });
+
 const readDirents = (directory: string) => NodeFSP.readdir(directory, { withFileTypes: true });
 
 const lstatType = (stats: { isDirectory(): boolean; isSymbolicLink(): boolean }) =>
@@ -339,12 +351,13 @@ export const make = Effect.gen(function* () {
   const readBrowseDirectory = (directory: string) => {
     const pending = pendingBrowseReads.get(directory);
     if (pending !== undefined) return pending;
-    const read = readDirents(directory);
+    if (pendingBrowseReads.size >= MAX_PENDING_BROWSE_READS) {
+      return Promise.reject(browseReadTimeout(directory));
+    }
+    const read = readDirents(directory).finally(() => {
+      pendingBrowseReads.delete(directory);
+    });
     pendingBrowseReads.set(directory, read);
-    const forget = () => {
-      if (pendingBrowseReads.get(directory) === read) pendingBrowseReads.delete(directory);
-    };
-    void read.then(forget, forget);
     return read;
   };
 
@@ -368,12 +381,11 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.timeoutOrElse({
           duration: BROWSE_READ_DIRECTORY_TIMEOUT,
-          orElse: () =>
-            Effect.fail(readError(boundedFsCallError("readdir", parentPath, { status: "busy" }))),
+          orElse: () => Effect.fail(readError(browseReadTimeout(parentPath))),
         }),
         Effect.catchIf(
           (error) => {
-            const code = (error.cause as NodeJS.ErrnoException | undefined)?.code;
+            const code = nodeErrorCode(error.cause);
             return code === "EACCES" || code === "EPERM";
           },
           () => Effect.succeed([]),
@@ -428,10 +440,7 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const platform = yield* HostProcess.Platform;
     if (!isValidDirectoryName(input.name, platform)) {
-      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
-        parentPath: input.parentPath,
-        failure: "invalid_directory_name",
-      });
+      return yield* createDirectoryError(input.parentPath, "invalid_directory_name");
     }
     const relative = isExplicitRelativePath(input.parentPath);
     const anchor = relative ? (input.cwd ?? "") : input.parentPath;
@@ -454,10 +463,7 @@ export const make = Effect.gen(function* () {
       isNetworkPath(anchor) ||
       isNetworkPath(expandedAnchor)
     ) {
-      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
-        parentPath: input.parentPath,
-        failure: "create_directory_failed",
-      });
+      return yield* createDirectoryError(input.parentPath, "create_directory_failed");
     }
 
     const name = input.name.trim();
@@ -465,54 +471,46 @@ export const make = Effect.gen(function* () {
       ? path.resolve(expandedAnchor, input.parentPath)
       : path.resolve(expandedAnchor);
     const localParent = yield* resolveLocalDirectory(parentPath, path, fileSystem).pipe(
-      Effect.mapError(
-        (cause) =>
-          new WorkspaceEntriesCreateDirectoryFailedError({
-            parentPath,
-            failure:
-              cause.reason._tag === "NotFound" ? "parent_missing" : "create_directory_failed",
-            cause,
-          }),
+      Effect.mapError((cause) =>
+        createDirectoryError(
+          parentPath,
+          cause.reason._tag === "NotFound" ? "parent_missing" : "create_directory_failed",
+          cause,
+        ),
       ),
     );
     if (localParent.kind !== "local") {
-      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
+      return yield* createDirectoryError(
         parentPath,
-        failure: localParent.kind === "network" ? "create_directory_failed" : "parent_missing",
-      });
+        localParent.kind === "network" ? "create_directory_failed" : "parent_missing",
+      );
     }
     const canonicalParent = yield* Effect.tryPromise({
       try: () => NodeFSP.realpath(localParent.path),
       catch: (cause) =>
-        new WorkspaceEntriesCreateDirectoryFailedError({
+        createDirectoryError(
           parentPath,
-          failure: isMissingDirectory(nodeErrorCode(cause))
-            ? "parent_missing"
-            : "create_directory_failed",
+          isMissingDirectory(nodeErrorCode(cause)) ? "parent_missing" : "create_directory_failed",
           cause,
-        }),
+        ),
     });
     if (isNetworkPath(canonicalParent)) {
-      return yield* new WorkspaceEntriesCreateDirectoryFailedError({
-        parentPath,
-        failure: "create_directory_failed",
-      });
+      return yield* createDirectoryError(parentPath, "create_directory_failed");
     }
 
     yield* Effect.tryPromise({
       try: () => NodeFSP.mkdir(path.join(canonicalParent, name), { recursive: false }),
       catch: (cause) => {
         const code = nodeErrorCode(cause);
-        return new WorkspaceEntriesCreateDirectoryFailedError({
+        return createDirectoryError(
           parentPath,
-          failure:
-            code === "EEXIST"
-              ? "already_exists"
-              : isMissingDirectory(code)
-                ? "parent_missing"
-                : "create_directory_failed",
+          code === "EEXIST"
+            ? "already_exists"
+            : isMissingDirectory(code)
+              ? "parent_missing"
+              : "create_directory_failed",
           cause,
-        });
+        );
       },
     });
     return { path: path.join(parentPath, name), name };

@@ -98,6 +98,7 @@ function makeHang<A>(value: A) {
   });
   return {
     called,
+    promise,
     hang: () => {
       markCalled();
       return promise;
@@ -1513,6 +1514,58 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(read.release)));
       }),
     );
+    it.effect("bounds stalled browse reads while callers can still join an existing read", () =>
+      Effect.gen(function* () {
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const firstPath = yield* appendSeparator(yield* makeTempDir());
+        const secondPath = yield* appendSeparator(yield* makeTempDir());
+        const availablePath = yield* appendSeparator(yield* makeTempDir());
+        const first = makeHang<Awaited<ReturnType<typeof NodeFSP.readdir>>>([]);
+        const second = makeHang<Awaited<ReturnType<typeof NodeFSP.readdir>>>([]);
+        const readdir = vi.mocked(NodeFSP.readdir);
+        readdir.mockClear();
+        readdir
+          .mockImplementationOnce(first.hang as unknown as typeof NodeFSP.readdir)
+          .mockImplementationOnce(second.hang as unknown as typeof NodeFSP.readdir);
+        const browse = (partialPath: string) => workspaceEntries.browse({ partialPath });
+
+        yield* Effect.gen(function* () {
+          const firstCaller = yield* Effect.forkChild(browse(firstPath).pipe(Effect.flip));
+          yield* Effect.promise(() => first.called);
+          const secondCaller = yield* Effect.forkChild(browse(secondPath).pipe(Effect.flip));
+          yield* Effect.promise(() => second.called);
+          yield* TestClock.adjust("5 seconds");
+
+          for (const caller of [firstCaller, secondCaller]) {
+            expect(yield* Fiber.join(caller)).toMatchObject({
+              _tag: "WorkspaceEntriesReadDirectoryError",
+              cause: { reason: { _tag: "TimedOut" } },
+            });
+          }
+          expect(yield* browse(availablePath).pipe(Effect.flip)).toMatchObject({
+            _tag: "WorkspaceEntriesReadDirectoryError",
+            cause: { reason: { _tag: "TimedOut" } },
+          });
+
+          const joinedCaller = yield* Effect.forkChild(browse(firstPath));
+          yield* TestClock.adjust(0);
+          first.release();
+          expect(yield* Fiber.join(joinedCaller)).toMatchObject({ entries: [] });
+          expect(readdir).toHaveBeenCalledTimes(2);
+
+          expect(yield* browse(availablePath)).toMatchObject({ entries: [] });
+          expect(readdir).toHaveBeenCalledTimes(3);
+        }).pipe(
+          Effect.provide(TestClock.layer()),
+          Effect.ensuring(
+            Effect.sync(() => {
+              first.release();
+              second.release();
+            }),
+          ),
+        );
+      }),
+    );
   });
 
   describe("places", () => {
@@ -1953,6 +2006,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         pendingRead.release();
         yield* closed;
         expect(close).toHaveBeenCalledTimes(1);
+      }),
+    );
+
+    it.effect("closes a folder handle that opens after search interruption", () =>
+      Effect.gen(function* () {
+        const { root, canonicalRoot } = yield* makeTree([]);
+        const actualOpendir = NodeFSP.opendir;
+        const { close } = makeClose();
+        const read = vi.fn(() => Promise.resolve(null));
+        const opening = makeHang({ read, close });
+        vi.spyOn(NodeFSP, "opendir").mockImplementation(((target, options) =>
+          target === canonicalRoot
+            ? opening.hang()
+            : actualOpendir(target, options)) as typeof NodeFSP.opendir);
+
+        const search = yield* Effect.forkChild(searchDirectories({ rootPath: root, query: "x" }));
+        yield* Effect.promise(() => opening.called);
+        yield* Fiber.interrupt(search);
+        expect(close).not.toHaveBeenCalled();
+
+        opening.release();
+        yield* Effect.promise(() => opening.promise);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(read).not.toHaveBeenCalled();
       }),
     );
 

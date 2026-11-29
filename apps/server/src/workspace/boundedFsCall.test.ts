@@ -74,6 +74,77 @@ describe("makeBoundedFsCall", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("hands a released slot to queued calls in arrival order", () =>
+    Effect.gen(function* () {
+      const call = makeBoundedFsCall(1);
+      const held = Promise.withResolvers<string>();
+      const launched: string[] = [];
+      const run = (name: string) => () => {
+        launched.push(name);
+        return Promise.resolve(name);
+      };
+
+      const holder = yield* Effect.forkChild(
+        call(() => held.promise, "1 minute"),
+        {
+          startImmediately: true,
+        },
+      );
+      const first = yield* Effect.forkChild(call(run("first"), "1 minute"), {
+        startImmediately: true,
+      });
+      const second = yield* Effect.forkChild(call(run("second"), "1 minute"), {
+        startImmediately: true,
+      });
+      expect(launched).toEqual([]);
+
+      held.resolve("holder");
+      expect(yield* Fiber.join(holder)).toEqual({ status: "done", value: "holder" });
+      expect(yield* Fiber.join(first)).toEqual({ status: "done", value: "first" });
+      expect(yield* Fiber.join(second)).toEqual({ status: "done", value: "second" });
+      expect(launched).toEqual(["first", "second"]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("skips interrupted and timed-out waiters and passes the slot to the next call", () =>
+    Effect.gen(function* () {
+      const call = makeBoundedFsCall(1);
+      const held = Promise.withResolvers<string>();
+      const launched: string[] = [];
+      const run = (name: string) => () => {
+        launched.push(name);
+        return Promise.resolve(name);
+      };
+
+      const holder = yield* Effect.forkChild(
+        call(() => held.promise, "1 minute"),
+        {
+          startImmediately: true,
+        },
+      );
+      const interrupted = yield* Effect.forkChild(call(run("interrupted"), "1 minute"), {
+        startImmediately: true,
+      });
+      const timedOut = yield* Effect.forkChild(call(run("timed out"), "1 second"), {
+        startImmediately: true,
+      });
+      const next = yield* Effect.forkChild(call(run("next"), "1 minute"), {
+        startImmediately: true,
+      });
+
+      yield* Fiber.interrupt(interrupted);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(timedOut)).toEqual({ status: "busy" });
+      expect(launched).toEqual([]);
+
+      held.resolve("holder");
+      expect(yield* Fiber.join(holder)).toEqual({ status: "done", value: "holder" });
+      expect(yield* Fiber.join(next)).toEqual({ status: "done", value: "next" });
+      expect(yield* call(run("fresh"), "1 minute")).toEqual({ status: "done", value: "fresh" });
+      expect(launched).toEqual(["next", "fresh"]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("holds a timed-out call's slot until it settles, then hands it to a waiter", () =>
     Effect.gen(function* () {
       const call = makeBoundedFsCall(2);

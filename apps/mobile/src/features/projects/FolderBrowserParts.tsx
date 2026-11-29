@@ -9,6 +9,9 @@ import { cn } from "../../lib/cn";
 
 // 1rem is 14px here (metro.config.js), so small controls reach 44pt through their hit slop.
 const ICON_BUTTON_HIT_SLOP = 8;
+const LIST_DIVIDER = "border-t border-border-subtle";
+const controlSurface = (selected: boolean | undefined) =>
+  selected ? "border border-primary/40 bg-primary/12" : "border border-border bg-subtle-strong";
 
 export interface FolderPathField {
   readonly value: string;
@@ -69,8 +72,8 @@ export function ToolbarIconButton(props: {
       hitSlop={ICON_BUTTON_HIT_SLOP}
       onPress={props.onPress}
       className={cn(
-        "size-8 items-center justify-center rounded-full border active:opacity-70",
-        props.selected ? "border-primary/40 bg-primary/12" : "border-border bg-subtle-strong",
+        "size-8 items-center justify-center rounded-full active:opacity-70",
+        controlSurface(props.selected),
         disabled && !props.loading && "opacity-[0.45]",
       )}
     >
@@ -88,57 +91,58 @@ export function ToolbarIconButton(props: {
   );
 }
 
-export function CrumbSeparator() {
-  return (
-    <SymbolView
-      name="chevron.right"
-      size={9}
-      tintColorClassName="accent-chevron"
-      type="monochrome"
-    />
-  );
-}
-
 export function Crumb(props: {
   readonly label: string;
   readonly icon?: AppSymbolName;
+  readonly separator?: boolean;
   /** `pending` is a typed folder name past the last folder that exists. */
   readonly tone: "current" | "ancestor" | "pending";
   readonly disabled: boolean;
   readonly accessibilityHint?: string;
   readonly onPress: () => void;
 }) {
+  const current = props.tone === "current";
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      accessibilityHint={props.accessibilityHint}
-      disabled={props.disabled}
-      hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
-      onPress={props.onPress}
-      className="min-h-7 flex-row items-center gap-1 rounded-full px-1 py-0.5 active:opacity-70"
-    >
-      {props.icon ? (
+    <View className="flex-row items-center">
+      {props.separator ? (
         <SymbolView
-          name={props.icon}
-          size={12}
-          tintColorClassName={props.tone === "current" ? "accent-icon" : "accent-icon-muted"}
+          name="chevron.right"
+          size={9}
+          tintColorClassName="accent-chevron"
           type="monochrome"
         />
       ) : null}
-      <Text
-        className={cn(
-          "text-xs",
-          props.tone === "current" ? "max-w-[180px]" : "max-w-[136px]",
-          props.tone === "current" && "font-t3-bold text-foreground",
-          props.tone === "ancestor" && "font-t3-medium text-foreground-muted",
-          props.tone === "pending" && "text-foreground-muted",
-        )}
-        numberOfLines={1}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.label}
+        accessibilityHint={props.accessibilityHint}
+        disabled={props.disabled}
+        hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
+        onPress={props.onPress}
+        className="min-h-7 flex-row items-center gap-1 rounded-full px-1 py-0.5 active:opacity-70"
       >
-        {props.label}
-      </Text>
-    </Pressable>
+        {props.icon ? (
+          <SymbolView
+            name={props.icon}
+            size={12}
+            tintColorClassName={current ? "accent-icon" : "accent-icon-muted"}
+            type="monochrome"
+          />
+        ) : null}
+        <Text
+          className={cn(
+            "text-xs",
+            current
+              ? "max-w-[180px] font-t3-bold text-foreground"
+              : "max-w-[136px] text-foreground-muted",
+            props.tone === "ancestor" && "font-t3-medium",
+          )}
+          numberOfLines={1}
+        >
+          {props.label}
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -219,14 +223,7 @@ export function PlaceChip(props: {
       <View
         className={cn(
           "min-h-8 flex-row items-center gap-1.5 rounded-full px-3 android:min-h-10",
-          active
-            ? "bg-primary"
-            : toggle
-              ? // An edge of its own, as the toolbar buttons have, so it reads in dark themes too.
-                props.expanded
-                ? "border border-primary/40 bg-primary/12"
-                : "border border-border bg-subtle-strong"
-              : "bg-grouped-card",
+          active ? "bg-primary" : toggle ? controlSurface(props.expanded) : "bg-grouped-card",
         )}
       >
         <SymbolView
@@ -346,7 +343,7 @@ export function FolderRow(props: {
       <View
         className={cn(
           "min-h-[38px] min-w-0 flex-1 flex-row items-center gap-2 py-1.5 pr-3 android:min-h-[42px]",
-          !props.isFirst && "border-t border-border-subtle",
+          !props.isFirst && LIST_DIVIDER,
         )}
       >
         <View className="min-w-0 flex-1 gap-0.5">
@@ -378,12 +375,7 @@ export function FolderRow(props: {
 /** A quiet line inside the folder card, for a list that has loaded with nothing to show. */
 export function FolderNote(props: { readonly children: string; readonly isFirst: boolean }) {
   return (
-    <View
-      className={cn(
-        "min-h-10 justify-center px-3 py-2.5",
-        !props.isFirst && "border-t border-border-subtle",
-      )}
-    >
+    <View className={cn("min-h-10 justify-center px-3 py-2.5", !props.isFirst && LIST_DIVIDER)}>
       <Text className="text-xs leading-snug text-foreground-muted">{props.children}</Text>
     </View>
   );

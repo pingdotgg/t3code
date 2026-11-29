@@ -980,31 +980,25 @@ describe("local project navigation", () => {
 });
 
 describe("local folder path", () => {
-  function findPathInput(
+  function findPathState(
     node: ReactNode,
-  ): { value: string; onChangeText: (value: string) => void } | null {
+  ): { pathInput: string; setPathInput: (value: string) => void } | null {
     if (Array.isArray(node)) {
       for (const child of node) {
-        const input = findPathInput(child);
+        const input = findPathState(child);
         if (input) return input;
       }
       return null;
     }
     if (
       !isValidElement<{
-        pathField?: {
-          value: string;
-          onChangeText: (value: string) => void;
-          onSubmit?: () => void;
-        };
+        pathState?: NonNullable<ReturnType<typeof findPathState>>;
         children?: ReactNode;
       }>(node)
     ) {
       return null;
     }
-    const field = node.props.pathField;
-    if (field?.onSubmit) return { value: field.value, onChangeText: field.onChangeText };
-    return findPathInput(node.props.children);
+    return node.props.pathState ?? findPathState(node.props.children);
   }
 
   function mountLocalFolder() {
@@ -1018,18 +1012,18 @@ describe("local folder path", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     const renderedPaths: string[] = [];
-    let input: ReturnType<typeof findPathInput> = null;
+    let input: ReturnType<typeof findPathState> = null;
     function LocalFolderObserver(props: { environmentId?: string }) {
-      input = findPathInput(AddProjectLocalFolderScreen(props));
-      if (input) renderedPaths.push(input.value);
+      input = findPathState(AddProjectLocalFolderScreen(props));
+      if (input) renderedPaths.push(input.pathInput);
       return null;
     }
     return {
       renderedPaths,
       get path() {
-        return input?.value;
+        return input?.pathInput;
       },
-      type: (value: string) => act(() => input!.onChangeText(value)),
+      type: (value: string) => act(() => input!.setPathInput(value)),
       render: (environmentId?: string) =>
         act(() => root.render(createElement(LocalFolderObserver, { environmentId }))),
       [Symbol.asyncDispose]: async () => {
@@ -1800,6 +1794,7 @@ describe("Finder folder browser", () => {
     state.capabilities = { filesystemCreateDirectory: true, newProjectParentPath: true };
     state.places = null;
     state.createResult = null;
+    state.startCloneResult = null;
   });
 
   it("tucks the path behind Edit path and names the folder Add project adds", async () => {
@@ -1978,6 +1973,7 @@ describe("Finder folder browser", () => {
     await search("cl");
     expect(state.searchRequests.at(-1)).toEqual({ rootPath: "/home/tester/", query: "cl" });
     expect(screen.row("Clients")?.textContent).toBe("ClientsProjects/Clients");
+    expect(screen.row("Clients")?.hostProps.accessibilityHint).toBe("Projects/Clients");
     expect(screen.text()).toContain("Showing top matches. Refine search to narrow results.");
 
     await screen.pressRow("Clients");
@@ -2033,6 +2029,10 @@ describe("Finder folder browser", () => {
 
   it("clones into a searched folder named after the repository, not repo/repo", async () => {
     resetFolderState([...finderScopes, AuthSourceControlWriteScope]);
+    state.cloneDestinations = [];
+    state.startCloneResult = Promise.resolve(
+      AsyncResult.failure(Cause.fail(new Error("Clone failed"))),
+    );
     state.capabilities = {
       ...state.capabilities,
       filesystemPlaces: true,
@@ -2058,5 +2058,8 @@ describe("Finder folder browser", () => {
     await screen.pressRow("repo");
     expect(screen.text()).toContain("Clones into /work/code/repo");
     expect(screen.text()).not.toContain("repo/repo");
+    await act(async () => screen.button("Clone project")!.onPress());
+
+    expect(state.cloneDestinations).toEqual(["/work/code/repo"]);
   });
 });

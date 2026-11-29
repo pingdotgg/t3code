@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
-import { type BoundedFsCall, boundedFsCallError } from "./boundedFsCall.ts";
+import { type BoundedFsCall, type BoundedFsResult, boundedFsCallError } from "./boundedFsCall.ts";
 
 export const DIRECTORY_SEARCH_DEFAULT_LIMIT = 30;
 export const DIRECTORY_SEARCH_DEFAULT_MAX_DEPTH = 4;
@@ -112,54 +112,47 @@ const readDirectoryInBatches = Effect.fnUntraced(function* (
   boundedFsCall: BoundedFsCall,
   onBatch: (dirents: ReadonlyArray<NodeFS.Dirent>) => void,
 ) {
-  const callTimeout = Effect.map(Clock.currentTimeMillis, (now) =>
-    Math.min(READ_DIRECTORY_TIMEOUT_MILLIS, deadline - now),
-  );
-  const outOfTime = (method: string): DirectoryReadResult => ({
-    complete: false,
-    error: boundedFsCallError(method, absolutePath, { status: "busy" }),
+  const callWithinBudget = Effect.fnUntraced(function* <A>(method: string, run: () => Promise<A>) {
+    const timeout = Math.min(
+      READ_DIRECTORY_TIMEOUT_MILLIS,
+      deadline - (yield* Clock.currentTimeMillis),
+    );
+    const result: BoundedFsResult<A> =
+      timeout > 0 ? yield* boundedFsCall(run, Duration.millis(timeout)) : { status: "busy" };
+    if (result.status === "done") return result.value;
+    return yield* boundedFsCallError(method, absolutePath, result);
   });
 
-  const openTimeout = yield* callTimeout;
-  if (openTimeout <= 0) return outOfTime("opendir");
   let opening: Promise<NodeFS.Dir> | undefined;
-  const opened = yield* boundedFsCall(() => {
-    opening = NodeFSP.opendir(absolutePath, { bufferSize: READ_BATCH_SIZE });
-    return opening;
-  }, Duration.millis(openTimeout));
-  if (opened.status !== "done") {
-    // A handle that opens after the timeout must still be closed.
-    if (opening !== undefined) void opening.then(closeQuietly, () => undefined);
-    return { complete: false, error: boundedFsCallError("opendir", absolutePath, opened) };
-  }
-
-  const dir = opened.value;
-  // A Dir cannot close while a read is pending, so closing waits for the last batch.
-  let lastRead: Promise<unknown> = Promise.resolve();
+  let lastRead: ReturnType<typeof readBatch> | undefined;
   return yield* Effect.gen(function* () {
+    const dir = yield* callWithinBudget("opendir", () => {
+      opening = NodeFSP.opendir(absolutePath, { bufferSize: READ_BATCH_SIZE });
+      return opening;
+    });
     while (true) {
-      const readTimeout = yield* callTimeout;
-      if (readTimeout <= 0) return outOfTime("readdir");
-      const batch = yield* boundedFsCall(() => {
-        const read = readBatch(dir);
-        lastRead = read;
-        return read;
-      }, Duration.millis(readTimeout));
-      if (batch.status !== "done") {
-        return {
-          complete: false,
-          error: boundedFsCallError("readdir", absolutePath, batch),
-        } satisfies DirectoryReadResult;
-      }
-      onBatch(batch.value.dirents);
-      if (batch.value.done) return { complete: true } satisfies DirectoryReadResult;
+      const batch = yield* callWithinBudget("readdir", () => {
+        lastRead = readBatch(dir);
+        return lastRead;
+      });
+      onBatch(batch.dirents);
+      if (batch.done) return { complete: true } satisfies DirectoryReadResult;
     }
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
-        const close = () => closeQuietly(dir);
-        void lastRead.then(close, close);
+        // A late open still owns a handle, and Dir cannot close during a read.
+        void opening?.then(
+          (dir) => {
+            const close = () => closeQuietly(dir);
+            return lastRead === undefined ? close() : lastRead.then(close, close);
+          },
+          () => undefined,
+        );
       }),
+    ),
+    Effect.catch((error) =>
+      Effect.succeed({ complete: false, error } satisfies DirectoryReadResult),
     ),
   );
 });

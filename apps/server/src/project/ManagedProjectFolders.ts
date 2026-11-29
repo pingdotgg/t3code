@@ -429,53 +429,47 @@ const make = Effect.gen(function* () {
 
   const namedProjectsRoot = path.resolve(config.baseDir, "projects");
 
+  const namedFolderError = (folder: string, cause?: unknown) =>
+    new NamedProjectFolderError({ folder, cause });
+  const namedParentError = (
+    folder: string,
+    parentFailure: NonNullable<NamedProjectFolderError["parentFailure"]>,
+    cause?: unknown,
+  ) => new NamedProjectFolderError({ folder, parentFailure, cause });
+
   const resolveNamedProjectsParent = Effect.fn("ManagedProjectFolders.resolveNamedProjectsParent")(
     function* (parentPath: string) {
       const expanded = expandHomePath(parentPath, yield* HostProcess.HomeDirectory);
       if ((yield* HostProcess.Platform) !== "win32" && isWindowsAbsolutePath(expanded)) {
-        return yield* new NamedProjectFolderError({
-          folder: parentPath,
-          parentFailure: "windows_path_unsupported",
-        });
+        return yield* namedParentError(parentPath, "windows_path_unsupported");
       }
       if (isNetworkPath(expanded)) {
-        return yield* new NamedProjectFolderError({
-          folder: parentPath,
-          parentFailure: "network_path",
-        });
+        return yield* namedParentError(parentPath, "network_path");
       }
       if (!path.isAbsolute(expanded)) {
-        return yield* new NamedProjectFolderError({
-          folder: parentPath,
-          parentFailure: "relative_path",
-        });
+        return yield* namedParentError(parentPath, "relative_path");
       }
       const folder = path.resolve(expanded);
       const localParent = yield* resolveLocalDirectory(folder, path, fileSystem).pipe(
-        Effect.mapError(
-          (cause) =>
-            new NamedProjectFolderError({
-              folder,
-              parentFailure: cause.reason._tag === "NotFound" ? "missing" : "stat_failed",
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          namedParentError(
+            folder,
+            cause.reason._tag === "NotFound" ? "missing" : "stat_failed",
+            cause,
+          ),
         ),
       );
       if (localParent.kind !== "local") {
-        return yield* new NamedProjectFolderError({
+        return yield* namedParentError(
           folder,
-          parentFailure: localParent.kind === "network" ? "network_path" : "not_directory",
-        });
+          localParent.kind === "network" ? "network_path" : "not_directory",
+        );
       }
       const realParent = yield* fileSystem
         .realPath(localParent.path)
-        .pipe(
-          Effect.mapError(
-            (cause) => new NamedProjectFolderError({ folder, parentFailure: "stat_failed", cause }),
-          ),
-        );
+        .pipe(Effect.mapError((cause) => namedParentError(folder, "stat_failed", cause)));
       if (isNetworkPath(realParent)) {
-        return yield* new NamedProjectFolderError({ folder, parentFailure: "network_path" });
+        return yield* namedParentError(folder, "network_path");
       }
       return realParent;
     },
@@ -490,14 +484,14 @@ const make = Effect.gen(function* () {
     if (parentPath === undefined) {
       yield* fileSystem
         .makeDirectory(root, { recursive: true })
-        .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
+        .pipe(Effect.mapError((cause) => namedFolderError(root, cause)));
     }
     const canonicalParent =
       parentPath !== undefined
         ? root
         : yield* fileSystem
             .realPath(root)
-            .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
+            .pipe(Effect.mapError((cause) => namedFolderError(root, cause)));
     const folderName = newProjectFolderName(name);
     const claimed = yield* claimFreeFolder(
       (attempt) =>
@@ -506,22 +500,20 @@ const make = Effect.gen(function* () {
             ? Option.none()
             : Option.some(path.join(root, attempt === 1 ? folderName : `${folderName}-${attempt}`)),
         ),
-      (folder, cause) => new NamedProjectFolderError({ folder, cause }),
+      namedFolderError,
     );
     if (Option.isNone(claimed)) {
-      return yield* new NamedProjectFolderError({
-        folder: path.join(root, folderName),
-        cause: `Every folder name for "${folderName}" is taken.`,
-      });
+      return yield* namedFolderError(
+        path.join(root, folderName),
+        `Every folder name for "${folderName}" is taken.`,
+      );
     }
     const workspaceRoot = claimed.value;
     const identity = yield* fileSystem
       .lstat(workspaceRoot)
-      .pipe(
-        Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
-      );
+      .pipe(Effect.mapError((cause) => namedFolderError(workspaceRoot, cause)));
     if (identity.type !== "Directory") {
-      return yield* new NamedProjectFolderError({ folder: workspaceRoot });
+      return yield* namedFolderError(workspaceRoot);
     }
     return { workspaceRoot, canonicalParent, identity };
   });
@@ -605,7 +597,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.ignore);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
-        Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
+        Effect.mapError((cause) => namedFolderError(workspaceRoot, cause)),
       ),
       random
         .uuidV4()

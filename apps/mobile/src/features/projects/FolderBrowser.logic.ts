@@ -118,39 +118,40 @@ export function deriveFolderBreadcrumbs(input: {
 }): ReadonlyArray<FolderCrumb> {
   const path = splitHostPath(input.directoryPath);
   if (path === null) return [];
-  const anchors: Array<{
+  let anchor: {
     readonly kind: FolderCrumb["kind"];
     readonly label: string;
-    depth: number;
-  }> = [];
+    readonly depth: number;
+  };
   if (path.root === "~/") {
-    anchors.push({ kind: "home", label: "~", depth: 0 });
+    anchor = { kind: "home", label: "~", depth: 0 };
   } else {
-    const volumes = input.places.flatMap((place) => {
-      const parts = place.kind === "volume" ? splitHostPath(place.path) : null;
-      return parts === null ? [] : [{ label: place.label, parts }];
-    });
-    const rootVolume = volumes.find(
-      (volume) => volume.parts.segments.length === 0 && isSameOrInside(path, volume.parts),
-    );
-    anchors.push({ kind: "volume", label: rootVolume?.label ?? rootLabel(path.root), depth: 0 });
-    for (const volume of volumes) {
-      if (volume.parts.segments.length > 0 && isSameOrInside(path, volume.parts)) {
-        anchors.push({ kind: "volume", label: volume.label, depth: volume.parts.segments.length });
+    let volume: typeof anchor | undefined;
+    for (const place of input.places) {
+      if (place.kind !== "volume") continue;
+      const parts = splitHostPath(place.path);
+      if (parts === null) continue;
+      const depth = parts.segments.length;
+      if (depth > (volume?.depth ?? -1) && isSameOrInside(path, parts)) {
+        volume = { kind: "volume", label: place.label, depth };
       }
     }
+    anchor = volume ?? { kind: "volume", label: rootLabel(path.root), depth: 0 };
     // Without a places list, a macOS mount still reads as its volume's name.
-    if (path.root === "/" && path.segments[0] === "Volumes" && path.segments[1] !== undefined) {
-      anchors.push({ kind: "volume", label: path.segments[1], depth: 2 });
+    if (
+      anchor.depth < 2 &&
+      path.root === "/" &&
+      path.segments[0] === "Volumes" &&
+      path.segments[1] !== undefined
+    ) {
+      anchor = { kind: "volume", label: path.segments[1], depth: 2 };
     }
     const home = input.homePath === null ? null : splitHostPath(input.homePath);
-    if (home !== null && home.segments.length > 0 && isSameOrInside(path, home)) {
-      anchors.push({ kind: "home", label: home.segments.at(-1)!, depth: home.segments.length });
+    if (home !== null && home.segments.length > anchor.depth && isSameOrInside(path, home)) {
+      const label = home.segments.at(-1);
+      if (label !== undefined) anchor = { kind: "home", label, depth: home.segments.length };
     }
   }
-  const anchor = anchors.reduce((deepest, candidate) =>
-    candidate.depth > deepest.depth ? candidate : deepest,
-  );
   return [
     { kind: anchor.kind, label: anchor.label, path: directoryAt(path, anchor.depth) },
     ...path.segments.slice(anchor.depth).map((segment, index) => ({
