@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { createModelSelection } from "@t3tools/shared/model";
+import { queuedRunEditDraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
+  applyPinnedModelToDraft,
   getComposerProviderState,
   getComposerReasoningStep,
   resolveComposerBottomRowMode,
@@ -535,5 +541,46 @@ describe("resolveComposerBottomRowMode", () => {
       canUsePinMode: false,
       mode: "custom",
     });
+  });
+});
+
+describe("applyPinnedModelToDraft", () => {
+  const threadRef = scopeThreadRef(
+    EnvironmentId.make("environment-local"),
+    ThreadId.make("thread"),
+  );
+  const remembered = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+  const pinned = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5-mini");
+
+  it("keeps the thread's remembered model when a pin is chosen for a queued message", () => {
+    useComposerDraftStore.getState().setStickyModelSelection(remembered);
+    const queuedDraft = queuedRunEditDraftId(threadRef, "run-queued");
+
+    applyPinnedModelToDraft({
+      draftTarget: queuedDraft,
+      modelSelection: pinned,
+      driverKind: PROVIDER,
+      rememberAsSticky: false,
+    });
+
+    const store = useComposerDraftStore.getState();
+    expect(store.stickyModelSelectionByProvider[remembered.instanceId]?.model).toBe("gpt-5");
+    const draft = store.getComposerDraft(queuedDraft);
+    expect(draft?.modelSelectionByProvider[pinned.instanceId]?.model).toBe("gpt-5-mini");
+  });
+
+  it("remembers a pin chosen in the thread's own composer", () => {
+    useComposerDraftStore.getState().setStickyModelSelection(remembered);
+
+    applyPinnedModelToDraft({
+      draftTarget: threadRef,
+      modelSelection: pinned,
+      driverKind: PROVIDER,
+      rememberAsSticky: true,
+    });
+
+    expect(
+      useComposerDraftStore.getState().stickyModelSelectionByProvider[pinned.instanceId]?.model,
+    ).toBe("gpt-5-mini");
   });
 });

@@ -16,7 +16,11 @@ import {
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 
-import type { DraftId } from "../../composerDraftStore";
+import {
+  type ComposerThreadTarget,
+  type DraftId,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
 import {
   getReasoningTraitStep,
@@ -196,6 +200,27 @@ export function resolveComposerTraitsInput(
   const persistence = threadRef ? { threadRef } : draftId ? { draftId } : null;
   if (!persistence) return null;
   return { ...rest, ...persistence, modelOptions: selections };
+}
+
+/** Puts a pinned model in a composer draft; only a thread's own draft remembers it as sticky. */
+export function applyPinnedModelToDraft(input: {
+  readonly draftTarget: ComposerThreadTarget;
+  readonly modelSelection: ModelSelection;
+  readonly driverKind: ProviderDriverKind;
+  readonly rememberAsSticky: boolean;
+}): void {
+  const { draftTarget, modelSelection, rememberAsSticky } = input;
+  const draftStore = useComposerDraftStore.getState();
+  draftStore.setModelSelection(draftTarget, modelSelection, {
+    explicit: true,
+    replaceOptions: true,
+  });
+  if (rememberAsSticky) draftStore.setStickyModelSelection(modelSelection);
+  draftStore.setProviderModelOptions(draftTarget, input.driverKind, modelSelection.options ?? [], {
+    instanceId: modelSelection.instanceId,
+    model: modelSelection.model,
+    persistSticky: rememberAsSticky,
+  });
 }
 
 export type ComposerBottomRowMode = "pins" | "custom";

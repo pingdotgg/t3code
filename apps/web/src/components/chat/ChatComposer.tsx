@@ -242,6 +242,7 @@ import {
   type ComposerBottomRowMode,
   getComposerPromptInjectionState,
   getComposerReasoningStep,
+  applyPinnedModelToDraft,
   resolveComposerBottomRowMode,
 } from "./composerProviderState";
 import { getProviderModelCapabilities } from "../../providerModels";
@@ -2552,17 +2553,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (multipleModelSelections !== null) {
       handleMultipleModelSelectionsChangeStable(null);
     }
-    const draftStore = useComposerDraftStore.getState();
-    draftStore.setModelSelection(composerDraftTarget, nextModelSelection, {
-      explicit: true,
-      replaceOptions: true,
-    });
-    // A queued message's model is its own; it never becomes the thread's remembered pick.
-    if (!isEditingQueuedMessage) draftStore.setStickyModelSelection(nextModelSelection);
-    draftStore.setProviderModelOptions(composerDraftTarget, entry.driverKind, pinOptions ?? [], {
-      instanceId: pin.provider,
-      model: resolvedSlug,
-      persistSticky: !isEditingQueuedMessage,
+    applyPinnedModelToDraft({
+      draftTarget: composerDraftTarget,
+      modelSelection: nextModelSelection,
+      driverKind: entry.driverKind,
+      // A queued message's model is its own; it never becomes the thread's remembered pick.
+      rememberAsSticky: !isEditingQueuedMessage,
     });
     void applyThreadModelPick(composerDraftTarget);
     setComposerModeOverride({
