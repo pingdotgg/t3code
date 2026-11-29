@@ -244,7 +244,7 @@ describe("diff comment drafts", () => {
   it("anchors upward-dragged drafts and submitted comments below the bottom line", async () => {
     using test = setup();
     const entry = file("upward.ts", "change", undefined, "one\n+two\n+three");
-    await using screen = await render(test.view([entry]), { container: test.container });
+    await using _screen = await render(test.view([entry]), { container: test.container });
     await vi.waitFor(() => expect(test.renderedFile().instance.getLineIndex(3)).toBeDefined());
     await test.select({ start: 3, end: 1, side: "additions" });
     await test.typeComment("Check lines 1-3");

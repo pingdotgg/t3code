@@ -286,7 +286,9 @@ export function AnnotatableCodeView({
           side: annotationSide(selection),
           lineNumber: selection.end,
           metadata: {
-            entries: [{ id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" }],
+            entries: [
+              { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
+            ],
           },
         },
       });

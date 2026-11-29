@@ -61,7 +61,9 @@ const diffAtoms = await vi.hoisted(async () => {
   const pageResultsFor = Atom.family((shortPages: boolean) => {
     const pages = pagesFor(shortPages);
     return Atom.family((cursor: string) =>
-      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.success(pages[cursor]!)),
+      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
+        AsyncResult.success(pages[cursor]!),
+      ),
     );
   });
   const pagedDiffAtom = Atom.family((shortPages: boolean) =>
@@ -93,8 +95,15 @@ const diffAtoms = await vi.hoisted(async () => {
     pages: pagesFor(false),
   };
 });
-const { diffAtom, whitespaceOnlyDiffAtom, onlyTestFilesDiffAtom, testFileDiffAtom, pagedDiffAtom, pageResults, pages } =
-  diffAtoms;
+const {
+  diffAtom,
+  whitespaceOnlyDiffAtom,
+  onlyTestFilesDiffAtom,
+  testFileDiffAtom,
+  pagedDiffAtom,
+  pageResults,
+  pages,
+} = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
   paged: false,
@@ -622,12 +631,11 @@ it("keeps a later test file folded by hand through a refresh and bulk toggles wh
   await filter.click();
   await expect.element(screen.getByText("1 / 2", { exact: true })).toBeVisible();
 
-  // A refresh drops the loaded later page, so the bulk toggles below run without it.
+  // Keep the later page loaded while the test files are hidden.
   await screen.rerender(tab(1));
-  await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2 test files hidden", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Collapse all files", exact: true }).click();
   await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
-  await loadNextPage();
   await filter.click();
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
