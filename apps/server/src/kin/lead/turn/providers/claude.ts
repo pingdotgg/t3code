@@ -333,7 +333,8 @@ const decisionHook = (plan: KinSessionPlan): HookCallbackMatcher => ({
       const reason = await Effect.runPromise(plan.refusal);
       if (reason !== undefined) return refused(reason);
       if (input.tool_name === "Read" && plan.fileRead !== undefined) {
-        const marked = await Effect.runPromise(plan.fileRead);
+        const file = (input.tool_input as { file_path?: unknown } | undefined)?.file_path;
+        const marked = await Effect.runPromise(plan.fileRead(file));
         return marked === undefined ? {} : refused(marked);
       }
       if (!WEB_READS.has(input.tool_name)) return {};

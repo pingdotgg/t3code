@@ -146,12 +146,13 @@ export class KinTurnContent extends Context.Service<
           };
           let chars = TURN_TEXT_CHARS;
           let fileShown = false;
-          const quoted = (name: string, body: string, heading: string) => {
+          // Only a PDF's text is a bill bills_add could read; a spreadsheet or note is not.
+          const quoted = (name: string, body: string, heading: string, pdf = false) => {
             const shown = body.replace(FRAME_MARKER, "($1)");
             const cut = shown.length > chars;
             const kept = shown.slice(0, chars);
             chars -= kept.length;
-            fileShown ||= kept.trim() !== "";
+            if (pdf) fileShown ||= kept.trim() !== "";
             return `[${heading}${cut ? `, cut at ${kept.length} characters` : ""}]\n${kept}\n[End of "${name}"]`;
           };
           const lines: Array<string> =
@@ -199,6 +200,7 @@ export class KinTurnContent extends Context.Service<
                     attachment.name,
                     read.map((page, index) => `--- Page ${index + 1} ---\n${page}`).join("\n"),
                     `Text of "${attachment.name}", ${read.length} pages`,
+                    true,
                   ),
                 );
               else if (read._tag === "scanned" && images.length > 0)

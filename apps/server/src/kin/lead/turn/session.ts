@@ -1,3 +1,4 @@
+import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import {
   type KinCapability,
@@ -69,7 +70,8 @@ export interface KinSessionPlan {
   readonly shell: KinShell | undefined;
   /** Why a built-in call is refused now, as the line the model reads; undefined admits it. */
   readonly refusal: Effect.Effect<string | undefined>;
-  readonly fileRead?: Effect.Effect<string | undefined>;
+  /** A native `Read` of this path: marks the turn when it is a bill bills_add reads. */
+  readonly fileRead?: (file: unknown) => Effect.Effect<string | undefined>;
   /**
    * A confined session's provider web search: marks the turn outside-read first, or says why it
    * may not run. Other seats decide web search through `refusal`.
@@ -129,6 +131,10 @@ interface KinInstructions {
 }
 
 const systemInstructions = (text: string): KinInstructions => ({ text, placement: "system" });
+
+/** What bills_add reads, a PDF or a picture; the agent's own notes and spreadsheets are not. */
+const billFile = (file: unknown) =>
+  typeof file === "string" && (/\.pdf$/i.test(file) || mediaKindFromPath(file) === "image");
 
 /** The standing instructions followed by the note for this seat's abilities. */
 export const kinInstructions = (
@@ -295,15 +301,19 @@ export class KinSessions extends Context.Service<
             webSearch: Effect.succeed(SESSION_REFUSAL.none),
             webRead: () => Effect.succeed(SESSION_REFUSAL.none),
           } satisfies KinSessionPlan;
+        const fileRead = Option.isSome(policy) ? policy.value.fileRead : undefined;
         if (!thread.startsWith(SHARED_THREAD_PREFIX) && Option.isSome(policy))
           return {
             ...base,
             seat: "owner",
             abilities: "shellAndFiles",
             instructions: kinInstructions("owner", input.driver, yield* hostPlacement),
-            ...(policy.value.fileRead === undefined
+            ...(fileRead === undefined
               ? {}
-              : { fileRead: policy.value.fileRead(thread) }),
+              : {
+                  fileRead: (file: unknown) =>
+                    billFile(file) ? fileRead(thread) : Effect.undefined,
+                }),
             shell: yield* shellOf(policy.value, thread, input.path),
             refusal: policy.value.refusal(thread),
             webSearch: policy.value.refusal(thread),
