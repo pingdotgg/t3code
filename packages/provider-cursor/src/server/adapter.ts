@@ -3122,21 +3122,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             // Use the same definitions for the policy check and its retry.
             const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
             const sessionMcpServers = cursorMcpServers(mcpSession);
-            const rejected = yield* Ref.get(blockedMcpServers);
-            const skipSessionMcp =
-              sessionMcpServers !== undefined &&
-              Equal.equals(rejected.get(T3_MCP_SERVER), sessionMcpServers[T3_MCP_SERVER]);
             const configuredServers = new Map(
-              Object.entries<McpServerConfig>({
-                ...workspaceMcpServers,
-                ...(skipSessionMcp ? undefined : sessionMcpServers),
-              }),
+              Object.entries<McpServerConfig>({ ...workspaceMcpServers, ...sessionMcpServers }),
             );
-            const skipped = new Set<string>();
-            if (skipSessionMcp) skipped.add(T3_MCP_SERVER);
-            for (const [name, config] of configuredServers) {
-              if (Equal.equals(rejected.get(name), config)) skipped.add(name);
-            }
+            const rejected = yield* Ref.get(blockedMcpServers);
+            const skipped = new Set(
+              [...configuredServers].flatMap(([name, config]) =>
+                Equal.equals(rejected.get(name), config) ? [name] : [],
+              ),
+            );
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER) ? undefined : sessionMcpServers;
@@ -3238,7 +3232,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       const next = new Map(previous);
                       for (const name of servers) {
                         const config = configuredServers.get(name);
-                        if (config !== undefined && !skipped.has(name)) next.set(name, config);
+                        if (config !== undefined) next.set(name, config);
                       }
                       return next;
                     }).pipe(
