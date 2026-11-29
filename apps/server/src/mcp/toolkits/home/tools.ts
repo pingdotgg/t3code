@@ -5,6 +5,7 @@ import {
   FleetForkCancelInput,
   FleetForkRunInput,
   FleetForkStatusInput,
+  FleetInvokeInput,
   HomeWatch,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -99,8 +100,23 @@ const ForkCancelTool = Tool.make("t3_fork_cancel", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+/**
+ * How a headless Home reaches this environment over its peer link: the same operations the
+ * desktop window relays with `fleet.invoke`. Listed only to peer links; agents never see it.
+ */
+const FleetInvokeTool = Tool.make("t3_fleet_invoke", {
+  ...shared,
+  description:
+    "For another T3 Code environment's Home only: runs one Home operation here over a full-access peer link.",
+  parameters: FleetInvokeInput,
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForPeerLinks);
+
 export const HomeToolkit = Toolkit.make(
   EnvironmentListTool,
+  FleetInvokeTool,
   ThreadWatchTool,
   ForkRunTool,
   ForkStatusTool,

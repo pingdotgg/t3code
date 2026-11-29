@@ -137,7 +137,7 @@ export const runAsHome = Effect.fn("mcp.runAsHome")(function* <Op extends FleetO
   op: Op,
   input: FleetInput<Op>,
 ) {
-  const { scope } = CHANGES_STATE[op] ? yield* readHomeChangeCaller() : yield* readCaller();
+  const { scope, limits } = CHANGES_STATE[op] ? yield* readHomeChangeCaller() : yield* readCaller();
   // Checked again here, right before acting: Home may have been turned off or
   // started fresh while the tool did earlier work.
   if (scope.thread === undefined || !(yield* callerHasFleetReach())) {
@@ -151,7 +151,7 @@ export const runAsHome = Effect.fn("mcp.runAsHome")(function* <Op extends FleetO
   const result =
     environmentId === undefined || environmentId === scope.environmentId
       ? yield* (yield* FleetService.FleetService).execute(invoke)
-      : yield* (yield* FleetBroker.FleetBroker).invoke(environmentId, invoke);
+      : yield* (yield* FleetBroker.FleetBroker).invoke(environmentId, invoke, limits);
   // Local results come from the typed handlers; remote ones are decoded per op.
   return result as FleetResult<Op>;
 });

@@ -1,7 +1,7 @@
 /**
- * FleetBroker - relays Home's calls to other environments through the desktop renderer, the only
- * holder of live authenticated connections to them. It registers with `fleet.connect`, runs each
- * request with `fleet.invoke` on the target, and answers with `fleet.respond`.
+ * FleetBroker - runs Home's calls in other environments: through a desktop window's relay
+ * (`fleet.connect`/`fleet.invoke`/`fleet.respond`) where one reaches the environment, otherwise
+ * over this server's peer link (`t3_fleet_invoke`), so a server without a window can run Home.
  *
  * @module FleetBroker
  */
@@ -11,7 +11,8 @@ import {
   type FleetHostRegistration,
   type FleetHostRequest,
   type FleetHostResponse,
-  type FleetInvokeInput,
+  type PeerLinkName,
+  FleetInvokeInput,
   FleetResults,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
@@ -28,7 +29,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
-// One compiled decoder per operation; results cross the relay untyped.
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+
+// One compiled decoder per operation; results cross the relay and links untyped.
 const decodeResult = Object.fromEntries(
   Object.entries(FleetResults).map(([op, schema]) => [op, Schema.decodeUnknownEffect(schema)]),
 ) as {
@@ -43,6 +47,7 @@ const REQUEST_TIMEOUT = Duration.seconds(90);
 export interface FleetReach {
   /** Whether a desktop renderer is relaying. */
   readonly hostConnected: boolean;
+  /** What the relay reaches, then this server's linked environments it does not. */
   readonly environments: ReadonlyArray<FleetEnvironment>;
 }
 
@@ -54,10 +59,14 @@ export class FleetBroker extends Context.Service<
     ) => Effect.Effect<Stream.Stream<FleetHostRequest>>;
     readonly respond: (response: FleetHostResponse) => Effect.Effect<void>;
     readonly reach: Effect.Effect<FleetReach>;
-    /** Runs one operation in another environment and decodes its result. */
+    /**
+     * Runs one operation in another environment and decodes its result. Over a link, the peer
+     * enforces `limits`, the caller's modes; without them only a relay is used.
+     */
     readonly invoke: (
       environmentId: EnvironmentId,
       invoke: FleetInvokeInput,
+      limits?: PeerMcpClient.PeerCallLimits,
     ) => Effect.Effect<unknown, OrchestratorMcpFailure>;
   }
 >()("t3/home/FleetBroker") {}
@@ -106,9 +115,44 @@ export const awaitHostReconnect = Effect.gen(function* () {
     yield* Effect.sleep("1 second");
 });
 
+const encodeInvoke = Schema.encodeEffect(FleetInvokeInput);
+const FleetInvokeOverLink = Schema.Struct({ result: Schema.Unknown });
+
 const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
+  const links = yield* PeerLinks.PeerLinks;
+  const peers = yield* PeerMcpClient.PeerMcpClient;
   const state = yield* SynchronizedRef.make<State>({ host: null, pending: new Map() });
+
+  const linkedEnvironments = links.enabled.pipe(
+    Effect.flatMap((enabled) => (enabled ? links.names : Effect.succeed([]))),
+    Effect.orElseSucceed((): ReadonlyArray<PeerLinkName> => []),
+  );
+
+  const decode = (invoke: FleetInvokeInput, result: unknown) =>
+    decodeResult[invoke.request.op](result).pipe(
+      Effect.mapError(() =>
+        unavailable("The other environment answered in a shape this version cannot read."),
+      ),
+    );
+
+  const invokeOverLink = Effect.fn("FleetBroker.invokeOverLink")(function* (
+    environmentId: EnvironmentId,
+    invoke: FleetInvokeInput,
+    limits: PeerMcpClient.PeerCallLimits,
+  ) {
+    const args = yield* encodeInvoke(invoke).pipe(
+      Effect.mapError(() => unavailable("This call could not be sent over the link.")),
+    );
+    const { result } = yield* peers.call({
+      environmentId,
+      tool: "t3_fleet_invoke",
+      arguments: args,
+      limits,
+      success: FleetInvokeOverLink,
+    });
+    return yield* decode(invoke, result);
+  });
 
   // Ends one host generation and fails what it still owed.
   const retire = (queue: Host["queue"]) =>
@@ -168,14 +212,28 @@ const make = Effect.gen(function* () {
       }
     }),
 
-    reach: SynchronizedRef.get(state).pipe(
-      Effect.map(({ host }) => ({
-        hostConnected: host !== null,
-        environments: host?.environments ?? [],
-      })),
-    ),
+    reach: Effect.gen(function* () {
+      const { host } = yield* SynchronizedRef.get(state);
+      const relayed = host?.environments ?? [];
+      const seen = new Set(relayed.map((environment) => environment.environmentId));
+      const linked = (yield* linkedEnvironments)
+        .filter((name) => !seen.has(name.environmentId))
+        .map((name) => ({ environmentId: name.environmentId, label: name.label, connected: true }));
+      return { hostConnected: host !== null, environments: [...relayed, ...linked] };
+    }),
 
-    invoke: Effect.fn("FleetBroker.invoke")(function* (environmentId, invoke) {
+    invoke: Effect.fn("FleetBroker.invoke")(function* (environmentId, invoke, limits) {
+      if (limits !== undefined) {
+        const { host } = yield* SynchronizedRef.get(state);
+        const relayed = host?.environments.some(
+          (environment) => environment.environmentId === environmentId,
+        );
+        if (
+          relayed !== true &&
+          (yield* linkedEnvironments).some((name) => name.environmentId === environmentId)
+        )
+          return yield* invokeOverLink(environmentId, invoke, limits);
+      }
       const requestId = yield* crypto.uuidV4().pipe(Effect.orDie);
       const deferred = yield* Deferred.make<unknown, OrchestratorMcpFailure>();
       const offered = yield* SynchronizedRef.modifyEffect(state, (current) => {
@@ -226,11 +284,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(settled)) {
         return yield* unavailable("The other environment did not answer in time.");
       }
-      return yield* decodeResult[invoke.request.op](settled.value).pipe(
-        Effect.mapError(() =>
-          unavailable("The other environment answered in a shape this version cannot read."),
-        ),
-      );
+      return yield* decode(invoke, settled.value);
     }),
   });
 });

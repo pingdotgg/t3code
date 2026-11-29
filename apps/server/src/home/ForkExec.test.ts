@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - a real Unix socket client exercises the server.
+import { noPeerLinksLayer } from "./HomeTestkit.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -215,7 +216,12 @@ it.effect("runs a command from a box process as a one-job fork for the box's own
       },
     ]);
     expect(NodeFS.existsSync(environmentFile)).toBe(false);
-  }).pipe(Effect.scoped, Effect.provide(FleetBroker.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      FleetBroker.layer.pipe(Layer.provide(Layer.merge(NodeCrypto.layer, noPeerLinksLayer))),
+    ),
+  ),
 );
 
 it.effect("cancels the copy when the process waiting on it goes away", () =>
@@ -227,7 +233,12 @@ it.effect("cancels the copy when the process waiting on it goes away", () =>
     expect((yield* Queue.take(requests)).invoke.request.op).toBe("forks.status");
     const cancel = yield* Queue.take(requests);
     expect(cancel.invoke.request).toEqual({ op: "forks.cancel", input: { batchId: "b1" } });
-  }).pipe(Effect.scoped, Effect.provide(FleetBroker.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      FleetBroker.layer.pipe(Layer.provide(Layer.merge(NodeCrypto.layer, noPeerLinksLayer))),
+    ),
+  ),
 );
 
 it.effect("tells the caller to run it here when the host offers no forks to the box's chat", () =>
@@ -239,7 +250,12 @@ it.effect("tells the caller to run it here when the host offers no forks to the 
       "unavailable",
     ]);
     expect(yield* Queue.size(requests)).toBe(0);
-  }).pipe(Effect.scoped, Effect.provide(FleetBroker.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      FleetBroker.layer.pipe(Layer.provide(Layer.merge(NodeCrypto.layer, noPeerLinksLayer))),
+    ),
+  ),
 );
 
 it.effect("tells the caller to run it here when it wants outputs back from a box's copy", () =>
@@ -251,7 +267,12 @@ it.effect("tells the caller to run it here when it wants outputs back from a box
       { kind: "unavailable", message: "A copy of this machine cannot bring outputs back." },
     ]);
     expect(yield* Queue.size(requests)).toBe(0);
-  }).pipe(Effect.scoped, Effect.provide(FleetBroker.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      FleetBroker.layer.pipe(Layer.provide(Layer.merge(NodeCrypto.layer, noPeerLinksLayer))),
+    ),
+  ),
 );
 
 const answered = (lines: Queue.Queue<string>) =>
