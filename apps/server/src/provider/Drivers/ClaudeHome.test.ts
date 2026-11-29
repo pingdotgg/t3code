@@ -53,7 +53,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it.effect("uses inherited CLAUDE_CONFIG_DIR when homePath is empty", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const inherited = path.resolve("/tmp/claude-inherited");
+        const fs = yield* FileSystem.FileSystem;
+        const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const inherited = path.join(parent, "claude-inherited");
         const environment = { CLAUDE_CONFIG_DIR: inherited };
 
         expect(yield* resolveClaudeHomePath({ homePath: "" }, environment)).toBe(inherited);
