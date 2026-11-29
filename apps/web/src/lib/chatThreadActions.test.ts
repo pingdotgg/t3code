@@ -66,14 +66,14 @@ describe("chatThreadActions", () => {
       id: FALLBACK_PROJECT_ID,
       workspaceRoot: "/code/app",
     };
-    const options = new Map([[ENVIRONMENT_ID, "/data/home"]]);
+    const options = new Map([[ENVIRONMENT_ID, ["/data/home"]]]);
     expect(defaultNewThreadProjectRef([home, app], options)).toEqual(
       scopeProjectRef(ENVIRONMENT_ID, FALLBACK_PROJECT_ID),
     );
     expect(defaultNewThreadProjectRef([home], options)).toBeNull();
 
     const peerHome = { ...home, environmentId: PEER_ENVIRONMENT_ID };
-    const peerOptions = new Map([...options, [PEER_ENVIRONMENT_ID, "/data/home"]]);
+    const peerOptions = new Map([...options, [PEER_ENVIRONMENT_ID, ["/data/home"]]]);
     expect(defaultNewThreadProjectRef([peerHome], peerOptions)).toBeNull();
     expect(defaultNewThreadProjectRef([peerHome], options)).toEqual(
       scopeProjectRef(PEER_ENVIRONMENT_ID, PROJECT_ID),

@@ -99,4 +99,35 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it("lists groups to join and one removal per group already watching", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      groups: {
+        addTo: [{ id: "harness", name: "Harness changes" }],
+        removeFrom: [{ id: "automations", name: "Automations" }],
+      },
+    });
+    const add = items.find((item) => item.id === "add-to-group");
+    expect(add?.children?.map((child) => [child.id, child.label])).toEqual([
+      ["add-to-group:harness", "Harness changes"],
+    ]);
+    expect(items.find((item) => item.id === "remove-from-group:automations")?.label).toBe(
+      "Remove from Automations",
+    );
+  });
+
+  it("has no group entries when no group applies, and keeps them usable read-only", () => {
+    expect(
+      buildThreadActionMenuItems({ ...baseState, groups: { addTo: [], removeFrom: [] } }).map(
+        (item) => item.id,
+      ),
+    ).not.toContain("add-to-group");
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      groups: { addTo: [{ id: "harness", name: "Harness" }], removeFrom: [] },
+    });
+    expect(readOnly.find((item) => item.id === "add-to-group")?.disabled).toBeUndefined();
+  });
 });

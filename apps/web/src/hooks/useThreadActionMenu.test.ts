@@ -35,6 +35,9 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("./useThreadGroupActions", () => ({
+  useThreadGroupActions: () => ({ readGroups: () => undefined, runGroupAction: async () => false }),
+}));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,

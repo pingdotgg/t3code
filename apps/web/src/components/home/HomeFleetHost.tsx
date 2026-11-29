@@ -1,13 +1,14 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  DEFAULT_HOME_SETTINGS,
   type EnvironmentId,
   type FleetHostRegistration,
   type FleetHostRequest,
-  type HomeSettings,
+  type Home,
+  type HomeWatchSet,
   type HomeWatchEvent,
   OrchestratorMcpFailure,
+  watchedByAnyHome,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -26,10 +27,11 @@ const WATCH_REPORT_DELAY_MS = 1_500;
 /** A failed report is retried this often, for about a minute, then dropped. */
 const WATCH_REPORT_RETRY_MS = 5_000;
 const WATCH_REPORT_ATTEMPTS = 12;
+const NO_HOMES: ReadonlyArray<Home> = [];
 
 /**
  * Desktop-only host for Home, which runs on the desktop's own server. While
- * Home is on, this renderer relays Home's calls to the user's other
+ * any Home is on, this renderer relays Home's calls to the user's other
  * environments over the connections it already holds, reports watched thread
  * changes back to Home, and keeps itself alive when the window closes.
  */
@@ -41,7 +43,7 @@ export function HomeFleetHost() {
 
 function HomeHub({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const home = settings?.home ?? DEFAULT_HOME_SETTINGS;
+  const home = watchedByAnyHome(settings?.homes ?? NO_HOMES);
   const on = home.threadId !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the desktop shell to keep the app alive on close while Home runs, and undoes it on cleanup.
   useEffect(() => {
@@ -140,7 +142,7 @@ function HomeWatchReporter({
   home,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly home: HomeSettings;
+  readonly home: HomeWatchSet;
 }) {
   const shells = useThreadShells();
   const liveEnvironmentIds = useAtomValue(liveShellEnvironmentIdsAtom);

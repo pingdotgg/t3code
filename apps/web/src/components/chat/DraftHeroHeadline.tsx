@@ -12,7 +12,7 @@ import { useRef, useState } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { isHomeFolderProject } from "~/lib/homeFolder";
-import { homeWorkspaceRootsAtom } from "~/state/home";
+import { homeFoldersAtom } from "~/state/home";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
@@ -81,7 +81,7 @@ export function DraftHeroHeadline({
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
+  const homeFolders = useAtomValue(homeFoldersAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const pickerFilter = useComboboxFilter();
@@ -126,7 +126,7 @@ export function DraftHeroHeadline({
   const menuEntries = projectPickerEntries.filter(
     ({ targetProject }) =>
       !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)) &&
-      !isHomeFolderProject(targetProject, homeWorkspaceRoots),
+      !isHomeFolderProject(targetProject, homeFolders),
   );
   const activeProject =
     activeProjectRef === null

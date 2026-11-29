@@ -667,15 +667,16 @@ const SIDEBAR_TOP_STATUS: Record<
 };
 
 /**
- * The fixed row for the current Home thread, above every other row. Home has
- * no project, settle, or pin affordances, so it only shows its status.
+ * The fixed row for a Home's current thread, above every other row. A Home has
+ * no project, settle, or pin affordances, so it only shows its name and status.
  */
 export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
   threadRef: ScopedThreadRef;
+  name: string;
   isActive: boolean;
   onActivate: (threadRef: ScopedThreadRef) => void;
 }) {
-  const { isActive, onActivate, threadRef } = props;
+  const { isActive, name, onActivate, threadRef } = props;
   const gt = useGT();
   const messages = useMessages();
   const thread = useThreadShell(threadRef);
@@ -705,7 +706,7 @@ export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
       <div
         role="button"
         tabIndex={0}
-        aria-label={topStatus ? gt("Home, {status}", { status: topStatus.label }) : gt("Home")}
+        aria-label={topStatus ? gt("{name}, {status}", { name, status: topStatus.label }) : name}
         aria-current={isActive ? "page" : undefined}
         data-testid="sidebar-home-row"
         className={cn(
@@ -722,9 +723,7 @@ export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
         }}
       >
         <HouseIcon aria-hidden className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">
-          <T>Home</T>
-        </span>
+        <span className="min-w-0 flex-1 truncate">{name}</span>
         {topStatus ? (
           <span
             className={cn(

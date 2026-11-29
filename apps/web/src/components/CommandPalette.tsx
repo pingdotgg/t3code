@@ -51,6 +51,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  DEFAULT_HOME_ID,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -283,7 +284,7 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootsAtom } from "../state/home";
+import { homeEnvironmentIdAtom, homeFoldersAtom, homesOnAtom } from "../state/home";
 import { isHomeFolderProject } from "../lib/homeFolder";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -521,8 +522,8 @@ function OpenCommandPaletteDialog(props: {
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
-  const homeThreadId = useAtomValue(homeThreadIdAtom);
-  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
+  const homesOn = useAtomValue(homesOnAtom);
+  const homeFolders = useAtomValue(homeFoldersAtom);
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -971,9 +972,7 @@ function OpenCommandPaletteDialog(props: {
   const projectSearchItems = useOrderWhileOpen(
     buildProjectSearchItems(
       {
-        projects: pickerProjects.filter(
-          (project) => !isHomeFolderProject(project, homeWorkspaceRoots),
-        ),
+        projects: pickerProjects.filter((project) => !isHomeFolderProject(project, homeFolders)),
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         runProject: openProjectFromSearch,
@@ -995,7 +994,7 @@ function OpenCommandPaletteDialog(props: {
           : projectPickerEntries.find((entry) => entry.isPreferred);
       const projectItems = buildNewThreadInProjectItems({
         projects: pickerProjects.filter(
-          (project) => !isScratch(project) && !isHomeFolderProject(project, homeWorkspaceRoots),
+          (project) => !isScratch(project) && !isHomeFolderProject(project, homeFolders),
         ),
         currentProjectKey: currentEntry
           ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
@@ -1885,19 +1884,32 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (homeEnvironmentId !== null && homeThreadId !== null) {
+  if (homeEnvironmentId !== null) {
+    homesOn.forEach((home, index) => {
+      const name = home.id === DEFAULT_HOME_ID ? gt("Home") : home.name;
+      actionItems.push({
+        kind: "action",
+        value: `action:home:${home.id}`,
+        searchTerms: ["home", "group", "fleet", "all projects", name],
+        title: home.id === DEFAULT_HOME_ID ? gt("Open Home") : gt("Open {name}", { name }),
+        icon: <HouseIcon className={ITEM_ICON_CLASS} />,
+        ...(index === 0 ? { shortcutCommand: "home.open" as const } : {}),
+        run: async () => {
+          await navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(scopeThreadRef(homeEnvironmentId, home.threadId)),
+          });
+        },
+      });
+    });
     actionItems.push({
       kind: "action",
-      value: "action:home",
-      searchTerms: ["home", "fleet", "all projects"],
-      title: gt("Open Home"),
+      value: "action:home-new-group",
+      searchTerms: ["new group", "home", "create", "area", "coordinator"],
+      title: gt("New group"),
       icon: <HouseIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: "home.open",
       run: async () => {
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(homeEnvironmentId, homeThreadId)),
-        });
+        await navigate({ to: "/settings/home" });
       },
     });
   }
