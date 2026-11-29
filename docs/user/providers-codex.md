@@ -41,11 +41,11 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 
 If you already run a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), T3 Code can send a Codex instance's model requests through it instead of OpenAI. You still need the Codex CLI installed on the environment's machine.
 
-This works for instances you add with **Configure manually**. An instance connected with [ChatGPT](#connect-with-chatgpt) cannot use the proxy.
+The default Codex instance and existing manually configured instances can use the connection. [ChatGPT-managed instances](#connect-with-chatgpt) use their native sign-in.
 
 ### Add the connection
 
-1. Open **Settings → Providers → CLI proxy** and select the environment.
+1. Open **Settings → CLI proxy** and select the environment.
 2. Enter up to four addresses, separated by commas, in order of preference. A trailing `/` or `/v1` is optional: `http://192.168.0.101:8317, https://nas.example.ts.net:8443`.
 3. Enter the proxy's **client key** and save.
 
@@ -63,7 +63,7 @@ Open the Codex instance's settings and turn on **Use CLI proxy**. T3 Code tries 
 
 The instance's status shows one of these messages when it cannot use the proxy:
 
-- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → Providers → CLI proxy**.
+- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → CLI proxy**.
 - `Set a valid client API key for the CLI proxy, then refresh.` Enter the proxy's client key, then refresh.
 - `Could not reach the CLI proxy at: <addresses>.` None of the addresses answered. Check that the proxy is running and reachable from the machine that runs the server.
 

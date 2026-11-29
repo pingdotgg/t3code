@@ -28,7 +28,9 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
 
 export function CliProxyConnectionSection({
   environment,
+  title,
 }: {
+  readonly title: string;
   readonly environment: SettingsTarget;
 }) {
   const gt = useGT();
@@ -81,7 +83,7 @@ export function CliProxyConnectionSection({
 
   return (
     <SettingsSection
-      title={gt("CLI proxy")}
+      title={title}
       footer={gt(
         "Addresses are reached from {environment}, so localhost means that machine. The key is the proxy's client key.",
         { environment: environment.label },
@@ -118,14 +120,12 @@ export function CliProxyConnectionSection({
             <Button
               label={gt("Cancel")}
               tone="secondary"
-              size="compact"
               disabled={saving}
               onPress={() => setDraft(null)}
             />
             <Button
               label={gt("Save")}
               tone="primary"
-              size="compact"
               loading={saving}
               disabled={saving}
               onPress={saveDraft}

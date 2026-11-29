@@ -101,7 +101,6 @@ import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { CliProxySettings } from "./CliProxySettings";
 import { supportsCliProxy, usesCliProxy } from "./cliProxySettings.logic";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
@@ -387,7 +386,6 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("usage-providers").id ||
-        searchTargetId === searchableSetting("cli-proxy").id ||
         searchTargetId === searchableSetting("use-cli-proxy").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
@@ -1050,23 +1048,14 @@ export function EnvironmentProviderSettings({
         variant="plain"
         titleAction={
           canAddProvider ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  onClick={() => setIsAddInstanceDialogOpen(true)}
-                  aria-label={gt("Add provider")}
-                >
-                  <PlusIcon />
-                </Button>
-              }
-              label={
-                <>
-                  <T>Add provider</T>
-                </>
-              }
-            />
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => setIsAddInstanceDialogOpen(true)}
+            >
+              <PlusIcon />
+              <T>Add provider</T>
+            </Button>
           ) : null
         }
         headerAction={
@@ -1133,16 +1122,6 @@ export function EnvironmentProviderSettings({
             >
               <div className="divide-y divide-border/50">
                 {rows.map((row) => renderProviderInstance(row, "list"))}
-                {canAddProvider ? (
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                  >
-                    <PlusIcon className="size-4 shrink-0" />
-                    <T>Add provider</T>
-                  </button>
-                ) : null}
               </div>
             </ScrollArea>
           </div>
@@ -1165,13 +1144,6 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
-
-      <CliProxySettings
-        key={`cli-proxy:${environmentId}`}
-        environmentId={environmentId}
-        connection={settings.cliProxy}
-        readOnly={readOnly}
-      />
 
       <UsageProviderSettings
         key={environmentId}

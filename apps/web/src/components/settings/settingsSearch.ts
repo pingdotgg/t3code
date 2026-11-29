@@ -27,6 +27,7 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
+  | "/settings/cli-proxy"
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/browser"
@@ -106,6 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/cli-proxy": msg("CLI proxy"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -156,6 +158,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/cli-proxy",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1218,7 +1221,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "cli-proxy",
     title: msg("CLI proxy"),
-    to: "/settings/providers",
+    to: "/settings/cli-proxy",
     searchTerms: [msg("CLIProxyAPI connection addresses client API key add edit remove")],
     providerSettingsOnly: true,
   },
@@ -1705,6 +1708,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/cli-proxy": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1743,6 +1747,7 @@ const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
+  if (pathname === "/settings/providers" && hash === "cli-proxy") return "/settings/cli-proxy";
   if (pathname === "/settings/providers" && hash === "skills-library") return "/settings/labs";
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;

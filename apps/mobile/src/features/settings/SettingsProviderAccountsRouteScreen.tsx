@@ -37,7 +37,6 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
-import { CliProxyConnectionSection } from "./CliProxyConnectionSection";
 import { CliProxySwitchRow } from "./CliProxySwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -76,13 +75,10 @@ export function SettingsProviderAccountsRouteScreen() {
                   </Text>
                 </View>
               ) : (
-                <>
-                  <EnvironmentProviders
-                    environment={environment}
-                    providers={managedProviders(environment, providersByEnvironment)}
-                  />
-                  <CliProxyConnectionSection environment={environment} />
-                </>
+                <EnvironmentProviders
+                  environment={environment}
+                  providers={managedProviders(environment, providersByEnvironment)}
+                />
               )}
             </SettingsSection>
           ))

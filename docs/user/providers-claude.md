@@ -23,7 +23,7 @@ If you already run a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
 
 ### Add the connection
 
-1. Open **Settings → Providers → CLI proxy** and select the environment.
+1. Open **Settings → CLI proxy** and select the environment.
 2. Enter up to four addresses, separated by commas, in order of preference. A trailing `/` or `/v1` is optional: `http://192.168.0.101:8317, https://nas.example.ts.net:8443`.
 3. Enter the proxy's **client key** and save.
 
@@ -42,7 +42,7 @@ Open the Claude instance's settings and turn on **Use CLI proxy**. T3 Code tries
 
 The instance's status shows one of these messages when it cannot use the proxy:
 
-- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → Providers → CLI proxy**.
+- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → CLI proxy**.
 - `Set a valid client API key for the CLI proxy, then refresh.` Enter the proxy's client key, then refresh.
 - `Could not reach the CLI proxy at: <addresses>.` None of the addresses answered. Check that the proxy is running and reachable from the machine that runs the server.
 - `Claude settings override CLI proxy authentication or routing. Remove the conflicting Claude setting, then refresh.` A Claude Code settings file sets the endpoint or credentials. Remove the setting, then refresh. This message appears after the text `Driver 'claudeAgent' failed to create instance:`.

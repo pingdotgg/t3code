@@ -173,6 +173,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { CliProxySettings } from "./CliProxySettings";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -226,8 +227,6 @@ function panel(options?: {
     </RegistryContext.Provider>
   );
 }
-
-// The section header and the end of the provider list both offer Add provider.
 
 async function setup() {
   await page.viewport(1280, 900);
@@ -684,9 +683,30 @@ describe("EnvironmentProviderSettings health check interval", () => {
 });
 
 describe("EnvironmentProviderSettings CLI proxy", () => {
-  it("saves and removes a connection on the selected machine without displaying its key", async () => {
+  it("offers native provider creation once and keeps the connection editor on its own page", async () => {
     await setup();
     await using screen = await render(panel());
+    await expect
+      .element(screen.getByRole("button", { name: "Add provider", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add CLI proxy" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("saves and removes a connection on the selected machine without displaying its key", async () => {
+    await setup();
+    const connection = () => (
+      <CliProxySettings
+        environmentId={environmentId}
+        connection={state.settings.cliProxy}
+        readOnly={false}
+      />
+    );
+    await using screen = await render(connection());
+    await expect
+      .element(page.getByRole("button", { name: "Add provider" }))
+      .not.toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Add CLI proxy" }));
     const addresses = page.getByRole("textbox", { name: "Proxy addresses" });
     const save = page.getByRole("button", { name: "Save", exact: true });
@@ -716,7 +736,7 @@ describe("EnvironmentProviderSettings CLI proxy", () => {
         apiKey: "••••••",
       },
     };
-    await screen.rerender(panel());
+    await screen.rerender(connection());
     await expect.element(page.getByText("Client key saved", { exact: false })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Edit CLI proxy" }));
     await expect.element(key).toHaveValue("");

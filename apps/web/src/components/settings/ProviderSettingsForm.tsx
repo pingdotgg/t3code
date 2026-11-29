@@ -561,6 +561,7 @@ export function nextProviderConfigWithFieldValue(
 
 interface ProviderSettingsFormProps {
   readonly definition: SettingsFormDefinition;
+  readonly existingInstance?: boolean;
   readonly value: unknown;
   readonly idPrefix: string;
   readonly variant: "card" | "dialog" | "settings";
@@ -945,6 +946,7 @@ function ProviderSettingsFieldRow({
 
 export function ProviderSettingsForm({
   definition,
+  existingInstance = false,
   value,
   idPrefix,
   variant,
@@ -953,7 +955,9 @@ export function ProviderSettingsForm({
   environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
+    (field) => existingInstance || field.key !== "useCliProxy",
+  );
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

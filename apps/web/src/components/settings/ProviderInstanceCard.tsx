@@ -1405,6 +1405,7 @@ export function ProviderInstanceCard({
 
   const runtimeFields = driverOption ? (
     <ProviderSettingsForm
+      existingInstance
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
