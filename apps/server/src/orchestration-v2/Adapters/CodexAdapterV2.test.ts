@@ -11577,6 +11577,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
       yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      // The harness records events on its own fiber; wait for the ones read below.
+      yield* harness.until(
+        () =>
+          harness.subagentUpdates().at(-1)?.subagent.status === "interrupted" &&
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === RESUME_CHILD_TURN_1 &&
+              event.providerTurn.status === "interrupted",
+          ),
+      );
       const child = harness.subagentUpdates().at(-1)?.subagent;
       assert.equal(child?.status, "interrupted");
       assert.equal(child?.result, "CHILD_REPORT");
