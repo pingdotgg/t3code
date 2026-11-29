@@ -2399,6 +2399,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("shows a hand-renamed MCP server's secret as missing in settings.json", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      // Its secret was stored under the old name, `tracker`.
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: {
+            "tracker-2": {
+              transport: {
+                type: "stdio",
+                command: "tracker-mcp",
+                env: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
+              },
+            },
+          },
+        }),
+      );
+
+      yield* serverSettings.getSettings;
+
+      const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepEqual(persisted.mcpServers["tracker-2"].transport.env, [
+        { name: "TOKEN", value: "", sensitive: true },
+      ]);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("drops a replaced MCP server's secret when the renamed one has none stored", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

@@ -64,6 +64,7 @@ import {
   sourceControlHostSecretName,
 } from "./sourceControl/sourceControlHostSecrets.ts";
 import {
+  forgetMissingMcpServerSecrets,
   materializeMcpServerSecrets,
   mcpServerSecretNames,
   planMcpServerSecrets,
@@ -900,20 +901,35 @@ const make = Effect.gen(function* () {
       // MCP values written into the file by hand move too; on a failure they stay for the next load.
       const mcp = planMcpServerSecrets(withMoved, withMoved);
       const writes = mcp.changes.flatMap((change) => (change.kind === "write" ? [change] : []));
-      if (writes.length === 0) return withMoved;
-      const mcpStored = yield* Effect.forEach(
-        writes,
-        (write) => secretStore.set(write.secretName, textEncoder.encode(write.value)),
-        { discard: true },
-      ).pipe(
-        Effect.as(true),
-        Effect.catch(() =>
-          Effect.logWarning("failed to move an MCP server secret into the secret store").pipe(
-            Effect.as(false),
+      const mcpStored =
+        writes.length > 0 &&
+        (yield* Effect.forEach(
+          writes,
+          (write) => secretStore.set(write.secretName, textEncoder.encode(write.value)),
+          { discard: true },
+        ).pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("failed to move an MCP server secret into the secret store").pipe(
+              Effect.as(false),
+            ),
           ),
-        ),
-      );
-      return mcpStored ? mcp.settings : withMoved;
+        ));
+      const withMcpMoved = mcpStored ? mcp.settings : withMoved;
+      // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
+      // file stops claiming a secret the server can't send. A failed read counts as stored.
+      const stored = new Set<string>();
+      for (const secretName of mcpServerSecretNames(withMcpMoved)) {
+        const value = yield* secretStore.get(secretName).pipe(Effect.option);
+        if (Option.isNone(value) || Option.isSome(value.value)) stored.add(secretName);
+      }
+      const checked = forgetMissingMcpServerSecrets(withMcpMoved, stored);
+      if (checked.missing.length > 0) {
+        yield* Effect.logWarning("MCP server secrets missing from the secret store", {
+          variables: checked.missing,
+        });
+      }
+      return checked.settings;
     },
   );
 

@@ -2883,11 +2883,39 @@ export const layerWsRpc = (
                       }),
                   ),
                 )).thread;
+          const projectId = thread?.projectId ?? input.projectId ?? null;
+          // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
+          const cwd =
+            thread?.worktreePath ??
+            (projectId === null
+              ? undefined
+              : Option.getOrUndefined(
+                  Option.map(
+                    yield* projectService
+                      .getById(projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                    (project) => project.workspaceRoot,
+                  ),
+                ));
+          if (cwd !== undefined) {
+            const scanCwd = yield* projectService.workspaceScanDirectory(cwd);
+            yield* Effect.forEach(
+              (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
+              (provider) =>
+                providerRegistry.refreshWorkspaceSnapshot({
+                  instanceId: provider.instanceId,
+                  cwd,
+                  scanCwd,
+                }),
+              { concurrency: "unbounded", discard: true },
+            );
+          }
           return listAgentTools({
             settings: yield* serverSettings.getSettings,
-            projectId: thread?.projectId ?? input.projectId ?? null,
+            projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
+            cwd,
           });
         }),
         [WS_METHODS.serverGetSettings]: (_input) =>

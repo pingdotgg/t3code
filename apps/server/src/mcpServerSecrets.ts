@@ -207,6 +207,26 @@ export function planMcpServerSecrets(
   return { settings, changes };
 }
 
+/**
+ * Each redacted variable with no stored secret shown as empty, with its `server variable`. A server
+ * renamed by hand in settings.json leaves its secrets under the old name.
+ */
+export function forgetMissingMcpServerSecrets(
+  settings: ServerSettings,
+  stored: ReadonlySet<string>,
+): { readonly settings: ServerSettings; readonly missing: ReadonlyArray<string> } {
+  const missing: string[] = [];
+  const next = mapVariables(settings, (site) => {
+    const { valueRedacted, ...rest } = site.variable;
+    if (!rest.sensitive || !valueRedacted || stored.has(siteSecretName(site))) {
+      return site.variable;
+    }
+    missing.push(`${site.server} ${rest.name}`);
+    return { ...rest, value: "" };
+  });
+  return { settings: missing.length === 0 ? settings : next, missing };
+}
+
 /** The secret names whose values `materializeMcpServerSecrets` needs. */
 export function mcpServerSecretNames(settings: ServerSettings): ReadonlyArray<string> {
   const names: string[] = [];

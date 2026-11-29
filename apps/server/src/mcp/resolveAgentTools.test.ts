@@ -90,4 +90,21 @@ describe("listAgentTools", () => {
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
   });
+
+  it("includes skills a provider only scans in the thread's folder", () => {
+    const claudeInFolder = {
+      ...provider(claude, []),
+      workspaceSnapshots: [{ cwd: "/work", skills: [skill("lint")] }],
+    } as unknown as ServerProvider;
+    const listed = (cwd: string | undefined) =>
+      listAgentTools({
+        settings,
+        projectId: null,
+        overrides: undefined,
+        providers: [claudeInFolder],
+        cwd,
+      }).skills.map((row) => row.name);
+    expect(listed("/work")).toEqual(["lint"]);
+    expect(listed("/elsewhere")).toEqual([]);
+  });
 });

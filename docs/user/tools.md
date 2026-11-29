@@ -30,8 +30,9 @@ Every `env` and `headers` value counts as a secret. When the file loads, T3 Code
 environment's secret store and rewrites the entry in its own form, with the value left empty and
 `"valueRedacted": true`. Keep that line to keep the secret, or write a new value over it to replace
 it. If the secret store can't take a value, it stays in the file, the server log says so, and the
-next load tries again. Set `"enabled": false` on a server to switch it off without removing it. The name `t3-code` is
-taken by T3 Code's own server.
+next load tries again. Secrets are stored under the server's name, so after renaming a server its
+secret values show as empty again; write them in once more. Set `"enabled": false` on a server to
+switch it off without removing it. The name `t3-code` is taken by T3 Code's own server.
 
 These servers come on top of the ones each agent loads from its own config, which T3 Code never
 edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
