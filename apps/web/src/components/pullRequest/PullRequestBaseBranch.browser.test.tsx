@@ -30,9 +30,12 @@ it("groups the commits-behind count in the app language, not the browser's", asy
       await whenLocaleReady();
     });
   };
+  // Pick an app language whose grouping differs from the browser's, so the browser locale cannot pass.
+  const [language, expected] =
+    new Intl.NumberFormat().format(1234) === "1.234" ? ["en", "1,234"] : ["de", "1.234"];
   try {
     startI18n();
-    await setLanguage("de");
+    await setLanguage(language);
     await using screen = await render(
       <I18nProvider>
         <PullRequestBaseBranch
@@ -44,11 +47,11 @@ it("groups the commits-behind count in the app language, not the browser's", asy
         />
       </I18nProvider>,
     );
-    const count = () =>
-      /liegt (\S+) Commits/.exec(
-        screen.container.querySelector("button")?.getAttribute("aria-label") ?? "",
-      )?.[1];
-    await vi.waitFor(() => expect(count()).toBe("1.234"));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("button")?.getAttribute("aria-label")).toContain(
+        expected,
+      ),
+    );
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
