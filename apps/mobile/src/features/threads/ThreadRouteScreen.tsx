@@ -392,7 +392,7 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
   const gitState = useSelectedThreadGitState();
@@ -1028,6 +1028,10 @@ function ThreadRouteContent(
     );
   }
 
+  const preparingWorktree =
+    selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
+    selectedThread.runtime?.status === "preparing" ||
+    awaitingBootstrapTurn;
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
@@ -1056,7 +1060,7 @@ function ThreadRouteContent(
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
-              cwd={selectedThreadCwd}
+              cwd={preparingWorktree ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
