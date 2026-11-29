@@ -104,6 +104,11 @@ export function useSlackConversation(
   const readingNewer = useRef(false);
   const handledLiveTs = useRef<SlackTs | null>(null);
   const wantedLiveTs = useRef<SlackTs | null>(null);
+  // Pages arrive newest first: a failed read must resume at its own `after`, not the merged newest.
+  const pendingRead = useRef<{
+    readonly after: SlackTs;
+    readonly cursor: string | undefined;
+  } | null>(null);
   const fetchNewer = useStableCallback(async () => {
     if (readingNewer.current || conversation === null) return;
     if (newestTs === undefined) {
@@ -112,13 +117,15 @@ export function useSlackConversation(
     }
     readingNewer.current = true;
     const readLoop = async () => {
-      let after = newestTs;
+      const resume = pendingRead.current;
+      let after = resume?.after ?? newestTs;
       let known = messages;
       let target = wantedLiveTs.current;
-      let cursor: string | undefined;
+      let cursor = resume?.cursor;
       for (;;) {
         let pages = 0;
         do {
+          pendingRead.current = { after, cursor };
           const result = await runRead({
             environmentId,
             input: {
@@ -140,6 +147,7 @@ export function useSlackConversation(
           pages += 1;
         } while (cursor !== undefined && pages < SLACK_NEWER_MAX_PAGES);
         if (cursor !== undefined) continue;
+        pendingRead.current = null;
         if (target !== null) {
           handledLiveTs.current = target;
           if (wantedLiveTs.current === target) wantedLiveTs.current = null;

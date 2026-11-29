@@ -676,3 +676,31 @@ it("retries a failed Activity read for the same row when the window refocuses", 
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(state.read).toHaveBeenCalledTimes(2);
 });
+
+it("resumes a newer read at its failed page when the window refocuses, leaving no gap", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi
+    .fn()
+    .mockResolvedValueOnce(
+      AsyncResult.success(conversation({ messages: [message(6)], nextCursor: "n1" })),
+    )
+    .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("offline"))))
+    .mockResolvedValueOnce(AsyncResult.success(conversation({ messages: [message(5)] })));
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ts: ts(6) })]));
+  await expect.element(screen.getByText("Message 6")).toBeVisible();
+  await act(() => Promise.resolve());
+  expect(state.read).toHaveBeenCalledTimes(2);
+
+  await act(() => window.dispatchEvent(new Event("focus")));
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  expect(state.read).toHaveBeenCalledTimes(3);
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4), cursor: "n1" },
+  });
+  expect(messageTexts(screen.container).slice(-3)).toEqual(["Message 4", "Message 5", "Message 6"]);
+});
