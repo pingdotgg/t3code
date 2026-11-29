@@ -514,6 +514,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       instanceId,
       driverKind: DRIVER_KIND,
       sharedSkillsDirectory: path.join(configDir, "skills"),
+      nativeSessionHome: configDir,
       continuationIdentity: {
         ...fallbackContinuationIdentity,
         continuationKey: continuationGroupKey,

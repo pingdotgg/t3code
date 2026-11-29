@@ -51,6 +51,7 @@ export interface ProviderInstance {
   readonly enabled: boolean;
   /** Resolved profile skill root eligible for the environment skills library. */
   readonly sharedSkillsDirectory?: string;
+  readonly nativeSessionHome?: string;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,

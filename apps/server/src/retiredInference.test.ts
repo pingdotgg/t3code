@@ -8,6 +8,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Stream from "effect/Stream";
+
+import * as Sqlite from "./persistence/Sqlite.ts";
+import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 
 import * as ServerConfig from "./config.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
@@ -56,7 +60,15 @@ const retiredInferenceSecretNames = [
   "traex-consumer-route",
 ];
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+const emptyRegistry = Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+  getInstance: () => Effect.die("No routed homes to resolve"),
+  listInstances: Effect.succeed([]),
+  listUnavailable: Effect.succeed([]),
+  streamChanges: Stream.empty,
+  subscribeChanges: Effect.die("No routed homes to watch"),
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Sqlite.layerMemory, emptyRegistry))(
   "retired inference leftovers",
   (it) => {
     it.effect("removes the proxy directory and its stored secrets", () =>

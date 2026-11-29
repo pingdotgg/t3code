@@ -3,8 +3,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import * as ServerConfig from "./config.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ServerConfig from "./config.ts";
+import { adoptSessions } from "./retiredInferenceSessions.ts";
 
 // Secret-store entries the built-in proxy wrote. Nothing reads them any more.
 const retiredInferenceSecretNames = [
@@ -43,4 +44,4 @@ const removeSecrets = Effect.gen(function* () {
 );
 
 // Each part is best effort on its own, so a stuck directory cannot leave keys stored.
-export const retire = Effect.andThen(removeDirectory, removeSecrets);
+export const retire = Effect.andThen(Effect.andThen(removeDirectory, removeSecrets), adoptSessions);

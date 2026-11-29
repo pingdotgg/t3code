@@ -53,7 +53,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it.effect("uses inherited CLAUDE_CONFIG_DIR when homePath is empty", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const inherited = path.resolve("/tmp/claude-inherited");
+        const fs = yield* FileSystem.FileSystem;
+        const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const inherited = path.join(parent, "claude-inherited");
         const environment = { CLAUDE_CONFIG_DIR: inherited };
 
         expect(yield* resolveClaudeHomePath({ homePath: "" }, environment)).toBe(inherited);
@@ -77,6 +79,11 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const link = path.join(root, ".claude-second-account");
         yield* fileSystem.makeDirectory(target);
         yield* fileSystem.symlink(target, link);
+
+        const newHome = path.join(link, "new", "profile");
+        const keyBeforeCreate = yield* makeClaudeContinuationGroupKey({ homePath: newHome });
+        yield* fileSystem.makeDirectory(newHome, { recursive: true });
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: newHome })).toBe(keyBeforeCreate);
 
         const direct = yield* makeClaudeContinuationGroupKey({ homePath: target });
         expect(yield* makeClaudeContinuationGroupKey({ homePath: link })).toBe(direct);

@@ -1,0 +1,203 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "./config.ts";
+import * as Sqlite from "./persistence/Sqlite.ts";
+import { makeClaudeContinuationGroupKey } from "./provider/Drivers/ClaudeHome.ts";
+import * as Registry from "./provider/ProviderInstanceRegistry.ts";
+import { adoptSessions } from "./retiredInferenceSessions.ts";
+
+const claude = ProviderInstanceId.make("claudeAgent");
+const driverKind = ProviderDriverKind.make("claudeAgent");
+const retiredInferenceInstance = "inference_claudeAgent_0123456789abcdef";
+const id = (n: number) => `8ae0fc8b-42f4-47b8-9e5f-${String(n).padStart(12, "0")}`;
+
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const sql = yield* SqlClient.SqlClient;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const stateDir = yield* fs.makeTempDirectoryScoped();
+  const retiredInferenceRoot = path.join(stateDir, "providers", "inference");
+  const destination = path.join(stateDir, "native-claude");
+  const key = yield* makeClaudeContinuationGroupKey({ homePath: destination });
+  const registry = Registry.ProviderInstanceRegistry.of({
+    getInstance: (instanceId) => Effect.succeed(instanceId === claude ? instance : undefined),
+    listInstances: Effect.succeed([]),
+    listUnavailable: Effect.succeed([]),
+    streamChanges: Stream.empty,
+    subscribeChanges: Effect.die("unexpected subscription"),
+  });
+  const instance = {
+    instanceId: claude,
+    driverKind,
+    nativeSessionHome: destination,
+    continuationIdentity: { driverKind, continuationKey: key },
+    displayName: undefined,
+    enabled: true,
+    get snapshot(): never {
+      throw new Error("unexpected snapshot access");
+    },
+    get orchestrationAdapter(): never {
+      throw new Error("unexpected adapter access");
+    },
+    get textGeneration(): never {
+      throw new Error("unexpected text generation access");
+    },
+  };
+  const seed = Effect.fn(function* (
+    n: number,
+    { instanceId = claude as string, storedKey = true, project = "-repo" } = {},
+  ) {
+    const homePath = path.join(retiredInferenceRoot, instanceId);
+    const dir = path.join(homePath, "projects", project);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    const nativeId = id(n);
+    const file = path.join(dir, `${nativeId}.jsonl`);
+    yield* fs.writeFileString(file, `transcript ${n}`);
+    const oldKey = yield* makeClaudeContinuationGroupKey({ homePath });
+    const threadId = `thread-${n}`;
+    const payload = JSON.stringify({
+      id: `binding-${n}`,
+      appThreadId: threadId,
+      providerInstanceId: instanceId,
+      nativeThreadRef: { nativeId, driver: "claudeAgent" },
+      nativeMetadata: {
+        ...(storedKey ? { continuationKey: oldKey } : {}),
+        claudeAttachmentBudget: { bytesUsed: 1, pagesUsed: 0 },
+      },
+    });
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
+      provider_thread_id: `binding-${n}`,
+      thread_id: threadId,
+      driver: "claudeAgent",
+      provider_instance_id: instanceId,
+      provider: instanceId,
+      status: "idle",
+      updated_at: "2026-11-01T00:00:00Z",
+      payload_json: payload,
+    })}`;
+    yield* sql`INSERT INTO orchestration_events ${sql.insert({
+      application_event_version: 2,
+      event_id: `event-${n}`,
+      stream_id: threadId,
+      stream_version: 1,
+      aggregate_kind: "thread",
+      event_type: "provider-thread.updated",
+      occurred_at: "2026-11-01T00:00:00Z",
+      actor_kind: "system",
+      payload_json: payload,
+      metadata_json: JSON.stringify({ providerInstanceId: instanceId }),
+    })}`;
+    return { file, oldKey, to: path.join(destination, "projects", project, `${nativeId}.jsonl`) };
+  });
+  const stored = (n: number) => sql<{ instance: string; key: string | null; bytes: number }>`
+    SELECT provider_instance_id AS instance, json_extract(payload_json, '$.nativeMetadata.continuationKey') AS key,
+      json_extract(payload_json, '$.nativeMetadata.claudeAttachmentBudget.bytesUsed') AS bytes
+    FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = ${`binding-${n}`}
+    UNION ALL
+    SELECT json_extract(metadata_json, '$.providerInstanceId'), json_extract(payload_json, '$.nativeMetadata.continuationKey'),
+      json_extract(payload_json, '$.nativeMetadata.claudeAttachmentBudget.bytesUsed')
+    FROM orchestration_events WHERE event_id = ${`event-${n}`}
+  `;
+  return {
+    seed,
+    stored,
+    adopt: adoptSessions.pipe(
+      Effect.provideService(Registry.ProviderInstanceRegistry, registry),
+      Effect.provideService(ServerConfig.ServerConfig, { ...serverConfig, stateDir }),
+    ),
+    key,
+    destination,
+    retiredInferenceRoot,
+  };
+});
+
+it.layer(
+  Layer.mergeAll(
+    Sqlite.layerMemory,
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-native-adopt-" }),
+  ).pipe(Layer.provideMerge(NodeServices.layer)),
+)("retired routed Claude sessions", (it) => {
+  it.effect(
+    "moves only direct session transcripts, updates keyed and keyless rows and retained events, and reruns without changes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { seed, adopt, destination, stored } = yield* fixture;
+        const keyed = yield* seed(1);
+        const keyless = yield* seed(2, { storedKey: false });
+        const route = yield* seed(3, { instanceId: retiredInferenceInstance });
+        const config = path.join(path.dirname(keyed.file), "settings.json");
+        yield* fs.writeFileString(config, "{}");
+        yield* adopt;
+        const key = yield* makeClaudeContinuationGroupKey({ homePath: destination });
+        for (const [i, candidate] of [keyed, keyless, route].entries()) {
+          assert.isFalse(yield* fs.exists(candidate.file));
+          assert.equal(yield* fs.readFileString(candidate.to), `transcript ${i + 1}`);
+          assert.deepEqual(
+            yield* stored(i + 1),
+            Array.from({ length: 2 }, () => ({ instance: claude, key, bytes: 1 })),
+          );
+        }
+        assert.isTrue(yield* fs.exists(config));
+        const before = yield* fs.stat(keyed.to);
+        yield* adopt;
+        assert.deepEqual(
+          yield* fs.stat(keyed.to).pipe(Effect.map((stat) => stat.mtime)),
+          before.mtime,
+        );
+      }),
+  );
+
+  it.effect(
+    "preserves collisions, leaves Codex in place, and keeps going after a failed file",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { seed, adopt, stored, retiredInferenceRoot } = yield* fixture;
+        const collision = yield* seed(11);
+        const failure = yield* seed(12, { project: "-broken" });
+        const adoptable = yield* seed(13);
+        const codex = path.join(retiredInferenceRoot, "codex", "sessions", "2026", "11", "01");
+        yield* fs.makeDirectory(codex, { recursive: true });
+        yield* fs.writeFileString(path.join(codex, `rollout-${id(5)}.jsonl`), "codex rollout");
+        yield* fs.makeDirectory(path.dirname(collision.to), { recursive: true });
+        yield* fs.writeFileString(collision.to, "existing destination");
+        yield* fs.writeFileString(path.dirname(failure.to), "cannot create directory here");
+        yield* adopt;
+        assert.equal(yield* fs.readFileString(collision.to), "existing destination");
+        for (const [n, candidate] of [
+          [11, collision],
+          [12, failure],
+        ] as const) {
+          assert.equal(yield* fs.readFileString(candidate.file), `transcript ${n}`);
+          assert.deepEqual(
+            (yield* stored(n)).map((row) => row.key),
+            [candidate.oldKey, candidate.oldKey],
+          );
+        }
+        assert.isFalse(yield* fs.exists(adoptable.file));
+        assert.isTrue(yield* fs.exists(path.join(codex, `rollout-${id(5)}.jsonl`)));
+      }),
+  );
+
+  it.effect("does not create folders on a state directory with no routed sessions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { adopt, destination, retiredInferenceRoot } = yield* fixture;
+      yield* adopt;
+      assert.isFalse(yield* fs.exists(destination));
+      assert.isFalse(yield* fs.exists(retiredInferenceRoot));
+    }),
+  );
+});
