@@ -61,6 +61,8 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  // SCP treats a raw URL query or fragment as part of the host or repository path.
+  if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
   // Azure's transports use different hosts and put the repository marker in
   // different positions; changing only the scheme produces an invalid clone URL.
   if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "ssh.dev.azure.com") {
@@ -89,6 +91,14 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   }
 }
 
+/**
+ * Git sends SCP paths verbatim, so a `?` starts a pasted query only in the last segment or
+ * before a `key=`, as in `repo.git?ref=feature/main`.
+ */
+export function withoutScpQuery(path: string): string {
+  return path.replace(/\?(?:[^/]*\/*|[^/=]*=.*)$/, "");
+}
+
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
@@ -100,7 +110,7 @@ const WINDOWS_DEVICE_NAME =
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = parsed.path.split(parsed.scp ? "?" : /[?#]/, 1)[0]!;
+  let repositoryPath = parsed.scp ? withoutScpQuery(parsed.path) : parsed.path.split(/[?#]/, 1)[0]!;
   try {
     if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
   } catch {
