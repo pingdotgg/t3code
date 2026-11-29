@@ -98,6 +98,13 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
+  /**
+   * The host's 1-minute run-queue load average, comparable to `cpuCount`. Null where it does not
+   * describe this server's CPUs (Windows, a CPU quota or pinning). Absent from older servers.
+   */
+  loadAverage: Schema.optionalKey(
+    Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

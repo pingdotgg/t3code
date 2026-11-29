@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -289,6 +290,65 @@ it.effect("starts the chat on the least busy linked machine with the task's repo
       },
     ]);
   }),
+);
+
+/** Fires one after another through one service, as a task schedule would. */
+const fires = (count: number) =>
+  Effect.gen(function* () {
+    const { launchElsewhere } = yield* ScheduledTaskPlacement.ScheduledTaskPlacement;
+    return yield* Effect.forEach(
+      Array.from({ length: count }, (_, index) => index),
+      (index) =>
+        launchElsewhere({
+          task,
+          prompt: task.prompt,
+          fireKey: `auto-dead-code:${index}:scheduled`,
+        }),
+    );
+  });
+
+it.effect("spreads a burst of fires over equal machines, counting the ones that ran here", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<
+      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
+    >([]);
+    const placed = yield* fires(6).pipe(
+      Effect.provide(
+        placement({
+          here: load(0.1, 100),
+          peers: [{ environmentId: "box-2", resources: load(0.1, 100) }],
+          calls,
+        }),
+      ),
+    );
+    assert.equal(placed.filter(Option.isNone).length, 3);
+    assert.equal(placed.filter(Option.isSome).length, 3);
+  }),
+);
+
+it.effect("stops counting a fire against its machine after a minute", () =>
+  Effect.gen(function* () {
+    const { launchElsewhere } = yield* ScheduledTaskPlacement.ScheduledTaskPlacement;
+    const fire = (index: number) =>
+      launchElsewhere({ task, prompt: task.prompt, fireKey: `auto-dead-code:${index}:scheduled` });
+    // Equal machines tie, and a tie runs here.
+    assert.isTrue(Option.isNone(yield* fire(0)));
+    yield* TestClock.adjust("59 seconds");
+    assert.isTrue(Option.isSome(yield* fire(1)));
+    yield* TestClock.adjust("2 seconds");
+    // The first fire has aged out; the second still counts against box-2.
+    assert.isTrue(Option.isNone(yield* fire(2)));
+  }).pipe(
+    Effect.provide(
+      placement({
+        here: load(0.1, 100),
+        peers: [{ environmentId: "box-2", resources: load(0.1, 100) }],
+        calls: Ref.makeUnsafe<
+          ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
+        >([]),
+      }),
+    ),
+  ),
 );
 
 it.effect("runs here when this server is the least busy", () =>

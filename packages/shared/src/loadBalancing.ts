@@ -1,5 +1,16 @@
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
 
+/**
+ * Cores a host can still give a new chat. The load average spans a minute, which fits agent
+ * bursts and chats that live for hours; one 200 ms utilization sample does not. A peer that
+ * predates `loadAverage`, or whose load is not its own, falls back to utilization.
+ */
+function freeCores(resources: HostResourcesSnapshot, cpuUtilization: number): number {
+  return resources.loadAverage === undefined || resources.loadAverage === null
+    ? resources.cpuCount * (1 - cpuUtilization)
+    : Math.max(0, resources.cpuCount - resources.loadAverage);
+}
+
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(
   candidates: ReadonlyArray<{
@@ -8,12 +19,15 @@ export function chooseLoadBalancedEnvironment(
     /** Client receipt time avoids comparing clocks on different machines. */
     receivedAt?: number;
     weight: number;
+    // Not `pending`: the web hook's candidates already carry a boolean of that name.
+    /** Chats placed here recently, which the reading cannot show yet; each takes one core. */
+    pendingChats?: number;
   }>,
   now: number,
 ): string | null {
   let selected: string | null = null;
   let bestScore = 0;
-  for (const { environmentId, resources, receivedAt, weight } of candidates) {
+  for (const { environmentId, resources, receivedAt, weight, pendingChats = 0 } of candidates) {
     const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
     if (
       !resources ||
@@ -30,7 +44,8 @@ export function chooseLoadBalancedEnvironment(
     }
     const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
     if (memoryAvailable <= 0.05) continue;
-    const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
+    const free = Math.max(0, freeCores(resources, resources.cpuUtilization) - pendingChats);
+    const score = weight * free * memoryAvailable;
     if (score > bestScore) {
       selected = environmentId;
       bestScore = score;

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - pressure stall information is read from /proc.
 /**
- * Local-first admission: whether a bun shim job runs on this host instead of in a copy. A job stays
+ * Local-first admission: whether a bun shim or `light` job runs on this host instead of in a copy. A job stays
  * local while the host's Linux pressure stall information (PSI) is under every ceiling and the
  * per-minute budget has room, and goes to a copy otherwise.
  *

@@ -17,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
@@ -36,6 +37,8 @@ import * as HostResources from "../resourceTelemetry/HostResources.ts";
 /** A linked machine that does not answer by then is left out of this fire. */
 const PROBE_TIMEOUT = Duration.seconds(15);
 const LAUNCH_TIMEOUT = Duration.minutes(1);
+/** How long a fire counts against the machine it went to: its load takes about this long to show. */
+const PENDING_WINDOW_MS = Duration.toMillis(Duration.seconds(60));
 
 /**
  * Whether a failed launch may still have started the chat there. Transport trouble and server
@@ -84,6 +87,10 @@ const make = Effect.gen(function* () {
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+  // Where recent fires went, this machine included, so a burst spreads before any load shows.
+  const placements = yield* Ref.make<
+    ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly at: number }>
+  >([]);
 
   // The task's own modes travel as the call's limits, so the machine there holds the chat to them.
   const call = <S extends Schema.Decoder<unknown>>(
@@ -222,19 +229,31 @@ const make = Effect.gen(function* () {
       const offers = offered.filter((offer) => offer !== undefined);
       // Every reading was taken during this fire, so all count as fresh.
       const now = yield* Clock.currentTimeMillis;
-      const chosen = chooseLoadBalancedEnvironment(
-        [
-          { environmentId: hereId, resources: here, receivedAt: now, weight: 1 },
-          ...offers.map((offer) => ({
-            environmentId: offer.link.environmentId,
-            resources: offer.resources,
-            receivedAt: now,
-            weight: 1,
-          })),
-        ],
-        now,
-      );
-      return offers.find((candidate) => candidate.link.environmentId === chosen);
+      // Choosing and recording are one step, so fires that probed together do not all pick one machine.
+      const offer = yield* Ref.modify(placements, (earlier) => {
+        const recent = earlier.filter((placed) => now - placed.at < PENDING_WINDOW_MS);
+        const candidate = (environmentId: EnvironmentId, resources: typeof here) => ({
+          environmentId,
+          resources,
+          receivedAt: now,
+          weight: 1,
+          pendingChats: recent.filter((placed) => placed.environmentId === environmentId).length,
+        });
+        const winner = chooseLoadBalancedEnvironment(
+          [
+            candidate(hereId, here),
+            ...offers.map((offer) => candidate(offer.link.environmentId, offer.resources)),
+          ],
+          now,
+        );
+        // No offer chosen means the fire runs here.
+        const chosen = offers.find((candidate) => candidate.link.environmentId === winner);
+        return [
+          chosen,
+          [...recent, { environmentId: chosen?.link.environmentId ?? hereId, at: now }],
+        ];
+      });
+      return offer;
     },
     (effect, task) =>
       effect.pipe(

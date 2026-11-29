@@ -217,6 +217,45 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect("reports the 1-minute load average when the server owns the whole host", () =>
+    Effect.gen(function* () {
+      setup();
+      host.load = 3.5;
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.loadAverage, 3.5);
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
+  it.effect("reports no load average under a CPU quota, whose host-wide load is not its own", () =>
+    Effect.gen(function* () {
+      setup();
+      host.load = 3.5;
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.loadAverage, null);
+    }).pipe(
+      Effect.provide(linuxHost({ ...unlimitedCgroup, [`${cgroup}/cpu.max`]: ["200000 100000\n"] })),
+    ),
+  );
+
+  it.effect("reports no load average when the server is pinned to some CPUs", () =>
+    Effect.gen(function* () {
+      setup();
+      host.load = 3.5;
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.loadAverage, null);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/status": ["Name:\tnode\nCpus_allowed_list:\t4\n"],
+        }),
+      ),
+    ),
+  );
+
   it.effect("keeps host memory when the cgroup's memory.current is unreadable", () =>
     Effect.gen(function* () {
       setup();
@@ -688,5 +727,33 @@ describe("HostResources pressure on macOS", () => {
       yield* hostResources.readPressure;
       expect((yield* hostResources.readPressure).cpu).toBe("severe");
     }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+  );
+});
+
+describe("HostResources on Windows", () => {
+  it.effect("reports no load average, which os.loadavg() fakes as zero there", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.loadAverage, null);
+    }).pipe(
+      Effect.provide(
+        HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NativeTelemetryClient.layerTest(),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              FileSystem.layerNoop({}),
+              layerConfig,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 });

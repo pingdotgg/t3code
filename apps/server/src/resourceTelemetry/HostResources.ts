@@ -572,10 +572,14 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const disk = yield* diskSpace;
+    // The load average is host-wide, so it says nothing of a server limited to part of the host.
+    const pinned = allowedCpus !== null && allowedCpus.size !== NodeOS.cpus().length;
+    const loadAverage = platform === "win32" || cpuMax || pinned ? null : NodeOS.loadavg()[0]!;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
+      loadAverage,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,

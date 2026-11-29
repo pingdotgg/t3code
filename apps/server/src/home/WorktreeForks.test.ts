@@ -1497,12 +1497,15 @@ it.effect("a copy E2B refuses for want of room is retried instead of refused", (
 
 const localFirst = { cpuBelow: 30, ioBelow: 10, memoryBelow: 5, maxPerMinute: 2 };
 
-/** A call from the bun shim, which is the only caller that is local-first. */
-const shimRequest = (root: string, overrides: Partial<ForkExecRequest> = {}) =>
+/** A call from a named caller; the bun shim and `light` are the local-first ones. */
+const callerRequest = (root: string, caller: string, overrides: Partial<ForkExecRequest> = {}) =>
   request(root, {
     ...overrides,
-    environment: { ...request(root).environment, T3CODE_FORK_CALLER: "bun-shim" },
+    environment: { ...request(root).environment, T3CODE_FORK_CALLER: caller },
   });
+
+const shimRequest = (root: string, overrides: Partial<ForkExecRequest> = {}) =>
+  callerRequest(root, "bun-shim", overrides);
 
 it.effect("a shim job stays local while the host is under every pressure ceiling", () => {
   const { root, fake, layer, start, pressure } = setup({ localFirst });
@@ -1565,6 +1568,34 @@ it.effect("only the bun shim without a named platform is local-first", () => {
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("a light job is kept local under low pressure and copied under high pressure", () => {
+  const { root, fake, layer, start, pressure } = setup({
+    localFirst: { ...localFirst, maxPerMinute: 100 },
+  });
+  return Effect.gen(function* () {
+    const forks = yield* start;
+    const light = () => forks.exec(callerRequest(root, "light"), watcher().observer);
+    pressure.reading = { cpu: 5, io: 1, memory: 1 };
+    expect(yield* light()).toEqual({ _tag: "Local" });
+    expect(fake.calls).toEqual([]);
+    pressure.reading = { cpu: 60, io: 1, memory: 1 };
+    expect(yield* light()).toMatchObject({ _tag: "Exited" });
+    expect(fake.calls.filter((call) => call.op === "create")).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("an unknown caller is copied even when the host is calm", () => {
+  const { root, fake, layer, start, pressure } = setup({ localFirst });
+  return Effect.gen(function* () {
+    pressure.reading = { cpu: 0, io: 0, memory: 0 };
+    const forks = yield* start;
+    expect(
+      yield* forks.exec(callerRequest(root, "from-the-future"), watcher().observer),
+    ).toMatchObject({ _tag: "Exited" });
+    expect(fake.calls.filter((call) => call.op === "create")).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("a shim job goes to a copy when the host's pressure cannot be read", () => {
   const { root, fake, layer, start, pressure } = setup({ localFirst });
   return Effect.gen(function* () {
@@ -1578,7 +1609,7 @@ it.effect("a shim job goes to a copy when the host's pressure cannot be read", (
 });
 
 it.effect(
-  "a job waiting for E2B room gives up after a minute for the bun shim, half an hour otherwise",
+  "a job waiting for E2B room gives up after a minute for the bun shim and light callers, half an hour otherwise",
   () => {
     const { root, e2bFake, layer, start } = setup({ e2b: true, e2bRoom: 3 });
     return Effect.gen(function* () {
@@ -1589,13 +1620,15 @@ it.effect(
         _tag: "NotStarted",
         message: "E2B has no room for another copy right now.",
       };
-      const counted = e2bFake.next("count");
-      const shim = yield* forks
-        .exec(shimRequest(root, { platform: "e2b" }), watcher().observer)
-        .pipe(Effect.forkChild);
-      yield* Effect.promise(() => counted);
-      yield* TestClock.adjust("60 seconds");
-      expect(yield* Fiber.join(shim)).toEqual(noRoom);
+      for (const caller of ["bun-shim", "light"]) {
+        const counted = e2bFake.next("count");
+        const quick = yield* forks
+          .exec(callerRequest(root, caller, { platform: "e2b" }), watcher().observer)
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => counted);
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Fiber.join(quick)).toEqual(noRoom);
+      }
 
       const recounted = e2bFake.next("count");
       const other = yield* forks
