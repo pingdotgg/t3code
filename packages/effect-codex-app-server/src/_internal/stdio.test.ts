@@ -149,6 +149,27 @@ describe("Codex App Server stderr decoding", () => {
         "win32",
       );
       assert.equal(tail, "指定されたパスが見つかりません。\r\n");
+      const withBom = Uint8Array.from([0xef, 0xbb, 0xbf, 0x82, 0xa0, 0x0a]);
+      assert.equal(yield* readTail([withBom], "win32"), "あ\n");
+      for (const prefix of [[0xef], [0xef, 0xbb], [0xef, 0x00, 0x82, 0xa0]]) {
+        const bytes = Uint8Array.from(prefix);
+        const expected = new TextDecoder("shift_jis").decode(bytes);
+        assert.equal(yield* readTail([bytes], "win32"), expected);
+        assert.equal(
+          yield* readTail(
+            Array.from(bytes, (byte) => Uint8Array.of(byte)),
+            "win32",
+          ),
+          expected,
+        );
+      }
+      assert.equal(
+        yield* readTail(
+          Array.from(withBom, (byte) => Uint8Array.of(byte)),
+          "win32",
+        ),
+        "あ\n",
+      );
     }),
   );
 

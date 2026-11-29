@@ -99,10 +99,10 @@ interface StderrLineState {
   fallbackTail: string;
 }
 
-const makeStderrLineState = (platform: NodeJS.Platform, ignoreBOM = true): StderrLineState => ({
-  utf8Decoder: new NodeUtil.TextDecoder("utf-8", { fatal: true, ignoreBOM }),
+const makeStderrLineState = (platform: NodeJS.Platform): StderrLineState => ({
+  utf8Decoder: new NodeUtil.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }),
   fallbackDecoder: new NodeUtil.TextDecoder(platform === "win32" ? "shift_jis" : "utf-8", {
-    ignoreBOM,
+    ignoreBOM: true,
   }),
   utf8Valid: true,
   utf8Tail: "",
@@ -131,11 +131,29 @@ export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
 ) {
   const platform = yield* HostProcess.Platform;
   // Stream each line through dual decoders so output is independent of chunk boundaries.
-  // Only the first line can start with the stream BOM.
-  const tail = yield* Ref.make({ text: "", line: makeStderrLineState(platform, false) });
+  // Strip the byte-order mark before either decoder can select a fallback.
+  const tail = yield* Ref.make({
+    text: "",
+    line: makeStderrLineState(platform),
+    bom: [] as number[] | null,
+  });
   const drain = yield* stderr.pipe(
     Stream.runForEach((chunk) =>
-      Ref.update(tail, ({ text, line }) => {
+      Ref.update(tail, ({ text, line, bom }) => {
+        if (bom !== null) {
+          let offset = 0;
+          const expected = [0xef, 0xbb, 0xbf];
+          while (offset < chunk.length && bom.length < 3) {
+            const byte = chunk[offset++]!;
+            bom.push(byte);
+            if (byte !== expected[bom.length - 1]) break;
+          }
+          const matches = bom.every((byte, index) => byte === expected[index]);
+          if (bom.length < 3 && matches) return { text, line, bom };
+          const prefix = bom.length === 3 && matches ? [] : bom;
+          chunk = Uint8Array.from([...prefix, ...chunk.subarray(offset)]);
+          bom = null;
+        }
         let start = 0;
         let currentLine = line;
         for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, start)) {
@@ -150,15 +168,17 @@ export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
         if (start < chunk.length) {
           feedStderrLine(currentLine, chunk.subarray(start), true);
         }
-        return { text, line: currentLine };
+        return { text, line: currentLine, bom };
       }),
     ),
     Effect.andThen(
-      Ref.update(tail, ({ text, line }) => {
+      Ref.update(tail, ({ text, line, bom }) => {
+        if (bom !== null) feedStderrLine(line, Uint8Array.from(bom), true);
         feedStderrLine(line, new Uint8Array(0), false);
         return {
           text: appendStderrTail(text, line.utf8Valid ? line.utf8Tail : line.fallbackTail),
           line: makeStderrLineState(platform),
+          bom: null,
         };
       }),
     ),
