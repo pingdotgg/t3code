@@ -458,7 +458,17 @@ const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Sche
 
 const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
-function retireProviderConfig(raw: unknown) {
+type RetiredCliHomePath = (driver: "codex" | "claude", instanceId: string) => string;
+
+// The retired CLI account mode ran each instance in its own home under the state directory.
+const retiredCliHomePath =
+  (path: Path.Path, stateDir: string): RetiredCliHomePath =>
+  (driver, instanceId) =>
+    path.join(stateDir, "providers", driver, instanceId, "cli");
+
+const isSet = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+
+function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePath) {
   const secretNames: string[] = [];
   if (!isSettingsRecord(raw) || !isSettingsRecord(raw.providerInstances)) {
     return { settings: raw, secretNames, retiredCliConfig: false };
@@ -495,7 +505,16 @@ function retireProviderConfig(raw: unknown) {
     if (retiredInferenceConfig) {
       for (const key of keys) if (key.startsWith("inference")) delete nativeConfig[key];
     }
-    if (retiredCliMode) delete nativeConfig.setupMode;
+    if (retiredCliMode) {
+      delete nativeConfig.setupMode;
+      if (instance.driver === "codex") {
+        if (!isSet(nativeConfig.shadowHomePath)) {
+          nativeConfig.shadowHomePath = retiredCliHomePath("codex", id);
+        }
+      } else if (!isSet(nativeConfig.homePath)) {
+        nativeConfig.homePath = retiredCliHomePath("claude", id);
+      }
+    }
     if (retiredCliProfile) delete nativeConfig.shareProfile;
     // Current routing kept the native settings. Older materialized routes did not record a mode.
     if (retiredInferenceMode) {
@@ -531,12 +550,15 @@ const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServ
  * database, no write, no legacy migration. A missing or unreadable file reads as the defaults.
  */
 export const readServerSettingsFromDisk = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
   return managed.applyLocks(
-    Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
+    Option.isNone(raw)
+      ? managed.defaults
+      : decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir)).settings,
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 const LegacyProviderSettingsJson = fromLenientJson(
@@ -557,9 +579,12 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 function decodeSettingsFile(
   raw: string,
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
+  retiredCliHomePath: RetiredCliHomePath,
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const retiredInference = Exit.isSuccess(parsed) ? retireProviderConfig(parsed.value) : undefined;
+  const retiredInference = Exit.isSuccess(parsed)
+    ? retireProviderConfig(parsed.value, retiredCliHomePath)
+    : undefined;
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(managed.withDefaults(retiredInference?.settings));
@@ -860,7 +885,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -985,7 +1010,11 @@ const make = Effect.gen(function* () {
     let parseFailure = Option.none<unknown>();
 
     if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
+      const file = decodeSettingsFile(
+        yield* readRawConfig,
+        managed,
+        retiredCliHomePath(pathService, stateDir),
+      );
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         hasRetiredPoolKeys =

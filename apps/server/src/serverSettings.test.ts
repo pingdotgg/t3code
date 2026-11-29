@@ -328,17 +328,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
   it.effect("rewrites retired CLI account settings once without changing clean bytes", () =>
     Effect.gen(function* () {
-      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const retiredCliConfig = { setupMode: "cli" };
       const retiredCliProfile = { shareProfile: false };
       const providerInstances = {
         codex_work: {
           driver: "codex",
-          config: { homePath: "/native/codex", launchArgs: "--native" },
+          config: {
+            homePath: "/native/codex",
+            launchArgs: "--native",
+            shadowHomePath: path.join(stateDir, "providers", "codex", "codex_work", "cli"),
+          },
+        },
+        codex_shadow: {
+          driver: "codex",
+          config: { shadowHomePath: "/native/codex-accounts/work" },
+        },
+        codex_second: {
+          driver: "codex",
+          config: {
+            binaryPath: "/native/bin/codex",
+            shadowHomePath: path.join(stateDir, "providers", "codex", "codex_second", "cli"),
+          },
         },
         claude_work: { driver: "claudeAgent", config: { homePath: "/native/claude" } },
+        claude_second: {
+          driver: "claudeAgent",
+          config: {
+            binaryPath: "/native/bin/claude",
+            homePath: path.join(stateDir, "providers", "claude", "claude_second", "cli"),
+          },
+        },
         claude_other: { driver: "claudeAgent", config: { binaryPath: "/native/bin/claude" } },
       };
       yield* fs.writeFileString(
@@ -350,6 +373,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               ...providerInstances.codex_work,
               config: { ...providerInstances.codex_work.config, ...retiredCliConfig },
             },
+            codex_shadow: {
+              driver: "codex",
+              config: { shadowHomePath: "/native/codex-accounts/work", ...retiredCliConfig },
+            },
+            codex_second: {
+              driver: "codex",
+              config: { binaryPath: "/native/bin/codex", ...retiredCliConfig },
+            },
             claude_work: {
               ...providerInstances.claude_work,
               config: {
@@ -357,6 +388,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
                 ...retiredCliConfig,
                 ...retiredCliProfile,
               },
+            },
+            claude_second: {
+              driver: "claudeAgent",
+              config: { binaryPath: "/native/bin/claude", ...retiredCliConfig },
             },
             claude_other: {
               ...providerInstances.claude_other,
