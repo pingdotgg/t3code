@@ -76,9 +76,17 @@ export function projectScopeMenuGroups(
   groups: readonly SidebarProjectSnapshot[],
   search: Pick<SettingsScopeSearch, "machine">,
 ) {
+  // LILBOT-HOOK: hide-bot-projects
+  const visible = groups.filter(
+    (group) =>
+      !(
+        group.memberProjects.length > 0 &&
+        group.memberProjects.every((member) => member.id.startsWith("project:bot:"))
+      ),
+  );
   const { machine } = search;
-  if (machine === undefined) return groups;
-  return groups.filter((group) =>
+  if (machine === undefined) return visible;
+  return visible.filter((group) =>
     group.memberProjects.some((member) => member.environmentId === machine),
   );
 }

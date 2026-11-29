@@ -299,11 +299,24 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   readonly archived: boolean;
 }
 
-/** The groups a project picker offers: archived groups left out, pinned ones first. */
+/** The groups a project picker offers: archived and synthetic bot groups left out, pinned ones first. */
 export function pickableProjectGroups<
-  TGroup extends { readonly pinned: boolean; readonly archived: boolean },
+  TGroup extends {
+    readonly pinned: boolean;
+    readonly archived: boolean;
+    readonly memberProjectRefs?: ReadonlyArray<{ readonly projectId: string }>;
+  },
 >(groups: ReadonlyArray<TGroup>): TGroup[] {
-  const open = groups.filter((group) => !group.archived);
+  // LILBOT-HOOK: hide-bot-projects -- synthetic project:bot:* workspaces belong to Bots, not project pickers
+  const open = groups.filter(
+    (group) =>
+      !group.archived &&
+      !(
+        group.memberProjectRefs !== undefined &&
+        group.memberProjectRefs.length > 0 &&
+        group.memberProjectRefs.every((ref) => ref.projectId.startsWith("project:bot:"))
+      ),
+  );
   return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
 }
 

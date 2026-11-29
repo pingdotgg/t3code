@@ -531,12 +531,18 @@ describe("project pins and archives", () => {
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
   });
 
-  it("offers pinned projects first and leaves archived ones out", () => {
+  it("offers pinned projects first and leaves archived and synthetic bot ones out", () => {
     const pickable = pickableProjectGroups([
       { key: "a", pinned: false, archived: false },
       { key: "b", pinned: true, archived: true },
       { key: "c", pinned: true, archived: false },
       { key: "d", pinned: false, archived: true },
+      {
+        key: "bot",
+        pinned: true,
+        archived: false,
+        memberProjectRefs: [{ projectId: "project:bot:chief-of-staff" }],
+      },
     ]);
     expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
   });

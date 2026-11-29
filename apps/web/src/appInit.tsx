@@ -170,6 +170,12 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
+    // BEGIN LILBOT-HOOK: hide-bot-projects
+    const isBotProject = project?.id.startsWith("project:bot:") === true;
+    const botDisplayName = isBotProject
+      ? project.title.replace(/^Bot:\s*/u, "").trim() || thread?.title || null
+      : null;
+    // END LILBOT-HOOK
     const title = resolveWindowTitle({
       appDisplayName: resolveServerBackedAppDisplayName({
         baseName: APP_BASE_NAME,
@@ -178,8 +184,10 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
+      // BEGIN LILBOT-HOOK: hide-bot-projects
+      projectTitle: isBotProject ? null : (project?.title ?? null),
+      threadTitle: isBotProject ? botDisplayName : (thread?.title ?? null),
+      // END LILBOT-HOOK
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
