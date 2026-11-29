@@ -390,7 +390,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         <Button
           label={gt("Dismiss without answering")}
           tone="text"
-          disabled={!props.canOperateThread || isResponding}
+          disabled={isResponding}
           onPress={() => void props.onDismiss()}
         />
       ) : null}

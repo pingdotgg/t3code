@@ -37,13 +37,7 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
-vi.mock("../../components/ui/Button", () => ({
-  Button: (props: { label: string; disabled?: boolean }) => (
-    <button type="button" disabled={props.disabled}>
-      {props.label}
-    </button>
-  ),
-}));
+vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
 vi.mock("./QuestionAttachments", () => ({ QuestionAttachments: () => null }));
 vi.mock("../files/FileMarkdownPreview", () => ({
   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
@@ -76,7 +70,7 @@ vi.mock("@react-navigation/native", () => ({
 
 import { PendingUserInputCard } from "./PendingUserInputCard";
 
-function setup(questionMarkdown: string, { canOperateThread = true, dismissible = false } = {}) {
+function setup(questionMarkdown: string) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.navigate = [];
   harness.openedUrls = [];
@@ -84,7 +78,6 @@ function setup(questionMarkdown: string, { canOperateThread = true, dismissible 
   const pendingUserInput = {
     requestId: "request-1" as RuntimeRequestId,
     responseCapability: "resumable",
-    dismissible,
     questions: [
       {
         id: "question-1",
@@ -103,7 +96,7 @@ function setup(questionMarkdown: string, { canOperateThread = true, dismissible 
         environmentId={"env-1" as EnvironmentId}
         threadId={"thread-1" as ThreadId}
         workspaceRoot="/repo"
-        canOperateThread={canOperateThread}
+        canOperateThread
         pendingUserInput={pendingUserInput}
         maxHeight={{ value: 600 } as never}
         cardProgress={{ value: 1, set: () => {} } as never}
@@ -128,11 +121,6 @@ function setup(questionMarkdown: string, { canOperateThread = true, dismissible 
       if (!link) throw new Error(`No link labelled ${label}`);
       await act(async () => link.click());
     },
-    button(label: string) {
-      return [...container.querySelectorAll("button")].find(
-        (button) => button.textContent === label,
-      );
-    },
     [Symbol.dispose]() {
       act(() => root.unmount());
     },
@@ -151,11 +139,4 @@ it("opens a workspace file link in a question in the thread's file viewer", asyn
       { environmentId: "env-1", threadId: "thread-1", path: ["docs", "probe.md"], line: "12" },
     ],
   ]);
-});
-
-it("a read-only connection cannot dismiss a question", () => {
-  using operable = setup("Ship it?", { dismissible: true });
-  expect(operable.button("Dismiss without answering")?.disabled).toBe(false);
-  using readOnly = setup("Ship it?", { dismissible: true, canOperateThread: false });
-  expect(readOnly.button("Dismiss without answering")?.disabled).toBe(true);
 });
