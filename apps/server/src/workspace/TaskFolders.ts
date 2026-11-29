@@ -1451,9 +1451,14 @@ const make = Effect.gen(function* () {
           !taskFolder.projectIsWorktree &&
           isWithinRoot(path, repositoryPath, taskFolder.projectRoot) &&
           repositoryPath !== taskFolder.projectRoot;
+        // The link can be the path itself or a folder above it.
+        const linkedTo = insideLinkedProject
+          ? yield* fileSystem.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
         const wasLinked =
-          insideLinkedProject &&
-          Option.isSome(yield* fileSystem.readLink(worktreePath).pipe(Effect.option));
+          linkedTo !== null &&
+          linkedTo ===
+            (yield* fileSystem.realPath(repositoryPath).pipe(Effect.orElseSucceed(() => null)));
         const opened = insideLinkedProject
           ? yield* openLinkedPath(
               taskFolder.projectRoot,
@@ -1497,7 +1502,22 @@ const make = Effect.gen(function* () {
             });
           }
         }).pipe(
-          Effect.onError(() => relink),
+          // Git keeps a worktree whose post-checkout hook failed; nothing records it, so it goes.
+          Effect.onError(() =>
+            occupied(worktreePath).pipe(
+              Effect.flatMap((left) =>
+                left
+                  ? removeCheckout(
+                      { repositoryPath, worktreePath },
+                      true,
+                      existing ? undefined : branch,
+                    )
+                  : Effect.void,
+              ),
+              Effect.ignoreCause({ log: true }),
+              Effect.andThen(relink),
+            ),
+          ),
           Effect.mapError(fail("add-repository", `Could not create the ${folder.name} worktree`)),
         );
         const updated: TaskFolder = {
