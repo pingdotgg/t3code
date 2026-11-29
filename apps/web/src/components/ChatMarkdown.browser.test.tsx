@@ -1323,6 +1323,19 @@ describe("ChatMarkdown copy", () => {
   );
 });
 
+describe("ChatMarkdown file chip folder labels", () => {
+  it.each([
+    ["[a](</tmp/one/a.ts >) and [b](</tmp/two/a.ts >)", ["a.ts · tmp/one", "a.ts · tmp/two"]],
+    ["[a](</tmp/one/a&percnt;.ts >) and [b](/tmp/two/a%25.ts%20)", ["a%.ts%20", "a%.ts"]],
+    ["[a](</tmp/one/a% b.ts >) and [b](/tmp/two/a%25%20b.ts%2520)", ["a%%20b.ts%20", "a% b.ts%20"]],
+  ])("labels %s as rendered", async (text, labels) => {
+    setup();
+    await using screen = await renderText(text);
+    const chips = [...screen.container.querySelectorAll(".chat-markdown-file-link")];
+    expect(chips.map((chip) => chip.textContent?.replace(/\s+/g, " ").trim())).toEqual(labels);
+  });
+});
+
 describe("ChatMarkdown file chip tooltips", () => {
   it("stays open while the pointer selects the path, then closes when it leaves", async () => {
     setup();
