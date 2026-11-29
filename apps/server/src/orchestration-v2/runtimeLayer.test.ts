@@ -4651,7 +4651,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // A thread watching a pull request, with a wake queued behind a running turn.
-  const queuedWatchWake = (prefix: string) =>
+  const queuedWatchWake = (prefix: string, mixed = false) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make(`${prefix}-auto-settle`);
@@ -4702,8 +4702,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         watch: { ...started, headSha: "merged", wakes: 1 },
         wake: {
           messageId: wakeMessageId,
-          text: "Update",
-          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7 merged" },
+          text: mixed ? "Old checks passed. New review." : "Update",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7 update" },
+          ...(mixed
+            ? {
+                remarks: {
+                  text: "New review.",
+                  outcome: "updated" as const,
+                  summary: "#7: new comments",
+                },
+              }
+            : {}),
         },
       });
       const before = yield* orchestrator.getThreadProjection(threadId);
@@ -4715,6 +4724,60 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.notEqual(wakeRun.queueHeld, true);
       return { threadId, activeRun, wakeRun };
     });
+
+  it.effect.each([false, true])(
+    "drops superseded checks before starting a queued wake (mixed: %s)",
+    (mixed) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { threadId, activeRun, wakeRun } = yield* queuedWatchWake(
+          `superseded-${mixed}`,
+          mixed,
+        );
+        const link = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0];
+        if (!link?.watch) return assert.fail("Missing watch");
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`new-head-${mixed}`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 7,
+          startedAt: link.watch.startedAt,
+          watch: { ...link.watch, headSha: "new-head" },
+        });
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:superseded-${mixed}`),
+          events: [
+            {
+              id: EventId.make(`superseded-completed-${mixed}`),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...activeRun, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`resume-superseded-${mixed}`),
+          threadId,
+        });
+        const ready = yield* orchestrator.getThreadProjection(threadId);
+        const run = ready.runs.find((run) => run.id === wakeRun.id);
+        if (mixed) {
+          assert.equal(run?.status, "starting");
+          assert.equal(
+            ready.messages.find((message) => message.id === wakeRun.userMessageId)?.text,
+            "New review.",
+          );
+        } else {
+          assert.equal(run?.status, "cancelled");
+        }
+      }),
+  );
 
   // regression: #29898 settle on merge cancelled a watch wake queued behind the finished run
   it.effect("automatic settlement refuses a held wake only within the queued-turn grace", () =>

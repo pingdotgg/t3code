@@ -1193,7 +1193,9 @@ function isStalePullRequestWatchStamp(
   }
   return (
     link.watch.startedAt !== stamp.watchStartedAt ||
-    (stamp.headSha !== null && link.watch.headSha !== stamp.headSha) ||
+    (stamp.remarks === undefined &&
+      stamp.headSha !== null &&
+      link.watch.headSha !== stamp.headSha) ||
     pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
   );
 }
@@ -1220,10 +1222,28 @@ function currentPullRequestWatchWake(
 ): OrchestrationV2ConversationMessage | undefined {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  if (message === undefined || stamps.length === 0) return undefined;
+  let changed = false;
+  const current = stamps.flatMap((stamp) => {
+    if (isStalePullRequestWatchStamp(projection, stamp)) {
+      changed = true;
+      return [];
+    }
+    if (stamp.remarks !== undefined && stamp.headSha !== null) {
+      const link = threadPullRequestsOf(projection.thread).find(
+        (candidate) =>
+          candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
+      );
+      if ((link?.watch ?? link?.endedWatch)?.headSha !== stamp.headSha) {
+        changed = true;
+        const { remarks, ...rest } = stamp;
+        return [{ ...rest, headSha: null, section: remarks }];
+      }
+    }
+    return [stamp];
+  });
   const [first, ...rest] = current;
-  if (first === undefined || rest.length === stamps.length - 1) return undefined;
+  if (first === undefined || !changed) return undefined;
   const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
   if (sections.length !== current.length) return undefined;
   const wake = combinePullRequestWatchWakes(
@@ -4355,7 +4375,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       const { others = [], wake, ...primary } = command;
       const entries = [
-        { ...primary, includesRemarks: wake?.includesRemarks },
+        { ...primary, includesRemarks: wake?.includesRemarks, remarks: wake?.remarks },
         ...others.map((other) => ({
           type: primary.type,
           commandId: primary.commandId,
@@ -4394,16 +4414,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The pull request watch ended or its thread settled while it was read.",
         });
       }
+      // A local push cleared the check answer while the host read was in flight.
+      // Leave the old-head observation unrecorded so the reactor reads the new head.
+      if (
+        wake &&
+        entries.some(
+          ({ entry, link }) =>
+            entry.watch !== null &&
+            entry.includesRemarks !== true &&
+            entry.checksPendingBefore !== undefined &&
+            link?.watch?.checksPending === undefined,
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The pull request head changed while its watch was read.",
+        });
+      }
       for (const { entry } of entries) {
-        const { includesRemarks: _, ...mutation } = entry;
+        const { includesRemarks: _, remarks: _remarks, ...mutation } = entry;
         yield* dispatchThreadMutation(mutation, events, effects);
       }
       if (wake === undefined || outdated[0]) return;
-      const { sections, ...wakeMessage } = wake;
+      const { sections, remarks: _remarks, ...wakeMessage } = wake;
       const stamps = entries.map(({ entry, key }, index) => ({
         ...key,
         watchStartedAt: entry.startedAt,
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
+        ...(entry.remarks === undefined ? {} : { remarks: entry.remarks }),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
           ? { section: sections[index] }

@@ -47,8 +47,10 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
+  authoredGitHubCommentUrl,
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  isGitHubCommentCommand,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -113,6 +115,11 @@ interface Wake {
   readonly text: string;
   readonly notification: OrchestrationV2Notification;
   readonly includesRemarks?: boolean;
+  readonly remarks?: {
+    readonly text: string;
+    readonly outcome: OrchestrationV2Notification["outcome"];
+    readonly summary: string;
+  };
 }
 
 /** A wake a pass holds back so each thread gets one for everything the pass found. */
@@ -314,6 +321,9 @@ export const make = Effect.gen(function* () {
     [...(agentEnds.get(target.thread.id)?.values() ?? [])].some(
       (named) => named === "any" || named.has(target.link.number),
     );
+  // Exact comment URLs distinguish this thread from other agents sharing a GitHub App.
+  const authoredComments = new Map<ThreadId, Set<string>>();
+  const commentWrites = new Map<ThreadId, Set<string>>();
   const threadTails = new Map<
     string,
     {
@@ -511,10 +521,12 @@ export const make = Effect.gen(function* () {
         ...checksPendingBeforeOf(item.target),
         ...(item.endedWatch === undefined ? {} : { endedWatch: item.endedWatch }),
         ...(item.wake.includesRemarks === true ? { includesRemarks: true } : {}),
+        ...(item.wake.remarks === undefined ? {} : { remarks: item.wake.remarks }),
       })),
       wake: {
         ...combinePullRequestWatchWakes([first.wake, ...rest.map((item) => item.wake)]),
         ...(first.wake.includesRemarks === true ? { includesRemarks: true } : {}),
+        ...(first.wake.remarks === undefined ? {} : { remarks: first.wake.remarks }),
         sections: items.map(({ wake }) => ({
           text: wake.text,
           outcome: wake.notification.outcome,
@@ -741,23 +753,47 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksComplete: plan.activity
+        ? remarks !== null && !group.targets.some(({ thread }) => commentWrites.has(thread.id))
+        : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(
+        target.watch,
+        detail,
+        commentWrites.has(target.thread.id) ? null : remarks,
+        now,
+        authoredComments.get(target.thread.id),
+      );
       if (report.changes.length > 0) {
+        const message = {
+          number: target.link.number,
+          url: target.link.url,
+          baseBranch: detail.baseBranch,
+          headSha: report.next.headSha,
+          report,
+        };
+        const remarkChanges = report.changes.filter((change) => change.kind === "remarks");
+        const remarksOnly = remarkChanges.length === report.changes.length;
+        const retained =
+          remarkChanges.length > 0 && !remarksOnly
+            ? pullRequestWatchMessage({ ...message, report: { ...report, changes: remarkChanges } })
+            : undefined;
         const wake = {
-          ...pullRequestWatchMessage({
-            number: target.link.number,
-            url: target.link.url,
-            baseBranch: detail.baseBranch,
-            headSha: report.next.headSha,
-            report,
-          }),
-          includesRemarks: report.changes.some((change) => change.kind === "remarks"),
+          ...pullRequestWatchMessage(message),
+          includesRemarks: remarksOnly,
+          ...(retained === undefined
+            ? {}
+            : {
+                remarks: {
+                  text: retained.text,
+                  outcome: retained.notification.outcome,
+                  summary: retained.notification.summary,
+                },
+              }),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
         return hold(
@@ -791,6 +827,10 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (changed === undefined) {
+      const watchedThreads = new Set(targets.map((target) => target.thread.id));
+      for (const threadId of authoredComments.keys()) {
+        if (!watchedThreads.has(threadId)) authoredComments.delete(threadId);
+      }
       const present = new Set(targets.map(lifeKey));
       yield* Effect.forEach(
         [...lives].filter(([key]) => !present.has(key)),
@@ -921,16 +961,37 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type === "run.updated") {
           // A run can stop before its command reports that it ended.
+          if (!isTerminalRunStatus(event.payload.status)) return Effect.void;
+          commentWrites.delete(event.threadId);
           const commands = agentEnds.get(event.threadId);
-          if (commands === undefined || !isTerminalRunStatus(event.payload.status)) {
-            return Effect.void;
-          }
+          if (commands === undefined) return Effect.void;
           for (const id of commands.keys()) if (!finished.has(id)) commands.delete(id);
           if (commands.size === 0) agentEnds.delete(event.threadId);
           return Effect.void;
         }
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
+        if (item.type === "command_execution" && isGitHubCommentCommand(item.input)) {
+          // GitHub can show the comment before the CLI returns its URL. Make the next
+          // read retry remarks without moving the watermark while we wait for that receipt.
+          const writes = commentWrites.get(event.threadId) ?? new Set<string>();
+          if (isOrchestrationV2WorkActive(item.status)) {
+            writes.add(item.id);
+            commentWrites.set(event.threadId, writes);
+          } else {
+            writes.delete(item.id);
+            if (writes.size === 0) commentWrites.delete(event.threadId);
+            if (item.status === "completed" && !commandIndicatesFailure(item)) {
+              const url = authoredGitHubCommentUrl(item.input, item.output ?? "");
+              if (url !== undefined) {
+                const urls = authoredComments.get(event.threadId) ?? new Set<string>();
+                urls.add(url);
+                if (urls.size > 200) urls.delete(urls.values().next().value!);
+                authoredComments.set(event.threadId, urls);
+              }
+            }
+          }
+        }
         if (
           item.type !== "command_execution" ||
           finished.has(item.id) ||

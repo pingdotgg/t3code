@@ -66,6 +66,7 @@ export function evaluatePullRequestWatch(
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  authoredCommentUrls: ReadonlySet<string> = new Set(),
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -141,11 +142,13 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
+  const successes = gate.filter((check) => check.status === "success");
   const passedNow =
+    successes.length > 0 &&
     awaitingApproval.length === 0 &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
-    const gateNames = gate.map((check) => check.name);
+    const gateNames = successes.map((check) => check.name);
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
@@ -166,7 +169,11 @@ export function evaluatePullRequestWatch(
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
       if (!checksBaseline || (watch.checksPending === true && settled)) {
-        changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
+        changes.push({
+          kind: "checks-passed",
+          count: successes.length,
+          required: required.length > 0,
+        });
       }
       owedChecks =
         required.length > 0
@@ -175,7 +182,13 @@ export function evaluatePullRequestWatch(
               .map((check) => check.name)
           : [];
     } else if (settled && owed.length > 0) {
-      changes.push({ kind: "checks-passed", count: checks.length, required: false });
+      if (checks.some((check) => check.status === "success" && owed.includes(check.name))) {
+        changes.push({
+          kind: "checks-passed",
+          count: checks.filter((check) => check.status === "success").length,
+          required: false,
+        });
+      }
       owedChecks = [];
     } else if (gate.some(isFailedCheck)) {
       // A failed gate never sends the passed wake. A failure seen while other checks still run, or
@@ -230,12 +243,16 @@ export function evaluatePullRequestWatch(
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
-    return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
-    );
+    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const actionable = fresh.filter(
+    (remark) =>
+      (own === undefined || remark.author?.login.toLowerCase() !== own) &&
+      (remark.url === null ||
+        remark.editedAt != null ||
+        !authoredCommentUrls.has(remark.url.toLowerCase())) &&
+      !isReviewAcknowledgement(remark),
+  );
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -499,6 +516,18 @@ export function combinePullRequestWatchWakes(
       summary: wakes.map((wake) => wake.notification.summary).join("; "),
     },
   };
+}
+
+export const isGitHubCommentCommand = (command: string): boolean =>
+  /\bgh\s+(?:pr|issue)\s+comment(?:\s|$)/u.test(command);
+
+/** The exact link reported by a successful GitHub CLI comment write. */
+export function authoredGitHubCommentUrl(command: string, output: string): string | undefined {
+  if (!isGitHubCommentCommand(command)) return undefined;
+  const links = output.match(
+    /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+#issuecomment-\d+\s*$/gmu,
+  );
+  return links?.length === 1 ? links[0]?.trim().toLowerCase() : undefined;
 }
 
 export function pullRequestWatchEndMessage(input: {

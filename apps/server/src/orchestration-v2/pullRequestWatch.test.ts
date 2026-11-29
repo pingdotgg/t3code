@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  authoredGitHubCommentUrl,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -14,8 +15,10 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: Parameters<typeof evaluate>[0],
+  detail: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+) => evaluate(watch, detail, remarks, 0);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -978,6 +981,52 @@ describe("evaluatePullRequestWatch", () => {
     ]);
     const noViewer = detail({ viewer: undefined, author: contributor.author });
     assert.deepEqual(evaluatePullRequestWatch(watch(), noViewer, [reply]).changes, []);
+  });
+
+  it("suppresses only the comment confirmed by the watching thread's CLI write", () => {
+    const self = {
+      ...remark("fleet[bot]", "2026-10-02T12:05:00Z"),
+      url: "https://github.com/o/r/pull/1#issuecomment-1",
+    };
+    const reviewer = {
+      ...remark("fleet[bot]", "2026-10-02T12:06:00Z"),
+      url: "https://github.com/o/r/pull/1#issuecomment-2",
+    };
+    const link = authoredGitHubCommentUrl(
+      "gh-write gh pr comment 1 --body-file result.md",
+      self.url,
+    );
+    assert.equal(link, self.url);
+    assert.isUndefined(authoredGitHubCommentUrl("gh pr view 1", self.url));
+    assert.isUndefined(authoredGitHubCommentUrl("gh pr comment 1", self.url + "\n" + reviewer.url));
+    const checks = detail({ checks: [] });
+    const report = evaluate(watch(), checks, [self, reviewer], 0, new Set([self.url]));
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [reviewer] }]);
+    assert.deepEqual(evaluate(report.next, checks, [self, reviewer], 0).changes, []);
+  });
+
+  it("omits neutral and skipped results from pass wakes while preserving real CI results", () => {
+    for (const status of ["neutral", "skipped"] as const) {
+      const advisory = check("advisory", status);
+      const before = evaluatePullRequestWatch(watch(), detail({ checks: [advisory] }), []);
+      assert.deepEqual(before.changes, []);
+      const test = { ...check("test", "success"), required: true };
+      const waiting = evaluatePullRequestWatch(
+        before.next,
+        detail({ checks: [test, check("advisory", "pending")] }),
+        [],
+      );
+      assert.deepEqual(waiting.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+      assert.deepEqual(
+        evaluatePullRequestWatch(waiting.next, detail({ checks: [test, advisory] }), []).changes,
+        [],
+      );
+      const failed = check("test", "failure");
+      assert.deepEqual(
+        evaluatePullRequestWatch(before.next, detail({ checks: [failed, advisory] }), []).changes,
+        [{ kind: "checks-failed", failed: [failed] }],
+      );
+    }
   });
 
   it("reports remarks from others once and never the agent's own", () => {
