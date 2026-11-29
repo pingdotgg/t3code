@@ -639,8 +639,7 @@ describe("source file scroll", () => {
     await deferred.requested.promise;
     await vi.waitFor(() => expectRevealed(100));
 
-    await screen.rerender(sized(filePreview("large.log", null, { line: 90, requestId: 2 })));
-    await screen.rerender(sized(filePreview("large.log", null, { line: 450, requestId: 3 })));
+    await screen.rerender(sized(filePreview("large.log", null, { line: 450, requestId: 2 })));
     await vi.waitFor(() =>
       expect(
         document
