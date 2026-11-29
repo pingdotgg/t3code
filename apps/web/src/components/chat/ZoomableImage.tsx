@@ -88,12 +88,12 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  // A narrow drawing toolbar can wrap to three rows above the image.
+  // In short windows, move the image down to make room for the toolbar without shrinking it as much.
   const toolbarSpace = overlay && viewerSize.width < 768 ? 128 : 0;
-  const maxHeight = Math.max(
-    1,
-    Math.min(viewerSize.height * 0.86, viewerSize.height - 160 - toolbarSpace),
-  );
+  const availableHeight = viewerSize.height - 160 - toolbarSpace;
+  const toolbarOffset = Math.min(toolbarSpace, Math.max(0, 100 - availableHeight));
+  const fittedHeight = Math.min(viewerSize.height * 0.86, availableHeight + toolbarOffset);
+  const maxHeight = Math.max(1, fittedHeight);
   // A vector scales without loss, and an SVG without width and height reports a tiny default size.
   const fit = Math.min(
     mimeType === "image/svg+xml" ? Infinity : 1,
@@ -178,7 +178,7 @@ export function ZoomableImage({
   };
 
   return (
-    <div className={cn("min-w-0", overlay && "relative")}>
+    <div className={cn("min-w-0", overlay && "relative")} style={{ marginTop: toolbarOffset }}>
       <div
         ref={attachViewport}
         role="region"
