@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import {
+  commandDisplayText,
+  commandHighlightLanguage,
+  commandProgramName,
+} from "./commandLabel.ts";
 
 describe("commandProgramName", () => {
   it.each([
@@ -316,5 +320,15 @@ describe("commandDisplayText control characters", () => {
     ["printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("commandHighlightLanguage", () => {
+  it.each([
+    [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell"],
+    [`pwsh -NoProfile -Command - <<'EOF'\nGet-ChildItem\nEOF`, "shellscript"],
+    [`pwsh -File - <<'EOF'\nGet-ChildItem\nEOF`, "shellscript"],
+  ])("highlights %s as %s", (command, language) => {
+    expect(commandHighlightLanguage(command)).toBe(language);
   });
 });

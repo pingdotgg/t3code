@@ -1709,7 +1709,10 @@ export function commandHighlightLanguage(command: string): "powershell" | "shell
     .at(-1)
     ?.toLowerCase()
     .replace(/\.exe$/u, "");
-  if (name && POWERSHELL_PROGRAMS.has(name)) return "powershell";
+  if (name && POWERSHELL_PROGRAMS.has(name)) {
+    // PowerShell reserves `<`, so a heredoc means a POSIX shell is feeding pwsh its script.
+    return /<<-?\s*['"]?\w/u.test(command) ? "shellscript" : "powershell";
+  }
   return isPowerShellScript(command) ? "powershell" : "shellscript";
 }
 
