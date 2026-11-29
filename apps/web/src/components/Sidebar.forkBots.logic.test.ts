@@ -248,6 +248,23 @@ describe("bot groups", () => {
     expect(section.rows[0]?.thread).toBe(lead);
   });
 
+  it("names a group row after its lead bot, and a leadless group after the group", () => {
+    const section = resolveBotsSection([lead, bookings, organizer], {
+      ...closed,
+      grouping: (thread) =>
+        thread === lead
+          ? { name: "Umbrella Weekend", group: "UW27", lead: true }
+          : thread === bookings
+            ? { name: "Bookings", group: "UW27" }
+            : { name: "Expense Organizer", group: "Finance" },
+    });
+    expect(
+      section.entries.map((entry) =>
+        entry.kind === "row" ? entry.row.group?.label : entry.group.label,
+      ),
+    ).toEqual(["Finance", "Umbrella Weekend"]);
+  });
+
   it("hides a quiet group until Show all, and draws no groups while the section is collapsed", () => {
     const quiet = resolveBotsSection([marketing, reconciler], { ...closed, grouping });
     expect(quiet.entries).toEqual([]);

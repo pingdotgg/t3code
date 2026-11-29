@@ -379,7 +379,7 @@ export function sidebarBotRow(
     label:
       group === undefined ? undefined : (
         <span className="min-w-0 flex-1 truncate text-start text-sm font-medium text-foreground">
-          {group.name}
+          {group.label}
         </span>
       ),
     inGroup: row?.inGroup ?? false,

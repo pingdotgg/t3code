@@ -58,6 +58,7 @@ export function splitBotThreads<T extends Pick<EnvironmentThreadShell, "botId">>
 
 /** A bot file's grouping fields, looked up for each bot thread. */
 export interface BotGrouping {
+  readonly name?: string | undefined;
   readonly group?: string | undefined;
   readonly lead?: boolean | undefined;
 }
@@ -70,6 +71,8 @@ export function botTitleCount(title: string): number {
 
 export interface BotGroupView<T> {
   readonly name: string;
+  /** What the group row reads: the lead bot's name, or the group's when it has no lead. */
+  readonly label: string;
   readonly open: boolean;
   /** The lead, or the first member when the group has none. */
   readonly iconThread: T;
@@ -145,6 +148,7 @@ export function resolveBotsSection<T extends BotThread>(
     const open = input.expandedGroups?.has(name) ?? false;
     const group: BotGroupView<T> = {
       name,
+      label: (lead && input.grouping?.(lead.thread)?.name) || name,
       open,
       iconThread: (lead ?? members[0]!).thread,
       notices: members.flatMap(({ thread, state }) => botNotice(state, thread) ?? []),
