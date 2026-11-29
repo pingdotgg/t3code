@@ -10,6 +10,8 @@ it.each([
   ["界界界界\twaiting\u001b[17G\u001b[Kdone", "界界界界        done"],
   ["12345678waiting\r\t\u001b[Kdone", "12345678done"],
   ["done\t\u001b[K", "done"],
+  ["\t\t\t\u001b[1CX\u001b[K", " ".repeat(25) + "X"],
+  [("\t".repeat(8) + "X\r\u001b[2K").repeat(20) + "Done", "Done"],
   ["\u009b31mStatus: waiting\r\u009b9G\u009bKdone", "Status: done"],
   ["HELLO\u001b[s\u001b[1G\u001b[KX\u001b[u!", "X    !"],
   ["def\u001b[F\u001b[Kdone", "done"],
@@ -31,6 +33,13 @@ it.each([
     expect(notebookStreamText(input)).toBe(expected);
   },
 );
+
+it.each([
+  ["a\tbc\rXYZW", "XYZW    bc"],
+  ["abcdefghij\r\tX", "abcdefghXj"],
+])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
+  expect(notebookStreamText(input)).toBe(expected);
+});
 
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);

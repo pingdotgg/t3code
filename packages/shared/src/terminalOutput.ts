@@ -1109,6 +1109,8 @@ function lastFrame(line: string): string {
   const frames = line.split("\r");
   let row = frames.pop()!;
   if (frames.length === 0) return row;
+  // A tab can skip over cells left by an earlier frame.
+  if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
   for (const frame of frames.reverse()) {
     const frameWidth = textWidth(frame);
@@ -1133,6 +1135,17 @@ const SAVED_TAB_WIDTH = 8;
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
+  return replaySavedLine(line, "edits");
+}
+
+function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
+  const replayEdits = mode === "edits";
+  let columnLimit = line.length;
+  if (replayEdits) {
+    for (let tab = line.indexOf("\t"); tab !== -1; tab = line.indexOf("\t", tab + 1)) {
+      columnLimit += SAVED_TAB_WIDTH - 1;
+    }
+  }
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1142,9 +1155,9 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
   let length = 0;
   let col = 0;
   let savedCol: number | undefined;
-  let plainParts: string[] | undefined = [];
+  let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
-  let eraseBudget = 4 * line.length;
+  let eraseBudget = 4 * columnLimit;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1199,7 +1212,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
 
   for (let index = 0; index < line.length;) {
     const point = line.codePointAt(index)!;
-    if (point === 0x1b || (point >= 0x80 && point <= 0x9f)) {
+    if (replayEdits && (point === 0x1b || (point >= 0x80 && point <= 0x9f))) {
       const start = index;
       SAVED_CSI.lastIndex = index;
       const csi = SAVED_CSI.exec(line);
@@ -1225,7 +1238,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
                   ? distance - 1
                   : (second || 1) - 1;
           // Keep existing columns addressable without expanding short lines far beyond their input.
-          moveTo(Math.max(0, Math.min(Math.max(length, line.length), next)));
+          moveTo(Math.max(0, Math.min(Math.max(length, col, columnLimit), next)));
         }
         continue;
       }
@@ -1260,14 +1273,15 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
       continue;
     }
-    if (point < 0x20) {
-      base = undefined;
-      wrotePrefix = false;
-      if (point === 0x0d) col = 0;
-      else if (point === 0x08) col = Math.max(0, col - 1);
+    if (point === 0x0d) {
+      moveTo(0);
       continue;
     }
-    if (point === 0x7f) continue;
+    if (replayEdits && point < 0x20) {
+      moveTo(point === 0x08 ? Math.max(0, col - 1) : col);
+      continue;
+    }
+    if (replayEdits && point === 0x7f) continue;
     const character = String.fromCodePoint(point);
     const width = characterWidth(character);
     if (width === 0) {
