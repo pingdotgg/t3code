@@ -38,6 +38,7 @@ const projectId = ProjectId.make("project:preferences");
 const layerEnvironment = (overrides: {
   readonly getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
   readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
+  readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
 }) =>
@@ -72,6 +73,9 @@ const layerEnvironment = (overrides: {
       ...(overrides.updateSettings === undefined
         ? {}
         : { updateSettings: overrides.updateSettings }),
+      ...(overrides.updateProjectMcpServer === undefined
+        ? {}
+        : { updateProjectMcpServer: overrides.updateProjectMcpServer }),
     }),
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
@@ -275,7 +279,7 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
   ),
 );
 
-it.effect("t3_mcp_server_update with projectId changes only that project's entry", () => {
+it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
     enabled: true,
     transport: {
@@ -284,18 +288,14 @@ it.effect("t3_mcp_server_update with projectId changes only that project's entry
       headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
     },
   };
-  let saved: ServerSettingsPatch | undefined;
+  let saved: unknown;
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
       .handle("t3_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
       .pipe(Stream.unwrap, Stream.runCollect);
 
-    expect(saved).toEqual({
-      projectSettingsOverrides: {
-        [projectId]: { defaultAutoPull: false, mcpServers: { linear, docs: { enabled: false } } },
-      },
-    });
+    expect(saved).toEqual([projectId, "docs", { enabled: false }]);
     expect(result.at(-1)?.result).toEqual({
       servers: {
         linear: {
@@ -324,13 +324,13 @@ it.effect("t3_mcp_server_update with projectId changes only that project's entry
                 [projectId]: { defaultAutoPull: false, mcpServers: { linear } },
               },
             },
-            updateSettings: (patch) =>
+            updateProjectMcpServer: (id, name, server) =>
               Effect.sync(() => {
-                saved = patch;
+                saved = [id, name, server];
                 return {
                   ...DEFAULT_SERVER_SETTINGS,
                   projectSettingsOverrides: {
-                    [projectId]: patch.projectSettingsOverrides![projectId]!,
+                    [id]: { mcpServers: { linear, [name]: server! } },
                   },
                 };
               }),

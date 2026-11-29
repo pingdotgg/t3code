@@ -272,23 +272,17 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
         if (projectId !== undefined) {
           yield* requireProject(projectId);
-          const entry = current.projectSettingsOverrides[projectId];
-          const { [name]: existing, ...others } = entry?.mcpServers ?? {};
-          const mcpServers =
+          const entry =
             server === null
-              ? others
-              : {
-                  ...others,
-                  [name]: yield* projectServerEntry(
-                    server,
-                    existing,
-                    current.mcpServers[name],
-                    caller?.projectId,
-                  ),
-                };
-          // A patch replaces the project's whole entry, so its other overrides are carried over.
+              ? null
+              : yield* projectServerEntry(
+                  server,
+                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                  current.mcpServers[name],
+                  caller?.projectId,
+                );
           const saved = yield* settings
-            .updateSettings({ projectSettingsOverrides: { [projectId]: { ...entry, mcpServers } } })
+            .updateProjectMcpServer(projectId, name, entry)
             .pipe(Effect.mapError(unavailable));
           return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }
