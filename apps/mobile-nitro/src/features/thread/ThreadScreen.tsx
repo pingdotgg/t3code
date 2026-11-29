@@ -51,6 +51,7 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Composer } from "./Composer.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   LoadEarlier,
   type TimelineActions,
@@ -315,6 +316,13 @@ export function ThreadScreen() {
           }}
           accessory={
             <>
+              {shell ? (
+                <UsageLimitRecoveryCard
+                  key={shell.latestRun?.runId}
+                  thread={shell}
+                  environmentId={environmentId}
+                />
+              ) : null}
               <QueuedPill target={threadRef} count={runControls.queuedCount} />
               {approval ? (
                 <PendingApprovalCard
