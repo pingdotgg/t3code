@@ -632,7 +632,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
         <span>
           <T>Preview</T>
         </span>
-        <span className="flex items-center gap-1">
+        <span className="flex flex-wrap items-center gap-1">
           {[false, true].map((value) => (
             <Button
               key={String(value)}

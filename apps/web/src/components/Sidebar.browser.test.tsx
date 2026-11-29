@@ -849,6 +849,12 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
+      // A wrapping title reserves both lines, so every card is as tall as its hint says.
+      name: "title wrapping onto two lines",
+      layout: { middle: ["title:wrap"] },
+      heights: [84, 102, 102, 102, 102],
+    },
+    {
       // With the time hidden, a status still shows, at the end of the top line.
       name: "time hidden",
       layout: {

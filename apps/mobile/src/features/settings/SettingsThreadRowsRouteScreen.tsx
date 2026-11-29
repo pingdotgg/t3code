@@ -376,7 +376,8 @@ export function SettingsThreadRowsRouteScreen() {
             edit((current) => setSidebarRowTokenForm(current, formToken.key, form))
           }
           onHide={
-            formItem?.line === "hidden"
+            // Every row needs its title, so it cannot be hidden.
+            formItem?.line === "hidden" || formToken.id === "title"
               ? null
               : () => {
                   edit((current) =>

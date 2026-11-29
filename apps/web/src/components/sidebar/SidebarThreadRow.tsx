@@ -1223,7 +1223,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const issueCount = thread.issues?.length ?? 0;
   const issueState = useSidebarLinkedIssueState(
     thread.environmentId,
-    leaseLiveStatus || props.preview ? thread.issues : undefined,
+    leaseLiveStatus ? thread.issues : undefined,
   );
   const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
   const issueLabel =
@@ -1383,7 +1383,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {environmentIcon}
       </SharedTooltipTrigger>
     );
-  const compactBranch = checkoutThread.branch ? (
+  // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
+  const compactBranch = checkoutThread.worktreePath?.trim() ? (
+    <ThreadWorktreeIndicator thread={checkoutThread} />
+  ) : checkoutThread.branch ? (
     <SharedTooltipTrigger
       render={
         <span
@@ -1547,7 +1550,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
       case "time":
         return (
-          <span className="shrink-0 text-secondary-label text-xs tabular-nums">
+          // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
+          <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
             {statusNode ?? activityTime}
           </span>
         );
@@ -1635,8 +1639,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <div
       className={cn(
         // A kept line holds its height with nothing on it.
-        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs",
-        titleLine === "bottom" && !inFolderVariant && (titleWraps ? "min-h-5 items-start" : "h-5"),
+        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-hidden text-secondary-label text-xs",
+        titleLine === "bottom" && !inFolderVariant && (titleWraps ? "h-10 items-start" : "h-5"),
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
@@ -1644,8 +1648,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
   // Matches the rendered height so content-visibility reserves the right space before a row paints.
+  // A wrapping title always reserves its second line: a card that grew only for long titles would
+  // jump when hover controls narrow the title, and would miss the height reveal-scroll plans with.
   const cardHeight =
-    16 + 20 + (middleFolds ? 0 : 24) + (bottomFolds ? 0 : titleLine === "bottom" ? 22 : 18);
+    16 +
+    20 +
+    (middleFolds ? 0 : 24) +
+    (bottomFolds ? 0 : titleLine === "bottom" ? 22 : 18) +
+    (titleWraps ? 20 : 0);
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -1905,17 +1915,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {/* Set through a class, not an inline height: without app CSS (browser tests), the
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
-          className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            // A wrapping title can add a line, so the computed height is only a floor.
-            titleWraps ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
-          )}
+          className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
           style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
         >
           <div
             className={cn(
               "flex min-w-0 gap-1.5",
-              titleWraps && titleLine === "top" ? "min-h-5 items-start" : "h-5 items-center",
+              titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
             )}
           >
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
@@ -1935,7 +1941,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "group/sidebar-status-slot relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end text-xs",
+                  "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
+                  // Room for the time or status only when the slot shows one.
+                  statusInSlot && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2024,8 +2032,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {middleFolds ? null : (
             <div
               className={cn(
-                "mt-1 flex min-w-0 gap-1.5",
-                titleWraps && titleLine === "middle" ? "min-h-5 items-start" : "h-5 items-center",
+                "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+                titleWraps && titleLine === "middle" ? "h-10 items-start" : "h-5 items-center",
               )}
             >
               {titleLineItems}
