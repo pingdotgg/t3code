@@ -68,9 +68,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
@@ -2108,6 +2110,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
     });
 
+  const evictionQueue = yield* Queue.unbounded<{
+    readonly events: ReadonlyArray<TerminalEvictionEvent>;
+    readonly delivered: Deferred.Deferred<void>;
+  }>();
+  yield* Effect.forever(
+    Queue.take(evictionQueue).pipe(
+      Effect.flatMap(({ events, delivered }) =>
+        Effect.forEach(events, publishEvent, { discard: true }).pipe(
+          Effect.andThen(Deferred.succeed(delivered, undefined)),
+        ),
+      ),
+    ),
+  ).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+
   const encodedHistoryPath = (threadId: string, terminalId: string) =>
     path.join(
       logsDir,
@@ -2703,7 +2719,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const evictInactiveSessionsIfNeeded = Effect.fn("terminal.evictInactiveSessionsIfNeeded")(
     function* () {
-      const evicted = yield* modifyManagerState((state) => {
+      const delivered = yield* modifyManagerState((state) => {
         const inactiveSessions = [...state.sessions.values()].filter(
           (session) => session.status !== "running",
         );
@@ -2721,20 +2737,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const sessions = new Map(state.sessions);
 
         const toEvict = inactiveSessions.length - maxRetainedInactiveSessions;
-        const evicted = inactiveSessions.slice(0, toEvict);
-        for (const session of evicted) {
-          const key = toSessionKey(session.threadId, session.terminalId);
+        const events: TerminalEvictionEvent[] = [];
+        for (const { threadId, terminalId } of inactiveSessions.slice(0, toEvict)) {
+          const key = toSessionKey(threadId, terminalId);
           sessions.delete(key);
           closedSessionKeys.add(key);
+          events.push({ type: "evicted", threadId, terminalId });
         }
 
-        return [evicted, { ...state, sessions }] as const;
+        // Commit the notification with the removal so interrupting the caller cannot lose it.
+        const delivered = Deferred.makeUnsafe<void>();
+        Queue.offerUnsafe(evictionQueue, { events, delivered });
+        return [delivered, { ...state, sessions }] as const;
       });
 
-      if (evicted === null) return;
-      for (const { threadId, terminalId } of evicted) {
-        yield* publishEvent({ type: "evicted", threadId, terminalId });
-      }
+      if (delivered !== null) yield* Deferred.await(delivered);
     },
   );
 
@@ -3918,10 +3935,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
-    if (!shouldPublishTerminalMetadataEvent(event)) {
-      return Effect.succeed(null);
-    }
-
     if (event.type === "closed") {
       return Effect.succeed({
         type: "remove" as const,
@@ -3958,15 +3971,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     return Effect.gen(function* () {
       const bufferedEvents: TerminalManagerEvent[] = [];
+      const delivery = yield* Semaphore.make(1);
       let deliverLive = false;
 
       unsubscribe = yield* subscribeManagerEvents((event) => {
+        if (event.type !== "evicted" && !shouldPublishTerminalMetadataEvent(event)) {
+          return Effect.void;
+        }
+
         if (!deliverLive) {
           bufferedEvents.push(event);
           return Effect.void;
         }
 
-        return offerMetadataEvent(listener, event);
+        return delivery.withPermit(offerMetadataEvent(listener, event));
       });
 
       const terminals = yield* readAllTerminalMetadata();
