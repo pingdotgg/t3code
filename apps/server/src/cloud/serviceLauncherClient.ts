@@ -188,7 +188,6 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
     ]);
     for (const shim of shims) {
       const contents = yield* fs.readFileString(shim).pipe(Effect.option);
-      // Only a shim exactly as the installer writes it; never a user's wrapper or another install.
       const current = Option.isSome(contents)
         ? generatedWindowsShimTarget(contents.value)
         : undefined;
