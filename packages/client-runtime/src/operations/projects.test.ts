@@ -195,6 +195,9 @@ describe("add project shared logic", () => {
       "git@forge.example:team?region=us/repo.git?ref=feature/main",
       "git@forge.example:team.git?region=us/repo.git",
       "git@forge.example:team.git?region=us/repo.git?ref=feature/main",
+      "git@forge.example:team?ref=us/repo.git",
+      "git@forge.example:team.git?ref=us/repo.git",
+      "git@forge.example:team?ref=us/repo.git?ref=feature/main",
     ]) {
       expect(getCloneDirectoryPath(url, false)).toBe("repo");
       expect(getCloneDirectoryPath(url, true)).toBe("repo");
@@ -204,13 +207,20 @@ describe("add project shared logic", () => {
       ["git@forge.example:team/what?.git/", "forge.example/team/what"],
       ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo?ref=feature/main", "forge.example/team/repo"],
-      ["forge.example:team/repo?ref=feature/topic.git", "forge.example/team/repo"],
+      ["forge.example:team/repo?branch=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo.git/?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo.GIT?ref=feature/main", "forge.example/team/repo.GIT"],
       ["forge.example:team/repo.GIT/?view=feature/main", "forge.example/team/repo.GIT"],
+      ["forge.example:team/repo.git/?view=feature/topic.git", "forge.example/team/repo"],
     ] as const) {
       expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
       expect(getCloneDirectoryPath(url, true)).toBe(path);
+    }
+    // Without a slash separating the repository and query, the later .git leaf wins.
+    for (const ghqLayout of [false, true]) {
+      expect(
+        getCloneDirectoryPath("forge.example:team/repo?ref=feature/topic.git", ghqLayout),
+      ).toBe("topic");
     }
   });
 

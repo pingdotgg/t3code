@@ -92,19 +92,17 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
 }
 
 /**
- * Git sends SCP paths verbatim. For folder suggestions, recognize pasted `ref=` queries
- * even when the ref contains slashes. For other keys, prefer a later `.git` leaf over
- * interpreting part of a parent directory as a query.
+ * Git sends SCP paths verbatim. For folder suggestions, prefer the last `.git` leaf
+ * unless a slash explicitly separates a `.git` suffix from a pasted query. Without a
+ * `.git` leaf, a slash-bearing query needs a repository segment below a parent path.
  */
 export function withoutScpQuery(path: string): string {
-  const withoutRef = path.replace(/\?ref=.*$/, "");
-  if (withoutRef !== path) return withoutRef;
+  const withoutSeparatedQuery = path.replace(/(?<=\.git\/+)\?[^/?=]+=.*$/i, "");
+  if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
 
   const withoutTrailingQuery = path.replace(/\?[^/]*\/*$/, "");
-  if (/\.git\/*$/i.test(withoutTrailingQuery)) return withoutTrailingQuery;
-
-  const queryAfterGitSuffix = /(?<=\.git\/*)\?[^/=]*=.*$/i.exec(path);
-  return queryAfterGitSuffix ? path.slice(0, queryAfterGitSuffix.index) : withoutTrailingQuery;
+  const gitRepository = /^(.*\.git\/*)(?:\?[^/?=]+=.*)?$/i.exec(withoutTrailingQuery);
+  return gitRepository?.[1] ?? withoutTrailingQuery.replace(/(\/[^/?]+)\?[^/?=]+=.*$/, "$1");
 }
 
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
