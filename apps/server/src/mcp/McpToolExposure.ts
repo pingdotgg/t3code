@@ -1,4 +1,8 @@
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import {
+  REPLACE_SEND_TO_USER_TOOL_NAME,
+  SEND_TO_USER_TOOL_NAME,
+} from "@t3tools/shared/displayModes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -13,7 +17,13 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   TOOL_SEARCH,
 ]);
 
-const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
+// Chat mode calls send_to_user and replace_send_to_user every turn; declare them directly in proxy mode.
+const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  ...DIRECT_TOOLS,
+  TOOL_CALL,
+  SEND_TO_USER_TOOL_NAME,
+  REPLACE_SEND_TO_USER_TOOL_NAME,
+]);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
