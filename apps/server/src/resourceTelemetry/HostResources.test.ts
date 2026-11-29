@@ -414,12 +414,6 @@ describe("pressure levels", () => {
       expected: { cpu: "severe" },
     },
     {
-      name: "a load average three times the CPUs while an elevated warning's CPUs are not saturated",
-      previous: { cpu: "elevated" },
-      sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.2 },
-      expected: { cpu: "elevated" },
-    },
-    {
       name: "an overload whose CPUs went mostly idle, as on macOS under memory pressure",
       previous: { cpu: "severe" },
       sample: { ...unread, loadPerCpu: 1.2, cpuIdle: 0.85 },

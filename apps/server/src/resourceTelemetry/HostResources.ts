@@ -334,9 +334,11 @@ const make = Effect.fn("makeHostResources")(function* () {
         : null;
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
     // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
-    const hostCpu = { ...readCpu(), at: yield* Clock.currentTimeMillis };
+    const hostCpu =
+      loadPerCpu === null ? null : { ...readCpu(), at: yield* Clock.currentTimeMillis };
     const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
     const cpuIdle =
+      hostCpu !== null &&
       lastCpu !== null &&
       hostCpu.at - lastCpu.at <= CPU_SAMPLE_MAX_AGE_MS &&
       lastCpu.count === hostCpu.count &&
