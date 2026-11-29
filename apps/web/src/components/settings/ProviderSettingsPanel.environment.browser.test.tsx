@@ -682,3 +682,142 @@ describe("EnvironmentProviderSettings health check interval", () => {
     expect(state.updateProvider).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("EnvironmentProviderSettings CLI proxy", () => {
+  it("saves and removes a connection on the selected machine without displaying its key", async () => {
+    await setup();
+    await using screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: "Add CLI proxy" }));
+    const addresses = page.getByRole("textbox", { name: "Proxy addresses" });
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await addresses.fill("localhost:8317");
+    await expect
+      .element(page.getByText("Enter HTTP or HTTPS addresses with no path other than /v1."))
+      .toBeVisible();
+    await expect.element(save).toBeDisabled();
+    await addresses.fill(" http://localhost:8317/v1, , https://nas.example.test/ ");
+    const key = page.getByLabelText("Client API key", { exact: true });
+    await expect.element(key).toHaveAttribute("type", "password");
+    await key.fill("example-client-key");
+    await userEvent.click(save);
+    expect(state.updateEnvironmentIds).toEqual(expect.arrayContaining([environmentId]));
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: {
+        addresses: ["http://localhost:8317", "https://nas.example.test"],
+        apiKey: "example-client-key",
+      },
+    });
+
+    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
+    state.settings = {
+      ...state.settings,
+      cliProxy: {
+        addresses: ["http://localhost:8317", "https://nas.example.test"],
+        apiKey: "••••••",
+      },
+    };
+    await screen.rerender(panel());
+    await expect.element(page.getByText("Client key saved", { exact: false })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Edit CLI proxy" }));
+    await expect.element(key).toHaveValue("");
+    await expect
+      .element(key)
+      .toHaveAttribute("placeholder", "Stored secret, enter a new value to replace");
+
+    await addresses.fill("https://nas.example.test/v1, http://localhost:8317/");
+    await expect.element(save).toBeEnabled();
+    await addresses.fill("https://third.example.test, http://localhost:8317");
+    await expect.element(page.getByText(/You added an address/)).toBeVisible();
+    await expect.element(save).toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Clear saved key" }));
+    await userEvent.click(save);
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: { addresses: ["https://third.example.test", "http://localhost:8317"], apiKey: "" },
+    });
+    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
+
+    await userEvent.click(page.getByRole("button", { name: "Remove CLI proxy" }));
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Remove CLI proxy" }),
+    );
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: { addresses: [], apiKey: "" },
+    });
+  });
+
+  it("toggles an existing Codex instance and shows the proxy status and server error", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    const toggle = page.getByRole("switch", { name: "Use CLI proxy" });
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
+      operation: "upsert",
+      instanceId: codexId,
+      instance: { config: { useCliProxy: true } },
+    });
+    state.settings = {
+      ...state.settings,
+      cliProxy: { addresses: ["http://localhost:8317"], apiKey: "••••••" },
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), config: { useCliProxy: true } },
+      },
+    };
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(page.getByText("Using CLI proxy", { exact: true }).last()).toBeVisible();
+    const message = "Configure at least one CLI proxy address on this machine.";
+    const { cliProxy: _connection, ...withoutProxy } = state.settings;
+    state.settings = withoutProxy;
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    const { versionAdvisory: _advisory, ...readyProvider } = provider();
+    await setProviders([
+      {
+        ...readyProvider,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+        availability: "unavailable",
+        unavailableReason: message,
+        message,
+      },
+    ]);
+    await expect
+      .element(page.getByText("CLI proxy unavailable", { exact: true }).last())
+      .toBeVisible();
+    await expect.element(page.getByText(message, { exact: false }).last()).toBeVisible();
+    await userEvent.click(toggle);
+    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
+      operation: "upsert",
+      instanceId: codexId,
+      instance: { driver: codexId },
+    });
+    expect(state.mutateProviderInstance.mock.lastCall?.[0].instance.config?.useCliProxy).not.toBe(
+      true,
+    );
+  });
+
+  it("skips managed Codex and finds the switch on a supported instance", async () => {
+    await setup();
+    state.settings = {
+      ...state.settings,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          config: { setupMode: "managed", useCliProxy: true },
+        },
+      },
+    };
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await userEvent.click(page.getByText("Runtime", { exact: true }));
+    await expect
+      .element(page.getByRole("switch", { name: "Use CLI proxy" }))
+      .not.toBeInTheDocument();
+    state.searchTargetId = "use-cli-proxy";
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect
+      .element(page.getByRole("button", { name: "Select Claude" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("switch", { name: "Use CLI proxy" })).not.toBeChecked();
+  });
+});

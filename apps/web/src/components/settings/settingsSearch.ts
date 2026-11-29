@@ -1206,6 +1206,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "cli-proxy",
+    title: msg("CLI proxy"),
+    to: "/settings/providers",
+    searchTerms: [msg("CLIProxyAPI connection addresses client API key add edit remove")],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "use-cli-proxy",
+    title: msg("Use CLI proxy"),
+    to: "/settings/providers",
+    searchTerms: [msg("Claude Codex instance runtime external proxy sign-in")],
+    providerSettingsOnly: true,
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",

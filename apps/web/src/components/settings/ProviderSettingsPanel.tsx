@@ -101,6 +101,8 @@ import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
+import { CliProxySettings } from "./CliProxySettings";
+import { supportsCliProxy, usesCliProxy } from "./cliProxySettings.logic";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
@@ -384,7 +386,9 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
-        searchTargetId === searchableSetting("usage-providers").id) &&
+        searchTargetId === searchableSetting("usage-providers").id ||
+        searchTargetId === searchableSetting("cli-proxy").id ||
+        searchTargetId === searchableSetting("use-cli-proxy").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
     ) {
@@ -818,6 +822,21 @@ export function EnvironmentProviderSettings({
   const selectedRow =
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
+  const searchTargetId = useSettingsSearchTargetId();
+  const [previousSearchTarget, setPreviousSearchTarget] = useState<string | null>(null);
+  if (searchTargetId !== previousSearchTarget) {
+    setPreviousSearchTarget(searchTargetId);
+    if (
+      searchTargetId === "use-cli-proxy" &&
+      !targetInstanceMissing &&
+      !supportsCliProxy(selectedRow?.driver, selectedRow?.explicitInstance?.config)
+    ) {
+      const eligible = rows.find((row) =>
+        supportsCliProxy(row.driver, row.explicitInstance?.config),
+      );
+      if (eligible) setSelectedInstanceId(eligible.instanceId);
+    }
+  }
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1147,6 +1166,13 @@ export function EnvironmentProviderSettings({
         </SettingsGroup>
       </SettingsSection>
 
+      <CliProxySettings
+        key={`cli-proxy:${environmentId}`}
+        environmentId={environmentId}
+        connection={settings.cliProxy}
+        readOnly={readOnly}
+      />
+
       <UsageProviderSettings
         key={environmentId}
         environmentId={environmentId}
@@ -1436,6 +1462,7 @@ function ProviderInstanceRow({
           />
         ) : mode === "editor" &&
           !readOnly &&
+          !usesCliProxy(instance.driver, instance.config) &&
           liveProvider &&
           (liveProvider.setup?.canAuthenticate ||
             (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (

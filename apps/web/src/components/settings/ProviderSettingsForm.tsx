@@ -20,6 +20,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { supportsCliProxy } from "./cliProxySettings.logic";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -107,6 +108,13 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
+  ["Use CLI proxy", msg("Use CLI proxy")],
+  [
+    "Send this instance's model requests through the CLI proxy configured on this machine.",
+    msg(
+      "Send this instance's model requests through the CLI proxy configured on this machine. There is no fallback to provider sign-in, and the provider terminal is unavailable while this is on. Switching it starts a fresh provider session on the next turn.",
+    ),
+  ],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
@@ -305,7 +313,12 @@ export function deriveProviderSettingsFields(
     .flatMap(({ key }) => {
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
-      if (formAnnotation.hidden) return [];
+      if (
+        formAnnotation.hidden ||
+        (key === "useCliProxy" && !supportsCliProxy(definition.driverKind, value))
+      )
+        return [];
+      const control = key === "useCliProxy" ? "switch" : (formAnnotation.control ?? "text");
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
@@ -330,7 +343,7 @@ export function deriveProviderSettingsFields(
       return [
         {
           key,
-          control: formAnnotation.control ?? "text",
+          control,
           label:
             isLocalAcp && key === "commandPath"
               ? resolve(msg("Executable"))
@@ -350,7 +363,7 @@ export function deriveProviderSettingsFields(
           clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
-          ...(formAnnotation.control === "switch"
+          ...(control === "switch"
             ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
             : {}),
           accepts: fieldAcceptsString(fieldSchema),
@@ -819,6 +832,7 @@ function ProviderSettingsFieldRow({
 
     return (
       <SettingsRow
+        id={field.key === "useCliProxy" ? "use-cli-proxy" : undefined}
         title={
           field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
         }
