@@ -1079,7 +1079,9 @@ describe("sidebar thread card layout", () => {
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
+      const reserved =
+        Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", "")) *
+        Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       expect(Math.round(item.getBoundingClientRect().height), state).toBe(heights[index]);
       expect(reserved + 4, `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
