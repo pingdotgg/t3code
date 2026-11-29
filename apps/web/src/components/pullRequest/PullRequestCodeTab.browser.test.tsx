@@ -57,7 +57,9 @@ const diffAtoms = await vi.hoisted(async () => {
   const pageResultsFor = Atom.family((shortPages: boolean) => {
     const pages = pagesFor(shortPages);
     return Atom.family((cursor: string) =>
-      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.success(pages[cursor]!)),
+      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
+        AsyncResult.success(pages[cursor]!),
+      ),
     );
   });
   const pagedDiffAtom = Atom.family((shortPages: boolean) =>

@@ -89,7 +89,6 @@ import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   buildFileDiffContentVersion,
   buildFileDiffIdentityKey,
-  buildFileDiffRenderKey,
   fnv1a32,
   getDiffLineStat,
   getRenderablePatch,
@@ -743,7 +742,6 @@ function PullRequestCodeTab({
         input: { ...reference, ...(commit === null ? {} : { commit }) },
       }),
     );
-    refreshWithheldFiles();
     setAppliedPage(null);
     // Stage a fresh walk while all displayed pages keep the reader's scroll geometry.
     setSliceState((current) => ({
@@ -753,6 +751,7 @@ function PullRequestCodeTab({
     refreshWithheldFiles();
     refreshFilesViewed();
   }, [
+    appliedRefresh,
     refreshToken,
     backgroundRefreshToken,
     environmentId,
@@ -761,7 +760,6 @@ function PullRequestCodeTab({
     scopeKey,
     registry,
     refreshFilesViewed,
-    refreshWithheldFiles,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates the next cached environment diff page before advancing its refresh walk
   useEffect(() => {
@@ -936,7 +934,11 @@ function PullRequestCodeTab({
   };
   const isCurrentFile = (fileKey: string, version: number, anchorScopeKey: string) => {
     const file = loadedFiles.find((candidate) => buildFileDiffIdentityKey(candidate) === fileKey);
-    if (file === undefined || anchorScopeKey !== scopeKey || contentVersions.get(fileKey) !== version)
+    if (
+      file === undefined ||
+      anchorScopeKey !== scopeKey ||
+      contentVersions.get(fileKey) !== version
+    )
       return false;
     const path = resolveFileDiffPath(file);
     const group = foldGroup(path);
@@ -1431,9 +1433,17 @@ function PullRequestCodeTab({
           )
         : loadDiffFiles(fileDiff),
     enableGutterUtility:
-      canSelectLines && draft === null && !withheldRefetching && !diffQuery.isPending && sliceState.refreshing === null,
+      canSelectLines &&
+      draft === null &&
+      !withheldRefetching &&
+      !diffQuery.isPending &&
+      sliceState.refreshing === null,
     enableLineSelection:
-      canSelectLines && draft === null && !withheldRefetching && !diffQuery.isPending && sliceState.refreshing === null,
+      canSelectLines &&
+      draft === null &&
+      !withheldRefetching &&
+      !diffQuery.isPending &&
+      sliceState.refreshing === null,
     onGutterUtilityClick: beginComment,
     // A gutter click also ends a selection, so only the selection explains a missing anchor.
     onLineSelectionEnd: (
@@ -1472,12 +1482,6 @@ function PullRequestCodeTab({
           buildFileDiffFoldKey(nextItem.fileDiff),
           nextItem.collapsed === true,
         ),
-      );
-    },
-    onRevealSearchMatch: (item: CodeViewItem<ReviewAnnotationGroup>) => {
-      if (item.type !== "diff") return;
-      setFoldChoices(resolveFileDiffPath(item.fileDiff), (choices) =>
-        withFileDiffFold(choices, buildFileDiffFoldKey(item.fileDiff), false),
       );
     },
   } satisfies StyledDiffCodeViewOptions<ReviewAnnotationGroup>;
