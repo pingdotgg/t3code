@@ -25,6 +25,8 @@ describe("classifyChangedFile", () => {
     ["src/Button.stories.svelte", "tests"],
     ["src/Button.stories.mdx", "tests"],
     ["src\\Button.STORIES.TSX", "tests"],
+    ["test\\widget.ts", "code"],
+    ["test/widget.ts", "tests"],
     ["src/Button.stories.generated.ts", "generated"],
     ["__mocks__/Button.stories.tsx", "mocks"],
     ["src/stories.ts", "code"],
