@@ -12,16 +12,16 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { KinBudget } from "../lead/KinBudget.ts";
 import { KinDevClock } from "../DevClock.ts";
+import { DAY_MS, MINUTE_MS } from "../durations.ts";
 import { instructionPlacement } from "../lead/turn/providers/provider.ts";
 import type { CachePart } from "./cacheParts.ts";
 import { tick as compactIdleSessions } from "./sessionCompaction.ts";
 import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
 import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 
-const MINUTE = 60_000;
-const EVERY_MS = 5 * MINUTE;
-const PING_AT = 50 * MINUTE;
-const LOOKBACK = 14 * 24 * 60 * MINUTE;
+const EVERY_MS = 5 * MINUTE_MS;
+const PING_AT = 50 * MINUTE_MS;
+const LOOKBACK = 14 * DAY_MS;
 
 const UsageJson = Schema.fromJsonString(PingUsage);
 const encodeUsage = Schema.encodeEffect(UsageJson);
@@ -168,7 +168,7 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
     if (!(yield* stillDue)) continue;
     const result = yield* estimate(part, now);
     if (result === undefined) continue;
-    const idleMinutes = (now - part.lastRequestAt) / MINUTE;
+    const idleMinutes = (now - part.lastRequestAt) / MINUTE_MS;
     const startedAt = yield* time;
     const sent = yield* input.ping(
       { ...part, ...result, idleMinutes },
