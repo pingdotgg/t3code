@@ -59,6 +59,7 @@ import {
   pendingTasksAtom,
   withLaunchingThreads,
 } from "../../state/threadOutbox.ts";
+import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { MenuChips } from "../../ui/MenuChips.tsx";
 import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -203,6 +204,7 @@ export function HomeScreen() {
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const allPendingTasks = useAtomValue(pendingTasksAtom);
+  const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
@@ -327,9 +329,11 @@ export function HomeScreen() {
         section,
         reorderableEnvironmentIds:
           section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
+        pendingOrder,
         ordered: getThreadListV2OrderedSection({
           threads,
           section,
+          pendingOrder,
           now: layoutTime,
           settlementEnvironmentIds,
           snoozeEnvironmentIds,
@@ -338,6 +342,7 @@ export function HomeScreen() {
     ]),
   );
   const layout = buildThreadListV2Items({
+    pendingOrder,
     threads: threads.filter((thread) => thread.archivedAt === null),
     environmentId: environmentFilter === "all" ? null : environmentFilter,
     projectRefs,

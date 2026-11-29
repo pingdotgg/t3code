@@ -4,6 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListV2OrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
+  createPendingThreadOrder,
   createThreadMovePlanner,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
@@ -20,6 +21,7 @@ import {
   connectedEnvironmentIdsAtom,
   environmentServerConfigsAtom,
 } from "../../state/threadList.ts";
+import { beginPendingThreadOrder, getPendingThreadOrder } from "../../state/threadOrder.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
@@ -530,13 +532,14 @@ export function acknowledgeWoke(thread: Thread, wokeAt: string) {
 }
 
 /**
- * Moves a pinned or active thread one place, planned against its whole section. Unlike
- * apps/mobile, the row does not hold its new place while the commands are in flight.
+ * Moves a pinned or active thread one place, planned against its whole section. The row holds its
+ * new place while the commands are in flight, as apps/mobile's does.
  */
 export async function moveThread(input: Thread, direction: ThreadMoveDestination) {
   const thread = liveThread(input);
   const title = "Could not move thread";
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
+  if (getPendingThreadOrder() !== null) return false;
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connected = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
   if (!connected.has(thread.environmentId)) return false;
@@ -550,8 +553,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const section = thread.pinnedAt != null ? "pinned" : "active";
   const loaded = new Set(configs.keys());
+  // Planned against the rows the list shows, which the hold then keeps in place.
   const ordered = getThreadListV2OrderedSection({
-    threads: shells,
+    threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
     section,
     now: new Date().toISOString(),
     settlementEnvironmentIds: loaded,
@@ -565,11 +569,37 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   })(threadKey(thread), direction);
   if (assignments === null) return false;
   const shellByKey = new Map(shells.map((shell) => [threadKey(shell), shell]));
+  for (const assignment of assignments) {
+    const target = shellByKey.get(assignment.id);
+    if (target !== undefined && !checkPermission(target, title)) return false;
+  }
   impactHaptic();
+  const pending = beginPendingThreadOrder(
+    createPendingThreadOrder({
+      section,
+      ordered,
+      movedId: threadKey(thread),
+      direction,
+      assignments,
+    }),
+  );
+  const moved = await sendMoves(assignments, shellByKey, section, title, pending);
+  if (moved) pending.complete();
+  else pending.cancel();
+  return moved;
+}
+
+async function sendMoves(
+  assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>,
+  shellByKey: ReadonlyMap<string, Thread>,
+  section: "pinned" | "active",
+  title: string,
+  pending: ReturnType<typeof beginPendingThreadOrder>,
+) {
   for (const assignment of assignments) {
     const target = shellByKey.get(assignment.id);
     if (target === undefined) continue;
-    if (!checkPermission(target, title)) return false;
+    if (!pending.isPending()) return false;
     ThreadUndo.invalidate("pin", threadKey(target));
     const result = await runAtomCommand(
       appAtomRegistry,
