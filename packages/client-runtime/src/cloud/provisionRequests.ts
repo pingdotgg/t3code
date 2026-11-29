@@ -150,6 +150,22 @@ export function createProvisionRequestStore(ports: ProvisionRequestStorePorts) {
     }
   }
 
+  /** Forgets live requests whose draft is gone. Cancelled ones stay until their disposal drains. */
+  function forgetOrphans(hasDraft: (draftId: string) => boolean): void {
+    try {
+      const requests = readRequests();
+      const kept = Object.fromEntries(
+        Object.entries(requests).filter(
+          ([draftId, request]) => request.cancelRequested === true || hasDraft(draftId),
+        ),
+      );
+      if (Object.keys(kept).length === Object.keys(requests).length) return;
+      storage.setItem(PROVISION_REQUESTS_STORAGE_KEY, encodeRequests(kept));
+    } catch {
+      // A failed cleanup leaves the records for the next start.
+    }
+  }
+
   /** The draft's live request: null when it has none, or has cancelled it. */
   function current(draftId: string): DraftProvisionRequest | null {
     const request = readRequests()[draftId];
@@ -266,6 +282,7 @@ export function createProvisionRequestStore(ports: ProvisionRequestStorePorts) {
   return {
     reserve,
     forget,
+    forgetOrphans,
     current,
     isActive,
     isCurrent,

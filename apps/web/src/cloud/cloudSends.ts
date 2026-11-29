@@ -180,6 +180,8 @@ export const cloudSends = createCloudSendDriver({
 /** Picks up every draft whose cloud send a closed or reloaded page left mid-setup. */
 export function resumeCloudSends(): void {
   const { draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  // Builds before promotion forgot requests left one behind for every promoted draft.
+  provisionRequests.forgetOrphans((draftId) => Object.hasOwn(draftThreadsByThreadKey, draftId));
   for (const [draftId, draft] of Object.entries(draftThreadsByThreadKey)) {
     const phase = draft.pendingEnvironmentSend?.phase;
     if (phase === "creating" || phase === "pairing" || phase === "loading-project") {
