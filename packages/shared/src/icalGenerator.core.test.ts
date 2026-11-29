@@ -34,6 +34,23 @@ describe("icalGenerator.core", () => {
     expect(unfolded).toBe(japaneseLine);
   });
 
+  it.each([70, 71, 72, 73, 74, 75])(
+    "keeps surrogate-pair emoji whole after %i ASCII octets at the folding boundary",
+    (prefixOctets) => {
+      const prefix = "a".repeat(prefixOctets);
+      const line = `${prefix}🚀${"🚀".repeat(40)}`;
+      const folded = foldIcalLine(line);
+      const physicalLines = folded.split("\r\n");
+
+      expect(physicalLines[0]).toBe(prefixOctets <= 71 ? `${prefix}🚀` : prefix);
+      for (const physicalLine of physicalLines) {
+        expect(new TextEncoder().encode(physicalLine).byteLength).toBeLessThanOrEqual(75);
+        expect(physicalLine.isWellFormed()).toBe(true);
+      }
+      expect(folded.replace(/\r\n /g, "")).toBe(line);
+    },
+  );
+
   it("generates a valid RFC 5545 VCALENDAR with VEVENT summary, categories, description, and CRLF endings", () => {
     const ics = generateWorklogIcalFeed(
       [

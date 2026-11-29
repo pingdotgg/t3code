@@ -1,7 +1,5 @@
 import { GENERIC_MIME_TYPES } from "./mimeType.ts";
 
-export { GENERIC_MIME_TYPES };
-
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],

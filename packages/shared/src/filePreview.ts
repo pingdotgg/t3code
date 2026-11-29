@@ -9,7 +9,7 @@ export {
   mediaKindFromPath,
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
-import { GENERIC_MIME_TYPES } from "./image.ts";
+import { GENERIC_MIME_TYPES } from "./mimeType.ts";
 import { videoMimeType } from "./video.ts";
 
 export type FilePreviewKind =
