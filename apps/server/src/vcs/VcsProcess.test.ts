@@ -494,6 +494,34 @@ describe("VcsProcess.run", () => {
       });
       expect(error.message).not.toContain(providerStderr);
       expect(error.message).not.toContain("secret-value");
+      expect(error).toHaveProperty("rateLimitResponse", { headers: {} });
+    }).pipe(provideLive),
+  );
+
+  it.effect("keeps only the status, route and rate-limit headers of a rate-limited response", () =>
+    Effect.gen(function* () {
+      const providerStderr = [
+        "GET https://gitlab.com/api/v4/projects/acme%2Fapp/merge_requests/9137?private_token=glpat-x: 429 Too Many Requests",
+        "Authorization: Bearer glpat-x",
+        "RateLimit-Reset: 1764400000",
+        '{"message":"Retry later"}',
+      ].join("\n");
+      const error = yield* run({
+        operation: "test.rate-limit",
+        command: "node",
+        args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", providerStderr],
+        cwd: process.cwd(),
+      }).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(VcsProcessExitError);
+      expect(error).toHaveProperty("rateLimitResponse", {
+        status: 429,
+        method: "GET",
+        route: "/api/v4/projects/:param/merge_requests/:param",
+        headers: { "ratelimit-reset": "1764400000" },
+      });
+      expect(JSON.stringify(error)).not.toContain("glpat");
+      expect(JSON.stringify(error)).not.toContain("Retry later");
     }).pipe(provideLive),
   );
 

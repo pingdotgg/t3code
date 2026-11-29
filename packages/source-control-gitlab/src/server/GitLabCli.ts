@@ -27,6 +27,7 @@ import {
   withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { rateLimitRouteTemplate } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
@@ -507,6 +508,20 @@ export const WITHOUT_ENVIRONMENT_TOKEN = Object.fromEntries(
 export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
   ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
 
+/** `glab mr view` or `glab api projects/:param/...`: no MR number, project path or query. */
+export const glabCommandIdentity = (args: ReadonlyArray<string>): string => {
+  const [command, subcommand] = args;
+  if (command === undefined || !/^[a-z][a-z-]*$/u.test(command)) return "glab";
+  if (command === "api") {
+    return subcommand === undefined || subcommand.startsWith("-")
+      ? "glab api"
+      : `glab api ${rateLimitRouteTemplate(subcommand)}`;
+  }
+  return subcommand !== undefined && /^[a-z][a-z-]*$/u.test(subcommand)
+    ? `glab ${command} ${subcommand}`
+    : `glab ${command}`;
+};
+
 export const defaultHost = (environment: NodeJS.ProcessEnv) =>
   hostOf(environment.GITLAB_HOST?.trim() || "gitlab.com");
 
@@ -572,7 +587,23 @@ export const make = Effect.gen(function* () {
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(Effect.mapError(mapError));
+      .pipe(
+        Effect.tapError((error) =>
+          error._tag === "VcsProcessExitError" && error.failureKind === "rate-limited"
+            ? Effect.logWarning("source-control.rate-limit.response", {
+                provider: "gitlab",
+                host: namedHosts[0] === undefined ? defaultGitLabHost : hostOf(namedHosts[0]),
+                command: glabCommandIdentity(input.args),
+                exitCode: error.exitCode,
+                status: error.rateLimitResponse?.status ?? null,
+                method: error.rateLimitResponse?.method ?? null,
+                route: error.rateLimitResponse?.route ?? null,
+                headers: error.rateLimitResponse?.headers ?? {},
+              })
+            : Effect.void,
+        ),
+        Effect.mapError(mapError),
+      );
   });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>

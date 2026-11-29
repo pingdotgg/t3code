@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
+import { describeRateLimitResponse } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -373,6 +374,10 @@ export const make = Effect.gen(function* () {
             failureKind === "command-failed" &&
             isTransientGitExit(result.stderr),
           ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
+          // stderr is dropped from the error; keep the safe part a rate-limit log needs.
+          ...(failureKind === "rate-limited"
+            ? { rateLimitResponse: describeRateLimitResponse(`${result.stderr}\n${result.stdout}`) }
+            : {}),
         },
       );
       if (

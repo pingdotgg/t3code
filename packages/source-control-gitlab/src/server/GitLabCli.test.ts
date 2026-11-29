@@ -3,6 +3,7 @@ import { assert, it, afterEach, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -499,4 +500,66 @@ layer("GitLabCli.layer", (it) => {
       assert.strictEqual(error.cause, cause);
     }),
   );
+
+  it.effect("logs GitLab's rate-limit response without the MR number or credentials", () =>
+    Effect.gen(function* () {
+      const logs: Array<{ level: string; message: unknown }> = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        logs.push({ level: logLevel, message });
+      });
+      mockedRun.mockReturnValueOnce(
+        Effect.fail(
+          new VcsProcessExitError({
+            operation: "GitLabCli.execute",
+            command: "glab",
+            cwd: "/repo",
+            exitCode: 1,
+            detail: "API rate limit exceeded.",
+            failureKind: "rate-limited",
+            rateLimitResponse: {
+              status: 429,
+              method: "GET",
+              route: "/api/v4/projects/:param/merge_requests/:param",
+              headers: { "retry-after": "60" },
+            },
+          }),
+        ),
+      );
+
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* glab
+        .execute({ cwd: "/repo", args: ["mr", "view", "9137", "--output", "json"] })
+        .pipe(Effect.flip, Effect.provide(Logger.layer([logger])));
+
+      const response = logs.find(
+        (log) => [log.message].flat()[0] === "source-control.rate-limit.response",
+      );
+      assert.strictEqual(response?.level, "Warn");
+      assert.deepStrictEqual([response?.message].flat()[1], {
+        provider: "gitlab",
+        host: "gitlab.com",
+        command: "glab mr view",
+        exitCode: 1,
+        status: 429,
+        method: "GET",
+        route: "/api/v4/projects/:param/merge_requests/:param",
+        headers: { "retry-after": "60" },
+      });
+      assert.notInclude(JSON.stringify(logs), "9137");
+    }),
+  );
+});
+
+it("names glab commands without arguments that identify a project or request", () => {
+  assert.strictEqual(
+    GitLabCli.glabCommandIdentity(["mr", "view", "12", "-R", "acme/app"]),
+    "glab mr view",
+  );
+  assert.strictEqual(
+    GitLabCli.glabCommandIdentity(["api", "projects/acme%2Fapp/merge_requests?private_token=x"]),
+    "glab api projects/:param/merge_requests",
+  );
+  assert.strictEqual(GitLabCli.glabCommandIdentity(["api", "--paginate"]), "glab api");
+  assert.strictEqual(GitLabCli.glabCommandIdentity(["--token=secret"]), "glab");
+  assert.strictEqual(GitLabCli.glabCommandIdentity(["mr", "acme/app"]), "glab mr");
 });

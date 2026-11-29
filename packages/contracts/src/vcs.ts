@@ -87,6 +87,15 @@ export interface VcsProcessExitFailure {
   readonly stderrTruncated: boolean;
 }
 
+/** What a rate-limited CLI said about the response, reduced to fields safe to log. */
+export const VcsRateLimitResponse = Schema.Struct({
+  status: Schema.optional(Schema.Number),
+  method: Schema.optional(Schema.String),
+  route: Schema.optional(Schema.String),
+  headers: Schema.Record(Schema.String, Schema.String),
+});
+export type VcsRateLimitResponse = typeof VcsRateLimitResponse.Type;
+
 export class VcsProcessSpawnError extends Schema.TaggedError<VcsProcessSpawnError>()(
   "VcsProcessSpawnError",
   {
@@ -122,6 +131,7 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
     retryable: Schema.optional(Schema.Boolean),
     stderrLength: Schema.optional(NonNegativeInt),
     stderrTruncated: Schema.optional(Schema.Boolean),
+    rateLimitResponse: Schema.optional(VcsRateLimitResponse),
   },
 ) {
   override get message(): string {
@@ -132,7 +142,11 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
     context: VcsProcessErrorContext,
     error: VcsProcessExitFailure,
     failureKind: VcsProcessExitFailureKind,
-    options?: { readonly retryable?: boolean; readonly notFoundDetail?: string },
+    options?: {
+      readonly retryable?: boolean;
+      readonly notFoundDetail?: string;
+      readonly rateLimitResponse?: VcsRateLimitResponse | undefined;
+    },
   ) {
     const detail =
       failureKind === "authentication"
@@ -151,6 +165,9 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
       ...(options?.retryable === true ? { retryable: true } : {}),
       stderrLength: error.stderr.length,
       stderrTruncated: error.stderrTruncated,
+      ...(options?.rateLimitResponse === undefined
+        ? {}
+        : { rateLimitResponse: options.rateLimitResponse }),
     });
   }
 }

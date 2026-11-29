@@ -511,7 +511,7 @@ function withRateLimitBackoff(
     SourceControlRateLimit.Interactive.pipe(
       Effect.map((callerInteractive) => alwaysInteractive || callerInteractive),
       Effect.flatMap((allowPaused) =>
-        limits.check(key, allowPaused ? { allowPaused: true } : undefined).pipe(
+        limits.check(key, { allowPaused, operation }).pipe(
           Effect.mapError(
             (error) =>
               new PullRequestProviderError({
@@ -532,6 +532,7 @@ function withRateLimitBackoff(
                   ? limits.recordRateLimit({
                       ...key,
                       lease,
+                      operation,
                       ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
                     })
                   : Effect.void,
