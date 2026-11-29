@@ -325,7 +325,6 @@ export const DiscoveredLocalServer = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         threadId: ThreadId,
-        /** From the listener's `T3CODE_SERVER_NAME`, shown in place of its port. */
         name: Schema.optionalKey(TrimmedNonEmptyString),
       }),
     ),

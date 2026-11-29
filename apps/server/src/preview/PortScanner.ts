@@ -79,7 +79,6 @@ export class PortDiscovery extends Context.Service<
  */
 export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
 
-/** Names an agent's server in place of its port, for a listener that stands in for another address. */
 export const SERVER_NAME_ENV = "T3CODE_SERVER_NAME";
 
 const SERVER_NAME_MAX_LENGTH = 80;
