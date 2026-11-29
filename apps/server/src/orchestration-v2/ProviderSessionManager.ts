@@ -332,12 +332,9 @@ export interface ProviderSessionManagerV2Shape {
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
 }
 
-function backgroundCommandOutput(
-  providerSessionId: ProviderSessionId,
-  providerThread: OrchestrationV2ProviderThread,
-) {
+function backgroundCommandOutput(pump: string, providerThread: OrchestrationV2ProviderThread) {
   return {
-    owner: `${providerSessionId}\u0000${providerThread.id}`,
+    owner: `${pump}\u0000${providerThread.id}`,
     targets: (providerThread.pendingBackgroundTasks ?? []).flatMap((task) => {
       const threadId = task.sourceThreadId ?? providerThread.appThreadId;
       return task.kind === "command" && task.itemId !== undefined && threadId !== null
@@ -3163,9 +3160,13 @@ export const layerWithOptions = (
         };
       };
 
+      let eventPumps = 0;
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
-        const backgroundOutputOwners = new Set<string>();
+        const backgroundOutput = {
+          pump: `${entry.runtime.providerSessionId}\u0000${(eventPumps += 1)}`,
+          owners: new Set<string>(),
+        };
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
         return entry.runtime.events.pipe(
@@ -3226,12 +3227,12 @@ export const layerWithOptions = (
                 : event.type === "provider_thread.updated"
                   ? Effect.suspend(() => {
                       const background = backgroundCommandOutput(
-                        entry.runtime.providerSessionId,
+                        backgroundOutput.pump,
                         event.providerThread,
                       );
                       if (background.targets.length > 0)
-                        backgroundOutputOwners.add(background.owner);
-                      else backgroundOutputOwners.delete(background.owner);
+                        backgroundOutput.owners.add(background.owner);
+                      else backgroundOutput.owners.delete(background.owner);
                       return commandOutput.setBackgroundCommands(background);
                     })
                   : Effect.void;
@@ -3328,7 +3329,7 @@ export const layerWithOptions = (
           Effect.ensuring(
             Effect.suspend(() =>
               Effect.forEach(
-                [...backgroundOutputOwners],
+                [...backgroundOutput.owners],
                 (owner) => commandOutput.setBackgroundCommands({ owner, targets: [] }),
                 { discard: true },
               ),
