@@ -36,7 +36,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -230,10 +229,7 @@ const ensureDesktopSshEnvironment = (
         return pending.promise;
       }
       const setup = {
-        promise: bridge.ensureSshEnvironment(target, {
-          issuePairingToken: true,
-          ...(claimTunnel ? { claimTunnel } : {}),
-        }),
+        promise: bridge.ensureSshEnvironment(target, { issuePairingToken: true, claimTunnel }),
         signal,
       };
       pendingSshSetups.set(key, setup);
@@ -263,18 +259,18 @@ export const provisionDesktopSshEnvironment = Effect.fn(
     Effect.gen(function* () {
       const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
       const claim = bootstrap.tunnelClaim;
-      const finishTunnelClaim =
-        claim === undefined
-          ? undefined
-          : (retain: boolean) => finishSshTunnelClaim(bridge, claim, retain);
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
       ).pipe(
-        Effect.onExit((exit) =>
-          Exit.isFailure(exit) ? (finishTunnelClaim?.(false) ?? Effect.void) : Effect.void,
+        Effect.onError(() =>
+          claim === undefined ? Effect.void : finishSshTunnelClaim(bridge, claim, false),
         ),
       );
-      return { ...provisioned, ...(finishTunnelClaim === undefined ? {} : { finishTunnelClaim }) };
+      if (claim === undefined) return provisioned;
+      return {
+        ...provisioned,
+        finishTunnelClaim: (retain: boolean) => finishSshTunnelClaim(bridge, claim, retain),
+      };
     }),
   );
 });
