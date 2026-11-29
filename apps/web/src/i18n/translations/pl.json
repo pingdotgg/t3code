@@ -13239,5 +13239,6 @@
   "7385ca17ce898a69": "Działające podagenty",
   "0d42104c6921fb4a": "Jedna linia",
   "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
-  "6a9f6e062d32e334": "{count, plural, one {# podagent działa} few {# podagenty działają} many {# podagentów działa} other {# podagenta działa}}"
+  "6a9f6e062d32e334": "{count, plural, one {# podagent działa} few {# podagenty działają} many {# podagentów działa} other {# podagenta działa}}",
+  "05bf3d0761a07bf3": "Szerokość podglądu"
 }

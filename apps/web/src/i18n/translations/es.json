@@ -13226,5 +13226,6 @@
   "7385ca17ce898a69": "Subagentes en ejecución",
   "0d42104c6921fb4a": "Una línea",
   "c799f2ecb8c6429a": "Ajustar a dos líneas",
-  "6a9f6e062d32e334": "{count, plural, one {# subagente en ejecución} other {# subagentes en ejecución}}"
+  "6a9f6e062d32e334": "{count, plural, one {# subagente en ejecución} other {# subagentes en ejecución}}",
+  "05bf3d0761a07bf3": "Ancho de la vista previa"
 }

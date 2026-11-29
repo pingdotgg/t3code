@@ -13231,5 +13231,6 @@
   "7385ca17ce898a69": "Sous-agents en cours",
   "0d42104c6921fb4a": "Une ligne",
   "c799f2ecb8c6429a": "Sur deux lignes",
-  "6a9f6e062d32e334": "{count, plural, one {# sous-agent en cours} other {# sous-agents en cours}}"
+  "6a9f6e062d32e334": "{count, plural, one {# sous-agent en cours} other {# sous-agents en cours}}",
+  "05bf3d0761a07bf3": "Largeur de l'aperçu"
 }

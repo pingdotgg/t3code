@@ -717,6 +717,12 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
   );
 }
 
+const NO_INTENT_PREFETCH = {
+  onPointerEnter: undefined,
+  onPointerLeave: undefined,
+  onPointerDown: undefined,
+} as const;
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -949,7 +955,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   );
 
-  const intentPrefetch = useThreadIntentPrefetch(threadRef);
+  const threadPrefetch = useThreadIntentPrefetch(threadRef);
+  // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
+  const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef);
   };

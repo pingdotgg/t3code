@@ -13239,5 +13239,6 @@
   "7385ca17ce898a69": "Running subagents",
   "0d42104c6921fb4a": "One line",
   "c799f2ecb8c6429a": "Wrap to two lines",
-  "6a9f6e062d32e334": "{count, plural, one {# subagent running} other {# subagents running}}"
+  "6a9f6e062d32e334": "{count, plural, one {# subagent running} other {# subagents running}}",
+  "05bf3d0761a07bf3": "Preview width"
 }

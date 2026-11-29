@@ -13238,5 +13238,6 @@
   "7385ca17ce898a69": "Körande subagenter",
   "0d42104c6921fb4a": "En rad",
   "c799f2ecb8c6429a": "Radbryt till två rader",
-  "6a9f6e062d32e334": "{count, plural, one {# subagent körs} other {# subagenter körs}}"
+  "6a9f6e062d32e334": "{count, plural, one {# subagent körs} other {# subagenter körs}}",
+  "05bf3d0761a07bf3": "Förhandsvisningens bredd"
 }
