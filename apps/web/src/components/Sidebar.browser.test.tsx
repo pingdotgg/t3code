@@ -786,6 +786,29 @@ describe("sidebar thread card layout", () => {
       heights: [40, 40, 40, 40, 40],
     },
     {
+      // Pinned rows take their own layout; the rest keep the normal one.
+      name: "pinned threads on their own layout",
+      layout: {},
+      pinnedLayout: {
+        top: [
+          "projectIcon",
+          "projectName",
+          "title",
+          "branch",
+          "terminals",
+          "pullRequest",
+          "issues",
+          "agents",
+          "spacer",
+          "time",
+        ],
+        middle: [],
+        bottom: [],
+        hidden: ["environment"],
+      },
+      heights: [82, 82, 82, 82, 40],
+    },
+    {
       name: "fixed height",
       layout: {
         top: ["projectIcon", "projectName", "spacer"],
@@ -961,7 +984,12 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    const pinnedLayout = "pinnedLayout" in row ? row.pinnedLayout : {};
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: layout,
+      sidebarPinnedRowLayout: pinnedLayout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1075,6 +1103,8 @@ describe("sidebar thread card layout", () => {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
     }
     for (const [index, state] of states.entries()) {
+      const rowLayout: Readonly<Record<string, ReadonlyArray<string>>> =
+        state === "pinned" && "pinnedLayout" in row ? pinnedLayout : layout;
       const item = screen.container.querySelector<HTMLElement>(
         `[data-thread-item$="thread-${state}"]`,
       )!;
@@ -1085,17 +1115,15 @@ describe("sidebar thread card layout", () => {
         ("reserved" in row ? row.reserved : heights)[index],
       );
       expect(overflowingParts(card), state).toEqual([]);
-      if ("top" in layout && layout.top.at(-1) === "time") {
+      if (rowLayout.top?.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
         expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
       }
       if (state === "working") {
         // The status takes the time's place: on its line, or the top line when the time is hidden.
         const timeLine =
-          (["middle", "bottom"] as const).find(
-            (line) =>
-              line in layout && (layout as Record<string, string[]>)[line]!.includes("time"),
-          ) ?? "top";
+          (["middle", "bottom"] as const).find((line) => rowLayout[line]?.includes("time")) ??
+          "top";
         const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
         let working: Node | null = null;
         while (working === null && walker.nextNode()) {
@@ -1108,7 +1136,7 @@ describe("sidebar thread card layout", () => {
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
+      const resolved = resolveSidebarRowLayout(rowLayout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );

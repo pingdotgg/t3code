@@ -184,6 +184,8 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** The same for pinned threads. Unset or empty means they use `threadRowLayout`. */
+  readonly pinnedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
@@ -283,6 +285,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    pinnedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
@@ -442,9 +445,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
-  if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
-    preferences.threadRowLayout = Object.fromEntries(
-      Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
+  for (const key of ["threadRowLayout", "pinnedThreadRowLayout"] as const) {
+    const layout = parsed[key];
+    if (typeof layout !== "object" || layout === null) continue;
+    preferences[key] = Object.fromEntries(
+      Object.entries(layout).flatMap(([line, ids]) =>
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );

@@ -67,13 +67,16 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
   findSidebarRowToken,
+  hasStoredSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
+  resolvePinnedSidebarRowLayout,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
+  storedPinnedSidebarRowLayout,
   storedSidebarRowLayout,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
@@ -88,6 +91,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -103,8 +107,28 @@ import {
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
+/** Which rows a layout is for. Pinned threads use the normal one until theirs is edited. */
+type LayoutTarget = "normal" | "pinned";
+type SaveLayout = (layout: SidebarRowLayout) => void;
+
+function useRowLayouts() {
+  const storedNormal = useClientSettings((settings) => settings.sidebarRowLayout);
+  const storedPinned = useClientSettings((settings) => settings.sidebarPinnedRowLayout);
+  const normal = resolveSidebarRowLayout(storedNormal);
+  const pinned = resolvePinnedSidebarRowLayout(storedPinned, storedNormal);
+  const save: Record<LayoutTarget, SaveLayout> = {
+    normal: (layout) => updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) }),
+    pinned: (layout) =>
+      updateClientSettings({
+        sidebarPinnedRowLayout: storedPinnedSidebarRowLayout(layout, pinned, storedPinned),
+      }),
+  };
+  return {
+    normal,
+    pinned,
+    pinnedFollowsNormal: !hasStoredSidebarRowLayout(storedPinned),
+    save,
+  };
 }
 
 function useItemLabel() {
@@ -116,11 +140,8 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
-  );
-  const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
-  const doneRef = useRef<HTMLButtonElement>(null);
+  const layouts = useRowLayouts();
+  const isDefault = isDefaultSidebarRowLayout(layouts.normal) && layouts.pinnedFollowsNormal;
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -129,7 +150,9 @@ export function SidebarRowLayoutRow() {
         isDefault ? null : (
           <SettingResetButton
             ariaLabel={gt("Reset sidebar thread rows to default")}
-            onClick={reset}
+            onClick={() =>
+              updateClientSettings({ sidebarRowLayout: {}, sidebarPinnedRowLayout: {} })
+            }
           />
         )
       }
@@ -149,26 +172,7 @@ export function SidebarRowLayoutRow() {
                 <T>Choose what each thread row shows, and where.</T>
               </DialogDescription>
             </DialogHeader>
-            <DialogPanel>
-              <SidebarRowLayoutEditor />
-            </DialogPanel>
-            <DialogFooter variant="bare">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={isDefault}
-                onClick={() => {
-                  reset();
-                  // Reset disables itself, which would drop focus out of the dialog.
-                  doneRef.current?.focus();
-                }}
-              >
-                <T>Reset</T>
-              </Button>
-              <DialogClose render={<Button ref={doneRef} type="button" />}>
-                <T>Done</T>
-              </DialogClose>
-            </DialogFooter>
+            <SidebarRowLayoutDialogBody />
           </DialogPopup>
         </Dialog>
       }
@@ -176,14 +180,87 @@ export function SidebarRowLayoutRow() {
   );
 }
 
+function SidebarRowLayoutDialogBody() {
+  const gt = useGT();
+  const layouts = useRowLayouts();
+  const [target, setTarget] = useState<LayoutTarget>("normal");
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const canReset =
+    target === "pinned" ? !layouts.pinnedFollowsNormal : !isDefaultSidebarRowLayout(layouts.normal);
+  return (
+    <>
+      <DialogPanel>
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <ToggleGroup
+              aria-label={gt("Threads to lay out")}
+              value={[target]}
+              onValueChange={(values) => {
+                const next = values[0];
+                if (next === "normal" || next === "pinned") setTarget(next);
+              }}
+            >
+              <Toggle value="normal">
+                <T context="the sidebar layout for threads that are not pinned">Threads</T>
+              </Toggle>
+              <Toggle value="pinned">
+                <T context="the sidebar layout for pinned threads">Pinned threads</T>
+              </Toggle>
+            </ToggleGroup>
+            {target === "pinned" ? (
+              <span className="text-xs text-muted-foreground">
+                {layouts.pinnedFollowsNormal ? (
+                  <T>Pinned threads look like other threads until you change this layout.</T>
+                ) : (
+                  <T>Pinned threads have their own layout. Reset to match other threads again.</T>
+                )}
+              </span>
+            ) : null}
+          </div>
+          {/* Keyed, so a drag or a focused item never carries over to the other layout. */}
+          <SidebarRowLayoutEditor
+            key={target}
+            target={target}
+            normal={layouts.normal}
+            pinned={layouts.pinned}
+            save={layouts.save[target]}
+          />
+        </div>
+      </DialogPanel>
+      <DialogFooter variant="bare">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={!canReset}
+          onClick={() => {
+            if (target === "pinned") updateClientSettings({ sidebarPinnedRowLayout: {} });
+            else layouts.save.normal(DEFAULT_SIDEBAR_ROW_LAYOUT);
+            // Reset disables itself, which would drop focus out of the dialog.
+            doneRef.current?.focus();
+          }}
+        >
+          <T>Reset</T>
+        </Button>
+        <DialogClose render={<Button ref={doneRef} type="button" />}>
+          <T>Done</T>
+        </DialogClose>
+      </DialogFooter>
+    </>
+  );
+}
+
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor() {
+function SidebarRowLayoutEditor(props: {
+  target: LayoutTarget;
+  normal: SidebarRowLayout;
+  pinned: SidebarRowLayout;
+  save: SaveLayout;
+}) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
-  );
+  const layout = props[props.target];
+  const saveLayout = props.save;
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -345,7 +422,7 @@ function SidebarRowLayoutEditor() {
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} />
+          <PreviewSidebar layout={layout} pinned={props.target === "pinned"} />
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -378,6 +455,7 @@ function SidebarRowLayoutEditor() {
                 insertAt={drag?.target?.line === line ? drag.target.index : null}
                 refusesDrag={line === "hidden" && draggedToken?.id === "title"}
                 onKeyMove={moveWithKey}
+                onChange={saveLayout}
               />
             ))}
           </div>
@@ -388,7 +466,7 @@ function SidebarRowLayoutEditor() {
             hidden, the status stays at the end of the top line.
           </T>
         </p>
-        <RowHeightChoice layout={layout} />
+        <RowHeightChoice layout={layout} onChange={saveLayout} />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it. */}
       {createPortal(
@@ -413,6 +491,7 @@ function Lane(props: {
   insertAt: number | null;
   refusesDrag: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onChange: SaveLayout;
 }) {
   const hidden = props.line === "hidden";
   // The insertion index skips the dragged item, matching how a move removes it first.
@@ -430,6 +509,7 @@ function Lane(props: {
         line={props.line}
         dragging={token.key === props.draggingKey}
         onKeyMove={props.onKeyMove}
+        onChange={props.onChange}
       />,
     );
   }
@@ -465,6 +545,7 @@ function DraggableChip(props: {
   line: SidebarRowLine;
   dragging: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onChange: SaveLayout;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -504,7 +585,12 @@ function DraggableChip(props: {
       )}
     >
       {tooltip}
-      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+      <ItemFormMenu
+        layout={props.layout}
+        token={props.token}
+        name={name}
+        onChange={props.onChange}
+      />
     </span>
   );
 }
@@ -523,7 +609,12 @@ function useFormLabel() {
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
-function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
+function ItemFormMenu(props: {
+  layout: SidebarRowLayout;
+  token: SidebarRowToken;
+  name: string;
+  onChange: SaveLayout;
+}) {
   const gt = useGT();
   const formLabel = useFormLabel();
   return (
@@ -546,7 +637,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
-              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+              props.onChange(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
             {sidebarRowItemForms(props.token.id).map((form) => (
@@ -666,7 +757,7 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+function PreviewSidebar(props: { layout: SidebarRowLayout; pinned: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -692,7 +783,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   });
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
-  const { layout } = props;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
@@ -758,12 +848,12 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 preview
                 thread={sample.thread}
                 variant="card"
-                layout={layout}
+                layout={props.layout}
                 variantAction="settle"
                 settlementSupported
                 snoozeSupported
                 pinningSupported
-                isPinned={sample.pinned}
+                isPinned={props.pinned}
                 dropVerb={null}
                 dragOverPinned={false}
                 sweepAction={null}
@@ -849,11 +939,11 @@ function ItemFace(props: { token: SidebarRowToken }) {
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */
-function RowHeightChoice(props: { layout: SidebarRowLayout }) {
+function RowHeightChoice(props: { layout: SidebarRowLayout; onChange: SaveLayout }) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
   const setFixed = (kept: boolean) =>
-    saveLayout(
+    props.onChange(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
     );
   return (

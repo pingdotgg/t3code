@@ -112,6 +112,11 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   keep: ["middle", "bottom"],
 };
 
+/** False for a layout nobody has saved, which is stored as `{}`. */
+export function hasStoredSidebarRowLayout(stored: StoredSidebarRowLayout) {
+  return SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
+}
+
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
@@ -138,7 +143,7 @@ export function resolveSidebarRowLayout(
       key: token.id,
     });
   };
-  const hasStored = SIDEBAR_ROW_LINES.some((line) => (stored[line]?.length ?? 0) > 0);
+  const hasStored = hasStoredSidebarRowLayout(stored);
   // Stored under "keep" next to the lines.
   const keep = hasStored ? stored.keep : defaults.keep;
   // Height is all-or-nothing: an older layout that kept one line keeps both.
@@ -175,17 +180,21 @@ function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", 
   };
 }
 
+function sameSidebarRowLayout(layout: SidebarRowLayout, other: SidebarRowLayout) {
+  const stored = storedLines(layout);
+  const expected = storedLines(other);
+  return (
+    stored.keep.join() === expected.keep.join() &&
+    SIDEBAR_ROW_LINES.every((line) => stored[line].join() === expected[line].join())
+  );
+}
+
 export function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ) {
   // Compared resolved, so a default written without its form ("title") equals "title:truncate".
-  const stored = storedLines(layout);
-  const expected = storedLines(resolveSidebarRowLayout({}, defaults));
-  return (
-    stored.keep.join() === expected.keep.join() &&
-    SIDEBAR_ROW_LINES.every((line) => stored[line].join() === expected[line].join())
-  );
+  return sameSidebarRowLayout(layout, resolveSidebarRowLayout({}, defaults));
 }
 
 /** A layout equal to the default saves as `{}`, so later default changes still reach it. */
@@ -194,6 +203,27 @@ export function storedSidebarRowLayout(
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ): StoredSidebarRowLayout {
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
+}
+
+/** Pinned rows have no default of their own: until one is saved they use the normal layout. */
+export function resolvePinnedSidebarRowLayout(
+  pinned: StoredSidebarRowLayout,
+  normal: StoredSidebarRowLayout,
+  defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
+): SidebarRowLayout {
+  return resolveSidebarRowLayout(hasStoredSidebarRowLayout(pinned) ? pinned : normal, defaults);
+}
+
+/**
+ * An edit saves the pinned layout in full, so it stays its own even when it later matches the
+ * normal one; only Reset (`{}`) makes it follow again. An edit that changes nothing saves nothing.
+ */
+export function storedPinnedSidebarRowLayout(
+  next: SidebarRowLayout,
+  current: SidebarRowLayout,
+  stored: StoredSidebarRowLayout,
+): StoredSidebarRowLayout {
+  return sameSidebarRowLayout(next, current) ? stored : storedLines(next);
 }
 
 export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {

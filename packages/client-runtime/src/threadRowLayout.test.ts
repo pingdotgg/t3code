@@ -4,11 +4,13 @@ import {
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
+  resolvePinnedSidebarRowLayout,
   resolveSidebarRowLayout,
   resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  storedPinnedSidebarRowLayout,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -151,6 +153,26 @@ describe("mobile thread row defaults", () => {
     const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
     expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
     expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
+  });
+});
+
+describe.each([
+  { name: "web", defaults: undefined },
+  { name: "mobile", defaults: MOBILE_DEFAULT_STORED_LAYOUT },
+])("$name pinned thread rows", ({ defaults }) => {
+  const normalStored = { top: ["title", "time"], bottom: ["branch"] };
+  const normal = resolveSidebarRowLayout(normalStored, defaults);
+
+  it("follow the normal layout until edited, then keep their own until reset", () => {
+    expect(resolvePinnedSidebarRowLayout({}, normalStored, defaults)).toEqual(normal);
+    // An edit that changes nothing, such as tapping the selected row height, keeps following.
+    expect(storedPinnedSidebarRowLayout(normal, normal, {})).toEqual({});
+    const edited = moveSidebarRowToken(normal, "time", "hidden", 0);
+    const pinnedStored = storedPinnedSidebarRowLayout(edited, normal, {});
+    expect(resolvePinnedSidebarRowLayout(pinnedStored, {}, defaults)).toEqual(edited);
+    // Edited back to match the normal layout, it stays its own, so later normal edits skip it.
+    const matching = storedPinnedSidebarRowLayout(normal, edited, pinnedStored);
+    expect(resolvePinnedSidebarRowLayout(matching, { top: ["title"] }, defaults)).toEqual(normal);
   });
 });
 
