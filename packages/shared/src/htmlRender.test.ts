@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   HTML_RENDER_MAX_TITLE_LENGTH,
   htmlRenderFileName,
+  htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -22,7 +23,7 @@ describe("htmlRenderFileName", () => {
 });
 
 describe("readHtmlRenderReference", () => {
-  it("never ends the title on half of an emoji at the length limit", () => {
+  it("keeps an emoji that fits and drops an emoji split by the limit", () => {
     const fits = "a".repeat(HTML_RENDER_MAX_TITLE_LENGTH - 2);
     const crosses = "a".repeat(HTML_RENDER_MAX_TITLE_LENGTH - 1);
     expect(readHtmlRenderReference({ ...reference, title: `${fits}🚀 more` })?.title).toBe(
@@ -31,6 +32,30 @@ describe("readHtmlRenderReference", () => {
     expect(readHtmlRenderReference({ ...reference, title: `${crosses}🚀 more` })?.title).toBe(
       crosses,
     );
+  });
+
+  it("drops dangling trailing high surrogates even in short titles", () => {
+    expect(readHtmlRenderReference({ ...reference, title: " ab\uD83D\uD83D " })?.title).toBe("ab");
+    expect(readHtmlRenderReference({ ...reference, title: "\uD83D" })?.title).toBe("HTML");
+  });
+});
+
+describe("htmlRenderFrameHeight", () => {
+  const responsive = {
+    attachmentId: "a",
+    title: "Report",
+    height: 600,
+    heights: [
+      [728, 350],
+      [1000, 700],
+      [1144, 250],
+    ],
+  } as const;
+
+  it("uses the last measured height at and above the widest sampled width", () => {
+    expect(
+      [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
+    ).toEqual([700, 250, 250, 250]);
   });
 });
 
@@ -70,6 +95,31 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected.match(/charset/g)).toHaveLength(1);
     expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
+  });
+
+  it.each([
+    '<meta data-name="viewport" content="card">',
+    '<meta name="viewport-fit" content="cover">',
+    "<meta name=viewport-fit content=cover>",
+  ])("injects a default viewport when metadata is only viewport-like: %s", (fragment) => {
+    const injected = injectHtmlRenderBootstrap(fragment);
+    expect(injected).toContain(
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    );
+    expect(injected.endsWith(fragment)).toBe(true);
+  });
+
+  it.each([
+    "<meta name='viewport' content='width=600'>",
+    "<meta name=viewport />",
+    '<meta data-x="1"name="viewport" content="width=600">',
+    '<meta data-if="a>b" name="viewport" content="width=600">',
+  ])("preserves a genuine viewport declaration: %s", (fragment) => {
+    const injected = injectHtmlRenderBootstrap(fragment);
+    expect(injected).not.toContain(
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    );
+    expect(injected.endsWith(fragment)).toBe(true);
   });
 
   it.each(["textarea", "iframe", "plaintext"])("keeps the bootstrap outside %s content", (tag) => {
