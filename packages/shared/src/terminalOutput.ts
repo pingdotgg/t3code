@@ -1128,6 +1128,7 @@ export function terminalOutputCollapseRedraws(text: string): string {
 const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
 const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_TAB_WIDTH = 8;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
@@ -1255,7 +1256,11 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       continue;
     }
     index += point > 0xffff ? 2 : 1;
-    if (point < 0x20 && point !== 0x09) {
+    if (point === 0x09) {
+      moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
+      continue;
+    }
+    if (point < 0x20) {
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
