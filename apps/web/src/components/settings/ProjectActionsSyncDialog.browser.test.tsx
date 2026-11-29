@@ -274,31 +274,47 @@ describe("ProjectActionsSyncDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("reports a partial copy without claiming success or closing the dialog", async () => {
-    setup();
-    state.environments[2]!.connection.phase = "connected";
-    state.updateSettings
-      .mockResolvedValueOnce(AsyncResult.success(undefined))
-      .mockResolvedValueOnce(
+  it.each([false, true])(
+    "identifies saved checkouts after a partial copy (extra checkout: %s)",
+    async (extraCheckout) => {
+      setup();
+      state.environments[2]!.connection.phase = "connected";
+      const savedCheckouts = ["destination · /work/destination/repo"];
+      if (extraCheckout) {
+        state.projects.splice(2, 0, {
+          ...state.projects[1]!,
+          id: ProjectId.make("destination-extra"),
+          workspaceRoot: "/work/second/repo",
+          physicalProjectKey: "destination:second-repo",
+        });
+        savedCheckouts.push("destination · /work/second/repo");
+      }
+      for (const _checkout of savedCheckouts) {
+        state.updateSettings.mockResolvedValueOnce(AsyncResult.success(undefined));
+      }
+      state.updateSettings.mockResolvedValueOnce(
         AsyncResult.failure(Cause.fail(new Error("Destination disconnected"))),
       );
-    const onClose = vi.fn();
-    await using _screen = await render(
-      <ProjectActionsSyncDialog
-        group={{ memberProjects: state.projects }}
-        initialProjectKey="source:repo"
-        onClose={onClose}
-      />,
-    );
-    await userEvent.click(page.getByRole("button", { name: "Sync actions", exact: true }));
-    await vi.waitFor(() => expect(state.updateSettings).toHaveBeenCalledTimes(2));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(state.toast).not.toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
-    expect(state.toast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "error",
-        description: expect.stringContaining("already saved to 1 selected checkouts"),
-      }),
-    );
-  });
+      const onClose = vi.fn();
+      await using _screen = await render(
+        <ProjectActionsSyncDialog
+          group={{ memberProjects: state.projects }}
+          initialProjectKey="source:repo"
+          onClose={onClose}
+        />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Sync actions", exact: true }));
+      await vi.waitFor(() =>
+        expect(state.updateSettings).toHaveBeenCalledTimes(savedCheckouts.length + 1),
+      );
+      expect(onClose).not.toHaveBeenCalled();
+      expect(state.toast).not.toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          description: `Actions were already saved to ${savedCheckouts.join(", ")}. Retry to finish. Destination disconnected`,
+        }),
+      );
+    },
+  );
 });

@@ -63,6 +63,7 @@ export function ProjectActionsSyncDialog({
       ? [
           {
             environmentId: environment.environmentId,
+            label: `${settingsScopeEnvironmentLabel(environment, environments)} · ${project.workspaceRoot ?? project.title}`,
             settings: environment.serverConfig.settings,
             keybindings: environment.serverConfig.keybindings,
             project,

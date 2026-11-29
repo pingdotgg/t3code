@@ -13292,5 +13292,5 @@
   "0d524ab8acf497c7": "Copiar desde",
   "d98471210aa76a8b": "Copiar a",
   "90c192ce947a92b1": "Conecta otro entorno con este proyecto para sincronizar sus acciones.",
-  "82cba43ca7e0e4de": "Las acciones ya se guardaron en {count} checkouts seleccionados. Reintenta para terminar."
+  "f9861590f3878502": "Las acciones ya se guardaron en {checkouts}. Reintenta para terminar."
 }

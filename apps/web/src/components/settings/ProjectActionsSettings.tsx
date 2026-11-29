@@ -38,6 +38,7 @@ import { projectScriptContentsEqual } from "../../projectScripts";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 export function ProjectActionsSettings() {
   const gt = useGT();
@@ -73,6 +74,7 @@ export function ProjectActionsSettings() {
       return [
         {
           environmentId: candidate.environmentId,
+          label: `${settingsScopeEnvironmentLabel(environment, environments)}${member ? ` · ${member.workspaceRoot ?? member.title}` : ""}`,
           settings: environment.serverConfig.settings,
           keybindings: environment.serverConfig.keybindings,
           ...(member ? { project: member } : {}),

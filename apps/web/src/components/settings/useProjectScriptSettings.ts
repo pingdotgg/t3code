@@ -38,17 +38,20 @@ import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { m } from "../../i18n/messages";
 import { toastManager } from "../ui/toast";
 
-function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, savedTargets = 0) {
+function reportScriptFailure(
+  result: AtomCommandResult<unknown, unknown>,
+  savedTargets: readonly string[] = [],
+) {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
       title: m(msg("Failed to save project actions")),
       description: [
-        ...(savedTargets > 0
+        ...(savedTargets.length > 0
           ? [
-              m(msg("Actions were already saved to {count} selected checkouts. Retry to finish."), {
-                count: savedTargets,
+              m(msg("Actions were already saved to {checkouts}. Retry to finish."), {
+                checkouts: savedTargets.join(", "),
               }),
             ]
           : []),
@@ -64,6 +67,7 @@ function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, savedT
 export function useProjectScriptSettings(
   targets: readonly {
     environmentId: EnvironmentId;
+    label: string;
     settings: ServerSettings;
     keybindings: ResolvedKeybindingsConfig;
     project?: { id: ProjectId; scripts: readonly ProjectScript[] };
@@ -128,8 +132,8 @@ export function useProjectScriptSettings(
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
-    let savedTargets = 0;
-    for (const { environmentId, settings, keybindings, project } of targets) {
+    const savedTargets: string[] = [];
+    for (const { environmentId, label, settings, keybindings, project } of targets) {
       const current = project
         ? resolveProjectScripts(settings, project)
         : settings.defaultProjectScripts;
@@ -156,7 +160,7 @@ export function useProjectScriptSettings(
         },
       });
       if (result._tag === "Failure") return reportScriptFailure(result, savedTargets);
-      savedTargets += 1;
+      savedTargets.push(label);
       onSettingsSaved?.();
       const targetKey = JSON.stringify([environmentId, project?.id ?? null]);
       const pendingRemovals = pendingShortcutRemovals.current.get(targetKey) ?? new Set<string>();

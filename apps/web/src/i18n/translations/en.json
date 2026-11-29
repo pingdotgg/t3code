@@ -13305,5 +13305,5 @@
   "0d524ab8acf497c7": "Copy from",
   "d98471210aa76a8b": "Copy to",
   "90c192ce947a92b1": "Connect another environment with this project to sync its actions.",
-  "82cba43ca7e0e4de": "Actions were already saved to {count} selected checkouts. Retry to finish."
+  "f9861590f3878502": "Actions were already saved to {checkouts}. Retry to finish."
 }

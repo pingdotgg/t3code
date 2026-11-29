@@ -13297,5 +13297,5 @@
   "0d524ab8acf497c7": "Kopieren von",
   "d98471210aa76a8b": "Kopieren nach",
   "90c192ce947a92b1": "Verbinde eine weitere Umgebung mit diesem Projekt, um seine Aktionen zu synchronisieren.",
-  "82cba43ca7e0e4de": "Aktionen wurden bereits in {count} ausgewählten Checkouts gespeichert. Versuche es erneut, um den Vorgang abzuschließen."
+  "f9861590f3878502": "Aktionen wurden bereits in {checkouts} gespeichert. Versuche es erneut, um den Vorgang abzuschließen."
 }

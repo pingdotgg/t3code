@@ -13304,5 +13304,5 @@
   "0d524ab8acf497c7": "Kopiera från",
   "d98471210aa76a8b": "Kopiera till",
   "90c192ce947a92b1": "Anslut en annan miljö med det här projektet för att synkronisera dess åtgärder.",
-  "82cba43ca7e0e4de": "Åtgärderna har redan sparats i {count} valda utcheckningar. Försök igen för att slutföra."
+  "f9861590f3878502": "Åtgärderna har redan sparats i {checkouts}. Försök igen för att slutföra."
 }

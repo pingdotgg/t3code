@@ -97,6 +97,7 @@ async function renderSettings(
       targets={[
         {
           environmentId,
+          label: "Local checkout",
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
             defaultProjectScripts: scope === "environment" ? [lint] : [],
@@ -146,6 +147,7 @@ describe("useProjectScriptSettings", () => {
       <Probe
         targets={projects.map((id, index) => ({
           environmentId,
+          label: `Local · ${id}`,
           settings: DEFAULT_SERVER_SETTINGS,
           keybindings: [],
           project: { id, scripts: index === 0 ? firstScripts : [] },
@@ -192,6 +194,7 @@ describe("useProjectScriptSettings", () => {
     };
     const target = {
       environmentId,
+      label: "Local checkout",
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
         projectSettingsOverrides: { [projectId]: { defaultProjectScripts: [lint, secondScript] } },
