@@ -3,6 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
   ProjectId,
+  RuntimeMode,
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
@@ -261,6 +262,7 @@ export function useComposerCommandMenu({
   pullRequestRepository = null,
   threadPullRequests,
   selectedProviderStatus,
+  runtimeMode,
   hasThread,
   hasCompactableConversation,
   offersUsageLimits = false,
@@ -286,6 +288,7 @@ export function useComposerCommandMenu({
   readonly pullRequestRepository?: string | null;
   readonly threadPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
   readonly selectedProviderStatus: ServerProvider | null;
+  readonly runtimeMode?: RuntimeMode;
   readonly hasThread: boolean;
   readonly hasCompactableConversation: boolean;
   readonly offersUsageLimits?: boolean;
@@ -319,7 +322,7 @@ export function useComposerCommandMenu({
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
   const skills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
+    ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd, runtimeMode)
     : [];
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
   const refreshWorkspaceSnapshot = useAtomRefresh(
@@ -412,7 +415,11 @@ export function useComposerCommandMenu({
             ? {
                 ...selectedProviderStatus,
                 slashCommands: getProviderSlashCommandsForSlashMenu(
-                  resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
+                  resolveProviderSlashCommandsForCwd(
+                    selectedProviderStatus,
+                    projectCwd,
+                    runtimeMode,
+                  ),
                   visibleSkills,
                 ),
               }

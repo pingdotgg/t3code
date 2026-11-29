@@ -902,10 +902,9 @@ export class ProviderAdapterV2 extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
-    readonly getCapabilities: () => Effect.Effect<
-      OrchestrationV2ProviderCapabilities,
-      ProviderAdapterV2Error
-    >;
+    readonly getCapabilities: (
+      runtimeMode?: RuntimeMode,
+    ) => Effect.Effect<OrchestrationV2ProviderCapabilities, ProviderAdapterV2Error>;
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;

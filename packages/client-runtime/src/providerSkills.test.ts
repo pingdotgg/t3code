@@ -100,6 +100,20 @@ describe("workspace provider snapshots", () => {
     expect(resolveProviderSlashCommandsForCwd(provider, null)).toEqual(provider.slashCommands);
   });
 
+  it("hides provider commands and skills in an unsupported mode, even with a workspace snapshot", () => {
+    const restricted = {
+      ...provider,
+      runtimeModesWithoutSlashCommands: ["auto"],
+    } satisfies ServerProvider;
+    for (const cwd of [null, "/workspace/project-a"]) {
+      expect(resolveProviderSlashCommandsForCwd(restricted, cwd, "auto")).toEqual([]);
+      expect(resolveProviderSkillsForCwd(restricted, cwd, "auto")).toEqual([]);
+      expect(resolveProviderSlashCommandsForCwd(restricted, cwd, "approval-required")).toEqual(
+        resolveProviderSlashCommandsForCwd(provider, cwd),
+      );
+    }
+  });
+
   it("uses partial workspace skills and commands while keeping discovery retryable", () => {
     const partial = {
       ...provider,

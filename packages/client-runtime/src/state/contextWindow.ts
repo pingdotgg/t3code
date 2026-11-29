@@ -16,6 +16,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
+import { resolveProviderSlashCommandsForCwd } from "../providerSkills.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
 // Fallback TTL: Claude's 1h cache plus slack.
@@ -314,7 +315,9 @@ export function compactBeforeSendTokens(input: {
     !input.threadIdle ||
     COMPACT_COMMAND_PATTERN.test(input.text) ||
     resolveIdleCompaction(input.settings, provider.instanceId) === "off" ||
-    !provider.slashCommands.some((command) => command.name === "compact") ||
+    !resolveProviderSlashCommandsForCwd(provider, null, projection.thread.runtimeMode).some(
+      (command) => command.name === "compact",
+    ) ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
     projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||

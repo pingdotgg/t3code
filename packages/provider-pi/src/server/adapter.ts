@@ -528,8 +528,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver,
-    getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
-      return Effect.succeed(PiProviderCapabilitiesV2);
+    getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function (runtimeMode) {
+      return Effect.succeed(
+        family === "codey" && runtimeMode === "auto"
+          ? CodeyAutoCapabilities
+          : PiProviderCapabilitiesV2,
+      );
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -3714,11 +3718,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 }),
             ),
           ),
-        compactThread: (turnInput) =>
-          runtime.startTurn({
-            ...turnInput,
-            message: { ...turnInput.message, text: "/compact" },
-          }),
+        ...(auto
+          ? {}
+          : {
+              compactThread: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                runtime.startTurn({
+                  ...turnInput,
+                  message: { ...turnInput.message, text: "/compact" },
+                }),
+            }),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (family === "codey" && (turnInput.runtimePolicy.runtimeMode === "auto") !== auto) {

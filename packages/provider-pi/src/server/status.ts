@@ -64,6 +64,7 @@ const piPresentation = (family: PiFamily) =>
       family === "codey"
         ? (["approval-required", "auto-accept-edits", "auto", "full-access"] as const)
         : (["approval-required", "auto-accept-edits", "full-access"] as const),
+    ...(family === "codey" ? { runtimeModesWithoutSlashCommands: ["auto"] as const } : {}),
     reportsContextWindow: true,
   }) as const;
 

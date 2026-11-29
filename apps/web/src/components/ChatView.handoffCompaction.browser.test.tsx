@@ -167,6 +167,51 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
   await expect.element(compactAndSend).toBeVisible();
 });
 
+it.each(["auto", "approval-required"] as const)(
+  "only offers Codey /compact if the runtime supports it (%s)",
+  async (runtimeMode) => {
+    const instanceId = ProviderInstanceId.make("codey");
+    const model = "fixture/codey";
+    const provider = {
+      ...CLAUDE_PROVIDER,
+      instanceId,
+      driver: ProviderDriverKind.make("codey"),
+      continuation: undefined,
+      models: [{ ...CLAUDE_PROVIDER.models[0]!, slug: model, name: "Codey fixture" }],
+      supportedRuntimeModes: ["auto", "approval-required"],
+      runtimeModesWithoutSlashCommands: ["auto"],
+    };
+    const history = {
+      ...threadWithHistory(`codey-compact-${runtimeMode}`, 2, { instanceId, model }),
+      runtimeMode,
+    };
+    using _environment = installFakeEnvironment([history], {
+      providers: [provider],
+      providerInstances: { [instanceId]: { driver: provider.driver, enabled: true, config: {} } },
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
+    await userEvent.type(page.getByTestId("composer-editor"), "/compact");
+    const compact = page.getByRole("option", { name: /^\/compact/ });
+    if (runtimeMode === "auto") {
+      await expect.element(compact).not.toBeInTheDocument();
+    } else {
+      await expect.element(compact).toBeVisible();
+    }
+  },
+);
+
 it("/compact stays in the slash menu while a turn runs, since a typed command queues", async () => {
   const history = threadWithHistory("compact-mid-turn", 2, {
     instanceId: CLAUDE,

@@ -15,6 +15,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  type RuntimeMode,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -37,20 +38,30 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 
 const forkCases = (
   [
-    ["codex", "interrupted"],
-    ["claudeAgent", "failed"],
+    ["codex", "interrupted", "full-access"],
+    ["claudeAgent", "failed", "full-access"],
+    ["codey", "completed", "auto"],
+    ["codey", "completed", "auto", "approval-required"],
   ] as const
-).map(([driverName, status]) => {
+).map(([driverName, status, runtimeMode, targetRuntimeMode = runtimeMode]) => {
   const driver = ProviderDriverKind.make(driverName);
   const instanceId = ProviderInstanceId.make(driver);
   const modelSelection = { instanceId, model: "test-model" };
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () =>
-      Effect.succeed(
-        driver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2,
-      ),
+    getCapabilities: (mode?: RuntimeMode) => {
+      const capabilities =
+        driver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2;
+      return Effect.succeed(
+        driver === "codey" && mode === "auto"
+          ? {
+              ...capabilities,
+              threads: { ...capabilities.threads, canForkThread: false, canForkFromTurn: false },
+            }
+          : capabilities,
+      );
+    },
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
@@ -60,7 +71,7 @@ const forkCases = (
     { runEffectWorker: false },
   );
 
-  return { driver, status, instanceId, modelSelection, layer };
+  return { driver, status, runtimeMode, targetRuntimeMode, instanceId, modelSelection, layer };
 });
 
 it.effect("a persisted fork leaves PR watching with its parent until explicitly opted in", () =>
@@ -209,8 +220,8 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
 );
 
 it.effect.each(forkCases)(
-  "bounds $driver context when continuing a fork of a $status run",
-  ({ driver, status, instanceId, modelSelection, layer }) =>
+  "bounds $driver context when continuing a fork of a $status run ($runtimeMode → $targetRuntimeMode)",
+  ({ driver, status, runtimeMode, targetRuntimeMode, instanceId, modelSelection, layer }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -232,7 +243,7 @@ it.effect.each(forkCases)(
         projectId: ProjectId.make("fork-boundary-project"),
         title: "Fork boundary grandparent",
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode,
         interactionMode: "default",
         branch: null,
         worktreePath: null,
@@ -411,6 +422,14 @@ it.effect.each(forkCases)(
         createdBy: "user",
         creationSource: "web",
       });
+      if (targetRuntimeMode !== runtimeMode) {
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("fork-target-mode"),
+          threadId: targetThreadId,
+          runtimeMode: targetRuntimeMode,
+        });
+      }
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("continue-fork"),

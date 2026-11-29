@@ -78,7 +78,8 @@ Choose **Codey** and **Auto** in the thread's existing Permissions menu. Auto ne
 installation that implements native Auto RPC v1, the default Codey agent and session directories,
 and a valid project working directory. A macOS Seatbelt worker runs the model's file tools and Bash
 with workspace writes, protected paths, and offline tools. The adapter does not inject T3 MCP into
-this session. Attachments, slash commands, steering, native forks, and rollback are unavailable.
+this session. Attachments, slash commands (including manual compaction), steering, and rollback
+are unavailable. Forks start a new conversation with portable context.
 
 When Codey reports that Seatbelt is unavailable at startup, a fresh Auto thread can use Supervised
 approvals instead. The chat displays this fallback, and each approved action requires its own

@@ -158,6 +158,12 @@ const program = Effect.gen(function* () {
   NodeAssert.equal(status.status, "ready", status.message);
   NodeAssert.equal(status.driver, "codey");
   NodeAssert.ok(status.supportedRuntimeModes?.includes("auto"));
+  NodeAssert.ok(status.runtimeModesWithoutSlashCommands?.includes("auto"));
+  const autoCapabilities = yield* instance.orchestrationAdapter.getCapabilities("auto");
+  const supervisedCapabilities =
+    yield* instance.orchestrationAdapter.getCapabilities("approval-required");
+  NodeAssert.equal(autoCapabilities.threads.canForkFromTurn, false);
+  NodeAssert.equal(supervisedCapabilities.threads.canForkFromTurn, true);
   NodeAssert.ok(status.models.some((model) => model.slug === "fixture/codey-only"));
   NodeAssert.equal(requests.length, 0);
 
@@ -287,6 +293,7 @@ const program = Effect.gen(function* () {
   const saved = yield* Effect.scoped(
     Effect.gen(function* () {
       const runtime = yield* instance.orchestrationAdapter.openSession(opening);
+      NodeAssert.equal(runtime.compactThread, undefined);
       const thread = yield* runtime.ensureThread({
         threadId,
         modelSelection: selection,

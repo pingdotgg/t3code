@@ -4,6 +4,7 @@ import {
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
   type ProviderInstanceId,
+  type RuntimeMode,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
@@ -119,17 +120,30 @@ function hasCurrentProviderWorkspaceSnapshot(
   );
 }
 
+const NO_PROVIDER_COMMANDS: readonly never[] = [];
+
+function providerCommandsUnavailable(provider: ServerProvider, runtimeMode?: RuntimeMode): boolean {
+  return (
+    runtimeMode !== undefined &&
+    provider.runtimeModesWithoutSlashCommands?.includes(runtimeMode) === true
+  );
+}
+
 export function resolveProviderSkillsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
+  runtimeMode?: RuntimeMode,
 ): ServerProvider["skills"] {
+  if (providerCommandsUnavailable(provider, runtimeMode)) return NO_PROVIDER_COMMANDS;
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
 export function resolveProviderSlashCommandsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
+  runtimeMode?: RuntimeMode,
 ): ServerProvider["slashCommands"] {
+  if (providerCommandsUnavailable(provider, runtimeMode)) return NO_PROVIDER_COMMANDS;
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.slashCommands ?? provider.slashCommands;
 }
 
