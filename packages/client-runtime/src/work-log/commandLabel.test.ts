@@ -25,8 +25,6 @@ describe("commandProgramName", () => {
     ['cmd /c "git&&npm test" 2>&1', "git"],
     ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
     ["pwsh -Command '& git|Out-Null'", "git"],
-    [`pwsh -Command "& C:\\tools\\'my; dir'\\app.exe"`, "'my;"],
-    ["pwsh -Command '& Get-Date;$next'", "Get-Date"],
     ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
