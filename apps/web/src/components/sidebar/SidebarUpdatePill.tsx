@@ -342,7 +342,6 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
-    everything.refreshProxyUpdates();
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {

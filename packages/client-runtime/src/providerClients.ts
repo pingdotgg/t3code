@@ -4,7 +4,6 @@ import {
   CodexSettings,
   isProviderDriverKind,
   ProviderDriverKind,
-  type ServerProvider,
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
@@ -16,8 +15,6 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -64,27 +61,6 @@ export const providerClients = makeProviderClientRegistry([
 
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
-}
-
-export function unavailableModelReason(
-  provider: Pick<ServerProvider, "models" | "requiresListedModel"> | null | undefined,
-  slug: string,
-  resolve: MFunctionType = mFallback,
-): string | null {
-  const model = provider?.models.find(
-    (entry) => entry.slug === slug || entry.aliases?.includes(slug),
-  );
-  if (provider?.requiresListedModel && !model)
-    return resolve(
-      msg("This model is no longer available from this provider. Choose another model."),
-    );
-  return model?.isUnavailable
-    ? resolve(
-        msg("{model} is temporarily unavailable. Choose another model or try again later.", {
-          model: model.name,
-        }),
-      )
-    : null;
 }
 
 export function resolveModelShortName(

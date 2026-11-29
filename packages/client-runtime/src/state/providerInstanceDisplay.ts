@@ -1,28 +1,6 @@
-import {
-  inferenceHarness,
-  isInferenceAccountReplaced,
-  isInferenceProviderConfig,
-  type ProviderDriverKind,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts";
 
 export { resolveProviderInstanceDisplayName } from "@t3tools/shared/providerInstanceDisplay";
-
-export function nativeAccountProviders<T extends Pick<ServerProvider, "driver" | "instanceId">>(
-  providers: ReadonlyArray<T>,
-  instances: ServerSettings["providerInstances"],
-) {
-  return providers.filter((provider) => {
-    const config = instances[provider.instanceId]?.config;
-    if (isInferenceAccountReplaced(provider.instanceId, instances)) return false;
-    return (
-      !inferenceHarness(provider.driver)?.replacesAccounts ||
-      !isInferenceProviderConfig(config) ||
-      !config.inferenceEnabled
-    );
-  });
-}
 
 // A letter with the combining marks after it, which NFC cannot always fold into one character.
 const glyphs = (word: string) => word.match(/\P{M}\p{M}*/gu) ?? [];
