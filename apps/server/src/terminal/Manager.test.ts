@@ -3280,6 +3280,30 @@ it.layer(
       }
     }),
   );
+  it.effect("closes an existing terminal on settlement when its attachment opts in", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5, {
+        subprocessInspector: () =>
+          Effect.succeed({
+            hasRunningSubprocess: true,
+            childCommand: "node",
+            processIds: [9000, 9001],
+          }),
+      });
+      const input = openInput();
+      yield* manager.open(input);
+      const events: TerminalAttachStreamEvent[] = [];
+      const stop = yield* manager.attachStream({ ...input, stopOnSettle: true }, (event) =>
+        Effect.sync(() => events.push(event)),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+
+      expect(events.at(-1)?.type).toBe("closed");
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
