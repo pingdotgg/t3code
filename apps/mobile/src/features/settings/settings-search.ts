@@ -137,6 +137,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("sign in", { $context: "settings search keyword" }),
     msg("login", { $context: "settings search keyword" }),
     msg("auth", { $context: "settings search keyword" }),
+    msg("cli proxy", { $context: "settings search keyword" }),
   ],
   SettingsEnvironmentSourceControl: [
     "git",

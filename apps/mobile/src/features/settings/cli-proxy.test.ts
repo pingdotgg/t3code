@@ -1,7 +1,17 @@
-import { ProviderDriverKind, type ProviderInstanceConfig } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  SecretProviderId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseCliProxyAddresses, planCliProxyConnectionSave, supportsCliProxy } from "./cli-proxy";
+import {
+  parseCliProxyAddresses,
+  planCliProxyConnectionSave,
+  supportsCliProxy,
+  usesCliProxy,
+  withCliProxySwitch,
+} from "./cli-proxy";
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -81,7 +91,7 @@ describe("planCliProxyConnectionSave", () => {
       planCliProxyConnectionSave({
         current: {
           addresses: ["https://proxy.example.test"],
-          apiKey: { provider: "onepassword", reference: "t3/proxy" },
+          apiKey: { provider: SecretProviderId.make("onepassword"), reference: "t3/proxy" },
         },
         addressesText: "https://proxy.example.test, https://other.test",
         keyDraft: "",
@@ -123,5 +133,33 @@ describe("supportsCliProxy", () => {
     ["another driver", { driver: gemini, config: { useCliProxy: true } }, false],
   ])("shows the switch for %s: %s", (_name, instance, expected) => {
     expect(supportsCliProxy(instance as ProviderInstanceConfig)).toBe(expected);
+  });
+});
+
+describe("the per-instance switch", () => {
+  const instance = {
+    driver: claude,
+    displayName: "Work",
+    enabled: false,
+    environment: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
+    config: { homePath: "~/.claude-work", launchArgs: "--chrome" },
+  };
+  const config = instance.config;
+
+  it("turns on and off while keeping every other saved field", () => {
+    const on = withCliProxySwitch(instance, true);
+    expect(on).toEqual({ ...instance, config: { ...config, useCliProxy: true } });
+    expect(usesCliProxy(on)).toBe(true);
+    const off = withCliProxySwitch(on, false);
+    expect(usesCliProxy(off)).toBe(false);
+    expect(off).toEqual({ ...instance, config: { ...config, useCliProxy: false } });
+  });
+
+  it("reads as off for an instance with no saved config", () => {
+    expect(usesCliProxy({ driver: codex })).toBe(false);
+    expect(withCliProxySwitch({ driver: codex }, true)).toEqual({
+      driver: codex,
+      config: { useCliProxy: true },
+    });
   });
 });

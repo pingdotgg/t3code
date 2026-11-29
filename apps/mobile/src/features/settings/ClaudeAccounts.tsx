@@ -29,6 +29,7 @@ import {
   type ClaudeAccountDraft,
 } from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { CliProxySwitchRow } from "./CliProxySwitchRow";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const gt = useGT();
@@ -77,15 +78,18 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt("Turned off")
-    : provider.auth.status === "authenticated"
-      ? gt("Signed in")
-      : provider.auth.status === "unauthenticated"
-        ? gt("Not signed in")
-        : !provider.installed
-          ? gt("Not installed")
-          : null;
+  const status =
+    provider.availability === "unavailable"
+      ? (provider.unavailableReason ?? provider.message ?? gt("Unavailable"))
+      : !provider.enabled
+        ? gt("Turned off")
+        : provider.auth.status === "authenticated"
+          ? gt("Signed in")
+          : provider.auth.status === "unauthenticated"
+            ? gt("Not signed in")
+            : !provider.installed
+              ? gt("Not installed")
+              : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -156,6 +160,11 @@ export function ClaudeAccount({
           </Menu>
         )}
       </View>
+      <CliProxySwitchRow
+        environment={environment}
+        instanceId={provider.instanceId}
+        instance={instance}
+      />
       {editing ? (
         <ClaudeAccountForm
           environment={environment}

@@ -63,14 +63,27 @@ export function planCliProxyConnectionSave(input: {
   };
 }
 
+function configFields(instance: ProviderInstanceConfig): Readonly<Record<string, unknown>> {
+  const { config } = instance;
+  return config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
+}
+
 /** Whether the instance can send its model requests through the CLI proxy. */
-export function supportsCliProxy(instance: ProviderInstanceConfig | undefined): boolean {
+export function supportsCliProxy(
+  instance: ProviderInstanceConfig | undefined,
+): instance is ProviderInstanceConfig {
   if (instance?.driver !== "claudeAgent" && instance?.driver !== "codex") return false;
-  if (instance.driver === "claudeAgent") return true;
-  const config = instance.config;
-  return !(
-    config !== null &&
-    typeof config === "object" &&
-    (config as { setupMode?: unknown }).setupMode === "managed"
-  );
+  return instance.driver === "claudeAgent" || configFields(instance).setupMode !== "managed";
+}
+
+export function usesCliProxy(instance: ProviderInstanceConfig): boolean {
+  return configFields(instance).useCliProxy === true;
+}
+
+/** The instance with only the proxy switch changed; every other saved field is kept. */
+export function withCliProxySwitch(
+  instance: ProviderInstanceConfig,
+  useCliProxy: boolean,
+): ProviderInstanceConfig {
+  return { ...instance, config: { ...configFields(instance), useCliProxy } };
 }
