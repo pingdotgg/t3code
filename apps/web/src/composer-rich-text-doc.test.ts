@@ -6,6 +6,7 @@ import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { ComposerTableExtension } from "./composer-table";
 
 import {
   collapseExpandedComposerCursor,
@@ -63,6 +64,7 @@ const schema = getSchemaByResolvedExtensions(
       code: false,
     }),
     ComposerCodeExtension,
+    ComposerTableExtension,
     stubAtom("composer-mention", { path: { default: "" }, source: { default: "" } }),
     stubAtom("composer-skill", {
       skillName: { default: "" },
@@ -100,6 +102,43 @@ function roundTrip(value: string) {
   doc.check();
   return serializeEditorDoc(doc);
 }
+
+describe("composer table drafts", () => {
+  it("restores tables without changing their source and maps edits into the source", () => {
+    const source =
+      "Before\n\n| Name | Image |\n| --- | --- |\n| Alice | [image](https://example.com/a.png) |\n\nAfter";
+    const doc = schema.nodeFromJSON(buildDocJson(source, () => null));
+    doc.check();
+    expect(doc.child(2).type.name).toBe("composerTable");
+    const map = serializeEditorDoc(doc);
+    expect(map.value).toBe(source);
+    const offset = source.indexOf("Alice");
+    const position = flatToPm(map, markdownToFlat(map, offset));
+    const state = EditorState.create({ doc });
+    const edited = state.apply(state.tr.insertText("Bob", position, position + 5));
+    expect(serializeEditorDoc(edited.doc).value).toBe(source.replace("Alice", "Bob"));
+    expect(roundTrip(serializeEditorDoc(edited.doc).value).value).toBe(
+      source.replace("Alice", "Bob"),
+    );
+  });
+
+  it("leaves tables literal in code fences and when rich text is disabled", () => {
+    const table = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+    expect(roundTrip(`\`\`\`\n${table}\n\`\`\``).value).toBe(`\`\`\`\n${table}\n\`\`\``);
+    expect(
+      buildDocJson(table, () => null, { styling: false }).content.every(
+        (node) => node.type === "paragraph",
+      ),
+    ).toBe(true);
+    const nested = `- item\n${table
+      .split("\n")
+      .map((line) => `  ${line}`)
+      .join("\n")}`;
+    expect(
+      buildDocJson(nested, () => null).content.some((node) => node.type === "composerTable"),
+    ).toBe(false);
+  });
+});
 
 describe("editable math source", () => {
   it.each(["app/routes/posts.$postId.tsx", "pages/posts/[id].tsx"])(

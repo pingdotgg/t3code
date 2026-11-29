@@ -58,6 +58,7 @@ import {
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
+import { composerTableLines } from "~/composer-table";
 
 export type SkillMeta = { label: string; description: string | null };
 
@@ -575,14 +576,14 @@ const ComposerHorizontalRuleExtension = HorizontalRule.extend({
   },
 });
 
-function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
+function isTrailingEditorLine(doc: ProseMirrorNode, index: number): boolean {
   const block = doc.child(index);
   return (
     index === doc.childCount - 1 &&
     index > 0 &&
     block.type.name === "paragraph" &&
     block.content.size === 0 &&
-    doc.child(index - 1).type.name === "horizontalRule"
+    ["horizontalRule", "composerTable"].includes(doc.child(index - 1).type.name)
   );
 }
 
@@ -1006,8 +1007,10 @@ export function buildTiptapContent(
   };
 
   const sourceLines = text.split("\n");
+  const tables = blockSyntax ? composerTableLines(text) : new Map<number, number>();
   const entries: (
     | { code: Record<string, unknown> }
+    | { table: Record<string, unknown> }
     | { rule: string }
     | { heading: { level: number; space: string; inline: InlineJson[] } }
     | { quote: { prefix: string; inline: InlineJson[] } }
@@ -1026,6 +1029,16 @@ export function buildTiptapContent(
       entries.push({
         line: { list: null, inline: [textJsonForSpan(literal, []), ...buildInline(line)] },
       });
+      continue;
+    }
+    const tableEnd = tables.get(index);
+    if (tableEnd !== undefined) {
+      const source = sourceLines
+        .slice(index, tableEnd + 1)
+        .map(restoreSources)
+        .join("\n");
+      entries.push({ table: { type: "composerTable", content: [{ type: "text", text: source }] } });
+      index = tableEnd;
       continue;
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
@@ -1131,6 +1144,11 @@ export function buildTiptapContent(
       blocks.push(entry.code);
       continue;
     }
+    if ("table" in entry) {
+      flushLists();
+      blocks.push(entry.table);
+      continue;
+    }
     if ("rule" in entry) {
       flushLists();
       blocks.push({ type: "horizontalRule", attrs: { source: entry.rule } });
@@ -1197,7 +1215,8 @@ export function buildDocJson(
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
   const content = buildTiptapContent(value, skillLabelFor, options);
-  if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
+  if (["horizontalRule", "composerTable"].includes(String(content.at(-1)?.type)))
+    content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
 
@@ -1282,7 +1301,7 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
     while (isEmptyParagraph(blocks[next])) next += 1;
     return blocks[next]?.type.name === "paragraph";
   }
-  if (previous.type.name === "blockquote") {
+  if (previous.type.name === "blockquote" || previous.type.name === "composerTable") {
     return block.type.name === "paragraph" && block.content.size > 0;
   }
   return (
@@ -1778,7 +1797,7 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
 
   let pmBlockStart = 0;
   blocks.forEach((block, blockIndex) => {
-    if (blockIndex > 0 && !isTrailingLineAfterRule(doc, blockIndex)) pushBreakRun(acc);
+    if (blockIndex > 0 && !isTrailingEditorLine(doc, blockIndex)) pushBreakRun(acc);
     if (blockIndex > 0 && needsBlankLineBetween(blocks, blockIndex)) {
       pushBlankLineRun(acc, pmBlockStart + 1);
     }
@@ -1786,6 +1805,20 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
       walkList(block, pmBlockStart, acc);
     } else if (block.type.name === "codeBlock") {
       appendCodeBlockRun(block, pmBlockStart + 1, blockIndex < blocks.length - 1, acc);
+    } else if (block.type.name === "composerTable") {
+      appendInlineRuns(block, pmBlockStart + 1, acc);
+      if (blockIndex + 1 < doc.childCount && isTrailingEditorLine(doc, blockIndex + 1)) {
+        acc.runs.push({
+          kind: "prefix",
+          flatStart: acc.flat,
+          docLen: 0,
+          mdLen: 0,
+          openLen: 0,
+          closeLen: 0,
+          pmPos: pmBlockStart + block.nodeSize + 1,
+          mdStart: acc.md,
+        });
+      }
     } else if (block.type.name === "blockquote") {
       walkBlockquote(block, pmBlockStart, acc);
     } else if (block.type.name === "heading") {

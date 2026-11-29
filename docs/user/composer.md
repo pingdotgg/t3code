@@ -16,6 +16,10 @@ The composer renders Markdown live as you type and reveals raw markers when your
 - In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
 - In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block.
 
+On web and desktop, paste cells copied from a spreadsheet to keep their rows and columns. With rich text enabled, the composer previews the table; choose **Edit** to change its Markdown and **Preview** to return to the table. Wide tables scroll horizontally. Merged cells expand into empty positions so later cells stay in the correct columns.
+
+Images with web addresses stay as links. Images included in the clipboard as files or embedded PNG, JPEG, GIF, or WebP data become attachments. Some spreadsheets supply only a screenshot of the selection; that screenshot attaches alongside the table. If the source supplies neither image data nor an address, paste the image separately. Use **Paste as plain text** to keep the clipboard's original text.
+
 ## Attach files
 
 Attach up to **100 files** per message:

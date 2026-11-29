@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import { restorePastedMarkdownLinks } from "~/markdown-clipboard";
+import { readPastedTable } from "~/composer-table-clipboard";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
@@ -35,17 +36,19 @@ export function readPastedComposerClipboard(
   plainTextOnly = false,
 ) {
   const plain = readPastedPlainText(clipboardData);
-  if (plainTextOnly || !plain) return { text: plain, context: null };
+  if (plainTextOnly) return { text: plain, context: null, images: [] as File[], table: false };
   const html = clipboardData.getData("text/html");
-  const text = restorePastedMarkdownLinks(plain, html);
   const copied =
     decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
     decodeComposerContextClipboardHtml(html);
+  const table = copied ? null : readPastedTable(plain, html);
+  const text = table?.text ?? restorePastedMarkdownLinks(plain, html);
+  const images = table?.images ?? [];
   const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
-  if (source === null) return { text, context: null };
+  if (source === null) return { text, context: null, images, table: table !== null };
   const pastedIds = new Set<string>(
     collectComposerContextReferences(threads.text).map((occurrence) => occurrence.contextId),
   );
@@ -66,7 +69,7 @@ export function readPastedComposerClipboard(
     source,
     records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
   };
-  return { text, context };
+  return { text, context, images, table: table !== null };
 }
 
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;

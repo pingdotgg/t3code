@@ -600,6 +600,43 @@ it.each([
 });
 
 // Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.
+it("previews a pasted table, edits its source, and undoes the paste", async () => {
+  await using screen = await mountEditor("");
+  const { editor } = screen;
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Name\tImage\nAlice\timage");
+    clipboardData.setData(
+      "text/html",
+      '<table><tr><td>Name</td><td>Image</td></tr><tr><td>Alice</td><td><img src="https://example.com/a.png"></td></tr></table>',
+    );
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  const source = "| Name | Image |\n| --- | --- |\n| Alice | [image](https://example.com/a.png) |";
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(source);
+  expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+  await expect.element(screen.getByRole("table")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "image" }))
+    .toHaveAttribute("href", "https://example.com/a.png");
+  await screen.getByRole("button", { name: "Edit", exact: true }).click();
+  await act(async () => {
+    const offset = source.indexOf("Alice") + 1;
+    editor.commands.insertContentAt({ from: offset, to: offset + 5 }, "Bob");
+  });
+  await screen.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect.element(screen.getByRole("cell", { name: "Bob", exact: true })).toBeVisible();
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(source.replace("Alice", "Bob"));
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(source);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("");
+});
+
 it.each([
   {
     value: "Fix this error: ",

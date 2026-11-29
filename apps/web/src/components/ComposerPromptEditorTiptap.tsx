@@ -78,6 +78,8 @@ import {
   ComposerMarkdownSourceExtension,
 } from "~/composer-markdown-source";
 import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import { ComposerTableExtension } from "~/composer-table";
+import { ComposerTableNodeView } from "./chat/ComposerTableNodeView";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -961,6 +963,11 @@ function createComposerExtensions(richText: boolean) {
           ComposerBoldExtension,
           ComposerStrikeExtension,
           ComposerCodeExtension,
+          ComposerTableExtension.extend({
+            addNodeView() {
+              return ReactNodeViewRenderer(ComposerTableNodeView);
+            },
+          }),
           ComposerCodeBlockExtension.extend({
             addNodeView() {
               return ReactNodeViewRenderer(ComposerCodeBlockNodeView, {
@@ -1333,6 +1340,13 @@ function ComposerPromptEditorTiptapInner(
               // Move after a pasted rule so the next keystroke cannot replace it; add a trailing line
               // if needed.
               const { selection } = tr;
+              const $from = selection.$from;
+              if ($from.parent.type.name === "composerTable") {
+                const after = $from.after();
+                tr.insert(after, tr.doc.type.schema.nodes.paragraph!.create());
+                tr.setSelection(TextSelection.create(tr.doc, after + 1));
+                return true;
+              }
               if (!(selection instanceof NodeSelection) || !selection.node.isBlock) {
                 return true;
               }
@@ -1532,6 +1546,11 @@ function ComposerPromptEditorTiptapInner(
             !event.ctrlKey &&
             !event.isComposing
           ) {
+            if (view.state.selection.$from.parent.type.name === "composerTable") {
+              event.preventDefault();
+              event.stopPropagation();
+              return newlineInCode(view.state, (tr) => view.dispatch(tr.scrollIntoView()));
+            }
             if (selectionInOneCodeBlock(view.state)) {
               event.preventDefault();
               event.stopPropagation();
@@ -1649,7 +1668,12 @@ function ComposerPromptEditorTiptapInner(
           capturedPastes.current.delete(event);
           const paste =
             captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
-          if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
+          if (
+            !captured &&
+            clipboardData.files.length > 0 &&
+            !paste.context?.records.length &&
+            !paste.table
+          )
             return false;
           if (!insertClipboardText(view, paste)) return false;
           event.preventDefault();
