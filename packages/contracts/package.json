@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./openconnect": {
+      "types": "./src/openconnect.ts",
+      "import": "./src/openconnect.ts"
     }
   },
   "scripts": {

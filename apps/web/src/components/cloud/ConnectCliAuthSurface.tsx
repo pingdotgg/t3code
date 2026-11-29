@@ -1,17 +1,12 @@
-import { useAuth, useClerk } from "@clerk/react";
 import { readConnectAuthorizeRequest } from "@t3tools/shared/connectAuth";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import {
-  buildConnectCliClerkAuthorizeUrl,
-  connectCliSignInRedirectUrl,
-} from "../../cloud/connectCliAuth";
-import { isElectron } from "../../env";
-import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
-import { resolveClerkSignInProps } from "../clerk/authRedirect";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { buildConnectCliAuthorizeUrl } from "../../cloud/connectCliAuth";
+import { useCloudAuth } from "../../cloud/openConnectAuth";
+import { useAuthLoadFailed, useRetryAuthLoad } from "../auth/authLoadFailure";
 import { Button } from "../ui/button";
+import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 
 const invalidLinkMessage = {
   context: msg("Authorization request"),
@@ -25,9 +20,9 @@ export function ConnectCliAuthorizeSurface() {
   const [request] = useState(() => readConnectAuthorizeRequest(new URL(window.location.href)));
   const gt = useGT();
   const m = useMessages();
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn } = useAuth();
-  const loadFailed = useClerkLoadFailed();
+  const { isLoaded, isSignedIn, openSignIn: openAuthSignIn } = useCloudAuth();
+  const loadFailed = useAuthLoadFailed();
+  const retryLoad = useRetryAuthLoad();
   const signInOpened = useRef(false);
   const redirecting = useRef(false);
 
@@ -35,16 +30,11 @@ export function ConnectCliAuthorizeSurface() {
     if (!request) {
       return;
     }
-    clerk.openSignIn(
-      resolveClerkSignInProps(
-        connectCliSignInRedirectUrl(request, window.location.href),
-        isElectron,
-      ),
-    );
+    openAuthSignIn();
   };
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in or navigates the window to the authorize URL once Clerk has loaded
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens OpenConnect sign-in or navigates the window to the authorize URL once auth has loaded
   useEffect(() => {
     if (!request || !isLoaded || redirecting.current) {
       return;
@@ -56,7 +46,7 @@ export function ConnectCliAuthorizeSurface() {
       }
       return;
     }
-    const authorizeUrl = buildConnectCliClerkAuthorizeUrl(request);
+    const authorizeUrl = buildConnectCliAuthorizeUrl(request);
     if (!authorizeUrl) {
       return;
     }
@@ -89,7 +79,7 @@ export function ConnectCliAuthorizeSurface() {
       />
       {loadFailed ? (
         <div className="mt-6">
-          <Button type="button" onClick={retryClerkLoad}>
+          <Button type="button" onClick={retryLoad}>
             <T>Retry sign-in</T>
           </Button>
         </div>

@@ -1,4 +1,5 @@
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import { OpenConnectWsFirstFrameAuth } from "@t3tools/contracts/openconnect";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -24,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
@@ -211,7 +213,11 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
-import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import {
+  SOCKET_HEARTBEAT_INTERVAL,
+  SOCKET_HEARTBEAT_V2_INTERVAL,
+  withSocketHeartbeat,
+} from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -3989,6 +3995,25 @@ export const WS_RPC_SERVER_OPTIONS = {
   disableFatalDefects: true,
 } as const;
 
+const OPENCONNECT_WS_SUBPROTOCOL = "t3-rpc-v2";
+const WS_V2_FIRST_FRAME_AUTH_TIMEOUT = Duration.seconds(5);
+const decodeWsFirstFrameAuth = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OpenConnectWsFirstFrameAuth),
+);
+
+function hasV2RpcSubprotocol(request: HttpServerRequest.HttpServerRequest): boolean {
+  const header = request.headers["sec-websocket-protocol"];
+  if (typeof header !== "string") return false;
+  return header
+    .split(",")
+    .map((entry) => entry.trim())
+    .includes(OPENCONNECT_WS_SUBPROTOCOL);
+}
+
+function firstFrameToString(frame: Uint8Array | string): string {
+  return typeof frame === "string" ? frame : new TextDecoder().decode(frame);
+}
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -4024,22 +4049,93 @@ export const layer = Layer.unwrap(
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
         const analytics = yield* AnalyticsService.AnalyticsService;
-        const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
+        const isV2Protocol = hasV2RpcSubprotocol(request);
+        const hasUpgradeAuth =
+          url.value.searchParams.has("wsTicket") ||
+          typeof request.headers.authorization === "string";
+
+        let session: EnvironmentAuth.AuthenticatedSession;
+        let upgradeSocketEffect: typeof request.upgrade = request.upgrade;
+
+        if (isV2Protocol && !hasUpgradeAuth) {
+          const rawSocket = yield* Effect.orDie(request.upgrade);
+          const rawReader = yield* Effect.orDie(rawSocket.reader);
+          const rawWriter = yield* rawSocket.writer;
+          const firstBatch = yield* rawReader.pull.pipe(
+            Effect.timeoutOption(WS_V2_FIRST_FRAME_AUTH_TIMEOUT),
+            Effect.orElseSucceed(() => Option.none()),
+          );
+          if (Option.isNone(firstBatch)) {
+            yield* rawWriter
+              .write(new Socket.CloseEvent(4401, "WebSocket authentication timeout"))
+              .pipe(Effect.ignore);
+            return HttpServerResponse.empty();
+          }
+          const [firstFrame, ...trailingFrames] = firstBatch.value;
+          const parsedAuth = decodeWsFirstFrameAuth(firstFrameToString(firstFrame));
+          if (Option.isNone(parsedAuth)) {
+            yield* rawWriter
+              .write(new Socket.CloseEvent(4401, "Invalid t3-rpc-v2 authentication frame"))
+              .pipe(Effect.ignore);
+            return HttpServerResponse.empty();
+          }
+          const authUrl = new URL(url.value.toString());
+          authUrl.searchParams.set("wsTicket", parsedAuth.value.wsTicket);
+          if (parsedAuth.value.dpop) {
+            authUrl.searchParams.set("dpop", parsedAuth.value.dpop);
+          }
+          const syntheticUrl = `${authUrl.pathname}${authUrl.search}`;
+          const authRequest = request.modify({ url: syntheticUrl });
+          const verified = yield* serverAuth
+            .authenticateWebSocketUpgrade(authRequest, "rpc")
+            .pipe(Effect.result);
+          if (verified._tag === "Failure") {
+            if (EnvironmentAuth.isServerAuthInternalError(verified.failure)) {
+              yield* rawWriter
+                .write(new Socket.CloseEvent(1011, "Authentication error"))
+                .pipe(Effect.ignore);
+              return yield* failEnvironmentInternal("internal_error", verified.failure);
+            }
+            yield* rawWriter.write(new Socket.CloseEvent(4401, "Unauthorized")).pipe(Effect.ignore);
+            return HttpServerResponse.empty();
+          }
+          session = verified.success;
+          let remainder: ReadonlyArray<Uint8Array | string> = trailingFrames;
+          const replayReader: Socket.Reader = {
+            pull: Effect.suspend(() => {
+              const [head, ...tail] = remainder;
+              if (head !== undefined) {
+                remainder = [];
+                return Effect.succeed([head, ...tail] as const);
+              }
+              return rawReader.pull;
+            }),
+            upgrade: rawReader.upgrade,
+          };
+          upgradeSocketEffect = Effect.succeed(
+            Socket.make({
+              reader: Effect.succeed(replayReader),
+              writer: Effect.succeed(rawWriter),
+            }),
+          );
+        } else {
+          session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+              failEnvironmentAuthInvalid(
+                EnvironmentAuth.serverAuthCredentialReason(error),
+                EnvironmentAuth.serverAuthDpopFailureReason(error),
+              ),
             ),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        );
-        // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
-        if (session.subject === "desktop-bootstrap") {
-          delete NodeHttpServerRequest.toIncomingMessage(request).headers[
-            "sec-websocket-extensions"
-          ];
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+              failEnvironmentInternal("internal_error", error),
+            ),
+          );
+          // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
+          if (session.subject === "desktop-bootstrap") {
+            delete NodeHttpServerRequest.toIncomingMessage(request).headers[
+              "sec-websocket-extensions"
+            ];
+          }
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
@@ -4129,6 +4225,9 @@ export const layer = Layer.unwrap(
           ),
         );
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+        const heartbeatInterval = isV2Protocol
+          ? SOCKET_HEARTBEAT_V2_INTERVAL
+          : SOCKET_HEARTBEAT_INTERVAL;
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
           Effect.provideService(
             HttpServerRequest.HttpServerRequest,
@@ -4136,8 +4235,10 @@ export const layer = Layer.unwrap(
             // wrapped through the request it reads.
             Object.create(request, {
               upgrade: {
-                value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                value: Effect.map(upgradeSocketEffect, (socket) =>
+                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket, {
+                    interval: heartbeatInterval,
+                  }),
                 ),
               },
             }),

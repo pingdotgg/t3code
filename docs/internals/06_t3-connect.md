@@ -1,7 +1,28 @@
-# T3 Connect
+# T3 Connect & OpenConnect
 
-T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
-credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
+T3 Connect supports two relay implementations:
+
+- **OpenConnect (`infra/openconnect`)**: 100% Cloudflare-native, zero-SaaS relay (Cloudflare Workers + thin D1 index + per-user SQLite `UserVaultDO` + per-environment SQLite Hibernatable WebSocket `EnvironmentEdgeDO`) with built-in WebAuthn/Passkeys, optional GitHub/Google/Apple OAuth, OAuth 2.1 PKCE, RFC 8628 Device Flow, WebCrypto P-256 DPoP verification, and blind-relay E2EE (`e2ee_v1:p256-hkdf-aes256gcm`) over a single binary multiplexed uplink (`t3-rpc-v2`).
+- **Legacy Relay (`infra/relay`)**: Clerk + PlanetScale + Cloudflare Tunnel APIs.
+
+## Two-Origin Wildcard Topology (OpenConnect)
+
+OpenConnect splits control-plane and environment origins:
+
+- `relay.<domain>` serves auth, discovery (`GET /v1/environments?includeStatus=1`), link management, and webhook ingress (`UserVaultDO` + D1 index).
+- `*.<envDomain>` routes `<endpointKey>.<envDomain>` directly to `EnvironmentEdgeDO` using Cloudflare's free 1st-level Universal SSL wildcard with zero per-environment DNS mutations. Keeping each environment on its own subdomain origin preserves root-scoped `/api/guest` `SameSite=Strict` cookies, `/api/assets/<token>/<name>` URLs, `/mcp` OAuth, and client endpoint normalization (`packages/shared/src/advertisedEndpoint.ts`).
+
+## Blind-Relay E2EE & Hibernatable Edge (`EnvironmentEdgeDO`)
+
+- Environments maintain an outbound multiplexed binary WebSocket uplink (`EdgeTunnelUplink.ts`) to `EnvironmentEdgeDO` instead of spawning `cloudflared`.
+- `EnvironmentEdgeDO` uses Cloudflare's Hibernatable WebSocket API (`setWebSocketAutoResponse("ping", "pong")` + `ws.serializeAttachment()`), keeping idle Durable Object duration billing at `$0` while enforcing authoritative `channelId` rewriting on client frames.
+- Guest live streams use Hibernatable WebSockets rather than long-lived SSE inside a DO (holding an open HTTP response prevents DO hibernation).
+- Offline webhook holding (`HookInbox`) runs inside `EnvironmentEdgeDO`'s SQLite storage and DO Alarms rather than a separate Durable Object or paid Queue.
+- In `t3-rpc-v2` blind-relay mode, `/ws` payloads are encrypted end-to-end between client and environment (`packages/shared/src/edgeMux.ts`) with a 6-digit SAS verification code and monotonic replay protection; the edge routes opaque frames without decrypting user prompts or code.
+
+## Legacy Relay (`infra/relay`)
+
+The legacy relay uses Clerk for cloud identity and Cloudflare Tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
 The one forwarded exception is automation webhooks
@@ -11,7 +32,7 @@ traces. Opt-in offline holding stores raw webhook requests in a per-link Durable
 ([`HookInboxObject.ts`](../../infra/relay/src/hooks/HookInboxObject.ts)) rather than Queues or
 Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
 
-Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+Deployment and setup live in the [Connect setup runbook](../operations/02_connect-setup.md) and [infra/openconnect/README.md](../../infra/openconnect/README.md).
 
 ## The relay is a trusted broker
 

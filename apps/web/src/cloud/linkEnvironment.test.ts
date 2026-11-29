@@ -26,7 +26,11 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./linkEnvironment";
+import {
+  linkEnvironmentToCloud,
+  readCloudLinkState,
+  unlinkEnvironmentFromCloud,
+} from "./linkEnvironment";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -283,5 +287,136 @@ describe("web cloud link environment client", () => {
         traceId: "trace-unlink",
       });
     }),
+  );
+
+  it.effect.each(["t3_relay", "cloudflare_tunnel"] as const)(
+    "accepts managed %s endpoints when linking an environment",
+    (providerKind) =>
+      Effect.gen(function* () {
+        const relayConfigBodies: Array<unknown> = [];
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith("/v1/client/environment-link-challenges")) {
+            return Response.json({
+              challenge: "link-challenge",
+              expiresAt: "2026-11-29T00:05:00.000Z",
+            });
+          }
+          if (url.endsWith("/api/connect/link-proof")) {
+            return Response.json("signed-link-proof");
+          }
+          if (url.endsWith("/v1/client/environment-links")) {
+            return Response.json({
+              ok: true,
+              environmentId: TARGET.environmentId,
+              endpoint: {
+                httpBaseUrl: "https://abc123.env.example.test/",
+                wsBaseUrl: "wss://abc123.env.example.test/ws",
+                providerKind,
+              },
+              endpointRuntime: {
+                providerKind,
+                connectorToken: "connector-token",
+                ...(providerKind === "t3_relay"
+                  ? {
+                      uplinkUrl: `wss://relay.example.test/v2/uplink/${TARGET.environmentId}`,
+                      e2eeSupported: true,
+                    }
+                  : { tunnelId: "tunnel-1" }),
+              },
+              relayIssuer: "https://relay.example.test",
+              cloudUserId: "user-1",
+              environmentCredential: "env-cred",
+              cloudMintPublicKey: "mint-public-key",
+            });
+          }
+          if (url.endsWith("/api/connect/relay-config")) {
+            relayConfigBodies.push(JSON.parse(String(init?.body ?? "{}")));
+            return Response.json({ ok: true, endpointRuntimeStatus: { status: "running" } });
+          }
+          return new Response("Not Found", { status: 404 });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        vi.stubGlobal("window", {
+          location: { origin: "t3code://app" },
+          desktopBridge: {
+            getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+          } as unknown as DesktopBridge,
+        });
+
+        yield* withServices(
+          linkEnvironmentToCloud({
+            target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+            clerkToken: "clerk-token",
+            mode: "managed",
+          }),
+        );
+
+        expect(relayConfigBodies).toHaveLength(1);
+        expect(relayConfigBodies[0]).toMatchObject({
+          endpointRuntime: { providerKind },
+        });
+      }),
+  );
+
+  it.effect(
+    "rejects manual endpoints in managed mode and t3_relay endpoints in publish_only mode",
+    () =>
+      Effect.gen(function* () {
+        for (const [mode, returnedProviderKind] of [
+          ["managed", "manual"],
+          ["publish_only", "t3_relay"],
+        ] as const) {
+          const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.endsWith("/v1/client/environment-link-challenges")) {
+              return Response.json({
+                challenge: "link-challenge",
+                expiresAt: "2026-11-29T00:05:00.000Z",
+              });
+            }
+            if (url.endsWith("/api/connect/link-proof")) {
+              return Response.json("signed-link-proof");
+            }
+            if (url.endsWith("/v1/client/environment-links")) {
+              return Response.json({
+                ok: true,
+                environmentId: TARGET.environmentId,
+                endpoint: {
+                  httpBaseUrl: "https://abc123.env.example.test/",
+                  wsBaseUrl: "wss://abc123.env.example.test/ws",
+                  providerKind: returnedProviderKind,
+                },
+                endpointRuntime: null,
+                relayIssuer: "https://relay.example.test",
+                cloudUserId: "user-1",
+                environmentCredential: "env-cred",
+                cloudMintPublicKey: "mint-public-key",
+              });
+            }
+            return new Response("Unexpected call", { status: 500 });
+          });
+          vi.stubGlobal("fetch", fetchMock);
+          vi.stubGlobal("window", {
+            location: { origin: "t3code://app" },
+            desktopBridge: {
+              getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+            } as unknown as DesktopBridge,
+          });
+
+          const error = yield* withServices(
+            linkEnvironmentToCloud({
+              target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+              clerkToken: "clerk-token",
+              mode,
+            }),
+          ).pipe(Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "CloudEnvironmentLinkError",
+            message: "Relay returned credentials for a different endpoint provider.",
+          });
+        }
+      }),
   );
 });

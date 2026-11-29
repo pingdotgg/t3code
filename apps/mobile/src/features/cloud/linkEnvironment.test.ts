@@ -19,6 +19,7 @@ import { HttpClient } from "effect/http";
 import * as MobileStorage from "../../persistence/mobile-storage";
 
 import {
+  ensureLinkedEnvironmentMatches,
   linkEnvironmentToCloudWithPreference,
   updateLinkedEnvironmentLiveActivityPreference,
 } from "./linkEnvironment";
@@ -148,7 +149,7 @@ const linkPreparedEnvironment = (liveActivitiesEnabled: boolean) =>
   Effect.flatMap(linkedSupervisor, (supervisor) =>
     withCloudServices(
       linkEnvironmentToCloudWithPreference({
-        clerkToken: "clerk-token",
+        accessToken: "openconnect-token",
         liveActivitiesEnabled,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
     ),
@@ -158,14 +159,14 @@ function validLinkProof() {
   return "signed-environment-link-jwt";
 }
 
-function validLinkResponse(environmentId = "env-1") {
+function validLinkResponse(environmentId = EnvironmentId.make("env-1")) {
   return {
     ok: true,
     environmentId,
     endpoint: {
       httpBaseUrl: "https://desktop.example.test/",
       wsBaseUrl: "wss://desktop.example.test/ws",
-      providerKind: "manual",
+      providerKind: "manual" as const,
     },
     endpointRuntime: null,
     relayIssuer: "https://relay.example.test",
@@ -243,7 +244,7 @@ describe("mobile cloud link environment client", () => {
           if (String(url).endsWith("/api/connect/link-proof")) {
             return Promise.resolve(Response.json(validLinkProof()));
           }
-          return Promise.resolve(Response.json(validLinkResponse("env-other")));
+          return Promise.resolve(Response.json(validLinkResponse(EnvironmentId.make("env-other"))));
         });
         vi.stubGlobal("fetch", fetchMock);
 
@@ -256,36 +257,66 @@ describe("mobile cloud link environment client", () => {
       }),
   );
 
-  it.effect("rejects relay link credentials for a different managed endpoint provider", () =>
+  it.effect.each(["cloudflare_tunnel", "t3_relay"] as const)(
+    "rejects relay link credentials for %s when publish-only was requested",
+    (providerKind) =>
+      Effect.gen(function* () {
+        const fetchMock = vi.fn((url: string | URL) => {
+          if (String(url).endsWith("/api/connect/preferences")) {
+            return Promise.resolve(Response.json(linkStateResponse()));
+          }
+          if (String(url).endsWith("/v1/client/environment-link-challenges")) {
+            return Promise.resolve(Response.json(validLinkChallengeResponse()));
+          }
+          if (String(url).endsWith("/api/connect/link-proof")) {
+            return Promise.resolve(Response.json(validLinkProof()));
+          }
+          return Promise.resolve(
+            Response.json({
+              ...validLinkResponse(),
+              endpoint: {
+                ...validLinkResponse().endpoint,
+                providerKind,
+              },
+            }),
+          );
+        });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "CloudEnvironmentLinkError",
+          message: "Relay returned credentials for a different endpoint provider.",
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+      }),
+  );
+
+  it.effect("accepts both t3_relay and cloudflare_tunnel for managed tunnel links", () =>
     Effect.gen(function* () {
-      const fetchMock = vi.fn((url: string | URL) => {
-        if (String(url).endsWith("/api/connect/preferences")) {
-          return Promise.resolve(Response.json(linkStateResponse()));
-        }
-        if (String(url).endsWith("/v1/client/environment-link-challenges")) {
-          return Promise.resolve(Response.json(validLinkChallengeResponse()));
-        }
-        if (String(url).endsWith("/api/connect/link-proof")) {
-          return Promise.resolve(Response.json(validLinkProof()));
-        }
-        return Promise.resolve(
-          Response.json({
+      for (const providerKind of ["t3_relay", "cloudflare_tunnel"] as const) {
+        yield* ensureLinkedEnvironmentMatches({
+          expectedEnvironmentId: "env-1",
+          managedTunnelsEnabled: true,
+          link: {
             ...validLinkResponse(),
             endpoint: {
               ...validLinkResponse().endpoint,
-              providerKind: "cloudflare_tunnel",
+              providerKind,
             },
-          }),
-        );
-      });
-      vi.stubGlobal("fetch", fetchMock);
+          },
+        });
+      }
 
-      const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-      expect(error).toMatchObject({
+      const rejectedManual = yield* ensureLinkedEnvironmentMatches({
+        expectedEnvironmentId: "env-1",
+        managedTunnelsEnabled: true,
+        link: validLinkResponse(),
+      }).pipe(Effect.flip);
+      expect(rejectedManual).toMatchObject({
         _tag: "CloudEnvironmentLinkError",
         message: "Relay returned credentials for a different endpoint provider.",
       });
-      expect(fetchMock).toHaveBeenCalledTimes(4);
     }),
   );
 

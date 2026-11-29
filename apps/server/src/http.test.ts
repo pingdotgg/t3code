@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Binds an ephemeral local HTTP server for well-known environment identity proof tests.
+import * as NodeHttp from "node:http";
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -10,12 +12,23 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+  HttpServerResponse,
+} from "effect/http";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import {
@@ -25,14 +38,21 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  EnvironmentHttpApi,
+  EnvironmentId,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t3tools/contracts";
+import type { SignedExecutionEnvironmentDescriptor } from "@t3tools/contracts/openconnect";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -1047,4 +1067,116 @@ describe("downloadContentDisposition", () => {
       `attachment; filename="bad_name.pdf"; filename*=UTF-8''bad%EF%BF%BDname.pdf`,
     );
   });
+});
+
+class MetadataTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.metadata) {}
+
+describe("/.well-known/t3/environment challenge identityProof", () => {
+  it.effect(
+    "attaches signed Ed25519 identityProof when ?challenge= is provided and rejects invalid challenges",
+    () =>
+      Effect.gen(function* () {
+        const store = new Map<string, Uint8Array>();
+        const descriptor = {
+          environmentId: EnvironmentId.make("env-identity-test"),
+          label: "Identity Test",
+          platform: { os: "darwin", arch: "arm64" },
+          serverVersion: "0.1.0-test",
+          capabilities: { repositoryIdentity: true },
+        } as const;
+        const layer = HttpRouter.serve(
+          HttpApiBuilder.layer(MetadataTestApi).pipe(
+            Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
+            Layer.provide(
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getDescriptor: Effect.succeed(descriptor),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(ServerSecretStore.ServerSecretStore)({
+                get: (name) => Effect.sync(() => Option.fromNullishOr(store.get(name))),
+                set: (name, value) =>
+                  Effect.sync(() => {
+                    store.set(name, new Uint8Array(value));
+                  }),
+                create: (name, value) =>
+                  Effect.sync(() => {
+                    store.set(name, new Uint8Array(value));
+                  }),
+              }),
+            ),
+          ),
+          { disableListenLog: true, disableLogger: true },
+        ).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(FetchHttpClient.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const server = yield* HttpServer.HttpServer;
+          const client = yield* HttpClient.HttpClient;
+          const port = (server.address as { readonly port: number }).port;
+
+          // Without challenge -> plain descriptor without identityProof
+          const plainRes = yield* client.get(`http://127.0.0.1:${port}/.well-known/t3/environment`);
+          expect(plainRes.status).toBe(200);
+          const plainBody = (yield* plainRes.json) as SignedExecutionEnvironmentDescriptor;
+          expect(plainBody.environmentId).toBe("env-identity-test");
+          expect(plainBody.identityProof).toBeUndefined();
+
+          // Invalid challenge -> 400
+          const badRes = yield* client.get(
+            `http://127.0.0.1:${port}/.well-known/t3/environment?challenge=bad%20space`,
+          );
+          expect(badRes.status).toBe(400);
+
+          // Valid challenge -> signed Ed25519 identityProof
+          const challenge = "nonce-abc_123.XYZ";
+          const signedRes = yield* client.get(
+            `http://127.0.0.1:${port}/.well-known/t3/environment?challenge=${encodeURIComponent(challenge)}`,
+          );
+          expect(signedRes.status).toBe(200);
+          const signedBody = (yield* signedRes.json) as SignedExecutionEnvironmentDescriptor;
+          expect(signedBody.identityProof).toBeDefined();
+          const proof = signedBody.identityProof!;
+          expect(proof.challenge).toBe(challenge);
+          expect(proof.environmentId).toBe("env-identity-test");
+
+          const b64 = proof.environmentPublicKey
+            .replace(/-----BEGIN [^-]+-----/g, "")
+            .replace(/-----END [^-]+-----/g, "")
+            .replace(/\s+/g, "");
+          const spki = Uint8Array.from(globalThis.atob(b64), (c) => c.charCodeAt(0));
+          const verifyKey = yield* Effect.promise(() =>
+            globalThis.crypto.subtle.importKey("spki", spki, { name: "Ed25519" }, false, [
+              "verify",
+            ]),
+          );
+          const sig = Base64Url.decode(proof.signature);
+          expect(sig._tag).toBe("Success");
+          if (sig._tag !== "Success") return;
+          const msg = ServerHttp.buildEnvironmentIdentityChallengeMessage({
+            challenge: proof.challenge,
+            environmentId: proof.environmentId,
+            environmentPublicKey: proof.environmentPublicKey,
+            issuedAt: proof.issuedAt,
+          });
+          const ok = yield* Effect.promise(() =>
+            globalThis.crypto.subtle.verify(
+              { name: "Ed25519" },
+              verifyKey,
+              sig.success.buffer.slice(
+                sig.success.byteOffset,
+                sig.success.byteOffset + sig.success.byteLength,
+              ) as ArrayBuffer,
+              msg.buffer.slice(msg.byteOffset, msg.byteOffset + msg.byteLength) as ArrayBuffer,
+            ),
+          );
+          expect(ok).toBe(true);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
 });

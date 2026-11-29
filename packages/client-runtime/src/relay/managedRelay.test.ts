@@ -4,6 +4,7 @@ import {
   RelayEnvironmentStatusScope,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -455,4 +456,92 @@ describe("ManagedRelayClient", () => {
       }
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
   });
+
+  it.effect(
+    "uses a direct t3-relay-dpop-access+jwt session token directly without POST /v1/client/dpop-token",
+    () => {
+      const encode = (value: unknown) =>
+        btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+      let exchangeCalls = 0;
+      const seenUrls: Array<string> = [];
+      const seenAuths: Array<string | null> = [];
+      const fetchFn = ((input, init) => {
+        const url = String(input);
+        seenUrls.push(url);
+        if (url.endsWith("/v1/client/dpop-token")) {
+          exchangeCalls += 1;
+          return Promise.resolve(new Response(null, { status: 500 }));
+        }
+        seenAuths.push(new Headers(init?.headers).get("authorization"));
+        if (url.includes("/v1/environments?includeStatus=1")) {
+          return Promise.resolve(
+            Response.json({
+              environments: [
+                {
+                  environmentId: "env-1",
+                  label: "OpenConnect Host",
+                  endpoint: {
+                    httpBaseUrl: "https://env1.openconnect.test/",
+                    wsBaseUrl: "wss://env1.openconnect.test/ws",
+                    providerKind: "t3_relay",
+                  },
+                  linkedAt: "2026-11-29T00:00:00.000Z",
+                  environmentPublicKey:
+                    "-----BEGIN PUBLIC KEY-----\nMCow\n-----END PUBLIC KEY-----",
+                  e2eeSupported: true,
+                  liveStatus: {
+                    status: "online",
+                    checkedAt: "2026-11-29T00:00:00.000Z",
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve(
+          Response.json({
+            environmentId: "env-1",
+            endpoint: {
+              httpBaseUrl: "https://env1.openconnect.test/",
+              wsBaseUrl: "wss://env1.openconnect.test/ws",
+              providerKind: "t3_relay",
+            },
+            status: "online",
+            checkedAt: "2026-11-29T00:00:00.000Z",
+          }),
+        );
+      }) satisfies typeof globalThis.fetch;
+
+      return Effect.gen(function* () {
+        const nowMillis = yield* Clock.currentTimeMillis;
+        const futureExp = Math.floor(nowMillis / 1_000) + 1_800;
+        const directDpopToken = `${encode({ alg: "EdDSA", typ: "t3-relay-dpop-access+jwt" })}.${encode(
+          {
+            sub: "user-openconnect",
+            exp: futureExp,
+            scope: `${RelayEnvironmentStatusScope} ${RelayEnvironmentConnectScope}`,
+            cnf: { jkt: "client-thumbprint" },
+          },
+        )}.c2ln`;
+
+        const relayClient = yield* ManagedRelay.ManagedRelayClient;
+        const listed = yield* relayClient.listEnvironments({
+          clerkToken: directDpopToken,
+          includeStatus: true,
+        });
+        expect(listed[0]?.environmentPublicKey).toContain("PUBLIC KEY");
+        expect(listed[0]?.liveStatus?.status).toBe("online");
+
+        const status = yield* relayClient.getEnvironmentStatus({
+          clerkToken: directDpopToken,
+          scopes: [RelayEnvironmentStatusScope],
+          environmentId: EnvironmentId.make("env-1"),
+        });
+        expect(status.status).toBe("online");
+        expect(exchangeCalls).toBe(0);
+        expect(seenUrls[0]).toContain("/v1/environments?includeStatus=1");
+        expect(seenAuths[1]).toBe(`DPoP ${directDpopToken}`);
+      }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
+    },
+  );
 });

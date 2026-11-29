@@ -272,19 +272,53 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       yield* Ref.set(activeAccountId, accountId);
 
       const environments = yield* relay
-        .listEnvironments({ clerkToken })
+        .listEnvironments({ clerkToken, includeStatus: true })
         .pipe(Effect.mapError(mapManagedRelayError));
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
       const next = new Map<string, RelayDiscoveredEnvironment>();
+      const environmentsNeedingStatus: Array<RelayClientEnvironmentRecord> = [];
       for (const environment of environments) {
-        next.set(environment.environmentId, {
-          environment,
-          availability: "checking",
-          status: Option.none(),
-          error: Option.none(),
-        });
+        if (environment.liveStatus !== undefined) {
+          const liveResponse: RelayEnvironmentStatusResponse = {
+            environmentId: environment.environmentId,
+            endpoint: environment.endpoint,
+            status: environment.liveStatus.status,
+            checkedAt: environment.liveStatus.checkedAt,
+            ...(environment.liveStatus.descriptor
+              ? { descriptor: environment.liveStatus.descriptor }
+              : {}),
+          };
+          const validated = yield* validateStatus(environment, liveResponse).pipe(Effect.result);
+          if (validated._tag === "Success") {
+            if (validated.success.status === "online") {
+              yield* clearOfflineReport(environment.environmentId);
+            }
+            next.set(environment.environmentId, {
+              environment,
+              availability: validated.success.status,
+              status: Option.some(validated.success),
+              error: Option.none(),
+            });
+          } else {
+            yield* clearOfflineReport(environment.environmentId);
+            next.set(environment.environmentId, {
+              environment,
+              availability: "error",
+              status: Option.none(),
+              error: Option.some(validated.failure),
+            });
+          }
+        } else {
+          next.set(environment.environmentId, {
+            environment,
+            availability: "checking",
+            status: Option.none(),
+            error: Option.none(),
+          });
+          environmentsNeedingStatus.push(environment);
+        }
       }
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -292,14 +326,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed: true,
       }));
 
-      yield* Effect.forEach(
-        environments,
-        (environment) => refreshStatus(generation, clerkToken, environment),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
+      if (environmentsNeedingStatus.length > 0) {
+        yield* Effect.forEach(
+          environmentsNeedingStatus,
+          (environment) => refreshStatus(generation, clerkToken, environment),
+          {
+            concurrency: "unbounded",
+            discard: true,
+          },
+        );
+      }
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }

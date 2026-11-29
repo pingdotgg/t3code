@@ -66,7 +66,7 @@ import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 
-// It renders only under the Clerk shell main.tsx loads for cloud builds; a static import ships Clerk to local startup.
+// It renders only under the OpenConnect shell main.tsx loads for cloud builds; a static import ships auth UI to local startup.
 const ConnectOnboardingDialog = lazy(() => import("../components/cloud/ConnectOnboardingDialog"));
 
 export const Route = createRootRoute({

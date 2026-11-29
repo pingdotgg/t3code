@@ -5,12 +5,18 @@ import { verifyPreloadBundle } from "./verify-preload-bundle.mjs";
 const validPreload = `
   const electron = require("electron");
   const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
-  electron.contextBridge.exposeInMainWorld("__clerk_internal_electron_passkeys", {});
   electron.contextBridge.exposeInMainWorld("desktopBridge", {
     getClientPlatform: () => process.platform,
     getLocalEnvironmentBootstraps: () => [],
     getPathForFile: () => "",
     pickFolder: (options) => electron.ipcRenderer.invoke(PICK_FOLDER_CHANNEL, options),
+    openConnectAuth: {
+      getState: () => electron.ipcRenderer.invoke("desktop:openconnect-auth-get-state"),
+      signIn: (input) => electron.ipcRenderer.invoke("desktop:openconnect-auth-sign-in", input),
+      getToken: () => electron.ipcRenderer.invoke("desktop:openconnect-auth-get-token"),
+      signOut: () => electron.ipcRenderer.invoke("desktop:openconnect-auth-sign-out"),
+      onStateChange: () => () => undefined,
+    },
   });
 `;
 
@@ -19,8 +25,7 @@ describe("desktop preload bundle verifier", () => {
     assert.throws(
       () =>
         verifyPreloadBundle(`
-          "desktopBridge getClientPlatform getLocalEnvironmentBootstraps pickFolder";
-          "__clerk_internal_electron_passkeys";
+          "desktopBridge getClientPlatform getLocalEnvironmentBootstraps pickFolder openConnectAuth";
           require("electron");
         `),
       /missing executable APIs/,

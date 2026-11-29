@@ -1253,6 +1253,29 @@ export interface DesktopBridge {
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
+  /** System-browser OAuth 2.1 PKCE + safeStorage auth bridge for OpenConnect. */
+  openConnectAuth?: DesktopOpenConnectAuthBridge;
+}
+
+export interface DesktopOpenConnectAuthState {
+  readonly relayUrl: string | null;
+  readonly signedIn: boolean;
+  readonly accountId: string | null;
+  readonly email: string | null;
+  readonly displayName: string | null;
+  readonly accessToken: string | null;
+  readonly accessTokenExpiresAt: number | null;
+}
+
+export interface DesktopOpenConnectAuthBridge {
+  getState: () => Promise<DesktopOpenConnectAuthState>;
+  signIn: (input: {
+    readonly relayUrl: string;
+    readonly provider?: string;
+  }) => Promise<DesktopOpenConnectAuthState>;
+  getToken: () => Promise<string | null>;
+  signOut: () => Promise<void>;
+  onStateChange: (listener: (state: DesktopOpenConnectAuthState) => void) => () => void;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

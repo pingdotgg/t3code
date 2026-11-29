@@ -43,12 +43,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
+import { matchDirectRelayDpopAccessToken } from "./directDpop.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
 
 export interface ManagedRelayDpopProofInput {
@@ -381,6 +384,7 @@ export class ManagedRelayClient extends Context.Service<
     readonly relayUrl: string;
     readonly listEnvironments: (input: {
       readonly clerkToken: string;
+      readonly includeStatus?: boolean;
     }) => Effect.Effect<ReadonlyArray<RelayClientEnvironmentRecord>, ManagedRelayClientError>;
     readonly listDevices: (input: {
       readonly clerkToken: string;
@@ -583,6 +587,15 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   }
   const signer = yield* ManagedRelayDpopSigner;
   const client = yield* HttpApiClient.make(RelayApi, { baseUrl: relayUrl });
+  const clientWithIncludeStatus = yield* HttpApiClient.make(RelayApi, {
+    baseUrl: relayUrl,
+    transformClient: (hc) =>
+      hc.pipe(
+        HttpClient.mapRequest((request) =>
+          HttpClientRequest.setUrlParam(request, "includeStatus", "1"),
+        ),
+      ),
+  });
   const initialTokens = options.accessTokenStore ? yield* options.accessTokenStore.load : [];
   const cachedTokens = yield* SynchronizedRef.make<
     ReadonlyArray<ManagedRelayAccessTokenCacheEntry>
@@ -673,12 +686,35 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly thumbprint: string;
+      readonly allowDirectDpop?: boolean;
     }) {
       yield* Effect.annotateCurrentSpan({
         "relay.client_id": options.clientId,
         "relay.scopes": input.scopes.join(" "),
       });
       const nowMillis = yield* Clock.currentTimeMillis;
+      if (input.allowDirectDpop !== false) {
+        const directMatch = matchDirectRelayDpopAccessToken({
+          token: input.clerkToken,
+          expectedThumbprint: input.thumbprint,
+          requiredScopes: input.scopes,
+          nowMillis,
+        });
+        if (directMatch !== null) {
+          yield* Effect.annotateCurrentSpan({
+            "relay.token_cache.result": "direct_dpop",
+          });
+          return {
+            accountId: directMatch.accountId,
+            clientId: options.clientId,
+            relayUrl,
+            thumbprint: input.thumbprint,
+            scopes: input.scopes,
+            accessToken: directMatch.accessToken,
+            expiresAtMillis: directMatch.expiresAtMillis,
+          } satisfies ManagedRelayAccessTokenCacheEntry;
+        }
+      }
       const accountId = yield* relayAccountId(input.clerkToken);
       if (Option.isNone(accountId)) {
         yield* Effect.annotateCurrentSpan({
@@ -755,6 +791,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     readonly clerkToken: string;
     readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
     readonly target: DpopProofTarget;
+    readonly allowDirectDpop?: boolean;
   }) {
     yield* Effect.annotateCurrentSpan({
       "relay.client_id": options.clientId,
@@ -767,6 +804,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       clerkToken: input.clerkToken,
       scopes: input.scopes,
       thumbprint,
+      ...(input.allowDirectDpop !== undefined ? { allowDirectDpop: input.allowDirectDpop } : {}),
     });
     const proof = yield* signer
       .createProof({
@@ -806,7 +844,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     ) => Effect.Effect<A, ManagedRelayClientError>,
   ): Effect.Effect<A, ManagedRelayClientError> => {
     const attempt = (refreshRejectedToken: boolean): Effect.Effect<A, ManagedRelayClientError> =>
-      authorize(input).pipe(
+      authorize({ ...input, allowDirectDpop: refreshRejectedToken }).pipe(
         Effect.flatMap((authorization) =>
           request(authorization).pipe(
             Effect.catchIf(isRejectedDpopAccessToken, (error) =>
@@ -855,7 +893,8 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     relayUrl,
     listEnvironments: Effect.fnUntraced(
       function* (input) {
-        return yield* client.client
+        const targetClient = input.includeStatus ? clientWithIncludeStatus : client;
+        return yield* targetClient.client
           .listEnvironments({ headers: bearerHeaders(input.clerkToken) })
           .pipe(
             Effect.map((response) => response.environments),

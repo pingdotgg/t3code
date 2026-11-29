@@ -1,0 +1,1165 @@
+import {
+  decodeEdgeMuxFrame,
+  decodeJsonPayload,
+  decompressPayload,
+  EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES,
+  EDGE_MUX_MAX_CHUNK_BYTES,
+  EDGE_MUX_VERSION,
+  type EdgeMuxFrame,
+  EdgeMuxFlags,
+  EdgeMuxFrameType,
+  encodeEdgeMuxFrame,
+  encodeJsonPayload,
+  unpackBatchPayloads,
+} from "@t3tools/shared/edgeMux";
+
+import { sha256Hex, timingSafeEqual } from "../crypto.ts";
+import type { OpenConnectEnv } from "../types.ts";
+import type { VaultSqlStorage } from "./UserVaultDO.ts";
+
+export interface EdgeSocketAttachment {
+  readonly role: "uplink" | "client_rpc" | "client_preview" | "client_guest";
+  readonly channelId: number;
+  readonly sessionId: string;
+  readonly protocolVersion: "v1" | "v2";
+  readonly authenticated: boolean;
+  readonly uplinkGeneration?: number;
+}
+
+interface PendingHttpStream {
+  readonly channelId: number;
+  resolveHead: (meta: {
+    readonly status: number;
+    readonly headers: Readonly<Record<string, string>>;
+  }) => void;
+  rejectHead: (error: Error) => void;
+  controller: ReadableStreamDefaultController<Uint8Array> | null;
+  readonly queuedChunks: Array<Uint8Array>;
+  bufferedBytes: number;
+  pullPending: boolean;
+  eof: boolean;
+  closed: boolean;
+}
+
+const CLIENT_RPC_ALLOWED_FRAMES = new Set<number>([
+  EdgeMuxFrameType.RPC_DATA,
+  EdgeMuxFrameType.E2EE_INIT,
+  EdgeMuxFrameType.E2EE_ACK,
+]);
+const CLIENT_PREVIEW_ALLOWED_FRAMES = new Set<number>([EdgeMuxFrameType.TCP_DATA]);
+const CLIENT_GUEST_ALLOWED_FRAMES = new Set<number>();
+const v1Utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+const HTTP_HEAD_TIMEOUT_MS = 15_000;
+const HOOK_MAX_HELD_ROWS = 200;
+const HOOK_RETRY_BASE_MS = 30_000;
+const HOOK_RETRY_MAX_MS = 15 * 60_000;
+const HOOK_TTL_MS = 24 * 60 * 60_000;
+
+export interface EdgeStateLike {
+  readonly storage: {
+    readonly sql: VaultSqlStorage;
+    getAlarm(): Promise<number | null>;
+    setAlarm(scheduledTime: number): Promise<void>;
+    deleteAlarm(): Promise<void>;
+  };
+  acceptWebSocket(ws: WebSocket, tags?: string[]): void;
+  getWebSockets(tag?: string): WebSocket[];
+  setWebSocketAutoResponse?(pair: WebSocketRequestResponsePair): void;
+}
+
+/**
+ * Per-environment SQLite + Hibernatable WS Durable Object: routes blind-E2EE `/ws`, preview TCP,
+ * bounded HTTP-over-WS, hibernatable Guest WS, and embedded offline `HookInbox` with `$0` idle GB-s.
+ */
+export class EnvironmentEdgeCore {
+  private readonly state: EdgeStateLike;
+  private readonly sql: VaultSqlStorage;
+  private nextChannelId = 1;
+  private aggregateBufferedBytes = 0;
+  private readonly pendingHttp = new Map<number, PendingHttpStream>();
+
+  constructor(state: EdgeStateLike) {
+    this.state = state;
+    this.sql = state.storage.sql;
+    this.migrate();
+    // Auto-response handles `"ping"` -> `"pong"` at the Cloudflare edge without waking JS ($0 req / $0 GB-s).
+    if (
+      typeof this.state.setWebSocketAutoResponse === "function" &&
+      typeof WebSocketRequestResponsePair !== "undefined"
+    ) {
+      this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    }
+  }
+
+  private migrate(): void {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS env_credentials (
+        credential_hash TEXT PRIMARY KEY,
+        environment_id TEXT NOT NULL,
+        environment_public_key TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS linked_accounts (
+        user_id TEXT NOT NULL,
+        environment_public_key TEXT NOT NULL,
+        endpoint_key TEXT NOT NULL,
+        hold_webhooks_while_offline INTEGER NOT NULL DEFAULT 0,
+        revoked_at TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, environment_public_key)
+      );
+
+      CREATE TABLE IF NOT EXISTS presence_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        status TEXT NOT NULL,
+        descriptor_json TEXT,
+        lan_hints_json TEXT NOT NULL DEFAULT '[]',
+        uplink_generation INTEGER NOT NULL DEFAULT 0,
+        checked_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS held_hooks (
+        id TEXT PRIMARY KEY,
+        method TEXT NOT NULL,
+        path_with_search TEXT NOT NULL,
+        headers_json TEXT NOT NULL,
+        body_base64 TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_due_ms INTEGER NOT NULL,
+        expires_at_ms INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+    const presenceCols = this.sql.exec(`PRAGMA table_info(presence_state)`).toArray();
+    if (!presenceCols.some((c) => c.name === "uplink_generation")) {
+      this.sql.exec(
+        `ALTER TABLE presence_state ADD COLUMN uplink_generation INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
+  }
+
+  private getCurrentUplinkGeneration(): number {
+    const row = this.sql
+      .exec(`SELECT uplink_generation FROM presence_state WHERE id = 1`)
+      .toArray()[0];
+    return typeof row?.uplink_generation === "number"
+      ? row.uplink_generation
+      : Number(row?.uplink_generation ?? 0);
+  }
+
+  private allocateChannelId(): number {
+    // 1..65535 wrapping, skipping active channels
+    for (let i = 0; i < 65_535; i++) {
+      const candidate = this.nextChannelId;
+      this.nextChannelId = candidate >= 65_535 ? 1 : candidate + 1;
+      if (!this.pendingHttp.has(candidate) && !this.findClientSocketByChannel(candidate)) {
+        return candidate;
+      }
+    }
+    throw new Error("exhausted_mux_channels");
+  }
+
+  private getUplinkSocket(): WebSocket | null {
+    const currentGen = this.getCurrentUplinkGeneration();
+    const sockets = this.state.getWebSockets("uplink");
+    return (
+      sockets.find(
+        (ws) =>
+          ws.readyState === 1 && (this.readAttachment(ws)?.uplinkGeneration ?? 0) === currentGen,
+      ) ?? null
+    );
+  }
+
+  private findClientSocketByChannel(channelId: number): WebSocket | null {
+    for (const ws of this.state.getWebSockets("client")) {
+      const att = this.readAttachment(ws);
+      if (att && att.channelId === channelId) return ws;
+    }
+    return null;
+  }
+
+  private readAttachment(ws: WebSocket): EdgeSocketAttachment | null {
+    const fn = (ws as unknown as { deserializeAttachment?: () => unknown }).deserializeAttachment;
+    if (typeof fn !== "function") return null;
+    const raw = fn.call(ws);
+    if (!raw || typeof raw !== "object") return null;
+    return raw as EdgeSocketAttachment;
+  }
+
+  private writeAttachment(ws: WebSocket, att: EdgeSocketAttachment): void {
+    const fn = (ws as unknown as { serializeAttachment?: (v: unknown) => void })
+      .serializeAttachment;
+    if (typeof fn === "function") fn.call(ws, att);
+  }
+
+  async registerLinkAndCredential(input: {
+    readonly userId: string;
+    readonly environmentId: string;
+    readonly environmentPublicKey: string;
+    readonly endpointKey: string;
+    readonly rawCredential: string;
+    readonly holdWebhooksWhileOffline: boolean;
+    readonly nowIso: string;
+  }): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly error: "environment_key_mismatch" }
+  > {
+    const existingCred = this.sql
+      .exec(
+        `SELECT environment_public_key FROM env_credentials
+         WHERE revoked_at IS NULL AND environment_public_key != ?
+         LIMIT 1`,
+        input.environmentPublicKey,
+      )
+      .toArray()[0];
+    const existingLink = this.sql
+      .exec(
+        `SELECT environment_public_key FROM linked_accounts
+         WHERE revoked_at IS NULL AND environment_public_key != ?
+         LIMIT 1`,
+        input.environmentPublicKey,
+      )
+      .toArray()[0];
+    if (existingCred || existingLink) {
+      return { ok: false, error: "environment_key_mismatch" };
+    }
+
+    const credentialHash = await sha256Hex(input.rawCredential);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO env_credentials
+       (credential_hash, environment_id, environment_public_key, revoked_at, created_at)
+       VALUES (?, ?, ?, NULL, ?)`,
+      credentialHash,
+      input.environmentId,
+      input.environmentPublicKey,
+      input.nowIso,
+    );
+    this.sql.exec(
+      `INSERT INTO linked_accounts
+       (user_id, environment_public_key, endpoint_key, hold_webhooks_while_offline, revoked_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?)
+       ON CONFLICT(user_id, environment_public_key) DO UPDATE SET
+         endpoint_key = excluded.endpoint_key,
+         hold_webhooks_while_offline = excluded.hold_webhooks_while_offline,
+         revoked_at = NULL,
+         updated_at = excluded.updated_at`,
+      input.userId,
+      input.environmentPublicKey,
+      input.endpointKey,
+      input.holdWebhooksWhileOffline ? 1 : 0,
+      input.nowIso,
+    );
+    return { ok: true };
+  }
+
+  /**
+   * Preserves `AccountDeletion.ts` last-link invariant: revokes the environment credential and closes
+   * the uplink ONLY when no other active account holds a link to `(environmentId, environmentPublicKey)`.
+   */
+  unlinkAccount(input: {
+    readonly userId: string;
+    readonly environmentPublicKey: string;
+    readonly nowIso: string;
+  }): { readonly revokedCredential: boolean; readonly remainingActiveLinks: number } {
+    this.sql.exec(
+      `UPDATE linked_accounts SET revoked_at = ?, updated_at = ?
+       WHERE user_id = ? AND environment_public_key = ?`,
+      input.nowIso,
+      input.nowIso,
+      input.userId,
+      input.environmentPublicKey,
+    );
+    const remaining = this.sql
+      .exec(
+        `SELECT COUNT(*) AS cnt FROM linked_accounts
+         WHERE environment_public_key = ? AND revoked_at IS NULL`,
+        input.environmentPublicKey,
+      )
+      .toArray()[0];
+    const remainingCount = Number(remaining?.cnt ?? 0);
+    if (remainingCount === 0) {
+      this.sql.exec(
+        `UPDATE env_credentials SET revoked_at = ?
+         WHERE environment_public_key = ? AND revoked_at IS NULL`,
+        input.nowIso,
+        input.environmentPublicKey,
+      );
+      this.sql.exec(`DELETE FROM held_hooks`);
+      for (const ws of this.state.getWebSockets("uplink")) {
+        try {
+          ws.close(4403, "unlinked");
+        } catch {}
+      }
+      return { revokedCredential: true, remainingActiveLinks: 0 };
+    }
+    return { revokedCredential: false, remainingActiveLinks: remainingCount };
+  }
+
+  async verifyEnvironmentCredential(rawCredential: string): Promise<{
+    readonly environmentId: string;
+    readonly environmentPublicKey: string;
+  } | null> {
+    const hash = await sha256Hex(rawCredential);
+    const rows = this.sql
+      .exec(
+        `SELECT credential_hash, environment_id, environment_public_key FROM env_credentials WHERE revoked_at IS NULL`,
+      )
+      .toArray();
+    for (const row of rows) {
+      if (timingSafeEqual(String(row.credential_hash), hash)) {
+        return {
+          environmentId: String(row.environment_id),
+          environmentPublicKey: String(row.environment_public_key),
+        };
+      }
+    }
+    return null;
+  }
+
+  getPresence(): {
+    readonly status: "online" | "offline";
+    readonly checkedAt: string;
+    readonly descriptor: Record<string, unknown> | null;
+    readonly lanHints: ReadonlyArray<string>;
+  } {
+    const uplink = this.getUplinkSocket();
+    const row = this.sql.exec(`SELECT * FROM presence_state WHERE id = 1`).toArray()[0];
+    if (!uplink) {
+      return {
+        status: "offline",
+        checkedAt: row ? String(row.checked_at) : new Date().toISOString(),
+        descriptor: row?.descriptor_json
+          ? (JSON.parse(String(row.descriptor_json)) as Record<string, unknown>)
+          : null,
+        lanHints: row?.lan_hints_json
+          ? (JSON.parse(String(row.lan_hints_json)) as ReadonlyArray<string>)
+          : [],
+      };
+    }
+    return {
+      status: "online",
+      checkedAt: row ? String(row.checked_at) : new Date().toISOString(),
+      descriptor: row?.descriptor_json
+        ? (JSON.parse(String(row.descriptor_json)) as Record<string, unknown>)
+        : null,
+      lanHints: row?.lan_hints_json
+        ? (JSON.parse(String(row.lan_hints_json)) as ReadonlyArray<string>)
+        : [],
+    };
+  }
+
+  updatePresence(input: {
+    readonly status: "online" | "offline";
+    readonly descriptor: Record<string, unknown> | null;
+    readonly lanHints: ReadonlyArray<string>;
+    readonly uplinkGeneration?: number;
+    readonly nowIso: string;
+  }): void {
+    this.sql.exec(
+      `INSERT INTO presence_state (id, status, descriptor_json, lan_hints_json, uplink_generation, checked_at)
+       VALUES (1, ?, ?, ?, COALESCE(?, 0), ?)
+       ON CONFLICT(id) DO UPDATE SET
+         status = excluded.status,
+         descriptor_json = COALESCE(excluded.descriptor_json, presence_state.descriptor_json),
+         lan_hints_json = excluded.lan_hints_json,
+         uplink_generation = COALESCE(?, presence_state.uplink_generation),
+         checked_at = excluded.checked_at`,
+      input.status,
+      input.descriptor ? JSON.stringify(input.descriptor) : null,
+      JSON.stringify(input.lanHints),
+      input.uplinkGeneration ?? null,
+      input.nowIso,
+      input.uplinkGeneration ?? null,
+    );
+  }
+
+  attachUplink(serverWs: WebSocket): number {
+    const nextGeneration = this.getCurrentUplinkGeneration() + 1;
+    // Advance persisted generation before closing stale sockets so old close callbacks are ignored.
+    this.updatePresence({
+      status: "online",
+      descriptor: null,
+      lanHints: [],
+      uplinkGeneration: nextGeneration,
+      nowIso: new Date().toISOString(),
+    });
+    for (const old of this.state.getWebSockets("uplink")) {
+      try {
+        old.close(1012, "superseded");
+      } catch {}
+    }
+    this.state.acceptWebSocket(serverWs, ["uplink"]);
+    this.writeAttachment(serverWs, {
+      role: "uplink",
+      channelId: 0,
+      sessionId: "uplink",
+      protocolVersion: "v2",
+      authenticated: true,
+      uplinkGeneration: nextGeneration,
+    });
+    return nextGeneration;
+  }
+
+  attachClientSocket(input: {
+    readonly serverWs: WebSocket;
+    readonly role: "client_rpc" | "client_preview" | "client_guest";
+    readonly protocolVersion: "v1" | "v2";
+    readonly initialPathWithSearch: string;
+    readonly headers: Readonly<Record<string, string>>;
+  }): number {
+    if (input.role === "client_preview") {
+      throw new Error("unauthenticated_tcp_open_forbidden");
+    }
+    const uplink = this.getUplinkSocket();
+    if (!uplink) {
+      throw new Error("environment_offline");
+    }
+    const channelId = this.allocateChannelId();
+    this.state.acceptWebSocket(input.serverWs, ["client", `ch:${channelId}`]);
+    this.writeAttachment(input.serverWs, {
+      role: input.role,
+      channelId,
+      sessionId: `s:${channelId}`,
+      protocolVersion: input.protocolVersion,
+      authenticated: input.protocolVersion === "v1",
+    });
+
+    uplink.send(
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.HELLO,
+        flags: EdgeMuxFlags.NONE,
+        channelId,
+        seq: 0,
+        payload: encodeJsonPayload({
+          role: input.role,
+          protocolVersion: input.protocolVersion,
+          pathWithSearch: input.initialPathWithSearch,
+          headers: input.headers,
+        }),
+      }),
+    );
+    return channelId;
+  }
+
+  /**
+   * Short-lived HTTP-over-WS bridge for `/mcp`, `/api/assets/*`, `/guest`, and `/v1/hooks/*`.
+   * Enforces a hard 2 MiB aggregate buffer cap across all concurrent streams to protect the 128 MB isolate.
+   */
+  async proxyHttpOverUplink(request: Request): Promise<Response> {
+    const uplink = this.getUplinkSocket();
+    if (!uplink) {
+      return Response.json({ error: "environment_offline" }, { status: 530 });
+    }
+    const channelId = this.allocateChannelId();
+    const url = new URL(request.url);
+    const forwardedHeaders: Record<string, string> = {};
+    request.headers.forEach((value, key) => {
+      const lower = key.toLowerCase();
+      if (lower !== "host" && lower !== "connection" && lower !== "upgrade") {
+        forwardedHeaders[lower] = value;
+      }
+    });
+
+    let resolveHead!: (meta: {
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string>>;
+    }) => void;
+    let rejectHead!: (err: Error) => void;
+    const headPromise = new Promise<{
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string>>;
+    }>((resolve, reject) => {
+      resolveHead = resolve;
+      rejectHead = reject;
+    });
+
+    const pending: PendingHttpStream = {
+      channelId,
+      resolveHead,
+      rejectHead,
+      controller: null,
+      queuedChunks: [],
+      bufferedBytes: 0,
+      pullPending: false,
+      eof: false,
+      closed: false,
+    };
+    const bodyStream = new ReadableStream<Uint8Array>(
+      {
+        start: (controller) => {
+          pending.controller = controller;
+          if (pending.closed) {
+            try {
+              controller.close();
+            } catch {}
+          }
+        },
+        pull: (controller) => {
+          if (pending.closed) return;
+          if (pending.queuedChunks.length > 0) {
+            const next = pending.queuedChunks.shift()!;
+            pending.bufferedBytes = Math.max(0, pending.bufferedBytes - next.byteLength);
+            this.aggregateBufferedBytes = Math.max(
+              0,
+              this.aggregateBufferedBytes - next.byteLength,
+            );
+            controller.enqueue(next);
+            if (pending.queuedChunks.length === 0 && pending.eof) {
+              this.cleanupHttpStream(channelId);
+            }
+            return;
+          }
+          if (pending.eof) {
+            this.cleanupHttpStream(channelId);
+            return;
+          }
+          pending.pullPending = true;
+        },
+        cancel: () => {
+          this.cleanupHttpStream(channelId);
+          const currentUplink = this.getUplinkSocket();
+          if (currentUplink) {
+            currentUplink.send(
+              encodeEdgeMuxFrame({
+                version: EDGE_MUX_VERSION,
+                type: EdgeMuxFrameType.CHANNEL_CLOSE,
+                flags: EdgeMuxFlags.NONE,
+                channelId,
+                seq: 0,
+                payload: new Uint8Array(0),
+              }),
+            );
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    this.pendingHttp.set(channelId, pending);
+
+    // Send HTTP_REQ_START + streamed body chunks (<=256 KiB) + HTTP_REQ_END
+    let reqSeq = 0;
+    uplink.send(
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.HTTP_REQ_START,
+        flags: EdgeMuxFlags.NONE,
+        channelId,
+        seq: reqSeq++,
+        payload: encodeJsonPayload({
+          method: request.method,
+          pathWithSearch: `${url.pathname}${url.search}`,
+          headers: forwardedHeaders,
+        }),
+      }),
+    );
+
+    if (request.body) {
+      const reader = request.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (let offset = 0; offset < value.byteLength; offset += EDGE_MUX_MAX_CHUNK_BYTES) {
+            const slice = value.subarray(
+              offset,
+              Math.min(offset + EDGE_MUX_MAX_CHUNK_BYTES, value.byteLength),
+            );
+            uplink.send(
+              encodeEdgeMuxFrame({
+                version: EDGE_MUX_VERSION,
+                type: EdgeMuxFrameType.HTTP_REQ_CHUNK,
+                flags: EdgeMuxFlags.NONE,
+                channelId,
+                seq: reqSeq++,
+                payload: slice,
+              }),
+            );
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    uplink.send(
+      encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: EdgeMuxFrameType.HTTP_REQ_END,
+        flags: EdgeMuxFlags.NONE,
+        channelId,
+        seq: reqSeq++,
+        payload: new Uint8Array(0),
+      }),
+    );
+
+    // @effect-diagnostics-next-line globalTimers:off - Durable Object HTTP head deadline guard.
+    const headTimer = setTimeout(() => {
+      if (this.pendingHttp.has(channelId)) {
+        this.cleanupHttpStream(channelId, new Error("upstream_http_timeout"));
+      }
+    }, HTTP_HEAD_TIMEOUT_MS);
+
+    try {
+      const meta = await headPromise;
+      clearTimeout(headTimer);
+      if (
+        meta.status === 204 ||
+        meta.status === 205 ||
+        meta.status === 304 ||
+        request.method.toUpperCase() === "HEAD"
+      ) {
+        this.cleanupHttpStream(channelId);
+        return new Response(null, {
+          status: meta.status,
+          headers: meta.headers,
+        });
+      }
+      return new Response(bodyStream, {
+        status: meta.status,
+        headers: meta.headers,
+      });
+    } catch (error) {
+      clearTimeout(headTimer);
+      this.cleanupHttpStream(channelId);
+      return Response.json(
+        { error: error instanceof Error ? error.message : "upstream_http_failed" },
+        { status: 504 },
+      );
+    }
+  }
+
+  private cleanupHttpStream(channelId: number, error?: Error): void {
+    const stream = this.pendingHttp.get(channelId);
+    if (!stream) return;
+    this.pendingHttp.delete(channelId);
+    stream.queuedChunks.length = 0;
+    this.aggregateBufferedBytes = Math.max(0, this.aggregateBufferedBytes - stream.bufferedBytes);
+    stream.bufferedBytes = 0;
+    stream.closed = true;
+    if (error) {
+      try {
+        stream.rejectHead(error);
+      } catch {}
+      try {
+        stream.controller?.error(error);
+      } catch {}
+    } else {
+      try {
+        stream.controller?.close();
+      } catch {}
+    }
+  }
+
+  private sendV1PayloadItem(
+    clientWs: WebSocket,
+    frameType: EdgeMuxFrame["type"],
+    item: Uint8Array,
+  ): void {
+    if (frameType === EdgeMuxFrameType.TCP_DATA) {
+      clientWs.send(new Uint8Array(item));
+      return;
+    }
+    try {
+      clientWs.send(v1Utf8Decoder.decode(item));
+    } catch {
+      clientWs.send(new Uint8Array(item));
+    }
+  }
+
+  private forwardUplinkFrameToV1Client(clientWs: WebSocket, frame: EdgeMuxFrame): void {
+    if (frame.type !== EdgeMuxFrameType.RPC_DATA && frame.type !== EdgeMuxFrameType.TCP_DATA) {
+      return;
+    }
+    if ((frame.flags & EdgeMuxFlags.ENCRYPTED_E2EE_V1) !== 0) {
+      try {
+        clientWs.close(1008, "e2ee_unsupported_on_v1");
+      } catch {}
+      return;
+    }
+    const sendUnpacked = (payload: Uint8Array) => {
+      const items =
+        (frame.flags & EdgeMuxFlags.BATCHED_FRAMES) !== 0
+          ? unpackBatchPayloads(payload)
+          : [payload];
+      for (const item of items) {
+        this.sendV1PayloadItem(clientWs, frame.type, item);
+      }
+    };
+    if ((frame.flags & EdgeMuxFlags.COMPRESSED_DEFLATE_RAW) !== 0) {
+      void decompressPayload(frame.payload)
+        .then(sendUnpacked)
+        .catch(() => {
+          try {
+            clientWs.close(1008, "invalid_compressed_frame");
+          } catch {}
+        });
+      return;
+    }
+    sendUnpacked(frame.payload);
+  }
+
+  /**
+   * Hibernatable WebSocket message handler. Routes opaque E2EE ciphertext frames blindly
+   * between `uplink` and client sockets by `channelId`.
+   */
+  handleWebSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    const att = this.readAttachment(ws);
+    if (!att) return;
+
+    if (att.role === "uplink") {
+      if ((att.uplinkGeneration ?? 0) !== this.getCurrentUplinkGeneration()) return;
+      if (typeof message === "string") return;
+      const raw = new Uint8Array(message);
+      let frame: EdgeMuxFrame;
+      try {
+        frame = decodeEdgeMuxFrame(raw);
+      } catch {
+        return;
+      }
+
+      if (frame.type === EdgeMuxFrameType.HELLO && frame.channelId === 0) {
+        const hello = decodeJsonPayload<{
+          readonly descriptor?: Record<string, unknown>;
+          readonly lanHints?: ReadonlyArray<string>;
+        }>(frame.payload);
+        this.updatePresence({
+          status: "online",
+          descriptor: hello.descriptor ?? null,
+          lanHints: hello.lanHints ?? [],
+          nowIso: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (frame.type === EdgeMuxFrameType.HTTP_RES_START) {
+        const stream = this.pendingHttp.get(frame.channelId);
+        if (!stream) return;
+        const meta = decodeJsonPayload<{
+          readonly status: number;
+          readonly headers: Readonly<Record<string, string>>;
+        }>(frame.payload);
+        stream.resolveHead(meta);
+        return;
+      }
+
+      if (frame.type === EdgeMuxFrameType.HTTP_RES_CHUNK) {
+        const stream = this.pendingHttp.get(frame.channelId);
+        if (!stream) return;
+        if (
+          this.aggregateBufferedBytes + frame.payload.byteLength >
+          EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES
+        ) {
+          this.cleanupHttpStream(frame.channelId, new Error("aggregate_buffer_limit_exceeded"));
+          return;
+        }
+        const copy = new Uint8Array(frame.payload);
+        stream.bufferedBytes += copy.byteLength;
+        this.aggregateBufferedBytes += copy.byteLength;
+        if (stream.pullPending && stream.controller) {
+          stream.pullPending = false;
+          stream.bufferedBytes = Math.max(0, stream.bufferedBytes - copy.byteLength);
+          this.aggregateBufferedBytes = Math.max(0, this.aggregateBufferedBytes - copy.byteLength);
+          stream.controller.enqueue(copy);
+        } else {
+          stream.queuedChunks.push(copy);
+        }
+        return;
+      }
+
+      if (frame.type === EdgeMuxFrameType.HTTP_RES_END) {
+        const stream = this.pendingHttp.get(frame.channelId);
+        if (!stream) return;
+        stream.eof = true;
+        if (stream.queuedChunks.length === 0) {
+          this.cleanupHttpStream(frame.channelId);
+        }
+        return;
+      }
+
+      if (
+        frame.type === EdgeMuxFrameType.CHANNEL_CLOSE ||
+        frame.type === EdgeMuxFrameType.TCP_CLOSE ||
+        frame.type === EdgeMuxFrameType.ERROR
+      ) {
+        if (this.pendingHttp.has(frame.channelId)) {
+          this.cleanupHttpStream(
+            frame.channelId,
+            new Error(
+              frame.type === EdgeMuxFrameType.ERROR
+                ? "upstream_channel_error"
+                : "upstream_channel_closed",
+            ),
+          );
+          return;
+        }
+      }
+
+      // Forward blind E2EE / RPC / TCP / Guest frames straight to target client socket
+      const clientWs = this.findClientSocketByChannel(frame.channelId);
+      if (!clientWs) return;
+      if (
+        frame.type === EdgeMuxFrameType.CHANNEL_CLOSE ||
+        frame.type === EdgeMuxFrameType.TCP_CLOSE
+      ) {
+        try {
+          clientWs.close(1000, "closed_by_host");
+        } catch {}
+        return;
+      }
+      const clientAtt = this.readAttachment(clientWs);
+      if (clientAtt?.protocolVersion === "v1") {
+        this.forwardUplinkFrameToV1Client(clientWs, frame);
+        return;
+      }
+      clientWs.send(raw);
+      return;
+    }
+
+    // Client -> Uplink routing (opaque passthrough; DO never decrypts RPC_DATA)
+    const uplink = this.getUplinkSocket();
+    if (!uplink) {
+      try {
+        ws.close(1013, "environment_offline");
+      } catch {}
+      return;
+    }
+    if (typeof message === "string") {
+      if (message === "ping") {
+        ws.send("pong");
+        return;
+      }
+      // Text frames (e.g., legacy RPC v1 JSON or first-frame v2 auth JSON) are wrapped by channelId
+      const wrapped = encodeEdgeMuxFrame({
+        version: EDGE_MUX_VERSION,
+        type: att.role === "client_preview" ? EdgeMuxFrameType.TCP_DATA : EdgeMuxFrameType.RPC_DATA,
+        flags: EdgeMuxFlags.NONE,
+        channelId: att.channelId,
+        seq: 0,
+        payload: new TextEncoder().encode(message),
+      });
+      uplink.send(wrapped);
+      return;
+    }
+    const raw = new Uint8Array(message);
+    let clientFrame: EdgeMuxFrame;
+    try {
+      clientFrame = decodeEdgeMuxFrame(raw);
+    } catch {
+      try {
+        ws.close(1008, "forbidden_frame_type");
+      } catch {}
+      return;
+    }
+    const allowedTypes =
+      att.role === "client_rpc"
+        ? CLIENT_RPC_ALLOWED_FRAMES
+        : att.role === "client_preview"
+          ? CLIENT_PREVIEW_ALLOWED_FRAMES
+          : CLIENT_GUEST_ALLOWED_FRAMES;
+    if (!allowedTypes.has(clientFrame.type)) {
+      try {
+        ws.close(1008, "forbidden_frame_type");
+      } catch {}
+      return;
+    }
+    // Rewrite channelId authoritatively so a client can NEVER spoof another client's channel.
+    const rewritten = new Uint8Array(raw);
+    new DataView(rewritten.buffer, rewritten.byteOffset, rewritten.byteLength).setUint16(
+      3,
+      att.channelId,
+      false,
+    );
+    uplink.send(rewritten);
+  }
+
+  handleWebSocketClose(ws: WebSocket): void {
+    const att = this.readAttachment(ws);
+    if (!att) return;
+    if (att.role === "uplink") {
+      if ((att.uplinkGeneration ?? 0) !== this.getCurrentUplinkGeneration()) {
+        return;
+      }
+      this.updatePresence({
+        status: "offline",
+        descriptor: null,
+        lanHints: [],
+        nowIso: new Date().toISOString(),
+      });
+      for (const chId of Array.from(this.pendingHttp.keys())) {
+        this.cleanupHttpStream(chId, new Error("uplink_disconnected"));
+      }
+      for (const clientWs of this.state.getWebSockets("client")) {
+        try {
+          clientWs.close(1012, "uplink_disconnected");
+        } catch {}
+      }
+      return;
+    }
+    const uplink = this.getUplinkSocket();
+    if (uplink) {
+      uplink.send(
+        encodeEdgeMuxFrame({
+          version: EDGE_MUX_VERSION,
+          type:
+            att.role === "client_preview"
+              ? EdgeMuxFrameType.TCP_CLOSE
+              : EdgeMuxFrameType.CHANNEL_CLOSE,
+          flags: EdgeMuxFlags.NONE,
+          channelId: att.channelId,
+          seq: 0,
+          payload: new Uint8Array(0),
+        }),
+      );
+    }
+  }
+
+  async holdWebhook(input: {
+    readonly id: string;
+    readonly endpointKey?: string;
+    readonly method: string;
+    readonly pathWithSearch: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly bodyBase64: string;
+    readonly nowMs: number;
+  }): Promise<boolean> {
+    const allowedRow = input.endpointKey
+      ? this.sql
+          .exec(
+            `SELECT 1 FROM linked_accounts
+             WHERE endpoint_key = ? AND revoked_at IS NULL AND hold_webhooks_while_offline = 1
+             LIMIT 1`,
+            input.endpointKey,
+          )
+          .toArray()[0]
+      : this.sql
+          .exec(
+            `SELECT 1 FROM linked_accounts
+             WHERE revoked_at IS NULL AND hold_webhooks_while_offline = 1
+             LIMIT 1`,
+          )
+          .toArray()[0];
+    if (!allowedRow) {
+      return false;
+    }
+    const countRow = this.sql.exec(`SELECT COUNT(*) AS cnt FROM held_hooks`).toArray()[0];
+    if (Number(countRow?.cnt ?? 0) >= HOOK_MAX_HELD_ROWS) {
+      return false;
+    }
+    const nextDueMs = input.nowMs + HOOK_RETRY_BASE_MS;
+    this.sql.exec(
+      `INSERT OR IGNORE INTO held_hooks
+       (id, method, path_with_search, headers_json, body_base64, attempts, next_due_ms, expires_at_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      input.id,
+      input.method,
+      input.pathWithSearch,
+      JSON.stringify(input.headers),
+      input.bodyBase64,
+      nextDueMs,
+      input.nowMs + HOOK_TTL_MS,
+      new Date(input.nowMs).toISOString(),
+    );
+    const current = await this.state.storage.getAlarm();
+    if (current === null || current > nextDueMs) {
+      await this.state.storage.setAlarm(nextDueMs);
+    }
+    return true;
+  }
+
+  async drainDueWebhooks(
+    nowMs: number,
+  ): Promise<{ readonly delivered: number; readonly remaining: number }> {
+    this.sql.exec(`DELETE FROM held_hooks WHERE expires_at_ms <= ?`, nowMs);
+    const due = this.sql
+      .exec(
+        `SELECT * FROM held_hooks WHERE next_due_ms <= ? ORDER BY created_at ASC LIMIT 25`,
+        nowMs,
+      )
+      .toArray();
+    let delivered = 0;
+    for (const row of due) {
+      const id = String(row.id);
+      if (!this.getUplinkSocket()) {
+        const attempts = Number(row.attempts) + 1;
+        const backoff = Math.min(
+          HOOK_RETRY_MAX_MS,
+          HOOK_RETRY_BASE_MS * 2 ** Math.min(attempts, 6),
+        );
+        this.sql.exec(
+          `UPDATE held_hooks SET attempts = ?, next_due_ms = ? WHERE id = ?`,
+          attempts,
+          nowMs + backoff,
+          id,
+        );
+        continue;
+      }
+      const headers = JSON.parse(String(row.headers_json)) as Record<string, string>;
+      const bin = globalThis.atob(String(row.body_base64));
+      const bodyBytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bodyBytes[i] = bin.charCodeAt(i);
+      const res = await this.proxyHttpOverUplink(
+        new Request(`https://hook.internal${String(row.path_with_search)}`, {
+          method: String(row.method),
+          headers,
+          body: String(row.method) === "GET" ? null : bodyBytes,
+        }),
+      );
+      if (res.status < 500 && res.status !== 429) {
+        this.sql.exec(`DELETE FROM held_hooks WHERE id = ?`, id);
+        delivered += 1;
+      } else {
+        const attempts = Number(row.attempts) + 1;
+        const backoff = Math.min(
+          HOOK_RETRY_MAX_MS,
+          HOOK_RETRY_BASE_MS * 2 ** Math.min(attempts, 6),
+        );
+        this.sql.exec(
+          `UPDATE held_hooks SET attempts = ?, next_due_ms = ? WHERE id = ?`,
+          attempts,
+          nowMs + backoff,
+          id,
+        );
+      }
+    }
+    const nextRow = this.sql
+      .exec(`SELECT MIN(next_due_ms) AS next_due FROM held_hooks`)
+      .toArray()[0];
+    const remainingRow = this.sql.exec(`SELECT COUNT(*) AS cnt FROM held_hooks`).toArray()[0];
+    const nextDue = typeof nextRow?.next_due === "number" ? nextRow.next_due : null;
+    if (nextDue !== null) {
+      await this.state.storage.setAlarm(Math.max(nowMs + 5_000, nextDue));
+    }
+    return { delivered, remaining: Number(remainingRow?.cnt ?? 0) };
+  }
+}
+
+export class EnvironmentEdgeDO implements DurableObject {
+  private readonly core: EnvironmentEdgeCore;
+
+  constructor(state: DurableObjectState, _env: OpenConnectEnv) {
+    this.core = new EnvironmentEdgeCore(state as unknown as EdgeStateLike);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const isInternal =
+      url.hostname === "edge.internal" && request.headers.get("x-openconnect-internal") === "1";
+
+    if (url.pathname.startsWith("/internal/")) {
+      if (!isInternal) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.pathname === "/internal/register") {
+        const body = (await request.json()) as {
+          readonly userId: string;
+          readonly environmentId: string;
+          readonly environmentPublicKey: string;
+          readonly endpointKey: string;
+          readonly rawCredential: string;
+          readonly holdWebhooksWhileOffline: boolean;
+        };
+        const res = await this.core.registerLinkAndCredential({ ...body, nowIso });
+        if (!res.ok) {
+          return Response.json(res, { status: 409 });
+        }
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/internal/unlink-account") {
+        const body = (await request.json()) as {
+          readonly userId: string;
+          readonly environmentPublicKey: string;
+        };
+        return Response.json(this.core.unlinkAccount({ ...body, nowIso }));
+      }
+      if (url.pathname === "/internal/presence") {
+        return Response.json(this.core.getPresence());
+      }
+      if (url.pathname === "/internal/hooks/hold") {
+        const body = (await request.json()) as {
+          readonly id: string;
+          readonly endpointKey?: string;
+          readonly method: string;
+          readonly pathWithSearch: string;
+          readonly headers: Readonly<Record<string, string>>;
+          readonly bodyBase64: string;
+        };
+        const stored = await this.core.holdWebhook({ ...body, nowMs });
+        return Response.json({ stored });
+      }
+      if (url.pathname === "/internal/hooks/wake") {
+        return Response.json(await this.core.drainDueWebhooks(nowMs));
+      }
+      if (
+        url.pathname === "/internal/uplink" &&
+        request.headers.get("upgrade")?.toLowerCase() === "websocket"
+      ) {
+        const auth = request.headers.get("authorization") ?? "";
+        const token = auth.replace(/^Bearer\s+/i, "").trim();
+        const verified = token ? await this.core.verifyEnvironmentCredential(token) : null;
+        if (!verified) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+        this.core.attachUplink(server);
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      return new Response("Not Found", { status: 404 });
+    }
+
+    // Client WebSocket upgrade (`/ws`, `/api/preview/tunnel`, `/api/guest/ws`)
+    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const protocolHeader = request.headers.get("sec-websocket-protocol") ?? "";
+      const isV2 = protocolHeader
+        .split(",")
+        .map((s) => s.trim())
+        .includes("t3-rpc-v2");
+      const role = url.pathname.startsWith("/api/guest") ? "client_guest" : "client_rpc";
+      const forwardedHeaders: Record<string, string> = {};
+      request.headers.forEach((v, k) => {
+        forwardedHeaders[k.toLowerCase()] = v;
+      });
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+      try {
+        this.core.attachClientSocket({
+          serverWs: server,
+          role,
+          protocolVersion: isV2 ? "v2" : "v1",
+          initialPathWithSearch: `${url.pathname}${url.search}`,
+          headers: forwardedHeaders,
+        });
+      } catch {
+        return Response.json({ error: "environment_offline" }, { status: 530 });
+      }
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        ...(isV2 ? { headers: { "sec-websocket-protocol": "t3-rpc-v2" } } : {}),
+      });
+    }
+
+    // Standard HTTP proxy over uplink (`/mcp`, `/.well-known/*`, `/guest`, `/api/assets/*`, `/oauth/token`, webhooks)
+    return this.core.proxyHttpOverUplink(request);
+  }
+
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    this.core.handleWebSocketMessage(ws, message);
+  }
+
+  webSocketClose(ws: WebSocket): void {
+    this.core.handleWebSocketClose(ws);
+  }
+
+  webSocketError(ws: WebSocket): void {
+    this.core.handleWebSocketClose(ws);
+  }
+
+  async alarm(): Promise<void> {
+    await this.core.drainDueWebhooks(Date.now());
+  }
+}

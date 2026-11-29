@@ -1,3 +1,4 @@
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import { RotatingFileSink, RotatingFileSinkError } from "@t3tools/shared/logging";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -9,6 +10,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -19,16 +21,29 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import * as Signature from "effect/crypto/Signature";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
+import { RELAY_URL_SECRET } from "./config.ts";
+import * as EdgeTunnelUplink from "./EdgeTunnelUplink.ts";
+import { getOrCreateEnvironmentKeyPairFromSecretStore } from "./environmentKeys.ts";
+
+export interface ManagedEndpointApplyContext {
+  readonly localOrigin?: string;
+  readonly publicOrigin?: string;
+  readonly descriptor?: ExecutionEnvironmentDescriptor;
+}
 
 export type CloudManagedEndpointRuntimeStatus =
   | {
@@ -44,8 +59,8 @@ export type CloudManagedEndpointRuntimeStatus =
     }
   | {
       readonly status: "running";
-      readonly providerKind: "cloudflare_tunnel";
-      readonly pid: number;
+      readonly providerKind: "cloudflare_tunnel" | "t3_relay";
+      readonly pid?: number;
       readonly tunnelId?: string;
       readonly tunnelName?: string;
     }
@@ -70,6 +85,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
   {
     readonly applyConfig: (
       config: RelayManagedEndpointRuntimeConfig | null,
+      context?: ManagedEndpointApplyContext,
     ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
     /** `null` when no connector is running. */
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
@@ -205,12 +221,20 @@ export function isRetryableManagedEndpointRuntimeStatus(status: unknown): boolea
   return status.failure === "not-installed" || status.failure === "spawn-failed";
 }
 
+interface ActiveEdgeUplink {
+  readonly configKey: string;
+  readonly config: RelayManagedEndpointRuntimeConfig;
+  readonly uplink: EdgeTunnelUplink.EdgeTunnelUplink;
+}
+
 function runtimeConfigKey(config: RelayManagedEndpointRuntimeConfig): string {
   return JSON.stringify({
     providerKind: config.providerKind,
     connectorToken: config.connectorToken,
     tunnelId: config.tunnelId ?? null,
     tunnelName: config.tunnelName ?? null,
+    uplinkUrl: config.uplinkUrl ?? null,
+    e2eeSupported: config.e2eeSupported ?? null,
   });
 }
 
@@ -235,7 +259,13 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
+  const httpServerOpt = yield* Effect.serviceOption(HttpServer.HttpServer);
+  const serverEnvOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const fileSystemOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const signatureOpt = yield* Effect.serviceOption(Signature.Signature);
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
+  const activeUplinkRef = yield* Ref.make<ActiveEdgeUplink | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
@@ -350,6 +380,16 @@ export const make = Effect.gen(function* () {
   const stopActive = Effect.gen(function* () {
     const active = yield* Ref.getAndSet(activeRef, null);
     yield* stopConnector(active);
+  });
+
+  const stopActiveUplink = Effect.gen(function* () {
+    const active = yield* Ref.getAndSet(activeUplinkRef, null);
+    if (active) {
+      yield* Effect.promise(() => active.uplink.stop()).pipe(Effect.ignore);
+      yield* Effect.logInfo("Edge tunnel uplink stopped", {
+        providerKind: active.config.providerKind,
+      });
+    }
   });
 
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
@@ -732,13 +772,237 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (config) {
-    if (!config || config.providerKind !== "cloudflare_tunnel") {
-      yield* stopActive;
-      return config
-        ? { status: "unsupported", providerKind: config.providerKind }
-        : { status: "disabled" };
+  const resolveLocalOrigin = (context?: ManagedEndpointApplyContext): string | null => {
+    if (context?.localOrigin) {
+      return context.localOrigin;
     }
+    if (Option.isSome(httpServerOpt)) {
+      const address = httpServerOpt.value.address;
+      if (typeof address !== "string" && "port" in address) {
+        return `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
+      }
+    }
+    return null;
+  };
+
+  const resolveEnvironmentId = Effect.fnUntraced(function* (context?: ManagedEndpointApplyContext) {
+    if (context?.descriptor?.environmentId) {
+      return context.descriptor.environmentId;
+    }
+    if (Option.isSome(serverEnvOpt)) {
+      return yield* serverEnvOpt.value.getEnvironmentId;
+    }
+    if (Option.isSome(fileSystemOpt)) {
+      const persisted = yield* fileSystemOpt.value
+        .readFileString(serverConfig.environmentIdPath)
+        .pipe(
+          Effect.map((s) => s.trim()),
+          Effect.orElseSucceed(() => ""),
+        );
+      if (persisted.length > 0) {
+        return EnvironmentId.make(persisted);
+      }
+    }
+    return null;
+  });
+
+  const reconcileT3Relay = Effect.fn("CloudManagedEndpointRuntime.reconcileT3Relay")(function* (
+    config: RelayManagedEndpointRuntimeConfig,
+    context?: ManagedEndpointApplyContext,
+  ) {
+    yield* stopActive;
+    const nextConfigKey = runtimeConfigKey(config);
+    const activeUplink = yield* Ref.get(activeUplinkRef);
+    if (activeUplink?.configKey === nextConfigKey) {
+      return {
+        status: "running",
+        providerKind: "t3_relay",
+        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    yield* stopActiveUplink;
+
+    const localOrigin = resolveLocalOrigin(context);
+    if (!localOrigin) {
+      return {
+        status: "failed",
+        providerKind: "t3_relay",
+        failure: "spawn-failed",
+        reason: "Could not resolve loopback HTTP origin for t3_relay uplink.",
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    const environmentId = yield* resolveEnvironmentId(context);
+    let uplinkUrl = config.uplinkUrl?.trim();
+    if (!uplinkUrl) {
+      const relayUrlBytes = yield* secrets
+        .get(RELAY_URL_SECRET)
+        .pipe(Effect.orElseSucceed(Option.none));
+      if (Option.isSome(relayUrlBytes) && environmentId) {
+        const relayUrl = new TextDecoder().decode(relayUrlBytes.value).trim().replace(/\/+$/u, "");
+        uplinkUrl = `${relayUrl.replace(/^http(s?):/u, "ws$1:")}/v2/uplink/${encodeURIComponent(environmentId)}`;
+      }
+    }
+    if (!uplinkUrl) {
+      return {
+        status: "failed",
+        providerKind: "t3_relay",
+        failure: "spawn-failed",
+        reason: "Missing uplinkUrl for t3_relay managed endpoint.",
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    const keyPair = Option.isSome(signatureOpt)
+      ? yield* getOrCreateEnvironmentKeyPairFromSecretStore(secrets).pipe(
+          Effect.provideService(Signature.Signature, signatureOpt.value),
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+    if (!keyPair || !environmentId) {
+      return {
+        status: "failed",
+        providerKind: "t3_relay",
+        failure: "spawn-failed",
+        reason: "Environment signing key pair or environmentId is unavailable.",
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    const hostPlatform = yield* HostProcess.Platform;
+    const hostArchitecture = yield* HostProcess.Architecture;
+    const fallbackDescriptor: ExecutionEnvironmentDescriptor = context?.descriptor ?? {
+      environmentId,
+      label: "T3 Environment",
+      platform: {
+        os:
+          hostPlatform === "darwin"
+            ? "darwin"
+            : hostPlatform === "linux"
+              ? "linux"
+              : hostPlatform === "win32"
+                ? "windows"
+                : "unknown",
+        arch: hostArchitecture === "arm64" ? "arm64" : hostArchitecture === "x64" ? "x64" : "other",
+      },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: true },
+    };
+
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const runFork = Effect.runForkWith(yield* Effect.context<never>());
+
+    const getDescriptor = async (): Promise<ExecutionEnvironmentDescriptor> => {
+      if (Option.isSome(serverEnvOpt)) {
+        return await runPromise(serverEnvOpt.value.getDescriptor);
+      }
+      if (context?.descriptor) {
+        return context.descriptor;
+      }
+      return await runPromise(
+        httpClient.get(`${localOrigin}/.well-known/t3/environment`).pipe(
+          Effect.flatMap((res) =>
+            res.status >= 200 && res.status < 300
+              ? res.json.pipe(Effect.map((raw) => raw as ExecutionEnvironmentDescriptor))
+              : Effect.succeed(fallbackDescriptor),
+          ),
+          Effect.scoped,
+          Effect.orElseSucceed(() => fallbackDescriptor),
+        ),
+      );
+    };
+
+    const publicOrigin = (() => {
+      const explicit = context?.publicOrigin?.trim();
+      if (explicit) return explicit;
+      const tunnelName = config.tunnelName?.trim();
+      if (!tunnelName || /[\s/?#]/u.test(tunnelName) || !tunnelName.includes(".")) {
+        return undefined;
+      }
+      return URL.parse(`https://${tunnelName}`)?.origin;
+    })();
+
+    const startOutcome = yield* Effect.promise(async () => {
+      try {
+        const uplink = new EdgeTunnelUplink.EdgeTunnelUplink({
+          uplinkUrl,
+          connectorToken: config.connectorToken,
+          localOrigin,
+          environmentId,
+          environmentPublicKeyPem: keyPair.publicKey,
+          environmentPrivateKeyPem: keyPair.privateKey,
+          getDescriptor,
+          ...(config.e2eeSupported !== undefined ? { e2eeSupported: config.e2eeSupported } : {}),
+          ...(config.tunnelName ? { publicHostname: config.tunnelName } : {}),
+          ...(publicOrigin ? { publicOrigin } : {}),
+          onConnected: () => {
+            runFork(
+              Queue.offer(tunnelConnections, undefined).pipe(
+                Effect.andThen(Queue.offer(readinessChanges, undefined)),
+              ),
+            );
+          },
+          onDisconnected: () => {
+            runFork(Queue.offer(readinessChanges, undefined));
+          },
+        });
+        await uplink.start();
+        return { ok: true as const, uplink };
+      } catch (cause) {
+        return {
+          ok: false as const,
+          reason: cause instanceof Error ? cause.message : String(cause),
+        };
+      }
+    });
+
+    if (!startOutcome.ok) {
+      return {
+        status: "failed",
+        providerKind: "t3_relay",
+        failure: "spawn-failed",
+        reason: startOutcome.reason,
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+
+    yield* Ref.set(activeUplinkRef, {
+      configKey: nextConfigKey,
+      config,
+      uplink: startOutcome.uplink,
+    });
+    yield* Effect.logInfo("Edge tunnel uplink started", {
+      providerKind: "t3_relay",
+      localOrigin,
+    });
+    return {
+      status: "running",
+      providerKind: "t3_relay",
+      ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+      ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+    } satisfies CloudManagedEndpointRuntimeStatus;
+  });
+
+  reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (
+    config: RelayManagedEndpointRuntimeConfig | null,
+    context?: ManagedEndpointApplyContext,
+  ) {
+    if (!config) {
+      yield* stopActive;
+      yield* stopActiveUplink;
+      return { status: "disabled" } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+    if (config.providerKind === "t3_relay") {
+      return yield* reconcileT3Relay(config, context);
+    }
+    if (config.providerKind !== "cloudflare_tunnel") {
+      yield* stopActive;
+      yield* stopActiveUplink;
+      return {
+        status: "unsupported",
+        providerKind: config.providerKind,
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    }
+    yield* stopActiveUplink;
 
     const nextConfigKey = runtimeConfigKey(config);
     const active = yield* Ref.get(activeRef);
@@ -891,7 +1155,7 @@ export const make = Effect.gen(function* () {
   });
 
   const applyConfig = Effect.fn("CloudManagedEndpointRuntime.applyConfig")(
-    (requested: RelayManagedEndpointRuntimeConfig | null) =>
+    (requested: RelayManagedEndpointRuntimeConfig | null, context?: ManagedEndpointApplyContext) =>
       reconcileSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const config = connectAllowed ? requested : null;
@@ -905,7 +1169,7 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(restartDelayRef, 0);
           }
           yield* Ref.set(desiredConfigRef, config);
-          return yield* reconcileConfig(config);
+          return yield* reconcileConfig(config, context);
         }),
       ),
     withRelayClientLog,
@@ -939,6 +1203,16 @@ export const make = Effect.gen(function* () {
     );
 
   const inspectConnector = Effect.gen(function* () {
+    const activeUplink = yield* Ref.get(activeUplinkRef);
+    if (activeUplink) {
+      return {
+        pid: process.pid,
+        readyConnections: activeUplink.uplink.isConnected ? 1 : 0,
+        hostname: activeUplink.uplink.publicHostname,
+        origin: activeUplink.uplink.localOrigin,
+        protocol: "edge_ws",
+      } satisfies ConnectorFacts;
+    }
     const active = yield* Ref.get(activeRef);
     if (!active || !(yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
       return null;

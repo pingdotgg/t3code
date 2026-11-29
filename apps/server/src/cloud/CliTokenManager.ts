@@ -26,12 +26,15 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
+import {
+  buildConnectAuthorizeRequestUrl,
+  buildConnectClerkAuthorizeUrl,
+} from "@t3tools/shared/connectAuth";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
-  cloudCliOAuthConfig,
+  cloudCliOAuthStrategyConfig,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
@@ -435,9 +438,76 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
   }
 });
 
+const OAuthAuthorizationServerDiscovery = Schema.Struct({
+  issuer: Schema.optional(Schema.String),
+  authorization_endpoint: Schema.String,
+  token_endpoint: Schema.String,
+  device_authorization_endpoint: Schema.optional(Schema.String),
+  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
+});
+
+interface ResolvedCloudCliOAuthMetadata extends CloudCliOAuthConfig {
+  readonly mode: "clerk" | "openconnect";
+  readonly authorizationEndpoint?: string;
+}
+
+function isAllowedOAuthEndpointUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return true;
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "::1" ||
+        parsed.hostname === "[::1]" ||
+        parsed.hostname === "localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+const resolveOAuthMetadata = Effect.fn("cloud.cli_token.resolve_oauth_metadata")(function* () {
+  const strategy = yield* cloudCliOAuthStrategyConfig;
+  if (strategy._tag === "Clerk") {
+    return {
+      mode: "clerk",
+      ...strategy.config,
+    } satisfies ResolvedCloudCliOAuthMetadata;
+  }
+
+  const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const discovered = yield* HttpClientRequest.get(strategy.discoveryUrl).pipe(
+    httpClient.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(OAuthAuthorizationServerDiscovery)),
+    Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+  );
+  const deviceAuthorizationEndpoint =
+    discovered.device_authorization_endpoint ?? `${strategy.relayUrl}/oauth/device_authorization`;
+  if (
+    !isAllowedOAuthEndpointUrl(discovered.authorization_endpoint) ||
+    !isAllowedOAuthEndpointUrl(discovered.token_endpoint) ||
+    !isAllowedOAuthEndpointUrl(deviceAuthorizationEndpoint)
+  ) {
+    return yield* new CloudCliAuthorizationError({
+      cause: new Error("OpenConnect discovery returned an insecure or malformed OAuth endpoint."),
+    });
+  }
+  return {
+    mode: "openconnect",
+    authorizationEndpoint: discovered.authorization_endpoint,
+    tokenEndpoint: discovered.token_endpoint,
+    deviceAuthorizationEndpoint,
+    clientId: strategy.clientId,
+    loopbackPort: strategy.loopbackPort,
+    redirectUri: strategy.redirectUri,
+    scopes: strategy.scopes,
+  } satisfies ResolvedCloudCliOAuthMetadata;
+});
+
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
-    const metadata = yield* cloudCliOAuthConfig;
+    const metadata = yield* resolveOAuthMetadata();
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
       HttpClientRequest.bodyUrlParams({
@@ -498,7 +568,7 @@ export const make = Effect.gen(function* () {
   });
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
-    const metadata = yield* cloudCliOAuthConfig;
+    const metadata = yield* resolveOAuthMetadata();
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
       refresh_token: token.refreshToken,
@@ -510,8 +580,7 @@ export const make = Effect.gen(function* () {
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
-    const metadata = yield* cloudCliOAuthConfig;
-    const hostedAppUrl = yield* hostedAppUrlConfig;
+    const metadata = yield* resolveOAuthMetadata();
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
     const layerCallbackRoute = HttpRouter.add(
@@ -543,13 +612,23 @@ export const make = Effect.gen(function* () {
       ),
       Layer.build,
     );
-    // /connect establishes a Clerk session first; /oauth/authorize loses parameters across sign-in.
-    const authorizationUrl = buildConnectAuthorizeRequestUrl({
-      hostedAppUrl,
-      state,
-      challenge,
-      loopbackPort: metadata.loopbackPort,
-    });
+    // Clerk routes through /connect so sign-in finishes first; OpenConnect uses standard OAuth2 PKCE directly.
+    const authorizationUrl =
+      metadata.mode === "openconnect" && metadata.authorizationEndpoint !== undefined
+        ? buildConnectClerkAuthorizeUrl({
+            authorizationEndpoint: metadata.authorizationEndpoint,
+            clientId: metadata.clientId,
+            redirectUri: metadata.redirectUri,
+            scopes: metadata.scopes,
+            state,
+            challenge,
+          })
+        : buildConnectAuthorizeRequestUrl({
+            hostedAppUrl: yield* hostedAppUrlConfig,
+            state,
+            challenge,
+            loopbackPort: metadata.loopbackPort,
+          });
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,

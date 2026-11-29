@@ -4,7 +4,9 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
+import type { SignedExecutionEnvironmentDescriptor } from "@t3tools/contracts/openconnect";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
@@ -21,7 +23,10 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
+import * as Signature from "effect/crypto/Signature";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -56,6 +61,8 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { getOrCreateEnvironmentKeyPairFromSecretStore } from "./cloud/environmentKeys.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
@@ -395,16 +402,120 @@ const authenticateRawRouteWithScope =
     }
   });
 
+const ENVIRONMENT_CHALLENGE_REGEX = /^[A-Za-z0-9._~-]{1,128}$/u;
+
+function normalizePemToDer(pem: string): Uint8Array {
+  const b64 = pem
+    .replace(/\\n/g, "\n")
+    .replace(/-----BEGIN [^-]+-----/g, "")
+    .replace(/-----END [^-]+-----/g, "")
+    .replace(/\s+/g, "");
+  const bin = globalThis.atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function buildEnvironmentIdentityChallengeMessage(input: {
+  readonly challenge: string;
+  readonly environmentId: string;
+  readonly environmentPublicKey: string;
+  readonly issuedAt: string;
+}): Uint8Array {
+  return new TextEncoder().encode(
+    `openconnect-env-identity-v1\n${stableStringify({
+      challenge: input.challenge,
+      environmentId: input.environmentId,
+      environmentPublicKey: input.environmentPublicKey.trim(),
+      issuedAt: input.issuedAt,
+    })}`,
+  );
+}
+
+async function signEnvironmentIdentityChallenge(input: {
+  readonly challenge: string;
+  readonly environmentId: string;
+  readonly environmentPublicKey: string;
+  readonly issuedAt: string;
+  readonly privateKeyPem: string;
+}): Promise<string> {
+  const der = normalizePemToDer(input.privateKeyPem);
+  const key = await globalThis.crypto.subtle.importKey(
+    "pkcs8",
+    der.buffer.slice(der.byteOffset, der.byteOffset + der.byteLength) as ArrayBuffer,
+    { name: "Ed25519" },
+    false,
+    ["sign"],
+  );
+  const msg = buildEnvironmentIdentityChallengeMessage(input);
+  const sig = await globalThis.crypto.subtle.sign(
+    { name: "Ed25519" },
+    key,
+    msg.buffer.slice(msg.byteOffset, msg.byteOffset + msg.byteLength) as ArrayBuffer,
+  );
+  return Base64Url.encode(new Uint8Array(sig));
+}
+
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+    const secretStoreOpt = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+    const signatureOpt = yield* Effect.serviceOption(Signature.Signature);
     return handlers.handle(
       "descriptor",
       Effect.fn("environment.metadata.descriptor")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        return yield* serverEnvironment.getDescriptor;
+        const descriptor = yield* serverEnvironment.getDescriptor;
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const challenge =
+          Option.getOrUndefined(requestUrl(request))?.searchParams.get("challenge") ?? null;
+        if (challenge === null) {
+          return descriptor;
+        }
+        if (!ENVIRONMENT_CHALLENGE_REGEX.test(challenge)) {
+          return HttpServerResponse.jsonUnsafe(
+            { error: "invalid_challenge" },
+            { status: 400 },
+          ) as unknown as typeof descriptor;
+        }
+        if (Option.isNone(secretStoreOpt) || Option.isNone(signatureOpt)) {
+          return descriptor;
+        }
+        const keyPair = yield* getOrCreateEnvironmentKeyPairFromSecretStore(
+          secretStoreOpt.value,
+        ).pipe(
+          Effect.provideService(Signature.Signature, signatureOpt.value),
+          Effect.orElseSucceed(() => null),
+        );
+        if (!keyPair) {
+          return descriptor;
+        }
+        const issuedAt = DateTime.formatIso(yield* DateTime.now);
+        const environmentPublicKey = keyPair.publicKey.trim();
+        const signature = yield* Effect.promise(() =>
+          signEnvironmentIdentityChallenge({
+            challenge,
+            environmentId: descriptor.environmentId,
+            environmentPublicKey,
+            issuedAt,
+            privateKeyPem: keyPair.privateKey,
+          }),
+        );
+        const signedDescriptor: SignedExecutionEnvironmentDescriptor = {
+          ...descriptor,
+          identityProof: {
+            challenge,
+            environmentId: descriptor.environmentId,
+            environmentPublicKey,
+            issuedAt,
+            signature,
+          },
+        };
+        return HttpServerResponse.jsonUnsafe(signedDescriptor, {
+          headers: { "cache-control": "no-store" },
+        }) as unknown as typeof descriptor;
       }, traceRelayRequest),
     );
   }),

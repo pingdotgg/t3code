@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "openconnect-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-05-22",
+  "compatibility_flags": ["nodejs_compat"],
+  // Stateless edge Worker runs in all 330+ Cloudflare PoPs (NO aws:us-west-2 pin).
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false,
+      "head_sampling_rate": 0.05,
+    },
+  },
+  "vars": {
+    "OPENCONNECT_RELAY_ORIGIN": "https://relay.example.com",
+    "OPENCONNECT_ENV_DOMAIN": "env.example.com",
+    "OPENCONNECT_APP_ORIGINS": "https://app.example.com,http://localhost:5733,http://127.0.0.1:5733",
+    "OPENCONNECT_RP_ID": "example.com",
+    "OPENCONNECT_RP_NAME": "mncode OpenConnect",
+    "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
+    "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
+  },
+  // Two-origin routing:
+  // 1. Control & identity plane on relay.<domain>
+  // 2. Per-environment wildcard subdomain origin on *.<envDomain> (1st-level wildcard = $0 Free Universal SSL)
+  // Uncomment and replace with your Cloudflare zone(s) before deploying:
+  // "routes": [
+  //   { "pattern": "relay.example.com/*", "zone_name": "example.com" },
+  //   { "pattern": "*.envdomain.tld/*", "zone_name": "envdomain.tld" }
+  // ],
+  "d1_databases": [
+    {
+      "binding": "INDEX_DB",
+      "database_name": "openconnect-index",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations/d1",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_VAULT",
+        "class_name": "UserVaultDO",
+      },
+      {
+        "name": "ENV_EDGE",
+        "class_name": "EnvironmentEdgeDO",
+      },
+    ],
+  },
+  // SQLite-backed Durable Objects are included on Cloudflare Workers Free Plan ($0/mo).
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserVaultDO", "EnvironmentEdgeDO"],
+    },
+  ],
+  "triggers": {
+    "crons": ["*/15 * * * *"],
+  },
+}

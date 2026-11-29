@@ -1,10 +1,22 @@
 # T3 Connect setup
 
-Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+Deployment and client configuration for T3 Connect. See [T3 Connect](../internals/06_t3-connect.md) for trust boundaries, [infra/openconnect/README.md](../../infra/openconnect/README.md) for zero-SaaS Cloudflare OpenConnect provisioning, and [infra/relay/README.md](../../infra/relay/README.md#deployment) for legacy relay provisioning.
 
-## Public application configuration
+## OpenConnect (recommended — 100% Cloudflare, $0 Free tier)
 
-T3 Connect is disabled in a fresh clone. Copy `.env.example` to `.env` for production, or set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
+Clients and server only need the OpenConnect relay URL—no Clerk publishable key, JWT template, or CLI OAuth client ID is required:
+
+```dotenv
+T3CODE_RELAY_URL=https://relay.example.com
+VITE_T3CODE_RELAY_URL=https://relay.example.com
+EXPO_PUBLIC_T3CODE_RELAY_URL=https://relay.example.com
+```
+
+Deploy `infra/openconnect` with `wrangler deploy` (or `cf deploy`), bind D1 `INDEX_DB`, set Ed25519 signing secrets + `OPENCONNECT_BOOTSTRAP_TOKEN`, and route `relay.<domain>/*` + `*.<envDomain>/*`. Desktop and mobile authenticate through the system browser / `ASWebAuthenticationSession` / Custom Tabs using OAuth 2.1 PKCE and the app variant's custom URL scheme (`t3code-dev://auth/callback`, `t3code-preview://auth/callback`, `t3code://auth/callback`), enabling native OS Passkeys without custom Electron passkey shims.
+
+## Legacy Clerk configuration (`infra/relay`)
+
+If running the legacy `infra/relay` stack instead of OpenConnect, set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
 
 ```dotenv
 T3CODE_CLERK_PUBLISHABLE_KEY=<publishable key>

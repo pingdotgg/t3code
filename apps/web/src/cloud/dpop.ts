@@ -141,12 +141,37 @@ const generateBrowserDpopKey = Effect.gen(function* () {
   };
 });
 
+const loadOrCreateStoredBrowserDpopKey = Effect.gen(function* () {
+  const existing = yield* readStoredBrowserDpopKey();
+  if (existing !== null) return existing;
+
+  const createAndStoreUnderLock = Effect.gen(function* () {
+    const rechecked = yield* readStoredBrowserDpopKey();
+    if (rechecked !== null) return rechecked;
+    const generated = yield* generateBrowserDpopKey;
+    yield* writeStoredBrowserDpopKey(generated);
+    return generated;
+  });
+
+  if (typeof navigator === "undefined" || typeof navigator.locks?.request !== "function") {
+    return yield* createAndStoreUnderLock;
+  }
+
+  const services = yield* Effect.context<never>();
+  const exit = yield* Effect.tryPromise({
+    try: () =>
+      navigator.locks.request("t3code:dpop-keygen", () =>
+        Effect.runPromiseExitWith(services)(createAndStoreUnderLock),
+      ),
+    catch: (cause) => dpopError(m(msg("Could not acquire DPoP key lock.")), cause),
+  });
+  return yield* exit;
+});
+
 /** The stored key, or a new one persisted on first use, as a DPoP proof key. */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
-  const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
+  const browserKey = yield* loadOrCreateStoredBrowserDpopKey;
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
