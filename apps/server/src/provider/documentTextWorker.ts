@@ -2046,7 +2046,10 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
   // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
-  const descriptionBoundaryEnd = extension === ".epub" ? /[\p{L}\p{M}\p{N}_]$/u : /\S$/u;
+  const descriptionBoundaryEnd =
+    extension === ".epub"
+      ? /[\p{L}\p{M}\p{N}_]$/u
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…'"]$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
