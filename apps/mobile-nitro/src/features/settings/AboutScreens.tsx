@@ -5,17 +5,21 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEffect, useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
-import { View } from "react-nitro-renderer";
+import { Text, View } from "react-nitro-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { OpenLink } from "../../ui/OpenLink.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { WebView } from "../../ui/WebView.tsx";
 import { ConfirmRow, Note, NOT_AVAILABLE_YET, SettingsPage, TextBlock } from "./controls.tsx";
 import { NITRO_LICENSES } from "./licenses.ts";
 
@@ -188,28 +192,111 @@ export function LicensesScreen() {
   );
 }
 
-const LEGAL_DOCUMENTS = [
-  { title: "Legal", url: "https://t3.codes/legal" },
-  { title: "Privacy policy", url: "https://t3.codes/privacy-policy" },
-  { title: "Terms of service", url: "https://t3.codes/terms-of-service" },
-  { title: "Security policy", url: "https://t3.codes/security-policy" },
-] as const;
+const LEGAL_URL = "https://t3.codes/legal";
 
-/** The RN app opens these in a web view; the trial opens them in Safari. */
+// apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
+const LEGAL_DOCUMENT_URLS = [
+  LEGAL_URL,
+  "https://t3.codes/privacy-policy",
+  "https://t3.codes/terms-of-service",
+  "https://t3.codes/security-policy",
+];
+
+function isLegalDocumentUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  const identity = `${url.origin}${url.pathname.replace(/\/+$/, "") || "/"}`;
+  return LEGAL_DOCUMENT_URLS.includes(identity);
+}
+
+/**
+ * apps/mobile's legal web view: the legal pages without scripts, cookies or storage; links that
+ * leave them open in Safari.
+ */
 export function LegalScreen() {
   const theme = useTheme();
+  const [reloadKey, setReloadKey] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [currentUrl, setCurrentUrl] = useState(LEGAL_URL);
   return (
-    <SettingsPage>
-      {LEGAL_DOCUMENTS.map((document) => (
-        <GroupedSection key={document.url} title={document.title}>
-          <View
-            layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}
-            style={{ background: theme.groupedCard }}
-          >
-            <OpenLink url={document.url} />
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        actions={{
+          items: [{ id: "safari", title: "Open in Safari", systemImage: "safari" }],
+          onSelect: () => openUrl(isLegalDocumentUrl(currentUrl) ? currentUrl : LEGAL_URL),
+        }}
+      />
+      {error === null ? (
+        <WebView
+          key={reloadKey}
+          source={{ url: LEGAL_URL }}
+          allowedURLs={LEGAL_DOCUMENT_URLS}
+          opensLinksExternally
+          javaScriptEnabled={false}
+          ephemeral
+          layout={{ flex: 1 }}
+          onLoadEnd={(url) => {
+            setLoaded(true);
+            if (isLegalDocumentUrl(url)) setCurrentUrl(url);
+          }}
+          onLoadError={(status, description) =>
+            setError(
+              status > 0
+                ? `The server returned status ${status}.`
+                : description || "The page could not be loaded.",
+            )
+          }
+        />
+      ) : (
+        <View
+          layout={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 16,
+            paddingLeft: 32,
+            paddingRight: 32,
+          }}
+        >
+          <Icon name="exclamationmark.triangle" size={32} color={theme.iconSubtle} />
+          <View layout={{ alignItems: "center", gap: 8 }}>
+            <Text fontSize={18} fontWeight="bold" color={theme.foreground} textAlign="center">
+              Couldn't load the legal documents
+            </Text>
+            <Text fontSize={14} color={theme.muted} textAlign="center">
+              {error}
+            </Text>
           </View>
-        </GroupedSection>
-      ))}
-    </SettingsPage>
+          <View layout={{ alignItems: "center", gap: 8 }}>
+            <Button
+              label="Try Again"
+              tone="primary"
+              onPress={() => {
+                setError(null);
+                setLoaded(false);
+                setReloadKey((value) => value + 1);
+              }}
+            />
+            <Button label="Open in Browser" tone="text" onPress={() => openUrl(LEGAL_URL)} />
+          </View>
+        </View>
+      )}
+      {loaded || error !== null ? null : (
+        <View
+          layout={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ActivityIndicator />
+        </View>
+      )}
+    </View>
   );
 }
