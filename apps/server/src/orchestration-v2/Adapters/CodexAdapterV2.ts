@@ -4343,6 +4343,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   nativeItemRef,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
+                ...(update.append === undefined ? {} : { textAppend: update.append }),
               });
             }),
         });
@@ -4443,6 +4444,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
+                ...(update.append === undefined ? {} : { textAppend: update.append }),
               });
               if (finalAnswerItem && update.completed) {
                 imageTurn(update.turnId).answer = { id: update.itemId, text: update.text };

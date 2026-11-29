@@ -9,6 +9,8 @@ export interface ProviderTextDeltaUpdate {
   readonly itemId: string;
   readonly text: string;
   readonly completed: boolean;
+  /** What a streaming update added to the item's previous update. */
+  readonly append?: { readonly offset: number; readonly text: string };
 }
 
 export interface ProviderTextDeltaCoalescer {
@@ -30,6 +32,8 @@ interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
   readonly text: string;
+  // Deltas since the item's last update.
+  readonly appended: string;
   readonly dirty: boolean;
 }
 
@@ -66,6 +70,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               itemId: message.itemId,
               text: message.text,
               completed: options.completed,
+              ...(options.completed
+                ? {}
+                : {
+                    append: {
+                      offset: message.text.length - message.appended.length,
+                      text: message.appended,
+                    },
+                  }),
             });
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
@@ -81,7 +93,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               if (options.completed) {
                 next.delete(key);
               } else {
-                next.set(key, { ...message, dirty: false });
+                next.set(key, { ...message, appended: "", dirty: false });
               }
             }
             return next;
@@ -112,6 +124,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         turnId,
                         itemId,
                         text: `${existing?.text ?? ""}${delta}`,
+                        appended: `${existing?.appended ?? ""}${delta}`,
                         dirty: true,
                       });
                       return next;

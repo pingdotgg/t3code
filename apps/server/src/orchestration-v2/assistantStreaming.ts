@@ -13,13 +13,23 @@ const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 
-// Matches LIST_ITEM_START_PATTERN on the trimmed partial line without copying it.
-const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
+// Matches LIST_ITEM_START_PATTERN on the trimmed partial line.
+const PARTIAL_LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/;
+// Every prefix of a PARTIAL_LIST_ITEM_START_PATTERN match; a partial line outside it never matches.
+const PARTIAL_LIST_ITEM_PREFIX_PATTERN =
+  /^[ \t]*(?:\d{1,9}|(?:[-*+]|\d{1,9}[.)])(?:[ \t][ \t\r]*)?)?$/;
 
 interface AssistantTextScan {
+  // The scanned text, kept to check that the next snapshot extends it; scanning never reads it.
   readonly text: string;
   // Start of the partial line; every line before it has been scanned.
   readonly lineStart: number;
+  // The partial line, so appends read only the new text and the line they end.
+  readonly partial: string;
+  // Whether the partial line starts a list item; null while more text could still decide it.
+  readonly partialListStart: boolean | null;
+  // The scanned text ends with a CR whose LF may arrive in the next append.
+  readonly endsWithCr: boolean;
   readonly openFence: {
     readonly marker: string;
     readonly indent: number;
@@ -33,18 +43,22 @@ interface AssistantTextScan {
 const EMPTY_SCAN: AssistantTextScan = {
   text: "",
   lineStart: 0,
+  partial: "",
+  partialListStart: null,
+  endsWithCr: false,
   openFence: null,
   boundary: -1,
   titleAwaitingContent: false,
 };
 
-function trimLineEnd(text: string, start: number, end: number): string {
-  while (end > start) {
-    const char = text.charCodeAt(end - 1);
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const char = line.charCodeAt(end - 1);
     if (char !== 32 && char !== 9 && char !== 13) break;
     end--;
   }
-  return text.slice(start, end);
+  return line.slice(0, end);
 }
 
 // Skips spaces and tabs from `i`, counting columns with CommonMark's 4-column tab stops.
@@ -78,30 +92,25 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
-/**
- * Scans the terminated lines of `text`, resuming after `previous` when `text` extends it.
- * `appended` trusts a longer `text` to extend it without comparing the whole prefix.
- */
-function advanceScan(
-  previous: AssistantTextScan,
-  text: string,
-  appended = false,
-): AssistantTextScan {
-  const resumed =
-    text.length >= previous.text.length && (appended || text.startsWith(previous.text));
-  let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
-  let searchFrom = resumed ? previous.text.length : 0;
-  if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
+/** Scans the lines `chunk` terminates, where `text` is `previous.text` followed by `chunk`. */
+function appendScan(previous: AssistantTextScan, chunk: string, text: string): AssistantTextScan {
+  let { openFence, boundary, lineStart, titleAwaitingContent, partial } = previous;
+  const offset = previous.text.length;
+  let partStart = 0;
+  if (previous.endsWithCr && chunk.charCodeAt(0) === 10) {
     if (boundary === lineStart) boundary++;
-    lineStart = ++searchFrom;
+    lineStart++;
+    partStart = 1;
   }
-  let nextLf = text.indexOf("\n", searchFrom);
-  let nextCr = text.indexOf("\r", searchFrom);
+  let lineEnded = partStart > 0;
+  let nextLf = chunk.indexOf("\n", partStart);
+  let nextCr = chunk.indexOf("\r", partStart);
   for (;;) {
-    let newline = nextLf === -1 ? nextCr : nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
-    if (newline === -1) break;
-    const line = trimLineEnd(text, lineStart, newline);
-    if (text.charCodeAt(newline) === 13 && text.charCodeAt(newline + 1) === 10) newline++;
+    const lineEnd = nextLf === -1 ? nextCr : nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
+    if (lineEnd === -1) break;
+    const line = trimLineEnd(`${partial}${chunk.slice(partStart, lineEnd)}`);
+    let newline = offset + lineEnd;
+    if (chunk.charCodeAt(lineEnd) === 13 && chunk.charCodeAt(lineEnd + 1) === 10) newline++;
     if (
       openFence !== null &&
       openFence.minIndent > 0 &&
@@ -155,19 +164,51 @@ function advanceScan(
       titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
     lineStart = newline + 1;
-    searchFrom = lineStart;
-    if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
-    if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
+    partStart = lineStart - offset;
+    partial = "";
+    lineEnded = true;
+    if (nextLf !== -1 && nextLf < partStart) nextLf = chunk.indexOf("\n", partStart);
+    if (nextCr !== -1 && nextCr < partStart) nextCr = chunk.indexOf("\r", partStart);
   }
-  return { text, lineStart, openFence, boundary, titleAwaitingContent };
+  partial = `${partial}${chunk.slice(partStart)}`;
+  // A match only grows, and a line outside every match's prefixes never matches, so only an
+  // undecided partial line is tested again.
+  let partialListStart = lineEnded ? null : previous.partialListStart;
+  if (partialListStart === null) {
+    partialListStart = PARTIAL_LIST_ITEM_START_PATTERN.test(partial)
+      ? true
+      : PARTIAL_LIST_ITEM_PREFIX_PATTERN.test(partial)
+        ? null
+        : false;
+  }
+  return {
+    text,
+    lineStart,
+    partial,
+    partialListStart,
+    endsWithCr:
+      chunk.length === 0 ? previous.endsWithCr : chunk.charCodeAt(chunk.length - 1) === 13,
+    openFence,
+    boundary,
+    titleAwaitingContent,
+  };
 }
 
-// The partial line may still change, so its list item start is checked here, not kept in the scan.
+/** Scans `text`, resuming after `previous` when `text` extends it. */
+function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
+  return text.startsWith(previous.text)
+    ? appendScan(previous, text.slice(previous.text.length), text)
+    : appendScan(EMPTY_SCAN, text, text);
+}
+
 function readyBoundary(scan: AssistantTextScan): number {
-  if (scan.openFence === null && scan.lineStart > 0 && !scan.titleAwaitingContent) {
-    PARTIAL_LIST_ITEM_START_PATTERN.lastIndex = scan.lineStart;
-    if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart;
-  }
+  if (
+    scan.openFence === null &&
+    scan.lineStart > 0 &&
+    !scan.titleAwaitingContent &&
+    scan.partialListStart === true
+  )
+    return scan.lineStart;
   return scan.boundary;
 }
 
@@ -197,8 +238,8 @@ interface StreamTrack {
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
-  // Latest scan whose text was compared in full; `scan` may only assume appends since.
-  readonly checked: AssistantTextScan;
+  // `text` is a prefix of `scan.text`, so comparing boundary offsets compares the texts.
+  readonly extendsDelivered: boolean;
 }
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
@@ -215,12 +256,17 @@ function withText(
   event: ProviderAdapter.ProviderAdapterV2Event,
   text: string,
 ): ProviderAdapter.ProviderAdapterV2Event {
-  if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
+  if (event.type === "message.updated") {
+    const { textAppend: _, ...rest } = event;
+    return { ...rest, message: { ...event.message, text } };
+  }
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
-  )
-    return { ...event, turnItem: { ...event.turnItem, text } };
+  ) {
+    const { textAppend: _, ...rest } = event;
+    return { ...rest, turnItem: { ...event.turnItem, text } };
+  }
   return event;
 }
 
@@ -263,38 +309,48 @@ export function makeAssistantStreamingFilter(
       if (mode === "turn") return null;
       const previous = tracks.get(key);
       const delivered = previous?.text ?? "";
-      const checked = previous?.checked ?? EMPTY_SCAN;
-      const hold = (scan = previous?.scan ?? EMPTY_SCAN, checkedScan = checked) => {
+      const base = previous?.scan ?? EMPTY_SCAN;
+      const hold = (scan = base, extendsDelivered = previous?.extendsDelivered ?? true) => {
         track(key, {
           text: delivered,
           at: previous?.at ?? Number.NEGATIVE_INFINITY,
           held: message.text !== delivered ? event : null,
           dueAt: now + idleFlushMs,
           scan,
-          checked: checkedScan,
+          extendsDelivered,
         });
         return null;
       };
-      if (previous && now - previous.at < 400) return hold();
-      // Comparing every snapshot's whole prefix made long replies quadratic, so a longer snapshot
-      // is scanned as an append, and checked in full only once it may deliver more.
-      const base = previous?.scan ?? EMPTY_SCAN;
-      const appended = message.text.length >= base.text.length;
-      const optimistic = advanceScan(base, message.text, appended);
-      if (appended && readyBoundary(optimistic) <= delivered.length) return hold(optimistic);
-      const scan = appended ? advanceScan(checked, message.text) : optimistic;
+      // Reading a growing snapshot copies its whole text, so an append to the scanned snapshot is
+      // scanned on its own and the text is read only to deliver it.
+      const append =
+        event.type === "message.updated" || event.type === "turn_item.updated"
+          ? event.textAppend
+          : undefined;
+      const appended =
+        append !== undefined &&
+        append.offset === base.text.length &&
+        append.offset + append.text.length === message.text.length;
+      if (previous && now - previous.at < 400)
+        return appended ? hold(appendScan(base, append.text, message.text)) : hold();
+      const scan = appended
+        ? appendScan(base, append.text, message.text)
+        : advanceScan(base, message.text);
       const boundary = readyBoundary(scan);
+      const extendsDelivered = appended && (previous?.extendsDelivered ?? true);
+      if (extendsDelivered && boundary <= delivered.length) return hold(scan, true);
       const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
       // An idle delivery may already show more than the next boundary; never shrink it. A
       // provider rewrite or truncation is not a prefix and replaces it.
-      if (delivered.startsWith(ready)) return hold(scan, scan);
+      if (!extendsDelivered && delivered.startsWith(ready))
+        return hold(scan, delivered.length <= ready.length);
       track(key, {
         text: ready,
         at: now,
         held: ready !== message.text ? event : null,
         dueAt: now + idleFlushMs,
         scan,
-        checked: scan,
+        extendsDelivered: true,
       });
       return withText(event, ready);
     },
@@ -311,13 +367,14 @@ export function makeAssistantStreamingFilter(
           continue;
         }
         due.push(event);
+        const text = streamedMessage(event)?.text ?? current.text;
         tracks.set(key, {
-          text: streamedMessage(event)?.text ?? current.text,
+          text,
           at: now,
           held: null,
           dueAt: now,
           scan: current.scan,
-          checked: current.checked,
+          extendsDelivered: current.scan.text === text,
         });
       }
       return due;

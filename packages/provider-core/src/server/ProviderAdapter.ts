@@ -98,6 +98,12 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
 
+/**
+ * The text a streaming snapshot added at `offset` to its previous snapshot, so consumers can follow
+ * a growing reply without reading all of its text. Never persisted.
+ */
+const ProviderTextAppend = Schema.Struct({ offset: Schema.Number, text: Schema.String });
+
 export const ProviderAdapterV2Event = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -153,6 +159,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("message.updated"),
     driver: ProviderDriverKind,
     message: OrchestrationV2ConversationMessage,
+    textAppend: Schema.optional(ProviderTextAppend),
   }),
   Schema.Struct({
     type: Schema.Literal("turn_item.updated"),
@@ -160,6 +167,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     turnItem: OrchestrationV2TurnItem,
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    textAppend: Schema.optional(ProviderTextAppend),
   }),
   /** A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped unread. */
   Schema.Struct({

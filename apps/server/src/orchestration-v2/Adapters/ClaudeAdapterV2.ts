@@ -10108,6 +10108,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: update.completed ? now : null,
                   updatedAt: now,
                 },
+                ...(update.append === undefined ? {} : { textAppend: update.append }),
               });
             }),
         });
@@ -10121,8 +10122,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
           readonly finalAnswer?: boolean;
+          readonly textAppend?: { readonly offset: number; readonly text: string };
         }) {
           const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
+          const textAppend = input.textAppend === undefined ? {} : { textAppend: input.textAppend };
           const artifacts = buildAssistantArtifacts({
             idAllocator,
             turnInput: input.context.input,
@@ -10147,11 +10150,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 type: "message.updated",
                 driver: CLAUDE_PROVIDER,
                 message: artifacts.message,
+                ...textAppend,
               }),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
+                ...textAppend,
               }),
             ],
             { concurrency: 1 },
@@ -10176,6 +10181,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,
                 completedAt: yield* DateTime.now,
+                ...(update.append === undefined ? {} : { textAppend: update.append }),
               });
             }),
         });

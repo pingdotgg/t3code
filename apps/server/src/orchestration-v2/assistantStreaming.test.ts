@@ -1,7 +1,11 @@
 import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import { assert, describe, expect, it, vi } from "vite-plus/test";
+import { makeProviderTextDeltaCoalescer } from "./Adapters/ProviderTextDeltaCoalescer.ts";
 import { makeAssistantStreamingFilter, splitBufferedAssistantText } from "./assistantStreaming.ts";
 
 describe("V2 assistant streaming", () => {
@@ -267,21 +271,75 @@ it("scans each streamed line once while a long code fence is still open", () => 
   assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
 });
 
-it("compares a long streamed paragraph's prefix only when it may deliver more", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  let text = "Intro\n\n";
-  assert.equal(shown(filter.filter(snapshot("m", text, true), 0)), "Intro\n\n");
-  const startsWith = vi.spyOn(String.prototype, "startsWith");
-  try {
-    for (let update = 1; update <= 1_000; update++) {
-      text += "word ".repeat(12) + "end. ";
-      assert.isNull(filter.filter(snapshot("m", text, true), update * 50));
+effectIt.effect("reads a long streamed paragraph's whole text only to deliver it", () =>
+  Effect.gen(function* () {
+    const filter = makeAssistantStreamingFilter("paragraph", 800);
+    const shows: Array<string | null> = [];
+    let now = 0;
+    const coalescer = yield* makeProviderTextDeltaCoalescer({
+      flushIntervalMs: 50,
+      emit: (update) =>
+        Effect.sync(() => {
+          const event = snapshot("m", update.text, !update.completed);
+          shows.push(
+            shown(
+              filter.filter(
+                update.append === undefined ? event : { ...event, textAppend: update.append },
+                now,
+              ),
+            ),
+          );
+        }),
+    });
+    // Counts characters of long strings handed to anything that reads them.
+    let longReads = 0;
+    const count = (value: unknown) => {
+      if (typeof value === "string" && value.length > 1_000) longReads += value.length;
+    };
+    const spies = [
+      ...(["charCodeAt", "indexOf", "slice", "startsWith"] as const).map((name) => {
+        const original = String.prototype[name] as (...args: Array<unknown>) => unknown;
+        return vi.spyOn(String.prototype, name).mockImplementation(function (
+          this: string,
+          ...args: Array<unknown>
+        ) {
+          count(this.valueOf());
+          return original.apply(this, args);
+        } as never);
+      }),
+      ...(["test", "exec"] as const).map((name) => {
+        const original = RegExp.prototype[name] as (...args: Array<unknown>) => unknown;
+        return vi.spyOn(RegExp.prototype, name).mockImplementation(function (
+          this: RegExp,
+          ...args: Array<unknown>
+        ) {
+          count(args[0]);
+          return original.apply(this, args);
+        } as never);
+      }),
+    ];
+    let text = "Intro\n\n";
+    try {
+      yield* coalescer.append({ turnId: "turn", itemId: "m", delta: text });
+      for (let update = 0; update < 1_000; update++) {
+        now += 50;
+        yield* TestClock.adjust("50 millis");
+        const delta = "word ".repeat(12) + "end. ";
+        text += delta;
+        yield* coalescer.append({ turnId: "turn", itemId: "m", delta });
+      }
+      now += 50;
+      yield* TestClock.adjust("50 millis");
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
-    const comparedChars = startsWith.mock.calls.reduce((sum, [prefix]) => sum + prefix.length, 0);
-    expect(comparedChars).toBeLessThan(text.length);
-  } finally {
-    startsWith.mockRestore();
-  }
-  text += "\n\nNext";
-  assert.equal(shown(filter.filter(snapshot("m", text, true), 50_050)), text.slice(0, -4));
-});
+    expect(longReads).toBeLessThan(text.length);
+    assert.deepEqual(
+      shows.filter((value) => value !== null),
+      ["Intro\n\n"],
+    );
+    assert.equal(shows.length, 1_001);
+    yield* coalescer.complete({ turnId: "turn", itemId: "m" });
+    assert.equal(shows.at(-1), text);
+  }),
+);
