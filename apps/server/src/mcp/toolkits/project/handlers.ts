@@ -553,6 +553,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
+        if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Every message needs a createdAt that is a date.",
+          });
+        // As a launch does: below full access, the model's options may not pick an agent mode.
+        const provider = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
+          (candidate) => candidate.instanceId === input.modelSelection.instanceId,
+        );
+        yield* refuseAgentModePick({
+          callerRuntimeMode: runtimeMode,
+          picked: input.modelSelection.options,
+          descriptors: providerOptionDescriptors(provider),
+          held: undefined,
+        });
         const projects = yield* access;
         const project = yield* projects
           .getById(input.projectId)

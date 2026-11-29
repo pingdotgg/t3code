@@ -205,6 +205,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   dependencies: [
     ...shared.dependencies,
     ThreadImportService.ThreadImportService,
+    ProviderRegistry.ProviderRegistry,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],
