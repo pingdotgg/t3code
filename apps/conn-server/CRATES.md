@@ -146,7 +146,7 @@ Line counts are from `rust/base`, tests included where they sit in the same file
    already linked. Doing it before the tracks merge sets the pattern they copy.
 3. **`rusqlite` 0.42.** The store is our one store of record, and 0.38 to 0.42 fixed two
    use-after-free bugs reachable from safe code and one SQL injection. It saves 3 deps, and
-   the API changes are small. Do it on the engine track's branch, which owns `store.rs`.
+   the API changes are small. Do it on the engine track's branch, which owns `store/`.
 4. `uuid` in place of `uuid_v4`, and `lexopt` in place of the hand parser (an hour each).
 5. `pty-process` (terminal track), `ignore` + `nucleo-matcher` + `regex`
    (files track), each as its track lands. `tower-http` + `multipart` for assets: re-decide

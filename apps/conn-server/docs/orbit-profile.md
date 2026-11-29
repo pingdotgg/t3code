@@ -499,7 +499,7 @@ is effort per turn, token use, and the 4b verifier. **Orbit must change:** repla
 - **Today:** a full `GET /api/orchestration/shell` per server, each minute. It is off by
   default, and 43 servers take 150 to 190 ms per pass [docs, `conn.md:349,371-376`].
 - **Proposal:** a delta read, `GET /api/orchestration/shell?since=<sequence>`, answered from
-  the engine's `shell_changes` table [code, `R/crates/conn-engine/src/store.rs`]. It
+  the engine's `shell_changes` table [code, `R/crates/conn-engine/src/store/schema.rs`]. It
   answers `304` with no change.
 - A push (the server calls the Gateway) needs an outbound path from the container to the
   Gateway and a credential. Keep it for later.

@@ -59,7 +59,7 @@ The small leftovers were done instead (see the end).
   (`t3 doctor --base-dir ...`). It emits `null` when that command does not target this
   database. Reclaim checks free disk, writes a request file, and restarts through the desktop
   or the background service; the offline `doctor` runs `VACUUM`. Scopes:
-  orchestration:read, environment:maintain. Our store (`conn-engine/src/store.rs`) has no
+  orchestration:read, environment:maintain. Our store (`conn-engine/src/store/`) has no
   `auto_vacuum` and there is no offline repair command or supervisor, so an honest status
   would recommend a command that does not exist.
 - **`server.getTraceDiagnostics`**: `S/diagnostics/TraceDiagnostics.ts`. Reads
