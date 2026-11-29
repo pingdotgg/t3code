@@ -18,6 +18,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -753,7 +754,7 @@ describe("sidebar thread card layout", () => {
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [64, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
     {
       name: "title beside the project icon",
       layout: {
@@ -761,7 +762,7 @@ describe("sidebar thread card layout", () => {
         middle: ["projectName"],
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
       },
-      heights: [64, 82, 82, 82, 82],
+      heights: [82, 82, 82, 82, 82],
     },
     {
       name: "everything on one line",
@@ -780,6 +781,7 @@ describe("sidebar thread card layout", () => {
         ],
         middle: [],
         bottom: [],
+        hidden: ["environment"],
       },
       heights: [40, 40, 40, 40, 40],
     },
@@ -852,7 +854,7 @@ describe("sidebar thread card layout", () => {
       // A wrapping title reserves both lines, so every card is as tall as its hint says.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [84, 102, 102, 102, 102],
+      heights: [102, 102, 102, 102, 102],
     },
     {
       // With the time hidden, a status still shows, at the end of the top line.
@@ -863,7 +865,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [64, 82, 82, 82, 82],
+      heights: [82, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -1085,12 +1087,16 @@ describe("sidebar thread card layout", () => {
           timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
         );
       }
-      // The environment shows only once threads span machines, as an icon or with its name.
+      // The environment shows wherever the layout places it, as on main, even with one machine.
+      const resolved = resolveSidebarRowLayout(layout);
+      const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
+        resolved[line].some((token) => token.id === "environment"),
+      );
       const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";
       const showsEnvironment =
         card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
         card.textContent?.includes(environmentLabel) === true;
-      expect(showsEnvironment, `${state}: environment shown`).toBe(environments === 2);
+      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.

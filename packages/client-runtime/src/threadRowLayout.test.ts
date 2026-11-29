@@ -155,11 +155,11 @@ describe("mobile thread row defaults", () => {
 });
 
 describe("item forms", () => {
-  it("saves Branch as icon only, and keeps an unchanged layout saved as empty", () => {
+  it("saves Environment as icon only, and keeps an unchanged layout saved as empty", () => {
     const layout = resolveSidebarRowLayout({});
     expect(storedSidebarRowLayout(layout)).toEqual({});
-    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "branch", "compact"));
-    expect(stored.bottom?.[0]).toBe("branch:compact");
+    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "compact"));
+    expect(stored.bottom?.[0]).toBe("environment:compact");
     expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
   });
 });

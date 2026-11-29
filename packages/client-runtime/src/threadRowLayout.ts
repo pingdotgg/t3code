@@ -74,20 +74,21 @@ type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>
 };
 
 // Stored as "id" or "id:form". Spacers may repeat; every other item appears once.
+// The card as it looked before rows could be arranged, so nobody's sidebar changes until they edit
+// it. Running subagents is new; it only shows while a thread runs some.
 const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "projectName", "spacer", "time"],
   middle: ["title"],
   bottom: [
-    "branch:wide",
+    "environment:wide",
     "spacer",
     "terminals",
     "subagents",
     "pullRequest",
     "issues",
-    "environment:compact",
     "agents",
   ],
-  hidden: [],
+  hidden: ["branch:wide"],
 };
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
@@ -280,7 +281,7 @@ export function insertSidebarRowSpacer(
   return { layout: next, key };
 }
 
-/** Hides an item without saving, as the sidebar does for Environment on a single environment. */
+/** Hides an item without saving, as mobile does for terminals, which its list does not track. */
 export function withoutSidebarRowItem(
   layout: SidebarRowLayout,
   id: SidebarRowItemId,

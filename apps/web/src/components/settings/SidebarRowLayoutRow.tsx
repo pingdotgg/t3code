@@ -75,7 +75,6 @@ import {
   setSidebarRowTokenForm,
   sidebarRowItemForms,
   storedSidebarRowLayout,
-  withoutSidebarRowItem,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
 import {
@@ -688,11 +687,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     now,
     random: seed === null ? null : seededRandom(seed),
   });
+  // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
-  // The sidebar hides Environment while every thread runs on one machine.
-  const layout = showsEnvironments
-    ? props.layout
-    : withoutSidebarRowItem(props.layout, "environment");
+  const { layout } = props;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
@@ -774,12 +771,14 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 readOpensPullRequestsInRightPanel={() => false}
                 jumpLabel={null}
                 environmentLabel={
-                  sample.remote
+                  showsEnvironments && sample.remote
                     ? gt("Studio Mac", { $context: "sample computer name" })
                     : localLabel
                 }
                 environmentMachine={
-                  sample.remote ? "laptop" : (machines.get(environmentId) ?? "server")
+                  showsEnvironments && sample.remote
+                    ? "laptop"
+                    : (machines.get(environmentId) ?? "server")
                 }
                 project={sample.project}
                 projectDisplayName={sample.project.title}
