@@ -164,7 +164,6 @@ import { KinAgentSessions } from "../mcp/KinAgentSessions.ts";
 import { captureChatCursor, readCursor, sessionChanges, type Cursor } from "./sessionChanges.ts";
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
-import * as cachePricing from "./turn/providers/provider.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { KinBoot, carryFacts, decideCarry, ulid, type PromptFingerprint } from "./sessionCarry.ts";
 import { closeQuietRunCards, postQuietRunCard } from "./quietRunCard.ts";
@@ -871,7 +870,7 @@ const make = Effect.gen(function* () {
     if (row.threadId === null) return;
     const threadId = row.threadId;
     const unread = sessionContext?.take(threadId) !== undefined;
-    // A released turn can leave the previous row eligible but its snapshot is no longer valid.
+    // Never leave the older snapshot active if capturing this turn fails.
     if (snapshot !== undefined && sessionContext !== undefined)
       yield* sessionContext.forget(threadId);
     if (row.runId === null) return;
@@ -2379,14 +2378,6 @@ const make = Effect.gen(function* () {
             const ownerClaude = alone && confined === undefined && driver === claude.driver;
             const send = yield* Effect.gen(function* () {
               const toolListSha = agentSessions?.lastToolList(threadId) ?? null;
-              const weights = ownerClaude
-                ? cachePricing.cacheWeights(claude.driver, modelSelection.model)
-                : undefined;
-              // The owner seat writes its prompt cache for an hour.
-              const cacheWeights =
-                weights === undefined
-                  ? undefined
-                  : { read: weights.read, write: weights.write1h, output: weights.output };
               const factsEffect = carryFacts(row, {
                 threadId,
                 ownerThread: alone && confined === undefined,
@@ -2403,7 +2394,6 @@ const make = Effect.gen(function* () {
                 prompt: promptFingerprint,
                 enabled: hostSettings.kinSessionCarry,
                 ...(yield* carryClocks),
-                ...(cacheWeights === undefined ? {} : { cacheWeights }),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
                 compactAtTokens: hostSettings.kinSessionCompactAtTokens,
               });
@@ -2487,6 +2477,7 @@ const make = Effect.gen(function* () {
                 ageClock: 2,
                 companyGapMs: facts.facts.companyGapMs,
                 ...facts.diagnostics,
+                ...(facts.approvedDraft ? { approvedDraft: true } : {}),
                 contextTokens: facts.contextTokens,
                 bootId,
                 toolListSha,
