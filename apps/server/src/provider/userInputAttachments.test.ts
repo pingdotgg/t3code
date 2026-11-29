@@ -1867,6 +1867,29 @@ describe("question answer paths", () => {
           exact:
             "North entrance\nKeep shared text.\nParagraph ignores text family.\nForeign display control.\nForeign style control.",
         },
+        ...(
+          [
+            [
+              "odt",
+              '<office:text><text:p>Ferries leave from pier A<draw:frame text:anchor-type="char"><draw:image xlink:href="Pictures/map.png"/><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame>daily.</text:p>' +
+                '<text:p><draw:frame text:anchor-type="paragraph"><draw:image xlink:href="Pictures/times.png"/><svg:desc>Timetable</svg:desc></draw:frame>Boats run hourly.</text:p>' +
+                '<text:p>See <draw:frame text:anchor-type="as-char"><draw:image xlink:href="Pictures/key.png"/><svg:desc>Key.</svg:desc></draw:frame> (left)</text:p></office:text>',
+              "Ferries leave from pier A Harbour map Piers A to D daily.\nTimetable Boats run hourly.\nSee Key. (left)",
+            ],
+            [
+              "odp",
+              '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"><text:p>Scale 1:500</text:p></draw:image><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
+              "## Slide 1\nRoutes\nPier A\nScale 1:500\nHarbour map Piers A to D",
+            ],
+          ] as const
+        ).map(([ext, body, exact]) => ({
+          ext,
+          parts: {
+            "content.xml": `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body>${body}</office:body></office:document-content>`,
+          },
+          expected: [],
+          exact,
+        })),
         ...["<mismatch>", "<nested>".repeat(129) + "</nested>".repeat(129)].map((trailer) => ({
           ext: "odt",
           parts: {
