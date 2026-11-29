@@ -2,6 +2,7 @@ import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
+import { CODEY_NATIVE_QUESTION_ENV } from "./codeyQuestion.ts";
 import { CODEY_TASK_LIST_ENV } from "./codeyTaskList.ts";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
@@ -287,6 +288,7 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly family?: PiFamily;
+  readonly nativeQuestions?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 }): {
   readonly args: ReadonlyArray<string>;
@@ -328,6 +330,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[CODEY_TASK_LIST_ENV];
+  delete environment[CODEY_NATIVE_QUESTION_ENV];
   delete environment[T3_PI_PROVIDER_FAMILY_ENV];
 
   return {
@@ -339,6 +342,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasT3Extension && input.family === "codey"
         ? { [T3_PI_PROVIDER_FAMILY_ENV]: "codey" }
+        : {}),
+      ...(hasT3Extension && input.family === "codey" && !input.shortLived && input.nativeQuestions
+        ? { [CODEY_NATIVE_QUESTION_ENV]: "1" }
         : {}),
       ...(hasT3Extension && input.family === "codey" && !input.shortLived
         ? { [CODEY_TASK_LIST_ENV]: "1" }

@@ -11721,6 +11721,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      if (
+        runtimeRequest.kind === "user_input" &&
+        runtimeRequest.responseCapability.type === "live" &&
+        runtimeRequest.responseCapability.shortAnswer !== undefined &&
+        command.decision !== "cancel" &&
+        command.decision !== "decline"
+      ) {
+        const question =
+          approvalTurnItem?.type === "user_input_request" && approvalTurnItem.questions.length === 1
+            ? approvalTurnItem.questions[0]
+            : undefined;
+        const answer = question === undefined ? undefined : answers?.[question.id];
+        const valid =
+          typeof answer === "string" &&
+          (question?.options.some(({ value }) => value === answer) ||
+            (answer.length <= runtimeRequest.responseCapability.shortAnswer.maxLength &&
+              answer.trim().length > 0 &&
+              !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(answer)));
+        if (
+          command.decision !== undefined ||
+          !valid ||
+          Object.keys(answers ?? {}).length !== 1 ||
+          Object.values(command.attachmentsByQuestionId ?? {}).some(
+            (attachments) => attachments.length > 0,
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "Choose an offered option or enter a short, single-line answer without attachments.",
+          });
+        }
+      }
       const resolvedNodeStatus =
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
@@ -12110,7 +12144,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "This question has already been answered.",
         });
       }
-      if (request.kind !== "user_input" || request.responseCapability.type !== "message") {
+      if (
+        request.kind !== "user_input" ||
+        (request.responseCapability.type !== "message" &&
+          !(
+            request.responseCapability.type === "live" &&
+            request.responseCapability.shortAnswer !== undefined
+          ))
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,

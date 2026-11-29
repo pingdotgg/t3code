@@ -55,6 +55,7 @@ import {
   PI_PROVIDER,
   type PiAdapterV2Options,
 } from "./adapter.ts";
+import { CODEY_QUESTION_PREFIX } from "./codeyQuestion.ts";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
@@ -687,6 +688,120 @@ const startTurn = Effect.fnUntraced(function* (
 });
 
 describe("PiAdapterV2", () => {
+  it.effect("routes Codey questions using native dialog IDs, not the repeated model ID", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        "codey",
+      );
+      const selection = { instanceId: ProviderInstanceId.make("codey"), model: "default" };
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: selection,
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, thread, "default", [], "Dottie - Codey question", selection);
+
+      const title =
+        CODEY_QUESTION_PREFIX +
+        JSON.stringify({
+          id: "format",
+          question: "Which format?",
+          options: [
+            { id: "markdown", title: "Markdown", description: "Readable", recommended: true },
+            { id: "json", title: "JSON", description: "Structured", recommended: false },
+          ],
+        });
+      const dialog = (id: string, options = ["markdown", "json"]) =>
+        fake.emit({
+          type: "extension_ui_request",
+          id,
+          method: "select",
+          title,
+          options,
+          timeout: 120_000,
+        });
+      const card = (id: string) =>
+        Effect.gen(function* () {
+          const event = yield* takeEvent(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "user_input_request" &&
+              event.turnItem.status === "waiting" &&
+              event.turnItem.questions[0]?.id === id,
+          );
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request")
+            return assert.fail("expected Codey question");
+          assert.equal(event.turnItem.questions[0]?.question, "Which format?");
+          return event.turnItem;
+        });
+      yield* dialog("invalid", ["json", "markdown"]);
+      const invalid = yield* fake.takeRequest("extension_ui_response");
+      assert.deepInclude(invalid, { id: "invalid", cancelled: true });
+
+      yield* dialog("first");
+      const first = yield* card("first");
+      assert.equal(decodeUserInputQuestions(first.questions)[0]?.options[0]?.value, "\tmarkdown");
+      yield* runtime.respondToRuntimeRequest({
+        requestId: first.requestId,
+        answers: { first: "\tmarkdown" },
+      });
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "first",
+        value: '{"optionId":"markdown"}',
+      });
+
+      yield* dialog("second");
+      const second = yield* card("second");
+      assert.notEqual(first.requestId, second.requestId);
+      const stale = yield* runtime
+        .respondToRuntimeRequest({
+          requestId: first.requestId,
+          answers: { first: "Late answer" },
+        })
+        .pipe(Effect.result);
+      assert.equal(stale._tag, "Failure");
+      yield* runtime.respondToRuntimeRequest({
+        requestId: second.requestId,
+        answers: { second: "markdown" },
+      });
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "second",
+        value: '{"custom":"markdown"}',
+      });
+
+      yield* dialog("third");
+      const third = yield* card("third");
+      yield* runtime.respondToRuntimeRequest({ requestId: third.requestId, decision: "cancel" });
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "third",
+        cancelled: true,
+      });
+
+      yield* dialog("expiring");
+      const expiring = yield* card("expiring");
+      yield* TestClock.adjust("2 minutes");
+      assert.deepInclude(yield* fake.takeRequest("extension_ui_response"), {
+        id: "expiring",
+        cancelled: true,
+      });
+      const late = yield* runtime
+        .respondToRuntimeRequest({
+          requestId: expiring.requestId,
+          answers: { expiring: "Late answer" },
+        })
+        .pipe(Effect.result);
+      assert.equal(late._tag, "Failure");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect(
     "publishes only current, trusted Codey task snapshots and consumes each call once",
     () =>
