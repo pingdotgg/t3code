@@ -656,7 +656,7 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-// Git grep skips every Git-ignored file, so a folder a `.ignore` re-includes is left to fff.
+// Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
 it.live("content search while indexing finds files a .ignore re-includes", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -664,32 +664,20 @@ it.live("content search while indexing finds files a .ignore re-includes", () =>
     const vcsProcess = yield* VcsProcess.VcsProcess;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-reinclude-" });
     yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
-    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "notes/\n");
-    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!notes/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "notes/\nbuild/\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!notes/\nnotes/*.txt\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "notes"));
     yield* fileSystem.writeFileString(path.join(cwd, "notes", "standup.md"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "notes", "skip.txt"), "needle\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "build"));
+    yield* fileSystem.writeFileString(path.join(cwd, "build", "out.js"), "needle\n");
     yield* fileSystem.writeFileString(path.join(cwd, "top.ts"), "needle\n");
-    const grep = vi.fn(async () => ({
-      ok: true as const,
-      value: {
-        items: ["notes/standup.md", "top.ts"].map((relativePath) => ({
-          relativePath,
-          lineNumber: 1,
-          lineContent: "needle",
-          matchRanges: [[0, 6]],
-        })),
-        totalMatched: 2,
-        totalFilesSearched: 2,
-        totalFiles: 2,
-        filteredFileCount: 2,
-        nextCursor: null,
-      },
-    }));
+    const grep = vi.fn();
     vi.spyOn(FileFinder, "create").mockReturnValueOnce({
       ok: true,
       value: {
         destroy: vi.fn(),
-        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
         getScanProgressAsync: async () => ({
           ok: true as const,
           value: { isScanning: true, isWarmupComplete: false },
@@ -712,6 +700,7 @@ it.live("content search while indexing finds files a .ignore re-includes", () =>
       "notes/standup.md",
       "top.ts",
     ]);
+    expect(grep).not.toHaveBeenCalled();
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
