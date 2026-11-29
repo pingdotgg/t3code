@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { isModelCostUnknown, mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { isUsageCostUnknown, mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -442,17 +442,18 @@ describe("mergeUsage", () => {
     expect(merged.models[0]).toMatchObject({ model: "gpt-5", costUsd: 20, totalTokens: 2320 });
   });
 
-  it("marks a model with no known rates as unpriced rather than free", () => {
+  it("marks usage with no known rates as unpriced across the breakdowns", () => {
     const merged = mergeUsage(
       [
         environment(
           "env-a",
           summary(
             [
-              bucket({ costUsd: 75 }),
+              bucket({ costUsd: 0 }),
               bucket({
-                provider: "codex",
+                provider: "codey",
                 model: "unknown-model",
+                hourStart: "2026-08-07T12:00:00Z",
                 costUsd: 0,
                 costSource: "unpriced",
                 unpricedRecords: 5,
@@ -460,7 +461,7 @@ describe("mergeUsage", () => {
             ],
             [
               { provider: "claude", hostId: "mac", homePath: "/a/.claude" },
-              { provider: "codex", hostId: "mac", homePath: "/a/.codex" },
+              { provider: "codey", hostId: "mac", homePath: "/a/.codey" },
             ],
           ),
         ),
@@ -469,9 +470,19 @@ describe("mergeUsage", () => {
     );
 
     expect(merged.models.find((model) => model.model === "unknown-model")?.unpricedRecords).toBe(5);
-    expect(merged.models.filter(isModelCostUnknown).map((model) => model.model)).toEqual([
+    expect(merged.models.filter(isUsageCostUnknown).map((model) => model.model)).toEqual([
       "unknown-model",
     ]);
+    expect(
+      merged.providers.filter(isUsageCostUnknown).map((provider) => provider.provider),
+    ).toEqual(["codey"]);
+    expect(
+      [...merged.daily[0]!.byProvider.entries()]
+        .filter(([, totals]) => isUsageCostUnknown(totals))
+        .map(([provider]) => provider),
+    ).toEqual(["codey"]);
+    expect(isUsageCostUnknown(merged.hourly[0]!)).toBe(true);
+    expect(isUsageCostUnknown(merged)).toBe(false);
   });
 
   it("splits cost by category and speed, counting older servers as unsplit standard cost", () => {

@@ -3,7 +3,11 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { type CSSProperties, useId, useLayoutEffect, useRef, useState } from "react";
 
-import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
+import {
+  isUsageCostUnknown,
+  type DailyTotals,
+  type HourlyTotals,
+} from "@t3tools/shared/usageMerge";
 import {
   formatDayShort,
   formatHourShort,
@@ -41,23 +45,17 @@ export interface DayColumn {
   readonly bands: readonly {
     readonly provider: UsageProviderKind;
     readonly value: number;
+    readonly unpriced: boolean;
   }[];
   readonly total: number;
+  readonly unpriced: boolean;
 }
+
+type ValueFormatter = (value: number, unpriced?: boolean) => string;
 
 interface Point {
   readonly x: number;
   readonly y: number;
-}
-
-function valueFor(
-  totals: DailyTotals | HourlyTotals | undefined,
-  provider: UsageProviderKind,
-  metric: UsageChartMetric,
-): number {
-  const entry = totals?.byProvider.get(provider);
-  if (entry === undefined) return 0;
-  return metric === "tokens" ? entry.totalTokens : entry.costUsd;
 }
 
 export function buildPeriodColumns(
@@ -67,11 +65,19 @@ export function buildPeriodColumns(
 ): readonly DayColumn[] {
   return periods.map((period) => {
     const entry = byPeriod.get(period);
-    const bands = PROVIDER_ORDER.map((provider) => ({
-      provider,
-      value: valueFor(entry, provider, metric),
-    }));
-    return { bands, total: bands.reduce((sum, band) => sum + band.value, 0) };
+    const bands = PROVIDER_ORDER.map((provider) => {
+      const usage = entry?.byProvider.get(provider);
+      return {
+        provider,
+        value: (metric === "tokens" ? usage?.totalTokens : usage?.costUsd) ?? 0,
+        unpriced: metric === "cost" && usage !== undefined && isUsageCostUnknown(usage),
+      };
+    });
+    return {
+      bands,
+      total: bands.reduce((sum, band) => sum + band.value, 0),
+      unpriced: metric === "cost" && entry !== undefined && isUsageCostUnknown(entry),
+    };
   });
 }
 
@@ -235,7 +241,7 @@ function UsageChartTooltip({
   readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: ValueFormatter;
 }) {
   const partial = providers.some((provider) => loadingProviders.has(provider));
   return (
@@ -250,6 +256,7 @@ function UsageChartTooltip({
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
         const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+        const band = column?.bands.find((entry) => entry.provider === provider);
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -266,7 +273,7 @@ function UsageChartTooltip({
                 loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
               )}
             >
-              {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
+              {format(band?.value ?? 0, band?.unpriced)}
             </span>
           </div>
         );
@@ -276,7 +283,7 @@ function UsageChartTooltip({
           <T>Total</T>
         </span>
         <span className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}>
-          {format(column?.total ?? 0)}
+          {format(column?.total ?? 0, column?.unpriced)}
         </span>
       </div>
     </div>
@@ -300,7 +307,7 @@ function UsageChartPlot({
   readonly scaleMax: number;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: ValueFormatter;
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
@@ -461,7 +468,11 @@ export function UsageProviderChart({
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity stock-dark:transition-none", loading && "opacity-40 delay-150");
-  const format = metric === "tokens" ? formatTokens : (value: number) => formatUsd(value, locale);
+  const unpricedLabel = gt("Unpriced");
+  const format: ValueFormatter =
+    metric === "tokens"
+      ? formatTokens
+      : (value, unpriced) => (unpriced ? unpricedLabel : formatUsd(value, locale));
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
@@ -609,12 +620,13 @@ export function UsageProviderChart({
               return (
                 <tr key={period}>
                   <th scope="row">{formatTooltipPeriod(period)}</th>
-                  {providers.map((provider) => (
-                    <td key={provider}>
-                      {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
-                    </td>
-                  ))}
-                  {providers.length > 1 ? <td>{format(column?.total ?? 0)}</td> : null}
+                  {providers.map((provider) => {
+                    const band = column?.bands.find((entry) => entry.provider === provider);
+                    return <td key={provider}>{format(band?.value ?? 0, band?.unpriced)}</td>;
+                  })}
+                  {providers.length > 1 ? (
+                    <td>{format(column?.total ?? 0, column?.unpriced)}</td>
+                  ) : null}
                 </tr>
               );
             })}

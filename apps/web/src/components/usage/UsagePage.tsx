@@ -25,7 +25,7 @@ import {
 
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  isUsageCostUnknown,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -678,11 +678,13 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const unpricedLabel = gt("Unpriced");
+  const allUnpriced = isUsageCostUnknown(merged);
 
   return (
     <div
       aria-busy={loadingPartial}
-      className="flex flex-col gap-6 stock-dark:[--usage-codex:var(--silk-violet)] stock-dark:[--usage-claude:var(--silk-amber)] stock-dark:[--usage-grok:#adb3da] stock-dark:[--usage-cursor:var(--silk-rose)] stock-dark:[--usage-opencode:var(--silk-cyan)] stock-dark:[--usage-antigravity:#efb9ff] stock-dark:[--usage-pi:var(--silk-green)] stock-dark:[--usage-muse:#94b9ff]"
+      className="flex flex-col gap-6 stock-dark:[--usage-codex:var(--silk-violet)] stock-dark:[--usage-claude:var(--silk-amber)] stock-dark:[--usage-grok:#adb3da] stock-dark:[--usage-cursor:var(--silk-rose)] stock-dark:[--usage-opencode:var(--silk-cyan)] stock-dark:[--usage-antigravity:#efb9ff] stock-dark:[--usage-pi:var(--silk-green)] stock-dark:[--usage-codey:#e8b95f] stock-dark:[--usage-muse:#94b9ff]"
     >
       {sourceMessages.map((message) => (
         <p key={message} className="mb-4 text-sm text-muted-foreground">
@@ -699,7 +701,9 @@ function UsageOverview({
               )}
             >
               {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
+                ? allUnpriced
+                  ? unpricedLabel
+                  : formatUsd(merged.costUsd, locale)
                 : formatTokens(merged.totalTokens)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -710,7 +714,7 @@ function UsageOverview({
                     formatted: formatCount(merged.sessions, locale),
                   })}
                 </span>
-                {metric === "cost" && ` · ${gt("API estimate")}`}
+                {metric === "cost" && !allUnpriced && ` · ${gt("API estimate")}`}
               </span>
               {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
                 <Popover>
@@ -744,6 +748,10 @@ function UsageOverview({
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
+            const providerCostUnknown = totals !== undefined && isUsageCostUnknown(totals);
+            const cost = providerCostUnknown
+              ? unpricedLabel
+              : formatUsd(totals?.costUsd ?? 0, locale);
             const providerSessions = totals?.sessions ?? 0;
             const sessionLabel = gt(
               "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
@@ -785,7 +793,7 @@ function UsageOverview({
                     {awaitingData
                       ? "-"
                       : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
+                        ? cost
                         : formatTokens(totals?.totalTokens ?? 0)}
                   </dd>
                 </dl>
@@ -797,13 +805,17 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? gt("{share} of cost · {tokens} tokens", {
-                        share: formatPercent(share),
-                        tokens: formatTokens(totals?.totalTokens ?? 0),
-                      })
+                    ? providerCostUnknown
+                      ? gt("no known rates · {tokens} tokens", {
+                          tokens: formatTokens(totals?.totalTokens ?? 0),
+                        })
+                      : gt("{share} of cost · {tokens} tokens", {
+                          share: formatPercent(share),
+                          tokens: formatTokens(totals?.totalTokens ?? 0),
+                        })
                     : gt("{share} of tokens · {cost}", {
                         share: formatPercent(share),
-                        cost: formatUsd(totals?.costUsd ?? 0, locale),
+                        cost,
                       })}
                 </p>
               </div>
@@ -821,19 +833,25 @@ function UsageOverview({
                 ? gt("Daily processed tokens")
                 : gt("Daily cost")}
           </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-          />
+          {metric === "cost" && allUnpriced && !loadingPartial ? (
+            <p className="grid h-56 place-items-center text-sm text-muted-foreground">
+              {gt("No known rates for this usage")}
+            </p>
+          ) : (
+            <UsageProviderChart
+              providers={activeProviders}
+              loadingProviders={chartLoadingProviders}
+              days={days}
+              daily={merged.daily}
+              hours={hours}
+              hourly={merged.hourly}
+              metric={metric}
+              referenceTime={shownWindow.untilTime}
+              resolution={shownHourly ? "hour" : "day"}
+              timeZone={shownWindow.timeZone}
+              hour12={hour12}
+            />
+          )}
         </div>
       </section>
 
@@ -866,7 +884,9 @@ function UsageOverview({
             loading={loadingPartial}
             label={gt("Cache savings")}
             tone="savings"
-            value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+            value={
+              allUnpriced ? unpricedLabel : formatUsd(merged.costQuality.cacheSavingsUsd, locale)
+            }
           />
         </dl>
       </section>
@@ -995,7 +1015,7 @@ function UsageOverview({
                         ) : null}
                       </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
+                        {isUsageCostUnknown(model) ? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
                           </span>
@@ -1063,24 +1083,31 @@ function UsageOverview({
                           ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
                           : formatDayShort(period.day, locale)}
                       </td>
-                      {activeProviders.map((provider) => (
-                        <td
-                          key={provider}
-                          className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
-                            figureClass(loadingProviders.has(provider)),
-                          )}
-                        >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
-                        </td>
-                      ))}
+                      {activeProviders.map((provider) => {
+                        const usage = period.byProvider.get(provider);
+                        return (
+                          <td
+                            key={provider}
+                            className={cn(
+                              "py-2 pl-4 text-right text-muted-foreground tabular-nums",
+                              figureClass(loadingProviders.has(provider)),
+                            )}
+                          >
+                            {usage !== undefined && isUsageCostUnknown(usage)
+                              ? unpricedLabel
+                              : formatUsd(usage?.costUsd ?? 0, locale)}
+                          </td>
+                        );
+                      })}
                       <td
                         className={cn(
                           "py-2 pl-4 text-right text-foreground tabular-nums",
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {isUsageCostUnknown(period)
+                          ? unpricedLabel
+                          : formatUsd(period.costUsd, locale)}
                       </td>
                       <td
                         className={cn(

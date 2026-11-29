@@ -12350,6 +12350,8 @@
   "b01bf98dd90ee819": "API estimate",
   "bab34b28e9ee8e88": "Unpriced usage details",
   "61571f4542da9903": "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
+  "afd3452af312d9b2": "No known rates for this usage",
+  "fa8c94215417c702": "no known rates · {tokens} tokens",
   "2a57181a9d128463": "{share} of cost · {tokens} tokens",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "ae86762909d453d2": "Hourly processed tokens",

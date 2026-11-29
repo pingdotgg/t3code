@@ -12,7 +12,8 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { piUsageReader } from "./usage.ts";
+import type { ProviderUsageReader } from "@t3tools/provider-core/server/usage";
+import { codeyUsageReader, piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { codeyEnvironment, PI_FAMILY, type PiFamily } from "./family.ts";
@@ -62,8 +63,8 @@ export type PiDriverEnv =
 function makePiFamilyDriver<Config extends CodeySettings>(
   family: PiFamily,
   schema: Schema.Codec<Config, unknown>,
-  usage?: ProviderDriver<Config, PiDriverEnv, Path.Path>["usage"],
-): ProviderDriver<Config, PiDriverEnv, Path.Path> {
+  usage: ProviderUsageReader<Config, Path.Path | FileSystem.FileSystem>,
+): ProviderDriver<Config, PiDriverEnv, Path.Path | FileSystem.FileSystem> {
   const { driver, label } = PI_FAMILY[family];
   return {
     driverKind: driver,
@@ -71,7 +72,7 @@ function makePiFamilyDriver<Config extends CodeySettings>(
       displayName: label,
       supportsMultipleInstances: true,
     },
-    ...(usage === undefined ? {} : { usage }),
+    usage,
     configSchema: schema,
     defaultConfig: () => Schema.decodeSync(schema)({}),
     create: Effect.fn("PiFamilyDriver.create")(function* ({
@@ -239,4 +240,4 @@ function makePiFamilyDriver<Config extends CodeySettings>(
 }
 
 export const PiDriver = makePiFamilyDriver("pi", PiSettings, piUsageReader);
-export const CodeyDriver = makePiFamilyDriver("codey", CodeySettings);
+export const CodeyDriver = makePiFamilyDriver("codey", CodeySettings, codeyUsageReader);

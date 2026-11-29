@@ -10,7 +10,7 @@ export const PI_FAMILY = {
 export type PiFamily = keyof typeof PI_FAMILY;
 
 export function codeyEnvironment(
-  settings: CodeySettings,
+  settings: Pick<CodeySettings, "homePath" | "sessionDir">,
   environment: NodeJS.ProcessEnv,
   home: string,
 ): NodeJS.ProcessEnv {

@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  isUsageCostUnknown,
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
@@ -154,12 +154,7 @@ function UsageScreen(props: {
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
   const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
+    ? merged.hourly.map((hour) => ({ ...hour, day: hour.hourStart }))
     : merged.daily;
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
@@ -469,18 +464,21 @@ function ChartCard(props: {
   const colors = useProviderColors();
   const locale = useLocale();
   const stockDark = useMobileStockDark();
+  const gt = useGT();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const allUnpriced = metric === "cost" && isUsageCostUnknown(merged);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
-  const chart = hasActivity ? (
-    <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
-  ) : (
-    <View style={{ height }} className="items-center justify-center">
-      <Text className="text-base text-foreground-muted">
-        <T>No activity in this window.</T>
-      </Text>
-    </View>
-  );
+  const chart =
+    hasActivity && !allUnpriced ? (
+      <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
+    ) : (
+      <View style={{ height }} className="items-center justify-center">
+        <Text className="text-base text-foreground-muted">
+          {allUnpriced ? gt("No known rates for this usage") : <T>No activity in this window.</T>}
+        </Text>
+      </View>
+    );
 
   return (
     <View
@@ -544,6 +542,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
   const { merged, metric } = props;
   const gt = useGT();
   const stockDark = useMobileStockDark();
+  const allUnpriced = isUsageCostUnknown(merged);
   return (
     <View className="gap-0.5">
       <Text
@@ -552,11 +551,15 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text className="text-4xl font-t3-bold tabular-nums text-foreground">
-        {metric === "cost" ? `${formatUsd(merged.costUsd)}*` : formatTokens(merged.totalTokens)}
+        {metric === "cost"
+          ? allUnpriced
+            ? gt("Unpriced", { $context: "cost without a known price" })
+            : formatUsd(merged.costUsd)
+          : formatTokens(merged.totalTokens)}
       </Text>
       <Text className="text-sm text-foreground-muted">
-        {metric === "cost"
-          ? gt("* if billed at full API rate")
+        {metric === "cost" && !allUnpriced
+          ? gt("Estimate from session logs or model rates. Not an invoice.")
           : gt(
               "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
               {
@@ -589,6 +592,10 @@ function ProviderSection(props: {
     <SettingsSection title={gt("Providers")}>
       {ordered.map((provider, index) => {
         const share = metric === "cost" ? provider.costShare : provider.tokenShare;
+        const costUnknown = isUsageCostUnknown(provider);
+        const cost = costUnknown
+          ? gt("Unpriced", { $context: "cost without a known price" })
+          : formatUsd(provider.costUsd);
         return (
           <View
             key={provider.provider}
@@ -618,9 +625,7 @@ function ProviderSection(props: {
                     : "text-lg tabular-nums text-foreground"
                 }
               >
-                {metric === "cost"
-                  ? formatUsd(provider.costUsd)
-                  : formatTokens(provider.totalTokens)}
+                {metric === "cost" ? cost : formatTokens(provider.totalTokens)}
               </Text>
             </View>
             {props.compact ? null : (
@@ -634,13 +639,17 @@ function ProviderSection(props: {
             )}
             <Text className="text-sm text-foreground-muted">
               {metric === "cost"
-                ? gt("{share} of cost · {tokens} tokens", {
-                    share: formatPercent(share),
-                    tokens: formatTokens(provider.totalTokens),
-                  })
+                ? costUnknown
+                  ? gt("no known rates · {tokens} tokens", {
+                      tokens: formatTokens(provider.totalTokens),
+                    })
+                  : gt("{share} of cost · {tokens} tokens", {
+                      share: formatPercent(share),
+                      tokens: formatTokens(provider.totalTokens),
+                    })
                 : gt("{share} of tokens · {cost}", {
                     share: formatPercent(share),
-                    cost: formatUsd(provider.costUsd),
+                    cost,
                   })}
             </Text>
           </View>
@@ -680,7 +689,11 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Cache savings")}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+          value={
+            isUsageCostUnknown(merged)
+              ? gt("Unpriced", { $context: "cost without a known price" })
+              : formatUsd(merged.costQuality.cacheSavingsUsd)
+          }
           detail={
             merged.costUsd > 0
               ? gt("{ratio}x the raw cost", {
@@ -886,7 +899,7 @@ function ModelsSection(props: {
               </Text>
               <Text className="text-sm text-foreground-muted">
                 {metric === "tokens"
-                  ? isModelCostUnknown(model)
+                  ? isUsageCostUnknown(model)
                     ? gt("{share} of tokens · no known rates", {
                         share: formatPercent(model.tokenShare),
                       })
@@ -894,7 +907,7 @@ function ModelsSection(props: {
                         share: formatPercent(model.tokenShare),
                         cost: formatUsd(model.costUsd),
                       })
-                  : isModelCostUnknown(model)
+                  : isUsageCostUnknown(model)
                     ? gt("no known rates · {tokens} tokens", {
                         tokens: formatTokens(model.totalTokens),
                       })
@@ -907,7 +920,7 @@ function ModelsSection(props: {
             <Text className="text-base tabular-nums text-foreground">
               {metric === "tokens"
                 ? formatTokens(model.totalTokens)
-                : isModelCostUnknown(model)
+                : isUsageCostUnknown(model)
                   ? gt("Unpriced", { $context: "model with no known price" })
                   : formatUsd(model.costUsd)}
             </Text>

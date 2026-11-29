@@ -1230,6 +1230,147 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("reads Codey ordinary, RPC and ACP history separately from Pi", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const agent = NodePath.join(home, ".codey", "agent");
+      const customSessions = NodePath.join(home, "codey-profile", "history");
+      const overrideSessions = NodePath.join(home, "codey-extra");
+      const environmentSessions = NodePath.join(home, "codey-env");
+      const call = (id: string, provider: string, model: string, cost?: number) => ({
+        type: "message",
+        id,
+        timestamp: "2026-08-01T10:00:00Z",
+        message: {
+          role: "assistant",
+          provider,
+          model,
+          usage: {
+            input: 10,
+            cacheRead: 20,
+            cacheWrite: 3,
+            output: 5,
+            reasoning: 2,
+            ...(cost === undefined ? {} : { cost: { total: cost } }),
+          },
+        },
+      });
+      const ordinary = call("ordinary", "anthropic", "logged-model", 0.125);
+      const writeSession = async (dir: string, id: string, ...calls: ReturnType<typeof call>[]) => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(dir, `${id}.jsonl`),
+          [{ type: "session", id }, ...calls]
+            .map((entry) => encodeUnknownJsonString(entry))
+            .join("\n") + "\n",
+        );
+      };
+      yield* Effect.promise(async () => {
+        await Promise.all([
+          writeSession(NodePath.join(home, "pi", "sessions", "workspace"), "pi", ordinary),
+          writeSession(
+            NodePath.join(agent, "sessions", "workspace"),
+            "terminal",
+            ordinary,
+            call("terminal", "openai", "rate-model"),
+          ),
+          writeSession(
+            NodePath.join(agent, "sandbox-rpc", "workspace"),
+            "rpc",
+            call("rpc", "litellm", "synthetic-unlisted-gateway-model", 0),
+          ),
+          writeSession(
+            NodePath.join(agent, "sandbox-acp", "workspace"),
+            "acp",
+            call("acp", "litellm", "synthetic-unlisted-gateway-model"),
+            ordinary,
+          ),
+          writeSession(customSessions, "configured", call("configured", "openai", "rate-model")),
+          writeSession(overrideSessions, "override", call("override", "openai", "rate-model")),
+          writeSession(environmentSessions, "environment", call("env", "openai", "rate-model")),
+        ]);
+        await NodeFSP.writeFile(
+          NodePath.join(home, "codey-profile", "settings.json"),
+          encodeUnknownJsonString({ sessionDir: "~/codey-profile/history" }),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const pi = summary.buckets.filter(({ provider }) => provider === "pi");
+        assert.deepStrictEqual(
+          pi.map(({ records, model }) => [records, model]),
+          [[1, "anthropic/logged-model"]],
+        );
+        const codey = summary.buckets.filter(({ provider }) => provider === "codey");
+        const byModel = (model: string) => codey.filter((bucket) => bucket.model === model);
+        const [logged] = byModel("anthropic/logged-model");
+        assert.strictEqual(byModel("anthropic/logged-model").length, 1);
+        assert.strictEqual(logged?.records, 1);
+        assert.strictEqual(logged?.costUsd, 0.125);
+        assert.strictEqual(logged?.costSource, "providerReported");
+        const unknown = byModel("litellm/synthetic-unlisted-gateway-model");
+        assert.strictEqual(
+          unknown.reduce((sum, bucket) => sum + bucket.unpricedRecords, 0),
+          2,
+        );
+        for (const bucket of unknown) {
+          assert.strictEqual(bucket.costSource, "unpriced");
+          assert.strictEqual(totalTokens(bucket.totals), 38);
+          assert.deepStrictEqual(bucket.totals, {
+            uncachedInputTokens: 10,
+            cachedInputTokens: 20,
+            cacheCreationTokens: 3,
+            outputTokens: 5,
+            reasoningTokens: 2,
+          });
+        }
+        const estimated = byModel("openai/rate-model");
+        assert.strictEqual(
+          estimated.reduce((sum, bucket) => sum + bucket.records, 0),
+          4,
+        );
+        assert.isTrue(
+          estimated.every((bucket) => bucket.costSource === "modelPriced" && bucket.costUsd > 0),
+        );
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, summary.buckets);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-codey",
+            home,
+            environment: { CODEY_CODING_AGENT_SESSION_DIR: "~/codey-env" },
+            ratesDocument: { "rate-model": { input_cost_per_token: 1, output_cost_per_token: 2 } },
+            settings: {
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [ProviderInstanceId.make("codey-profile")]: {
+                  driver: ProviderDriverKind.make("codey"),
+                  config: { homePath: "~/codey-profile" },
+                  environment: [
+                    { name: "CODEY_CODING_AGENT_SESSION_DIR", value: "", sensitive: false },
+                  ],
+                },
+                [ProviderInstanceId.make("codey-extra")]: {
+                  driver: ProviderDriverKind.make("codey"),
+                  config: { sessionDir: "~/codey-extra" },
+                },
+                [ProviderInstanceId.make("codey-overlap")]: {
+                  driver: ProviderDriverKind.make("codey"),
+                  config: { sessionDir: "~/.codey/agent/sessions/workspace" },
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("prices Pi usage mapped onto a Pi model at that model's rate", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
