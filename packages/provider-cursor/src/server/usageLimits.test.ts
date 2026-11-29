@@ -73,7 +73,11 @@ describe("Cursor usage limits", () => {
         kind: "weekly",
         windowDurationMins: 10_080,
       }),
-      expect.objectContaining({ id: "autoPercentUsed", kind: "weekly", windowDurationMins: 10_080 }),
+      expect.objectContaining({
+        id: "autoPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
       expect.objectContaining({
         id: "totalPercentUsed",
         kind: "weekly",
