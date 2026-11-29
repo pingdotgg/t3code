@@ -379,6 +379,13 @@ describe("ForgejoIssueTracker", () => {
       const pagedBase = { ...mine, involvement: "all", viewer: "alice", sort: "updated" } as const;
       expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2");
       expect((yield* pagedApi.listIssues({ ...pagedBase, cursor: "2" })).nextCursor).toBeNull();
+      const shortLastPage = yield* tracker(() => ({
+        stdout: encode([ISSUE, { ...ISSUE, id: 2, number: 43 }]),
+        stderr: "HTTP/1.1 200\nx-total-count: 52\n",
+      }));
+      expect(
+        (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
+      ).toBeNull();
     }),
   );
 

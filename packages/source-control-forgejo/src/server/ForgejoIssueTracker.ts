@@ -203,7 +203,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       path: string,
       page: number,
       schema: Schema.Codec<A, unknown, never, never>,
-      assumeMoreWithoutLink = false,
+      {
+        seen = (page - 1) * PAGE_SIZE,
+        assumeMoreWithoutLink = false,
+      }: {
+        /** Rows on the pages before this one; a server capping `limit` below `PAGE_SIZE` has fewer. */
+        readonly seen?: number;
+        readonly assumeMoreWithoutLink?: boolean;
+      } = {},
     ): Effect.Effect<
       { readonly rows: ReadonlyArray<A>; readonly nextCursor: string | null },
       IssueTrackerError
@@ -227,16 +234,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               ? /rel="?next"?/i.test(links)
               : assumeMoreWithoutLink ||
                 (total !== undefined
-                  ? page * rows.length < Number(total)
+                  ? seen + rows.length < Number(total)
                   : rows.length >= PAGE_SIZE));
           return Effect.succeed({ rows, nextCursor: more ? String(page + 1) : null });
         }),
       );
     // A personal owner answers 404 and a token without the organization scope 403: no org labels.
-    const orgLabelsPage = (target: Target, operation: string, page: number) =>
-      readPage(target, operation, `${orgPath(target.scope)}/labels`, page, ForgejoLabel).pipe(
-        Effect.catchIf(isNoOrg, () => Effect.succeed({ rows: [], nextCursor: null })),
-      );
+    const orgLabelsPage = (target: Target, operation: string, page: number, seen: number) =>
+      readPage(target, operation, `${orgPath(target.scope)}/labels`, page, ForgejoLabel, {
+        seen,
+      }).pipe(Effect.catchIf(isNoOrg, () => Effect.succeed({ rows: [], nextCursor: null })));
 
     const write = (
       target: Target,
@@ -280,7 +287,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       const rows: A[] = [];
       for (let page = 1; page <= MAX_PAGES; page++) {
         // Forgejo /timeline omits Link and sets X-Total-Count to the page length, not the full list.
-        const next = yield* readPage(target, operation, path, page, schema, true);
+        const next = yield* readPage(target, operation, path, page, schema, {
+          assumeMoreWithoutLink: true,
+        });
         rows.push(...next.rows);
         if (next.nextCursor === null) break;
       }
@@ -296,6 +305,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       names: ReadonlyArray<string>,
     ) {
       const ids = new Map<string, number>();
+      let seen = 0;
       for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
         const next = yield* readPage(
           target,
@@ -303,14 +313,18 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           `${repoPath(target.scope)}/labels`,
           page,
           ForgejoLabel,
+          { seen },
         );
+        seen += next.rows.length;
         for (const label of next.rows) {
           if (names.includes(label.name)) ids.set(label.name, label.id);
         }
         if (next.nextCursor === null) break;
       }
+      seen = 0;
       for (let page = 1; ids.size < new Set(names).size && page <= MAX_PAGES; page++) {
-        const next = yield* orgLabelsPage(target, operation, page);
+        const next = yield* orgLabelsPage(target, operation, page, seen);
+        seen += next.rows.length;
         for (const label of next.rows)
           if (names.includes(label.name) && !ids.has(label.name)) ids.set(label.name, label.id);
         if (next.nextCursor === null) break;
@@ -645,7 +659,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         Effect.all(
           [
             readPage(input, "listCandidates", `${repoPath(input.scope)}/labels`, 1, ForgejoLabel),
-            orgLabelsPage(input, "listCandidates", 1),
+            orgLabelsPage(input, "listCandidates", 1, 0),
             readArray(input, "listCandidates", `${repoPath(input.scope)}/assignees`, ForgejoUser),
           ],
           { concurrency: 2 },
