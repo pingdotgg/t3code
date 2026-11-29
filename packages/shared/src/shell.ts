@@ -365,11 +365,7 @@ function extractEnvironmentValue(
     // An empty export prints a blank line; an unset variable prints no line between the markers.
     // Match the opening line ending so a trailing carriage return can remain part of the value.
     const delimiter = payload.startsWith("\r\n") ? "\r\n" : "\n";
-    if (
-      payload.length < 2 * delimiter.length ||
-      !payload.startsWith(delimiter) ||
-      !payload.endsWith(delimiter)
-    ) {
+    if (payload === delimiter || !payload.startsWith(delimiter) || !payload.endsWith(delimiter)) {
       return undefined;
     }
     return payload.slice(delimiter.length, -delimiter.length);
