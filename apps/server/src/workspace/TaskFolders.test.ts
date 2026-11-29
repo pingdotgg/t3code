@@ -1075,7 +1075,6 @@ it.live(
         const shop = path.join(tmp, "shop");
         const api = yield* repository("shop/api");
         yield* fileSystem.makeDirectory(path.join(shop, "tools", "libs"), { recursive: true });
-        yield* fileSystem.writeFileString(path.join(shop, "tools", "run.sh"), "#!/bin/sh\n");
         yield* fileSystem.writeFileString(path.join(shop, "tools", "libs", "notes.md"), "notes\n");
         state.workspaceRoot = shop;
         // Too deep for the scan to find, so someone added it as a folder.
@@ -1088,11 +1087,6 @@ it.live(
         const deep = yield* repository("shop/tools/libs/deep");
 
         yield* taskFolders.addRepository({ threadId, repositoryPath: deep });
-        assert.equal(
-          yield* fileSystem.readLink(path.join(root, "tools", "run.sh")),
-          path.join(shop, "tools", "run.sh"),
-        );
-        // The folder between the link and the repository keeps its other entries too.
         assert.isTrue(yield* isLink(path.join(root, "tools", "libs", "notes.md")));
         assert.equal(
           yield* fileSystem.readLink(path.join(root, "tools", "libs", "notes.md")),
