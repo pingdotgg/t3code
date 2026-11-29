@@ -2129,26 +2129,26 @@ const make = Effect.gen(function* () {
     for (const [commonDir, { cwd, prefixes }] of repositories) {
       yield* Effect.gen(function* () {
         yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
-        // Limit ref discovery to owned scopes rather than enumerating active threads'
-        // refs. Chunk patterns to keep the command line bounded on large databases.
-        const patterns = [...prefixes].map((prefix) => prefix.slice(0, -1));
-        const refs: string[] = [];
-        for (let offset = 0; offset < patterns.length; offset += 64) {
-          const result = yield* git.execute({
-            operation: "StorageCleanup.listCheckpointRefs",
-            cwd,
-            args: ["for-each-ref", "--format=%(refname)", ...patterns.slice(offset, offset + 64)],
-            maxOutputBytes: 16 * 1024 * 1024,
-          });
-          for (const ref of result.stdout.split("\n")) {
-            const ordinalStart = ref.lastIndexOf("/") + 1;
-            if (
-              prefixes.has(ref.slice(0, ordinalStart)) &&
-              /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
-            )
-              refs.push(ref);
-          }
-        }
+        // Small sets of deleted scopes need not enumerate active threads' refs.
+        // For large sets, retain the single broad query rather than spawning
+        // multiple Git processes or building an unbounded command line.
+        const patterns =
+          prefixes.size <= 64
+            ? [...prefixes].map((prefix) => prefix.slice(0, -1))
+            : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+        const result = yield* git.execute({
+          operation: "StorageCleanup.listCheckpointRefs",
+          cwd,
+          args: ["for-each-ref", "--format=%(refname)", ...patterns],
+          maxOutputBytes: 16 * 1024 * 1024,
+        });
+        const refs = result.stdout.split("\n").filter((ref) => {
+          const ordinalStart = ref.lastIndexOf("/") + 1;
+          return (
+            prefixes.has(ref.slice(0, ordinalStart)) &&
+            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
+          );
+        });
         if (refs.length === 0) return;
         yield* git.execute({
           operation: "StorageCleanup.deleteCheckpointRefs",
