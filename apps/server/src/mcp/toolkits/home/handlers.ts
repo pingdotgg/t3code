@@ -1,5 +1,10 @@
-import { CLOUD_FORKS_ENVIRONMENT_ID, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CLOUD_FORKS_ENVIRONMENT_ID,
+  FleetInvokeInput,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as FleetBroker from "../../../home/FleetBroker.ts";
@@ -43,6 +48,8 @@ const callingThread = Effect.fn("HomeToolkit.callingThread")(function* <E, R>(
   return scope.thread.threadId;
 });
 
+const decodeInvoke = Schema.decodeUnknownEffect(FleetInvokeInput);
+
 const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
@@ -55,7 +62,16 @@ export const layer = McpToolAccess.toLayer(HomeToolkit, {
         const client = context.scope.client;
         if (client?.linked !== true || client.access !== "full-access")
           return yield* denied("Only another environment's full-access link can run Home's calls.");
-        const { request } = input;
+        const invoke = yield* decodeInvoke(input).pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "This is not a Home call this version can run.",
+              }),
+          ),
+        );
+        const { request } = invoke;
         if (CHANGES_STATE[request.op])
           yield* assertFullAccess(context, "Home makes changes only in full-access/default mode.");
         if (request.op.startsWith("forks."))
@@ -64,7 +80,7 @@ export const layer = McpToolAccess.toLayer(HomeToolkit, {
           return yield* denied(
             "Approvals cannot be answered over a link. Answer it in the thread on its own machine.",
           );
-        return { result: yield* (yield* FleetService.FleetService).execute(input) };
+        return { result: yield* (yield* FleetService.FleetService).execute(invoke) };
       }),
     { linkedCallers: "allowed" },
   ),

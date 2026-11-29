@@ -181,6 +181,10 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
 }));
+vi.mock("../state/home", () => ({
+  homeWorkspaceRootsAtom: "home-workspace-roots",
+}));
+vi.mock("../lib/homeFolder", () => ({ isHomeFolderProject: () => false }));
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",
   newThreadId: () => "thread-delayed",

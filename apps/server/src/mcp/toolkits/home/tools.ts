@@ -5,7 +5,6 @@ import {
   FleetForkCancelInput,
   FleetForkRunInput,
   FleetForkStatusInput,
-  FleetInvokeInput,
   HomeWatch,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -108,7 +107,8 @@ const FleetInvokeTool = Tool.make("t3_fleet_invoke", {
   ...shared,
   description:
     "For another T3 Code environment's Home only: runs one Home operation here over a full-access peer link.",
-  parameters: FleetInvokeInput,
+  // Decoded in the handler: no agent sees this tool, so its schema stays out of the tool list.
+  parameters: Schema.Struct({ actor: Schema.Unknown, request: Schema.Unknown }),
   success: Schema.Struct({ result: Schema.Unknown }),
 })
   .annotate(Tool.Destructive, false)
