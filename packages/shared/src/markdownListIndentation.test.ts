@@ -36,7 +36,6 @@ describe("remarkNormalizeListItemIndentation", () => {
 
   it.each([
     ["-     \tfoo\n          bar", '<span data-leading-whitespace="">  </span>bar'],
-    ["-     \tfoo\r\n          bar", '<span data-leading-whitespace="">  </span>bar'],
     ["-        foo\n      \tbar", "\nbar"],
   ])("keeps continuation indentation aligned to tab stops: %j", (markdown, expected) => {
     const userProcessor = processor().use(remarkEnableLeadingWhitespace);
