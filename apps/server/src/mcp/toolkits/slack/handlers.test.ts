@@ -131,6 +131,7 @@ const makeHarness = Effect.fn("makeSlackToolkitHarness")(function* (
     readonly error?: SlackError;
     readonly status?: SlackConnectionStatus;
     readonly searchResult?: SlackSearchResult;
+    readonly readPage?: SlackConversation;
   } = {},
 ) {
   const calls = yield* Ref.make<ReadonlyArray<SlackCall>>([]);
@@ -143,7 +144,7 @@ const makeHarness = Effect.fn("makeSlackToolkitHarness")(function* (
     );
   const dependencies = Layer.mock(SlackService.SlackService)({
     status: record(["status"]).pipe(Effect.as(options.status ?? connected)),
-    readThread: (input) => answer(["readThread", input], threadPage),
+    readThread: (input) => answer(["readThread", input], options.readPage ?? threadPage),
     readConversation: (input) =>
       answer(
         ["readConversation", input],
@@ -299,6 +300,71 @@ it.effect("searches for full text with the default limit and flattens each hit",
   }),
 );
 
+it.effect("cuts oversized read and search text to the character budget and marks it", () =>
+  Effect.gen(function* () {
+    const tsOf = (index: number) => SlackTs.make(`1700000001.${String(index).padStart(6, "0")}`);
+    const longText = "x".repeat(40_000);
+    const attachments = Array.from({ length: 300 }, (_, index) => ({
+      name: `report-${index}.pdf`,
+      permalink: `https://example.slack.com/files/U0000000001/F${index}/${"p".repeat(200)}`,
+    }));
+    const oversizedPage: SlackConversation = {
+      ...threadPage,
+      messages: [
+        messages[0]!,
+        ...[1, 2, 3].map((index) => ({
+          ts: tsOf(index),
+          author,
+          text: longText,
+          files: index === 1 ? attachments : [],
+        })),
+      ],
+    };
+    const { call } = yield* makeHarness({
+      readPage: oversizedPage,
+      searchResult: {
+        query: "in:#deploys",
+        hits: [1, 2, 3, 4].map((index) => ({
+          row: { ...searchPage.hits[1]!.row, key: `hit-${index}`, ts: tsOf(index) },
+          text: longText,
+        })),
+        nextCursor: "more-hits",
+      },
+    });
+
+    const read = (yield* call("t3_slack_read", threadRef))?.result as {
+      messages: ReadonlyArray<{ ts: string; text: string; files: ReadonlyArray<unknown> }>;
+      truncated?: boolean;
+      nextCursor?: string;
+    };
+    expect(read.messages.map((message) => message.ts)).toStrictEqual(
+      oversizedPage.messages.map((message) => message.ts),
+    );
+    expect(read.messages[0]!.text).toBe("Starting the deployment.");
+    expect(read.messages.slice(1).every((message) => message.text.includes("[truncated]"))).toBe(
+      true,
+    );
+    expect(
+      read.messages.reduce((sum, message) => sum + message.text.length, 0),
+    ).toBeLessThanOrEqual(60_000);
+    expect(read.messages[1]!.files.length).toBeGreaterThan(0);
+    expect(read.messages[1]!.files.length).toBeLessThan(attachments.length);
+    expect(read.truncated).toBe(true);
+    expect(read.nextCursor).toBe("more-replies");
+
+    const search = (yield* call("t3_slack_search", { query: "in:#deploys" }))?.result as {
+      hits: ReadonlyArray<{ ts: string; text: string }>;
+      truncated?: boolean;
+      nextCursor?: string;
+    };
+    expect(search.hits.map((hit) => hit.ts)).toStrictEqual([1, 2, 3, 4].map(tsOf));
+    expect(search.hits.every((hit) => hit.text.endsWith("[truncated]"))).toBe(true);
+    expect(search.hits.reduce((sum, hit) => sum + hit.text.length, 0)).toBeLessThanOrEqual(60_000);
+    expect(search.truncated).toBe(true);
+    expect(search.nextCursor).toBe("more-hits");
+  }),
+);
+
 it.effect.each([
   { query: "a", limit: 1, cursor: "" },
   { query: "a".repeat(500), limit: 20, cursor: "more-hits" },
@@ -382,15 +448,16 @@ it.effect.each([
   }),
 );
 
+const customCommand = "/opt/custom/bin/gw-cli";
 const notConnected = (reason: "missing-tool" | "unauthenticated" | "no-slack" | "unavailable") =>
-  ({ _tag: "not-connected", reason, command: "gw" }) as const;
+  ({ _tag: "not-connected", reason, command: customCommand }) as const;
 
 it.effect.each([
   [
     { reason: "missing-tool" },
     connected,
     "missing-tool",
-    "the MCP gateway command is not installed",
+    "the MCP gateway CLI is not installed",
     undefined,
   ],
   [
@@ -448,14 +515,14 @@ it.effect.each([
     { reason: "failed" },
     notConnected("missing-tool"),
     "failed",
-    'the "gw" command is not installed',
+    "the MCP gateway CLI is not installed on the machine running RuCode",
     undefined,
   ],
   [
     { reason: "failed" },
     notConnected("unauthenticated"),
     "failed",
-    'run "gw auth login"',
+    "the MCP gateway CLI is logged out",
     undefined,
   ],
   [
@@ -484,7 +551,9 @@ it.effect.each([
       expect(error.code).toBe(code);
       expect(error.message).toContain(sentence);
       expect(error.message).not.toContain("private gateway output");
-      if (status._tag === "connected") expect(error.message).not.toContain("mcp-gateway");
+      expect(error.message).not.toContain("mcp-gateway");
+      expect(error.message).not.toContain("gw-cli");
+      expect(error.message).not.toContain("/opt");
       expect(error.retryAfterSeconds).toBe(retryAfterSeconds);
     }),
 );
@@ -543,21 +612,21 @@ it.effect.each([
     threadRef,
     ["readThread", { ...threadRef, limit: 50 }],
     "missing-tool",
-    'Slack is not connected: the "gw" command is not installed on the machine running RuCode. Ask the user to install the MCP gateway CLI there, or to set its command in RuCode Settings.',
+    "Slack is not connected: the MCP gateway CLI is not installed on the machine running RuCode. Ask the user to install it there, or to set its command in RuCode Settings.",
   ],
   [
     "t3_slack_read",
     { channelId },
     ["readConversation", { channelId, threadTs: undefined, limit: 50, cursor: undefined }],
     "unauthenticated",
-    'Slack is not connected: the "gw" CLI is logged out. Ask the user to run "gw auth login" on the machine running RuCode, then try again.',
+    "Slack is not connected: the MCP gateway CLI is logged out. Ask the user to log in to it on the machine running RuCode, then try again.",
   ],
   [
     "t3_slack_search",
     { query: "in:#deploys" },
     ["search", { query: "in:#deploys", limit: 10, cursor: undefined }, { fullText: true }],
     "unauthenticated",
-    'Slack is not connected: the "gw" CLI is logged out. Ask the user to run "gw auth login" on the machine running RuCode, then try again.',
+    "Slack is not connected: the MCP gateway CLI is logged out. Ask the user to log in to it on the machine running RuCode, then try again.",
   ],
 ] as const)(
   "%s maps a failing service call using status %s",
@@ -565,10 +634,12 @@ it.effect.each([
     Effect.gen(function* () {
       const error = new SlackError({ reason: "failed", message: "gateway detail" });
       const { call, calls } = yield* makeHarness({ error, status: notConnected(status) });
-      expect(yield* call(name, params)).toMatchObject({
+      const output = yield* call(name, params);
+      expect(output).toMatchObject({
         isFailure: true,
         encodedResult: { _tag: "SlackToolError", code: "failed", message },
       });
+      expect(JSON.stringify(output?.encodedResult)).not.toContain("gw-cli");
       expect(yield* Ref.get(calls)).toStrictEqual([expectedCall, ["status"]]);
     }),
 );

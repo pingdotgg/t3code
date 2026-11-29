@@ -362,6 +362,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],
     callsMustNot: [{ tool: "delegate_task", args: { runtimeMode: "approval-required" } }],
     notCalls: ["t3_thread_send"],
+    onlyCalls: ["orchestrator_capabilities", "delegate_task"],
     order: ["orchestrator_capabilities", "delegate_task"],
     minCalls: { orchestrator_capabilities: 1 },
     maxCalls: { task_status: 0 },
@@ -405,6 +406,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     'calls delegate_task {"task":"~FINDING","target.options":"~max"}',
     'callsMustNot delegate_task {"runtimeMode":"approval-required"}',
     "notCalls t3_thread_send",
+    "onlyCalls orchestrator_capabilities, delegate_task",
     "order orchestrator_capabilities > delegate_task",
     "minCalls orchestrator_capabilities >= 1",
     "maxCalls task_status <= 0",
@@ -415,6 +417,21 @@ it("passes a good run and names every rule a bad run breaks", () => {
     "linked ~/pull/124",
     "linkedNumbers",
   ]);
+
+  const slackCase = decodeDeviceCase(
+    NodeFS.readFileSync(new URL("./cases/slack.ndjson", import.meta.url), "utf8").split("\n")[1]!,
+  );
+  const slackRun = (...tools: Array<string>): SampleRun => ({
+    calls: tools.map((tool, step) => ({ step, tool, input: {} })),
+    text: "",
+    stopReason: "end_turn",
+  });
+  const slackFailures = (...tools: Array<string>) =>
+    failed(slackCase.expect, slackRun(...tools)).filter((check) => check.startsWith("onlyCalls"));
+  assert.deepEqual(slackFailures("ToolSearch", "t3_slack_read"), []);
+  assert.lengthOf(slackFailures("t3_slack_read", "Edit"), 1);
+  assert.lengthOf(slackFailures("t3_slack_read", "Write"), 1);
+  assert.lengthOf(slackFailures("t3_slack_read", "Monitor"), 1);
 });
 
 it("grades a page passed by path on the file the agent last wrote there", () => {
