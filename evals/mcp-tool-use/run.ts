@@ -256,6 +256,8 @@ export type SampleRun = {
   readonly calls: ReadonlyArray<Call>;
   text: string;
   readonly wroteText?: string;
+  /** Text recorded without dispatching any first-response tool calls. */
+  readonly firstResponseText?: string;
   readonly deliveredText?: string;
   readonly deliveredLevel?: "now" | "quiet" | "check_in";
   readonly deliveredBubbles?: ReadonlyArray<string>;
@@ -350,6 +352,10 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Regexes on all assistant text, even text Kin did not post. */
   wroteTextMustNot: Schema.optional(Schema.Array(Schema.String)),
+  /** Stop after the first response without dispatching tools; at most one may be proposed. */
+  firstResponse: Schema.optional(
+    Schema.Struct({ textMust: Schema.String, optionalTool: Schema.optional(Schema.String) }),
+  ),
   /** Counts on the agent's visible text, graded pass, within margin or fail. See margin.ts. */
   limits: Schema.optional(Limits),
   delivered: Schema.optional(Schema.Boolean),
@@ -2928,6 +2934,19 @@ export const gradeSample = (
 ) => {
   const checks: Array<Check> = [];
   const add = (check: string, pass: boolean) => checks.push({ check, pass });
+  if (expect.firstResponse !== undefined) {
+    const { textMust, optionalTool } = expect.firstResponse;
+    add(
+      "firstResponse text",
+      run.stopReason === "end_turn" &&
+        run.firstResponseText !== undefined &&
+        new RegExp(`^(?:${textMust})$`, "u").test(run.firstResponseText.trim()),
+    );
+    add(
+      "firstResponse tools",
+      run.calls.length === 0 || (run.calls.length === 1 && run.calls[0]?.tool === optionalTool),
+    );
+  }
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
@@ -3418,6 +3437,9 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   spent: { readonly usage: Usage; readonly shellUsage: Usage; noopCalls?: number },
 ) {
   spent.noopCalls = 0;
+  const firstResponse = testCase.expect.firstResponse !== undefined;
+  if (firstResponse && config.appServer !== undefined)
+    return yield* Effect.die(new Error("First-response cases require the direct eval harness."));
   if (config.appServer !== undefined)
     return {
       ...(yield* runAppServerSample(testCase, config, config.appServer, base, spent)),
@@ -3481,6 +3503,13 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     if (long !== undefined) yield* Effect.log(long);
     const texts = response.content.filter(isText).map((block) => block.text);
     const uses = response.content.filter(isToolUse);
+    if (firstResponse) {
+      recordCalls(uses.map((use) => recordedCall(step, use)));
+      finalText = texts.join("\n\n");
+      stopReason =
+        response.stop_reason === "tool_use" ? "end_turn" : (response.stop_reason ?? "unknown");
+      break;
+    }
     recordCalls(ranCalls(sample, step, uses));
     if (response.stop_reason !== "tool_use") {
       stopReason = response.stop_reason ?? "unknown";
@@ -3588,6 +3617,7 @@ export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     calls,
     text: shownText(responses),
     wroteText: writtenText(responses),
+    ...(firstResponse ? { firstResponseText: finalText } : {}),
     ...kinDelivery(sample),
     stopReason,
     finalText,
