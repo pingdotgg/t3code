@@ -40,6 +40,8 @@ import {
 import { useAcknowledgeThreadWoke, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
@@ -714,6 +716,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (
         !activeThreadShell ||
         !activeThreadRef ||
+        !canMarkLatestRunUnread(activeThreadShell.latestRun) ||
+        !threadRuntimeCanArchive(activeThreadShell.runtime) ||
         document.querySelector(
           '[role="dialog"]:not([data-closed]), [role="alertdialog"]:not([data-closed])',
         )

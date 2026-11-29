@@ -928,9 +928,9 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   expect(kept).toEqual([]);
 });
 
-it("thread title shortcuts ignore closed dialogs but stop for open dialogs and confirmations", async () => {
+it("rename and unread shortcuts ignore closed dialogs but stop for open dialogs and confirmations", async () => {
   const thread = threadWithHistory("thread-title-dialog-guard", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -945,25 +945,35 @@ it("thread title shortcuts ignore closed dialogs but stop for open dialogs and c
   });
   using _command = vi
     .spyOn(keybindingCommands, "resolveChatShortcutCommand")
-    .mockImplementation((...args) =>
-      args[0].ctrlKey && args[0].shiftKey && args[0].key.toLowerCase() === "r"
-        ? "thread.rename"
-        : null,
-    );
+    .mockImplementation((event) => {
+      if (!event.ctrlKey || !event.shiftKey) return null;
+      if (event.key.toLowerCase() === "r") return "thread.rename";
+      if (event.key.toLowerCase() === "u") return "thread.markUnread";
+      return null;
+    });
   using overlays = new DisposableStack();
   const dialog = document.createElement("div");
   document.body.append(dialog);
   overlays.defer(() => dialog.remove());
   const composer = screen.getByTestId("composer-editor");
   const title = screen.getByRole("textbox", { name: "Thread title", exact: true });
+  const unreadCommands = () =>
+    dispatchedCommands().filter(
+      (cmd) => cmd.type === "thread.mark-unread" && cmd.threadId === thread.id,
+    );
   for (const role of ["alertdialog", "dialog"]) {
+    const before = unreadCommands().length;
     dialog.setAttribute("role", role);
     dialog.removeAttribute("data-closed");
     await composer.click();
     await userEvent.keyboard("{Control>}{Shift>}r{/Shift}{/Control}");
     await expect.element(title).not.toBeInTheDocument();
 
+    await userEvent.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+    expect(unreadCommands()).toHaveLength(before);
     dialog.setAttribute("data-closed", "");
+    await userEvent.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+    await expect.poll(unreadCommands).toHaveLength(before + 1);
     await userEvent.keyboard("{Control>}{Shift>}r{/Shift}{/Control}");
     await expect.element(title).toBeVisible();
     await title.click();
