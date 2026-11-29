@@ -1268,12 +1268,11 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
       continue;
     }
-    if (point === 0x0d) {
-      moveTo(0);
-      continue;
-    }
-    if (replayEdits && point < 0x20) {
-      moveTo(point === 0x08 ? Math.max(0, col - 1) : col);
+    if (point < 0x20 && (replayEdits || point === 0x0d)) {
+      base = undefined;
+      wrotePrefix = false;
+      if (point === 0x0d) col = 0;
+      else if (point === 0x08) col = Math.max(0, col - 1);
       continue;
     }
     if (replayEdits && point === 0x7f) continue;
