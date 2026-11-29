@@ -1,23 +1,36 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
+  handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
-import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
+import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  AuthAccessWriteScope,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
+import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { mintPairingCodeOn } from "~/state/peerPairingCode";
+import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentsWithScope } from "~/state/session";
 import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import { WorkLogRow } from "./WorkLog";
 
 const TITLE = msg("Move this thread");
@@ -64,13 +77,30 @@ function PendingHandoffRequest(props: {
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const link = useAtomCommand(peerLinkEnvironment.link, {
+    // The failure cause holds the request, and with it the code; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
   const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked ?? item.environmentId);
+  // Machines this client is connected to and may link the thread's environment to itself.
+  const candidates = handoffLinkCandidates(useLinkableMachines(props.environmentId, true));
+  const mayLink = useEnvironmentsWithScope(candidates, AuthAccessWriteScope);
+  const linkable = candidates.filter(
+    (machine) =>
+      mayLink.has(machine.environmentId) &&
+      !options.some((option) => option.environmentId === machine.environmentId),
+  );
+  const toLink = linkable.find((machine) => machine.environmentId === picked);
+  const chosen =
+    toLink === undefined ? handoffRequestTarget(options, picked ?? item.environmentId) : undefined;
+  const target = toLink ?? chosen;
 
   const answer = async (send: () => ReturnType<typeof start> | ReturnType<typeof cancel>) => {
     if (inFlight.current) return;
@@ -86,6 +116,50 @@ function PendingHandoffRequest(props: {
     setError(failure instanceof Error ? failure.message : gt("The thread could not be moved."));
   };
   const disabled = submitting || !canMove;
+
+  const move = (environmentId: EnvironmentId) =>
+    start({
+      environmentId: props.environmentId,
+      input: { threadId: item.threadId, environmentId, turnItemId: item.id },
+    });
+
+  /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
+  const linkTo = async (machine: (typeof linkable)[number]): Promise<unknown> => {
+    const [url, ...alternateUrls] = machine.urls;
+    if (url === undefined) return "interrupted";
+    const code = await mintPairingCodeOn(machine.environmentId, access);
+    if (Result.isFailure(code)) return code.failure;
+    const linked = await link({
+      environmentId: props.environmentId,
+      input: {
+        url,
+        ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
+        pairingCode: code.success,
+        access,
+        expectedEnvironmentId: machine.environmentId,
+        expectedLabel: machine.label,
+      },
+    });
+    if (linked._tag !== "Failure") return null;
+    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
+  };
+
+  /** Links to a machine this client is connected to, then moves the thread there. */
+  const linkAndMove = async (machine: (typeof linkable)[number]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    const failure = await linkTo(machine);
+    inFlight.current = false;
+    setSubmitting(false);
+    if (failure !== null) {
+      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
+      return;
+    }
+    targets.refresh();
+    await answer(() => move(machine.environmentId));
+  };
 
   return (
     <section
@@ -106,15 +180,15 @@ function PendingHandoffRequest(props: {
         </p>
       </div>
       <Select
-        value={chosen?.environmentId ?? null}
-        disabled={disabled || options.length === 0}
+        value={target?.environmentId ?? null}
+        disabled={disabled || (options.length === 0 && linkable.length === 0)}
         onValueChange={(value) => {
           if (value) setPicked(value);
         }}
       >
         <SelectTrigger size="sm" aria-label={gt("Machine to continue on")}>
           <SelectValue>
-            {chosen?.label ??
+            {target?.label ??
               (targets.data === null && targets.error === null
                 ? gt("Asking linked machines…")
                 : gt("Choose a machine"))}
@@ -130,8 +204,24 @@ function PendingHandoffRequest(props: {
               {option.reason === null ? option.label : `${option.label}: ${option.reason}`}
             </SelectItem>
           ))}
+          {linkable.map((machine) => (
+            <SelectItem key={machine.environmentId} value={machine.environmentId}>
+              {gt("{machine} (not linked yet)", { machine: machine.label })}
+            </SelectItem>
+          ))}
         </SelectPopup>
       </Select>
+      {toLink !== undefined ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          <p className="text-xs text-muted-foreground">
+            {gt(
+              "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
+              { machine: toLink.label },
+            )}
+          </p>
+          <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} />
+        </div>
+      ) : null}
       {error !== null ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
@@ -161,22 +251,13 @@ function PendingHandoffRequest(props: {
         <Button
           type="button"
           size="sm"
-          disabled={disabled || chosen === undefined}
+          disabled={disabled || target === undefined}
           onClick={() => {
-            if (chosen === undefined) return;
-            void answer(() =>
-              start({
-                environmentId: props.environmentId,
-                input: {
-                  threadId: item.threadId,
-                  environmentId: chosen.environmentId,
-                  turnItemId: item.id,
-                },
-              }),
-            );
+            if (toLink !== undefined) void linkAndMove(toLink);
+            else if (chosen !== undefined) void answer(() => move(chosen.environmentId));
           }}
         >
-          <T>Move</T>
+          {toLink === undefined ? <T>Move</T> : <T>Link and move</T>}
         </Button>
       </div>
     </section>

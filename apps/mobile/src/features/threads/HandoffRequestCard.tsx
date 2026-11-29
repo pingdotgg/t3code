@@ -1,13 +1,25 @@
 import {
+  HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
+  handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
-import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  linkRequestFailureMessage,
+  type LinkableMachine,
+} from "@t3tools/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  AuthAccessWriteScope,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
+import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View, type ColorValue } from "react-native";
@@ -18,10 +30,14 @@ import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
+import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
 
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -56,6 +72,7 @@ function PendingHandoffRequest(props: {
   readonly item: HandoffRequestItem;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { item } = props;
   const canMove = useCanMoveThreads(props.environmentId);
   const targets = useEnvironmentQuery(
@@ -66,7 +83,13 @@ function PendingHandoffRequest(props: {
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const link = useAtomCommand(peerLinkEnvironment.link, {
+    // The failure cause holds the request, and with it the code; keep it out of the logs.
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two taps can land before a re-render; this guard is synchronous.
@@ -76,7 +99,23 @@ function PendingHandoffRequest(props: {
     scopedThreadKey(props.environmentId, item.threadId),
   );
   const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked ?? item.environmentId);
+  // Machines this client is connected to that the thread's environment has no link to yet.
+  const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
+    (machine) => !options.some((option) => option.environmentId === machine.environmentId),
+  );
+  const pickedLinkable = linkable.find((machine) => machine.environmentId === picked);
+  // This device creates the link's code there, which its session must be allowed to.
+  const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
+  const toLink = mayLink ? pickedLinkable : undefined;
+  const chosen =
+    pickedLinkable === undefined
+      ? handoffRequestTarget(options, picked ?? item.environmentId)
+      : undefined;
+  const move = (environmentId: EnvironmentId) =>
+    start({
+      environmentId: props.environmentId,
+      input: { threadId: item.threadId, environmentId, turnItemId: item.id },
+    });
 
   const answer = async (
     key: "move" | "decline",
@@ -95,6 +134,44 @@ function PendingHandoffRequest(props: {
     setError(failure instanceof Error ? failure.message : gt("The thread could not be moved."));
   };
 
+  /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
+  const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
+    const [url, ...alternateUrls] = machine.urls;
+    if (url === undefined) return "interrupted";
+    const code = await mintPairingCodeOn(machine.environmentId, access);
+    if (Result.isFailure(code)) return code.failure;
+    const linked = await link({
+      environmentId: props.environmentId,
+      input: {
+        url,
+        ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
+        pairingCode: code.success,
+        access,
+        expectedEnvironmentId: machine.environmentId,
+        expectedLabel: machine.label,
+      },
+    });
+    if (linked._tag !== "Failure") return null;
+    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
+  };
+
+  /** Links to a machine this client is connected to, then moves the thread there. */
+  const linkAndMove = async (machine: LinkableMachine) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy("move");
+    setError(null);
+    const failure = await linkTo(machine);
+    inFlight.current = false;
+    setBusy(null);
+    if (failure !== null) {
+      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
+      return;
+    }
+    targets.refresh();
+    await answer("move", () => move(machine.environmentId));
+  };
+
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
@@ -106,7 +183,7 @@ function PendingHandoffRequest(props: {
             ? gt("A message is still waiting to send from this device. Send or discard it first.")
             : targets.data === null
               ? (targets.error ?? gt("Asking linked machines…"))
-              : options.length === 0
+              : options.length === 0 && linkable.length === 0
                 ? gt("This machine has no linked machines.")
                 : gt(
                     "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
@@ -122,7 +199,7 @@ function PendingHandoffRequest(props: {
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </Text>
       ) : null}
-      {options.length > 0 ? (
+      {options.length > 0 || linkable.length > 0 ? (
         <SettingsSection title={gt("Machine")}>
           {options.map((option, index) => (
             <ListChoiceRow
@@ -135,26 +212,64 @@ function PendingHandoffRequest(props: {
               onPress={() => setPicked(option.environmentId)}
             />
           ))}
+          {linkable.map((machine, index) => (
+            <ListChoiceRow
+              key={machine.environmentId}
+              label={machine.label}
+              description={gt("Not linked yet")}
+              selected={pickedLinkable?.environmentId === machine.environmentId}
+              separated={options.length + index > 0}
+              disabled={busy !== null || !canMove}
+              onPress={() => setPicked(machine.environmentId)}
+            />
+          ))}
         </SettingsSection>
       ) : null}
+      {pickedLinkable !== undefined && !mayLink ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {gt(
+            "This device may not create a link on {machine}. Link it from Settings on a device that can.",
+            { machine: pickedLinkable.label },
+          )}
+        </Text>
+      ) : null}
+      {toLink !== undefined ? (
+        <>
+          <Text className="font-sans text-xs text-foreground-muted">
+            {gt(
+              "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
+              { machine: toLink.label },
+            )}
+          </Text>
+          <SettingsSection title={gt("What agents here may do there")}>
+            {LINK_ACCESS_CHOICES.map((choice, index) => (
+              <ListChoiceRow
+                key={choice.access}
+                label={m(choice.label)}
+                description={m(choice.description)}
+                selected={choice.access === access}
+                separated={index > 0}
+                disabled={busy !== null}
+                onPress={() => setAccess(choice.access)}
+              />
+            ))}
+          </SettingsSection>
+        </>
+      ) : null}
       <Button
-        label={gt("Move")}
+        label={toLink === undefined ? gt("Move") : gt("Link and move")}
         tone="primary"
         fullWidth
         loading={busy === "move"}
-        disabled={busy !== null || outboxWaiting || !canMove || chosen === undefined}
+        disabled={
+          busy !== null ||
+          outboxWaiting ||
+          !canMove ||
+          (chosen === undefined && toLink === undefined)
+        }
         onPress={() => {
-          if (chosen === undefined) return;
-          void answer("move", () =>
-            start({
-              environmentId: props.environmentId,
-              input: {
-                threadId: item.threadId,
-                environmentId: chosen.environmentId,
-                turnItemId: item.id,
-              },
-            }),
-          );
+          if (toLink !== undefined) void linkAndMove(toLink);
+          else if (chosen !== undefined) void answer("move", () => move(chosen.environmentId));
         }}
       />
       <Button
