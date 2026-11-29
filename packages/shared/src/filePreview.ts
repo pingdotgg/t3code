@@ -72,6 +72,8 @@ export function filePreviewKind(
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  // Linux's MIME database assigns .mdx to Sega 32X ROMs; text decoding still rejects binary bytes.
+  if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
@@ -108,7 +110,8 @@ export function filePreviewKind(
   }
   if (
     mime.startsWith("text/") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql))$/.test(
+    (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
+    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|x-shellscript|x-ruby|x-php|x-fishscript|vnd\.dart))$/.test(
       mime,
     )
   )
