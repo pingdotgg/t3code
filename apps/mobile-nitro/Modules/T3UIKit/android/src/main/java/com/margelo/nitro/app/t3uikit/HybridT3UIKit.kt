@@ -9,8 +9,6 @@ import com.margelo.nitro.renderer.HybridViewControllerSpec
 class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun dismiss() = Unit
 
-  override fun hideFlippedScrollEdgeEffects() = Unit
-
   override fun presentSheet(
     content: HybridViewControllerSpec,
     title: String,

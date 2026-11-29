@@ -14,28 +14,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func hideFlippedScrollEdgeEffects() throws {
-    DispatchQueue.main.async {
-      guard #available(iOS 26.0, *) else { return }
-      for scene in UIApplication.shared.connectedScenes {
-        for window in (scene as? UIWindowScene)?.windows ?? [] {
-          Self.hideEdgeEffects(in: window, flipped: false)
-        }
-      }
-    }
-  }
-
-  @available(iOS 26.0, *)
-  private static func hideEdgeEffects(in view: UIView, flipped ancestorFlipped: Bool) {
-    // Nitro may flip a wrapper rather than the scroll view itself, so the flag flows down.
-    let flipped = ancestorFlipped || view.layer.transform.m22 < 0 || view.transform.d < 0
-    if flipped, let scrollView = view as? UIScrollView {
-      scrollView.topEdgeEffect.isHidden = true
-      scrollView.bottomEdgeEffect.isHidden = true
-    }
-    for subview in view.subviews { hideEdgeEffects(in: subview, flipped: flipped) }
-  }
-
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
     filters: [SheetFilter], onSearchTextChanged: any Callback<(String), Void>,

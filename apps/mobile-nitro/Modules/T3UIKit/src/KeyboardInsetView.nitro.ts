@@ -12,4 +12,9 @@ export * from "#nitro/KeyboardInsetView";
 @Android({ language: "kotlin", implementation: { className: "HybridKeyboardInsetView" } })
 export declare class KeyboardInsetView extends View {
   public constructor();
+  /**
+   * Pins the scroll view (a List) to its end like a chat: it opens there, follows new content while
+   * resting there, and shows a scroll-to-latest button once scrolled away.
+   */
+  anchorsToEnd: boolean;
 }

@@ -769,6 +769,16 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
   [self renderIfNeeded];
   if (self.bounds.size.width > 0 && _segmentViews.count > 0) {
     [self layoutSegmentsForWidth:self.bounds.size.width applyFrames:YES];
+    // Text draws only its on-screen part and starts following scrolling when it first works that
+    // out while in a window. Segments built or resized here after window attach (a list cell
+    // filled once already on screen) would otherwise stay blank until something scrolls.
+    if (self.window != nil) {
+      for (UIView *segment in _segmentViews) {
+        if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+          [(EnrichedMarkdownInternalText *)segment updateViewport];
+        }
+      }
+    }
   }
 }
 
@@ -778,6 +788,11 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
   if (self.window == nil) {
     return;
   }
+  [self refreshTextSegments];
+}
+
+- (void)refreshTextSegments
+{
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       [(EnrichedMarkdownInternalText *)segment refreshAfterWindowAttach];

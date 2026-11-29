@@ -11,6 +11,8 @@ class HybridKeyboardInsetView
 private constructor(
   override val nativeState: ViewState,
 ) : HybridKeyboardInsetViewSpec(), NativeView, ViewOperations by nativeState {
+  override var anchorsToEnd: Boolean = false
+
   init {
     nativeState.bind(this)
   }

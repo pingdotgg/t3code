@@ -77,12 +77,6 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Hides iOS 26 scroll edge effects on vertically flipped scroll views in the key window.
-   * A flipped (inverted) list reads as scrolled under the bars, so the effect blurs all of it.
-   */
-  hideFlippedScrollEdgeEffects(): void;
-
-  /**
    * Presents `content` (with a React root already rendered into it) as a page sheet inside a
    * navigation controller: medium and large detents, a close button, a native search field and
    * a filter menu of `filters`; an empty placeholder or filter list leaves that control out.

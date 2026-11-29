@@ -10,12 +10,6 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
-/** See T3UIKit.hideFlippedScrollEdgeEffects; call once a flipped list is on screen. */
-export function hideFlippedScrollEdgeEffects(): void {
-  native ??= new T3UIKit();
-  native.hideFlippedScrollEdgeEffects();
-}
-
 /** A native action sheet; resolves the chosen index, or -1. */
 export function chooseOption(
   title: string,

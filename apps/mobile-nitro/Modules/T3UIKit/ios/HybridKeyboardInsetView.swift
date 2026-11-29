@@ -9,6 +9,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   let layoutNode = LayoutNode()
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
+
+  var anchorsToEnd: Bool = false {
+    didSet { view.anchorsToEnd = anchorsToEnd }
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -21,12 +25,15 @@ final class KeyboardInsetHostView: UIView {
   private weak var insetScrollView: UIScrollView?
   private weak var observedComposer: UIView?
   private var composerObservation: NSKeyValueObservation?
-  /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a
-  /// flipped (newest-first) list is scrolled away from its newest row. Native, so scrolling
-  /// never round-trips through JS.
+  /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a chat
+  /// list is scrolled away from its newest row. Native, so scrolling never round-trips through JS.
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+
+  var anchorsToEnd = false {
+    didSet { applyAnchoring() }
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -39,7 +46,6 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
-    addSubview(headerBlur)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -61,43 +67,11 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  // The header's height changes every frame while it minimizes; the flipped list's far end follows
-  // it here, natively, so no JS re-render runs during the animation.
-  override func safeAreaInsetsDidChange() {
-    super.safeAreaInsetsDidChange()
-    setNeedsLayout()
-  }
-
-  private var appliedHeaderInset: CGFloat = 0
-
-  /// A soft blur under the header for flipped lists, fading out below the bar like the soft scroll
-  /// edge effect UIKit draws for an unflipped list.
-  private let headerBlur: UIVisualEffectView = {
-    let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-    view.isUserInteractionEnabled = false
-    view.isHidden = true
-    let mask = CAGradientLayer()
-    mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-    view.layer.mask = mask
-    return view
-  }()
-
   override func layoutSubviews() {
     super.layoutSubviews()
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== headerBlur }
-    let fade: CGFloat = 24
-    headerBlur.frame = CGRect(x: 0, y: 0, width: bounds.width, height: safeAreaInsets.top + fade)
-    if let mask = headerBlur.layer.mask as? CAGradientLayer {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      mask.frame = headerBlur.bounds
-      let solid = NSNumber(value: Double(safeAreaInsets.top / max(headerBlur.bounds.height, 1)))
-      mask.locations = [0, solid, 1]
-      CATransaction.commit()
-    }
-    bringSubviewToFront(headerBlur)
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
     composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
     observeHeight(of: composer)
@@ -144,6 +118,18 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
+  private func applyAnchoring() {
+    guard let scrollView = insetScrollView else { return }
+    (scrollView as? EndAnchoredList)?.anchorsToEnd = anchorsToEnd
+    if anchorsToEnd, offsetObservation == nil {
+      offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
+        self?.updateScrollToEnd()
+      }
+    } else if !anchorsToEnd {
+      offsetObservation = nil
+    }
+  }
+
   private func applyInset(
     _ total: CGFloat, indicator: CGFloat, searching children: ArraySlice<UIView>
   ) {
@@ -152,64 +138,27 @@ final class KeyboardInsetHostView: UIView {
     {
       insetScrollView = scrollView
       scrollView.keyboardDismissMode = .interactive
-      // UIKit's automatic insets don't know the list is flipped; the screen pads it itself.
-      if isFlipped(scrollView) {
-        scrollView.contentInsetAdjustmentBehavior = .never
-        offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
-          self?.updateScrollToEnd()
-        }
-      }
       appliedInset = 0
       appliedIndicatorInset = 0
-      appliedHeaderInset = 0
+      applyAnchoring()
     }
     guard let scrollView = insetScrollView else { return }
-    if isFlipped(scrollView) {
-      // A flipped list's visual top is its content's bottom edge.
-      let headerDelta = safeAreaInsets.top - appliedHeaderInset
-      if headerDelta != 0 {
-        appliedHeaderInset = safeAreaInsets.top
-        scrollView.contentInset.bottom += headerDelta
-        scrollView.verticalScrollIndicatorInsets.bottom += headerDelta
-      }
-    }
-    // iOS 26's scroll edge effect blurs a flipped list end to end. Hiding it here, on every
-    // layout, covers lists that reach the window after the screen's mount.
-    // iOS 26's scroll edge effects follow the list's own edges, which the flip swaps: the top one
-    // blurred the list end to end and the header never got one. headerBlur stands in for it.
-    if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {
-      scrollView.topEdgeEffect.isHidden = true
-      scrollView.bottomEdgeEffect.isHidden = true
-    }
-    headerBlur.isHidden = !isFlipped(scrollView)
     let delta = total - appliedInset
     let indicatorDelta = indicator - appliedIndicatorInset
     guard delta != 0 || indicatorDelta != 0 else { return }
     appliedInset = total
     appliedIndicatorInset = indicator
-    // A flipped (inverted) list shows its content's top edge at the visual bottom.
-    let flipped = isFlipped(scrollView)
-    var inset = scrollView.contentInset
-    var indicators = scrollView.verticalScrollIndicatorInsets
-    var offset = scrollView.contentOffset
-    if flipped {
-      inset.top += delta
-      indicators.top += indicatorDelta
-      offset.y -= delta
-    } else {
-      inset.bottom += delta
-      indicators.bottom += indicatorDelta
-      offset.y += delta
-    }
-    scrollView.contentInset = inset
-    scrollView.verticalScrollIndicatorInsets = indicators
+    let pinned = (scrollView as? EndAnchoredList)?.isPinnedToEnd ?? false
+    scrollView.contentInset.bottom += delta
+    scrollView.verticalScrollIndicatorInsets.bottom += indicatorDelta
+    // A chat list pinned to its end keeps it in view itself as the inset changes.
+    if pinned { return }
     // Keep the content glued to the keyboard, within the scrollable range.
     let minY = -scrollView.adjustedContentInset.top
     let maxY = max(
       minY,
       scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
-    offset.y = min(max(offset.y, minY), maxY)
-    scrollView.contentOffset = offset
+    scrollView.contentOffset.y = min(max(scrollView.contentOffset.y + delta, minY), maxY)
   }
 
   private static let scrollToEndSize: CGFloat = 40
@@ -235,9 +184,9 @@ final class KeyboardInsetHostView: UIView {
   }
 
   private func updateScrollToEnd() {
-    guard let scrollView = insetScrollView else { return }
-    let distance = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-    let show = distance > KeyboardInsetHostView.scrollToEndThreshold
+    guard anchorsToEnd, let scrollView = insetScrollView else { return }
+    let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+    let show = end - scrollView.contentOffset.y > KeyboardInsetHostView.scrollToEndThreshold
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
     if show { scrollToEnd.isHidden = false }
@@ -249,15 +198,7 @@ final class KeyboardInsetHostView: UIView {
   }
 
   private func scrollToNewest() {
-    guard let scrollView = insetScrollView else { return }
-    scrollView.setContentOffset(
-      CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top), animated: true)
-  }
-
-  private func isFlipped(_ view: UIView) -> Bool {
-    let top = view.convert(CGPoint(x: 0, y: 0), to: self)
-    let below = view.convert(CGPoint(x: 0, y: 1), to: self)
-    return below.y < top.y
+    (insetScrollView as? EndAnchoredList)?.scrollToEnd(animated: true)
   }
 
   private func firstScrollView(in view: UIView) -> UIScrollView? {

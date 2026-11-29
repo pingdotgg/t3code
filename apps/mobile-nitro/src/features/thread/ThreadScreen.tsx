@@ -45,7 +45,6 @@ import {
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
@@ -104,15 +103,8 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
 };
 
-/** Cells are flipped back inside the flipped list, which keeps the newest row at the bottom. */
-function Upright(props: { readonly children: React.ReactNode }) {
-  return <View style={{ scaleY: -1 }}>{props.children}</View>;
-}
-
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
-  <Upright>
-    <TimelineEntry row={item.data} />
-  </Upright>
+  <TimelineEntry row={item.data} />
 );
 
 const sameEntryRow = (
@@ -131,9 +123,7 @@ const renderers = {
     typeof renderEntry
   >),
   history: ({ item }: { readonly item: { readonly data: Rows["history"] } }) => (
-    <Upright>
-      <LoadEarlier {...item.data} />
-    </Upright>
+    <LoadEarlier {...item.data} />
   ),
 } satisfies ListRenderers<Rows>;
 
@@ -311,8 +301,7 @@ export function ThreadScreen() {
         },
       });
     }
-    rows.replaceData(listed.toReversed());
-    hideFlippedScrollEdgeEffects();
+    rows.replaceData(listed);
   }, [
     activeWorkStartedAt,
     expandedGroups,
@@ -347,7 +336,7 @@ export function ThreadScreen() {
   return (
     <TimelineContext.Provider value={actions}>
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           minimization="automatic"
           title={{
@@ -370,16 +359,13 @@ export function ThreadScreen() {
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={60}
-          // Flipped: `top` pads the visual bottom under the composer, `bottom` the nav bar.
+          // UIKit insets the list for the header; KeyboardInset adds the composer's height.
           contentPadding={{
             left: insets.left,
             right: insets.right,
-            // The composer's own height is added natively (KeyboardInset) as the draft grows.
-            top: insets.bottom + 24,
-            // The header's height is added natively (KeyboardInset), as it changes while minimizing.
-            bottom: 8,
+            top: 8,
+            bottom: insets.bottom + 24,
           }}
-          style={{ scaleY: -1 }}
           layout={{ flex: 1 }}
         />
         <Composer
