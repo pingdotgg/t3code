@@ -403,7 +403,7 @@ export const OpenCodeDriver: ProviderDriver<
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
+      v2: yield* OpenCode2AdapterV2.make(instanceId, effectiveConfig.modelAliases).pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
       ),
     });
@@ -556,7 +556,7 @@ export const OpenCodeDriver: ProviderDriver<
       yield* makeOpenCodeTextGeneration(effectiveConfig).pipe(
         Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       ),
-      yield* OpenCode2TextGeneration.make().pipe(
+      yield* OpenCode2TextGeneration.make(effectiveConfig.modelAliases).pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
       ),
     );
@@ -586,6 +586,9 @@ export const OpenCodeDriver: ProviderDriver<
       const legacy = yield* legacyUsageLimits;
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
+      Effect.map((limits) =>
+        OpenCodeRuntime.withAliasedUsageWindows(limits, effectiveConfig.modelAliases),
+      ),
       Effect.timeout("10 seconds"),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) => ({

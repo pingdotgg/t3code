@@ -855,7 +855,14 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
       };
 };
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  modelAliases: Readonly<Record<string, string>> = {},
+) {
+  const nativeSlug = (slug: string) => OpenCodeRuntime.openCodeNativeSlug(modelAliases, slug);
+  const appSlugOf = (slug: string) => OpenCodeRuntime.openCodeAppSlug(modelAliases, slug);
+  const appSlug = (model: { readonly providerID: string; readonly id: string }) =>
+    appSlugOf(`${model.providerID}/${model.id}`);
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -905,9 +912,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
-      contextWindows.get(directoryOf(cwd))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryOf(cwd))?.get(selection.model));
+      contextWindows.get(directoryOf(cwd))?.get(nativeSlug(model));
+    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) => {
+      const model = nativeSlug(selection.model);
+      return modelRef({ ...selection, model }, modelVariants.get(directoryOf(cwd))?.get(model));
+    };
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -2179,7 +2188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (model === undefined) return providerThread;
       const modelSelection: ModelSelection = {
         instanceId,
-        model: `${model.providerID}/${model.id}`,
+        model: appSlug(model),
         options: model.variant === undefined ? [] : [{ id: "variant", value: model.variant }],
       };
       if (
@@ -2212,7 +2221,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeThreadId: childId,
         providerInstanceId: instanceId,
       });
-      if (info?.model !== undefined) call.model = `${info.model.providerID}/${info.model.id}`;
+      if (info?.model !== undefined) call.model = appSlug(info.model);
       call.title = call.title ?? info?.title ?? null;
       const parentThread = call.turn.input.appThread;
       const appThread = makeSubagentChildThread({
@@ -2960,7 +2969,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             call.prompt = stringField(input, "prompt") ?? call.prompt;
             call.title = stringField(input, "description") ?? call.title;
             call.agent = stringField(input, "agent");
-            call.model = stringField(input, "model") ?? call.model;
+            const toolModel = stringField(input, "model");
+            call.model = toolModel === undefined ? call.model : appSlugOf(toolModel);
             call.background = input["background"] === true;
             return yield* emitSubagent(call);
           }
@@ -3073,7 +3083,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "failed");
         case "session.step.started":
           turn.startedSteps += 1;
-          turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
+          turn.models.add(appSlug(event.data.model));
           return;
         case "session.step.ended":
         case "session.step.failed": {

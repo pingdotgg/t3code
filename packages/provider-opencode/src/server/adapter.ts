@@ -1049,6 +1049,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
+  const appToolModel = (part: ToolPart) => {
+    const model = toolModel(part);
+    return model === null
+      ? null
+      : OpenCodeRuntime.openCodeAppSlug(options.settings.modelAliases, model);
+  };
+  const parseModel = (slug: string) =>
+    OpenCodeRuntime.parseOpenCodeModelSlug(
+      OpenCodeRuntime.openCodeNativeSlug(options.settings.modelAliases, slug),
+    );
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
@@ -1314,7 +1324,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                         },
                   ...openCodeContextUsage(
                     turn.usage.lastStep,
-                    variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
+                    variantCache.get(
+                      OpenCodeRuntime.openCodeNativeSlug(
+                        options.settings.modelAliases,
+                        turn.modelSelection.model.trim(),
+                      ),
+                    )?.contextWindow,
                     completedAt,
                   ),
                 }),
@@ -1502,7 +1517,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             };
             subagentsByNativeItemId.set(part.id, context);
           }
-          context.model = toolModel(part) ?? context.model;
+          context.model = appToolModel(part) ?? context.model;
           const childSessionId = taskSessionId(part);
           if (childSessionId !== null && context.childSessionId === null) {
             context.childSessionId = childSessionId;
@@ -2304,7 +2319,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 }
               }
               // Prompts read the catalog only for variants; a completed turn needs its context window.
-              const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(turn.modelSelection.model);
+              const parsedModel = parseModel(turn.modelSelection.model);
               if (status === "completed" && turn.usage.lastStep !== null && parsedModel !== null) {
                 yield* restore(
                   OpenCodeRuntime.readOpenCodeCatalogModel(
@@ -3780,9 +3795,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               const continuation =
                 turnInput.message.createdBy === "agent" &&
                 turnInput.message.creationSource === "provider";
-              const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(
-                turnInput.modelSelection.model,
-              );
+              const parsedModel = parseModel(turnInput.modelSelection.model);
               if (parsedModel === null) {
                 return yield* protocolError(
                   `OpenCode model '${turnInput.modelSelection.model}' must use provider/model format`,
@@ -4070,7 +4083,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode turn ${steerInput.providerTurnId} is not active`,
                 );
               }
-              const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(turn.modelSelection.model);
+              const parsedModel = parseModel(turn.modelSelection.model);
               if (parsedModel === null) {
                 return yield* protocolError(
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
