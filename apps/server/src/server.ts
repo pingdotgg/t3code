@@ -37,8 +37,6 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -112,6 +110,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
+import * as RetiredInference from "./retiredInference.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -848,23 +847,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const { stateDir } = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const retiredInferenceDir = path.join(stateDir, "inference-proxy");
-      if (!(yield* fs.exists(retiredInferenceDir))) return;
-      yield* fs.remove(retiredInferenceDir, { recursive: true, force: true });
-      yield* Effect.logInfo("Removed the retired inference proxy directory.", {
-        path: retiredInferenceDir,
-      });
-    }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not remove the retired inference proxy directory.", { cause }),
-      ),
-    ),
-  ),
+  Layer.effectDiscard(RetiredInference.retire),
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
