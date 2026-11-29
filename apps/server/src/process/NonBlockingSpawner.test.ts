@@ -142,6 +142,71 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("starts a healthy command when a slot frees after cancellation", () =>
+    Effect.gen(function* () {
+      const first = Promise.withResolvers<void>();
+      const second = Promise.withResolvers<void>();
+      const canceled = Promise.withResolvers<void>();
+      const firstStarted = Promise.withResolvers<void>();
+      const secondStarted = Promise.withResolvers<void>();
+      const canceledStarted = Promise.withResolvers<void>();
+      using _access = vi.spyOn(NodeFSP, "access").mockImplementation(async (path) => {
+        switch (path) {
+          case "/t3code-hung/first/tool":
+            firstStarted.resolve();
+            return first.promise;
+          case "/t3code-hung/second/tool":
+            secondStarted.resolve();
+            return second.promise;
+          case "/t3code-hung/canceled/tool":
+            canceledStarted.resolve();
+            return canceled.promise;
+        }
+      });
+
+      const run = (command: string, args: ReadonlyArray<string> = []) =>
+        outcome(ChildProcess.make(command, args));
+      const begin = (command: string) =>
+        run(command).pipe(Effect.forkChild({ startImmediately: true }));
+      const a = yield* begin("/t3code-hung/first/tool");
+      const b = yield* begin("/t3code-hung/second/tool");
+      yield* Effect.promise(() => Promise.all([firstStarted.promise, secondStarted.promise]));
+      const queued = yield* begin("/t3code-hung/canceled/tool");
+      // Let the directory promise hand off to the full global queue before canceling.
+      yield* Effect.promise(() => Promise.resolve());
+      yield* Fiber.interrupt(queued);
+
+      const result = yield* Effect.gen(function* () {
+        const healthy = yield* run("/bin/echo", ["ready"]).pipe(
+          Effect.timeoutOrElse({
+            duration: "1 second",
+            orElse: () => Effect.succeed({ error: "healthy command timed out" }),
+          }),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        first.resolve();
+        return yield* Fiber.join(healthy).pipe(
+          Effect.raceFirst(
+            Effect.promise(() => canceledStarted.promise).pipe(
+              Effect.as({ error: "healthy command timed out" }),
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Fiber.interrupt(a);
+            yield* Fiber.interrupt(b);
+            first.resolve();
+            second.resolve();
+            canceled.resolve();
+          }),
+        ),
+      );
+      expect(result).toEqual({ output: "ready\n" });
+    }).pipe(Effect.provide(wrapped)),
+  );
+
   it.live("checks at most two paths at once, however many directories hang", () =>
     Effect.gen(function* () {
       const allArrived = yield* Deferred.make<void>();
