@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type PullRequestDetail,
+  PullRequestDiffResult,
   PullRequestListResult,
   PullRequestOperationError,
   resolvePullRequestAuthorFilter,
@@ -85,6 +86,23 @@ describe("PullRequestListResult", () => {
     const decoded = Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(LIST_RESULT));
 
     expect(decoded).toStrictEqual(LIST_RESULT);
+  });
+});
+
+describe("PullRequestDiffResult", () => {
+  it("keeps omitted file names that differ only by a trailing space", () => {
+    const codec = Schema.toCodecJson(PullRequestDiffResult);
+    const result = {
+      patch: "",
+      truncated: true,
+      nextCursor: null,
+      omittedFileStats: [
+        { path: "report.txt", additions: 1, deletions: 0 },
+        { path: "report.txt ", additions: 2, deletions: 0 },
+      ],
+    };
+
+    expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(result))).toStrictEqual(result);
   });
 });
 
