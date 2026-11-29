@@ -116,6 +116,9 @@ function applySnooze(
     ? thread
     : {
         ...thread,
+        ...(thread.settledOverride === "settled"
+          ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
+          : {}),
         snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
         snoozedAt: now,
       };

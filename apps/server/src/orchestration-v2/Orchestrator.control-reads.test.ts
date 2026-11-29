@@ -2595,7 +2595,6 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
       creationSource: "web",
     });
     const now = yield* DateTime.now;
-    const settledAt = DateTime.add(now, { seconds: 1 });
     const snoozedUntil = DateTime.add(now, { hours: 1 });
     for (const round of [1, 2]) {
       yield* orchestrator.dispatch({
@@ -2611,9 +2610,10 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
       yield* TestClock.adjust("1 second");
       const commandId = CommandId.make(`settle-snoozed-${round}`);
       yield* orchestrator.dispatch({ type: "thread.settle", commandId, threadId });
+      // Snoozing a settled thread un-settles it, so each round settles afresh.
       const expected = {
         settledOverride: "settled",
-        settledAt,
+        settledAt: yield* DateTime.now,
         snoozedUntil: null,
         snoozedAt: null,
         updatedAt: yield* DateTime.now,
@@ -2709,8 +2709,9 @@ it.effect("snoozing a settled thread brings it back to Active when it wakes", ()
       type: "thread.unsnooze",
       commandId: CommandId.make("wake-settled"),
       threadId,
+      reason: "user",
     });
-    const woken = yield* projections.getThreadShell(threadId);
+    const woken = yield* projections.getThread(threadId);
     assert.notEqual(woken.settledOverride, "settled");
     assert.isNull(woken.settledAt);
     assert.deepEqual(woken.lastSnoozeWakeAt, yield* DateTime.now);
