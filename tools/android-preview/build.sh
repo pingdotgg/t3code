@@ -51,7 +51,12 @@ node -v
 
 [ -f .env ] || cp .env.example .env
 PNPM_PREFIX="$HOME/fleet/tools/pnpm12"
-[ -x "$PNPM_PREFIX/bin/pnpm" ] || npm i -g --prefix "$PNPM_PREFIX" pnpm@12.14.0
+# pnpm's install script swaps its sh fallback for the native binary; the fleet user's npm skips
+# scripts (fleet#161), and the fallback is on every job's PATH, where vp cannot run it (#184).
+if [ "$(head -c 4 "$PNPM_PREFIX/lib/node_modules/pnpm/pnpm" 2>/dev/null)" != $'\x7fELF' ]; then
+  rm -rf "$PNPM_PREFIX"
+  npm i -g --ignore-scripts=false --allow-scripts=pnpm --prefix "$PNPM_PREFIX" pnpm@12.14.0
+fi
 export PATH="$PNPM_PREFIX/bin:$PATH"
 pnpm install --frozen-lockfile --config.engine-strict=false
 
