@@ -7,7 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_PROVIDER_FAMILY_ENV,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   CODEY_TASK_LIST_ENV,
@@ -36,8 +40,12 @@ type InputHook = (
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
-  taskList?: { source: string; enabled: boolean },
+  options: {
+    environment?: Record<string, string>;
+    taskList?: { source: string; enabled: boolean };
+  } = {},
 ) {
+  const { environment, taskList } = options;
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
@@ -50,6 +58,7 @@ async function loadHooks(
       env: {
         T3_PI_RUNTIME_MODE: taskList ? "approval-required" : undefined,
         [CODEY_TASK_LIST_ENV]: taskList?.enabled ? "1" : undefined,
+        ...environment,
       },
       argv,
     },
@@ -74,7 +83,7 @@ it.each([
 ])(
   "only attests the Codey builtin and skips its read-only approval ($source, enabled=$enabled)",
   async (fixture) => {
-    const hooks = await loadHooks([], [], fixture);
+    const hooks = await loadHooks([], [], { taskList: fixture });
     const call = hooks.get("tool_call") as (
       event: { toolName: string; input: unknown },
       context: { ui: { confirm: () => Promise<boolean> } },
@@ -175,6 +184,34 @@ describe("Pi project trust", () => {
     assert.equal(sent.length, notices * 2);
     for (const message of sent)
       assert.include(message, "for /repo because the folder is not trusted");
+  });
+
+  it("uses the Codey name, data directory and Y3 guidance for Codey only", async () => {
+    const run = async (environment: Record<string, string>) => {
+      const messages: string[] = [];
+      const handlers = await loadHooks([], ["node", "launcher"], { environment });
+      const hook = handlers.get("before_agent_start") as (event: unknown, ctx: unknown) => unknown;
+      await hook(
+        {},
+        {
+          cwd: "/example/worktree",
+          isProjectTrusted: () => false,
+          ui: { notify: (message: string) => messages.push(message) },
+        },
+      );
+      assert.lengthOf(messages, 1);
+      return messages[0]!;
+    };
+    const codey = await run({ [T3_PI_PROVIDER_FAMILY_ENV]: "codey" });
+    assert.include(codey, "Codey did not load project settings");
+    assert.include(codey, "~/.codey/agent");
+    assert.include(codey, "CODEY_CODING_AGENT_DIR");
+    assert.include(codey, "Y3 Code");
+    assert.notMatch(codey, /\bPi\b|PI_CODING_AGENT_DIR|T3 Code|--approve/);
+    const pi = await run({});
+    assert.include(pi, "Pi did not load project settings");
+    assert.include(pi, "PI_CODING_AGENT_DIR");
+    assert.include(pi, "T3 Code");
   });
 });
 
