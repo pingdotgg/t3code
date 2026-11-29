@@ -26,4 +26,11 @@ describe("splitForMiddleTruncate", () => {
   it("respects an explicit tail length", () => {
     expect(splitForMiddleTruncate("t3/clone-repo-to-other-machine", 6)?.tail).toBe("achine");
   });
+
+  it("keeps combining marks with their base letter", () => {
+    expect(splitForMiddleTruncate("t3/abcdefghijklmnopqrstuvwxye\u0301abcdefghi")?.tail).toBe(
+      "e\u0301abcdefghi",
+    );
+    expect(splitForMiddleTruncate("t3/परीक्षणशाखानयापेजबदलावक")?.tail).toBe("यापेजबदलावक");
+  });
 });
