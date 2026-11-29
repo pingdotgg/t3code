@@ -14,23 +14,6 @@ export interface ThreadTitleSeedInput {
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
 }
 
-const MAX_TITLE_SEED_LENGTH = 50;
-// Hermes lacks Intl.Segmenter. Match pictographs joined with ZWJ, including their modifiers.
-const JOINED_EMOJI =
-  /\p{Extended_Pictographic}[\p{M}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{M}\p{Emoji_Modifier}]*)+/gu;
-
-function truncateTitleSeed(value: string): string {
-  const trimmed = value.trim();
-  for (const match of trimmed.matchAll(JOINED_EMOJI)) {
-    const start = Array.from(trimmed.slice(0, match.index)).length;
-    if (start >= MAX_TITLE_SEED_LENGTH) break;
-    if (start + Array.from(match[0]).length > MAX_TITLE_SEED_LENGTH) {
-      return truncate(trimmed, start);
-    }
-  }
-  return truncate(trimmed, MAX_TITLE_SEED_LENGTH);
-}
-
 function normalizeTitleSeed(value: string): string {
   // Mentioned macOS paths can be NFD; titles show them composed.
   return assistantCitationsToPlainText(value).trim().replace(/\s+/gu, " ").normalize("NFC");
@@ -74,7 +57,7 @@ export function deriveThreadTitleSeed(
 ): string {
   const text = threadTitleTextFromPrompt(input.text, resolve);
   if (text.length > 0) {
-    return truncateTitleSeed(text);
+    return truncate(text);
   }
 
   const images = input.attachments.filter((attachment) => attachment.type === "image");
@@ -84,13 +67,13 @@ export function deriveThreadTitleSeed(
 
   const attachmentName = normalizeTitleSeed(input.attachments[0]?.name ?? "");
   if (attachmentName.length > 0) {
-    return truncateTitleSeed(resolve(msg("File: {name}", { name: attachmentName })));
+    return truncate(resolve(msg("File: {name}", { name: attachmentName })));
   }
 
   for (const label of input.fallbackLabels ?? []) {
     const normalized = normalizeTitleSeed(label ?? "");
     if (normalized.length > 0) {
-      return truncateTitleSeed(normalized);
+      return truncate(normalized);
     }
   }
 
