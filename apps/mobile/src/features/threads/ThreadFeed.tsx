@@ -1520,7 +1520,7 @@ function AssistantMarkdownBlocks(props: {
           />
         );
       }
-      if (segment.markdown.trim().length === 0) return null;
+      if (renderCodexInlineDirectivesAsMarkdown(segment.markdown).trim().length === 0) return null;
       return (
         <SelectableMarkdownText
           key={`markdown:${offset}`}

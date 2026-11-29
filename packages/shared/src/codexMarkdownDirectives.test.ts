@@ -220,8 +220,7 @@ describe("browser-complete directive", () => {
   it("drops the standalone marker but keeps inline and fenced text", () => {
     const markdown = `Done.\n\n${BROWSER_COMPLETE}\n\nAfter.`;
     expect(splitCodexArtifactTemplateMarkdown(markdown)).toEqual([
-      { kind: "markdown", markdown: "Done.\n\n", sourceOffset: 0 },
-      { kind: "markdown", markdown: "\n\nAfter.", sourceOffset: 7 + BROWSER_COMPLETE.length },
+      { kind: "markdown", markdown, sourceOffset: 0 },
     ]);
     expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe("Done.\n\n\n\nAfter.");
     expect(renderCodexDirectivesForCopy(markdown)).toBe("Done.\n\n\n\nAfter.");

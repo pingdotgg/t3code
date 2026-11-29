@@ -304,7 +304,6 @@ interface DirectiveMatch {
   readonly end: number;
   readonly markdown?: string;
   readonly template?: CodexArtifactTemplate;
-  readonly hidden?: true;
   readonly labelRange?: readonly [start: number, end: number];
 }
 
@@ -317,7 +316,7 @@ function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[
       return;
     }
     if (node.data?.codexHidden) {
-      matches.push({ start, end, markdown: "", hidden: true });
+      matches.push({ start, end, markdown: "" });
       return;
     }
     if (node.data?.codexArtifactTemplate !== undefined) {
@@ -384,25 +383,25 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
 export function splitCodexArtifactTemplateMarkdown(
   markdown: string,
 ): ReadonlyArray<CodexArtifactTemplateMarkdownSegment> {
-  if (
-    !markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`) &&
-    !markdown.includes(`::${CODEX_BROWSER_COMPLETE_NAME}`)
-  ) {
+  if (!markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`)) {
     return [{ kind: "markdown", markdown, sourceOffset: 0 }];
   }
 
   const matches: DirectiveMatch[] = [];
   collectDirectiveMatches(parseCodexMarkdown(markdown), matches);
-  const cuts = matches
-    .filter((match) => match.template !== undefined || match.hidden)
+  const templates = matches
+    .filter(
+      (match): match is DirectiveMatch & { readonly template: CodexArtifactTemplate } =>
+        match.template !== undefined,
+    )
     .sort((left, right) => left.start - right.start);
-  if (cuts.length === 0) {
+  if (templates.length === 0) {
     return [{ kind: "markdown", markdown, sourceOffset: 0 }];
   }
 
   const segments: CodexArtifactTemplateMarkdownSegment[] = [];
   let cursor = 0;
-  for (const match of cuts) {
+  for (const match of templates) {
     if (match.start > cursor) {
       segments.push({
         kind: "markdown",
@@ -410,13 +409,11 @@ export function splitCodexArtifactTemplateMarkdown(
         sourceOffset: cursor,
       });
     }
-    if (match.template !== undefined) {
-      segments.push({
-        kind: "artifact-template",
-        sourceOffset: match.start,
-        template: match.template,
-      });
-    }
+    segments.push({
+      kind: "artifact-template",
+      sourceOffset: match.start,
+      template: match.template,
+    });
     cursor = match.end;
   }
   if (cursor < markdown.length) {
