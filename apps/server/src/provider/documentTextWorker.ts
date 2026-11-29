@@ -1534,6 +1534,7 @@ function* rtfParts(
   let fallback = 0;
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
+  const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
   let footnoteDepth: number | undefined;
   for (let i = 0; i < source.length; i++) {
     const char = source[i]!;
@@ -1665,7 +1666,8 @@ function* rtfParts(
         else {
           yield* flushBytes();
           // Shape instructions are an optional destination, but a text box keeps its text there.
-          if (rest[0] === "*" && !/^\*[\r\n]*\\shpinst(?![a-z])/i.test(rest)) state.skip = true;
+          shapeInstructions.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source)) state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
@@ -1821,7 +1823,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           yield extension === ".ods"
-            ? `\n\n## Sheet: ${part.attrs.name ?? "Untitled"}\n`
+            ? `\n\n## Sheet: ${part.attrs.name?.trim() ? part.attrs.name : "Untitled"}\n`
             : `\n\n## Slide ${++index}\n`;
           if (extension === ".ods") {
             yield* table(part);
@@ -2044,7 +2046,12 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let midLine = false;
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
-  let endsWithWord = false;
+  let endsAtDescriptionBoundary = false;
+  // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
+  const descriptionBoundaryEnd =
+    extension === ".epub"
+      ? /[\p{L}\p{M}\p{N}_]$/u
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…]['"]?$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
@@ -2144,7 +2151,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       // Pending cell whitespace has already used its share of the output budget.
       if (
         (isImageDescription || afterImageDescription) &&
-        endsWithWord &&
+        endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space) &&
         /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
       )
@@ -2176,7 +2183,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsWithWord = /[\p{L}\p{M}\p{N}_]$/u.test(value.slice(Math.max(0, end - 2), end));
+          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
+            value.slice(Math.max(0, end - 3), end),
+          );
           afterImageDescription = isImageDescription;
         }
       }
