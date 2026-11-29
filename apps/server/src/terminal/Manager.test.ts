@@ -3280,6 +3280,47 @@ it.layer(
       }
     }),
   );
+  it.effect("retains the first output from a replacement shell while the old output finishes", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const oldOutputStarted = yield* Deferred.make<void>();
+      const releaseOldOutput = yield* Deferred.make<void>();
+      const replacementOutputPublished = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(releaseOldOutput, undefined));
+      const unsubscribe = yield* manager.subscribe((event) =>
+        Effect.gen(function* () {
+          if (event.type === "output" && event.data === "old shell output\n") {
+            yield* Deferred.succeed(oldOutputStarted, undefined);
+            yield* Deferred.await(releaseOldOutput);
+          } else if (event.type === "started" && ptyAdapter.processes.length === 2) {
+            ptyAdapter.processes[1]!.emitData("replacement prompt\n");
+            yield* Deferred.succeed(releaseOldOutput, undefined);
+          } else if (event.type === "output" && event.data === "later output\n") {
+            yield* Deferred.succeed(replacementOutputPublished, undefined);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(input);
+      ptyAdapter.processes[0]!.emitData("old shell output\n");
+      yield* Deferred.await(oldOutputStarted);
+
+      yield* manager.open({ ...input, env: { SESSION_CONTEXT: "replacement" } });
+      ptyAdapter.processes[1]!.emitData("later output\n");
+      yield* Deferred.await(replacementOutputPublished);
+
+      const history: string[] = [];
+      const stop = yield* manager.resyncStream(input, (event) =>
+        Effect.sync(() => {
+          if (event.type === "snapshot") history.push(event.snapshot.history);
+        }),
+      );
+      stop();
+      expect(history.join("")).toBe("replacement prompt\nlater output\n");
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
