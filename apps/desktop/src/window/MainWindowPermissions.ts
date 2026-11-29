@@ -37,12 +37,12 @@ export function isMainWindowPermissionAllowed(
   return permission === "media"
     ? isAppUrl(origin, appUrl) &&
         (media?.platform !== "darwin" || media.microphoneStatus() !== "not-determined")
-    : permission !== "deprecated-sync-clipboard-read";
+    : permission !== "deprecated-sync-clipboard-read" && permission !== "openExternal";
 }
 
 /**
- * Installs the main window session's permission handlers. Only `media` is
- * decided here. Synchronous clipboard reads keep Electron's default denial.
+ * The main window routes external links through ElectronShell. Synchronous
+ * clipboard reads keep Electron's default denial.
  */
 export function installMainWindowPermissionHandlers(
   session: Electron.Session,
