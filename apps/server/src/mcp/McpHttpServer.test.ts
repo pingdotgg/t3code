@@ -2894,6 +2894,7 @@ it.effect("lists and runs Bot tools only for a Bot thread, deferred or not", () 
         "t3_bot_note_search",
         "t3_bot_note_write",
         "t3_bot_preferences_append",
+        "t3_bot_tool_switch",
         "t3_bot_watch_add",
         "t3_bot_watch_remove",
       ];

@@ -106,6 +106,12 @@ export const layer = McpToolAccess.toLayer(BotToolkit, {
       return { saved: true };
     }),
   ),
+  t3_bot_tool_switch: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { bots, threadId } = yield* callerBot;
+      return yield* bots.switchTool({ threadId, ...input }).pipe(Effect.mapError(botFailure));
+    }),
+  ),
   t3_bot_watch_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { bots, threadId } = yield* callerBot;

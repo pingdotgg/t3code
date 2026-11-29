@@ -159,6 +159,30 @@ const AvatarSet = Tool.make("t3_bot_avatar_set", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromNonBots);
 
+const ToolSwitch = Tool.make("t3_bot_tool_switch", {
+  ...shared,
+  description:
+    "Switch an MCP server or skill on or off for yourself only. Workers you start afterwards copy it. During your turn it takes effect once the turn ends.",
+  parameters: Schema.Struct({
+    kind: Schema.Literals(["mcpServers", "skills"]),
+    name: TrimmedNonEmptyString.annotate({
+      description: "As t3_mcp_servers_read or the skill list names it.",
+    }),
+    on: Schema.Boolean,
+  }),
+  success: Schema.Struct({
+    applied: Schema.Boolean.annotate({
+      description: "False: it waits for your turn to end.",
+    }),
+  }),
+})
+  .annotate(Tool.Title, "Switch one of your tools")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromNonBots);
+
 const WatchAdd = Tool.make("t3_bot_watch_add", {
   ...shared,
   description:
@@ -194,6 +218,7 @@ export const BotToolkit = Toolkit.make(
   NoteSearch,
   PreferencesAppend,
   AvatarSet,
+  ToolSwitch,
   WatchAdd,
   WatchRemove,
 );

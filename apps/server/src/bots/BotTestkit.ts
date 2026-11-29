@@ -10,6 +10,7 @@ import {
   type RunId,
   type ThreadBotConfig,
   ThreadId,
+  type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,6 +48,7 @@ export interface FakeThread {
   settledOverride: "settled" | null;
   archivedAt: string | null;
   deletedAt: null;
+  toolOverrides?: ThreadToolOverrides;
 }
 
 export interface LaunchedThread {
@@ -107,13 +109,20 @@ export const makeOrchestration = () => {
           : Effect.succeed({ thread, runs: [], attempts: [] } as never);
       },
       dispatch: (command) =>
-        Effect.sync(() => {
-          dispatched.push(command as never);
-          if (command.type === "thread.metadata.update" && command.groupedUnderThreadId) {
-            threads.get(command.threadId)!.groupedUnderThreadId = command.groupedUnderThreadId;
-          }
-          return { sequence: dispatched.length, storedEvents: [] };
-        }),
+        // Like the orchestrator: tools are fixed while the thread works.
+        command.type === "thread.tool-overrides.set" &&
+        threads.get(command.threadId)?.activeRunId != null
+          ? Effect.fail({ _tag: "busy" } as never)
+          : Effect.sync(() => {
+              dispatched.push(command as never);
+              if (command.type === "thread.tool-overrides.set") {
+                threads.get(command.threadId)!.toolOverrides = command.toolOverrides;
+              }
+              if (command.type === "thread.metadata.update" && command.groupedUnderThreadId) {
+                threads.get(command.threadId)!.groupedUnderThreadId = command.groupedUnderThreadId;
+              }
+              return { sequence: dispatched.length, storedEvents: [] };
+            }),
       sendToThread: (input) =>
         Effect.sync(() => {
           sent.push({ threadId: input.threadId, commandId: input.commandId, text: input.text });

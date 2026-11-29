@@ -266,3 +266,28 @@ it.effect("creates a Bot outside any project, from instructions or with a greeti
     ]);
   }).pipe(provideBots(orchestration));
 });
+
+it.effect("holds a Bot's own tool switch until its turn ends", () => {
+  const orchestration = makeOrchestration();
+  const botThread = orchestration.addThread("bot", {
+    botConfig: bot,
+    activeRunId: RunId.make("run:turn"),
+  });
+  return Effect.gen(function* () {
+    const bots = yield* BotService.BotService;
+    const on = { threadId: botThread.id, kind: "mcpServers", name: "docs", on: true } as const;
+    assert.deepStrictEqual(yield* bots.switchTool(on), { applied: false });
+    assert.isUndefined(botThread.toolOverrides);
+
+    botThread.activeRunId = null;
+    yield* bots.handleMilestone(milestone("turn", { threadId: "bot" }));
+    assert.deepStrictEqual(botThread.toolOverrides, { mcpServers: { docs: true } });
+
+    // Only a Bot switches its tools this way.
+    orchestration.addThread("plain");
+    const refused = yield* Effect.flip(
+      bots.switchTool({ ...on, threadId: ThreadId.make("plain") }),
+    );
+    assert.strictEqual(refused.reason, "not_a_bot");
+  }).pipe(provideBots(orchestration));
+});

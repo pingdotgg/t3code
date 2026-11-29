@@ -21,7 +21,9 @@ import {
   type OrchestrationV2Notification,
   type RunId,
   ThreadId,
+  type ThreadToolOverrides,
 } from "@t3tools/contracts";
+import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
@@ -56,6 +58,18 @@ export interface BotWake {
   readonly notification: OrchestrationV2Notification;
   /** Watches that end with this wake. */
   readonly ends: ReadonlyArray<BotWatchTarget>;
+}
+
+function dropFirst<K, V>(
+  all: ReadonlyMap<K, ReadonlyArray<V>>,
+  key: K,
+  count: number,
+): ReadonlyMap<K, ReadonlyArray<V>> {
+  const next = new Map(all);
+  const rest = (all.get(key) ?? []).slice(count);
+  if (rest.length === 0) next.delete(key);
+  else next.set(key, rest);
+  return next;
 }
 
 export class BotService extends Context.Service<
@@ -102,6 +116,16 @@ export class BotService extends Context.Service<
       readonly threadId: ThreadId;
       readonly avatar: BotAvatarChoice;
     }) => Effect.Effect<void, BotError>;
+    /**
+     * Switches one of the Bot's own servers or skills. Tools are fixed while the Bot works, so a
+     * switch made during its turn waits for the turn to end.
+     */
+    readonly switchTool: (input: {
+      readonly threadId: ThreadId;
+      readonly kind: keyof ThreadToolOverrides;
+      readonly name: string;
+      readonly on: boolean;
+    }) => Effect.Effect<{ readonly applied: boolean }, BotError>;
     readonly watches: (botThreadId: ThreadId) => Effect.Effect<ReadonlyArray<BotWatch>>;
     /** The user's other live Bots on this server. */
     readonly otherBots: (
@@ -622,6 +646,68 @@ const make = Effect.gen(function* () {
     },
   );
 
+  type ToolSwitch = {
+    readonly kind: keyof ThreadToolOverrides;
+    readonly name: string;
+    readonly on: boolean;
+  };
+  // In memory: a restart ends the turn they wait on, and the Bot can switch again.
+  const pendingToolSwitches = yield* Ref.make<ReadonlyMap<ThreadId, ReadonlyArray<ToolSwitch>>>(
+    new Map(),
+  );
+
+  const applyToolSwitches = Effect.fn("BotService.applyToolSwitches")(function* (
+    threadId: ThreadId,
+  ) {
+    const pending = (yield* Ref.get(pendingToolSwitches)).get(threadId) ?? [];
+    if (pending.length === 0) return true;
+    const thread = yield* projectionStore
+      .findThread(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (thread === null || thread.deletedAt !== null) {
+      yield* Ref.update(pendingToolSwitches, (all) => dropFirst(all, threadId, pending.length));
+      return false;
+    }
+    // Kept explicit even where settings agree, so a later settings change cannot undo the Bot's choice.
+    const toolOverrides = pending.reduce<ThreadToolOverrides>(
+      (overrides, change) =>
+        withThreadToolOverride(overrides, change.kind, change.name, change.on, !change.on),
+      thread.toolOverrides ?? {},
+    );
+    const id = yield* newId;
+    const applied = yield* threads
+      .dispatch({
+        type: "thread.tool-overrides.set",
+        commandId: CommandId.make(`bot-tools:${id}`),
+        threadId,
+        toolOverrides,
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    // Only what this call applied: a switch made meanwhile waits for the next try.
+    if (applied)
+      yield* Ref.update(pendingToolSwitches, (all) => dropFirst(all, threadId, pending.length));
+    return applied;
+  });
+
+  const switchTool: BotService["Service"]["switchTool"] = Effect.fn("BotService.switchTool")(
+    function* (input) {
+      if (!(yield* isBot(input.threadId)))
+        return yield* new BotError({ threadId: input.threadId, reason: "not_a_bot" });
+      yield* Ref.update(pendingToolSwitches, (all) => {
+        const next = new Map(all);
+        next.set(input.threadId, [
+          ...(all.get(input.threadId) ?? []),
+          { kind: input.kind, name: input.name, on: input.on },
+        ]);
+        return next;
+      });
+      return { applied: yield* applyToolSwitches(input.threadId) };
+    },
+  );
+
   const moveWorkers: BotService["Service"]["moveWorkers"] = Effect.fn("BotService.moveWorkers")(
     function* (from, to) {
       const workers = yield* projectionStore
@@ -729,6 +815,7 @@ const make = Effect.gen(function* () {
         yield* noteMessaged(thread.id, event.runId, event.occurredAt).pipe(
           Effect.ignoreCause({ log: true }),
         );
+        yield* applyToolSwitches(thread.id).pipe(Effect.ignoreCause({ log: true }));
       }
       const leaderId = thread?.groupedUnderThreadId;
       if (leaderId != null) ends.set(leaderId, []);
@@ -880,6 +967,7 @@ const make = Effect.gen(function* () {
     writePreferences,
     appendPreference,
     setAvatar,
+    switchTool,
     otherBots,
     readNote,
     writeNote,

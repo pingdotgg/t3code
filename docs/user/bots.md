@@ -27,8 +27,9 @@ workers stay out of the thread list.
   worker and tells you only what matters. The Bot's panel lists its routines, where you can pause,
   run or delete them.
 - The Bot's panel lists the MCP servers and skills it can use. Switch one off there and the Bot
-  goes without it, and so do the workers it starts afterwards. Servers come from your settings; see
-  [MCP servers and skills](./tools.md).
+  goes without it, and so do the workers it starts afterwards. Ask the Bot to connect a new MCP
+  server and it adds the server for itself and its workers only; no other agent gets it. It asks for
+  any key in a private card. See [MCP servers and skills](./tools.md).
 - Bots and their workers run in Auto or Full Access, so they can work without stopping for
   approvals.
 - The panel beside a Bot's conversation holds its avatar, instructions and notes, which you can
