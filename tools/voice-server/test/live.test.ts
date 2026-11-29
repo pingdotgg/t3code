@@ -139,3 +139,27 @@ NodeTest.test("audio leaves the disk when a recording ends or goes quiet", async
   await live.purgeIdle();
   NodeAssert.deepEqual(await NodeFSP.readdir(directory), []);
 });
+
+NodeTest.test("a host without whisper keeps the streamed audio but makes no preview", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "voice-live-"));
+  let decoded = 0;
+  const live = new LiveTranscriber({
+    directory,
+    decode: async () => {
+      decoded += 1;
+    },
+    isSilent: async () => false,
+    recognize: null,
+    isBusy: () => false,
+    correct: (text) => text,
+  });
+  await live.reset();
+  const result = await live.append("voice-1", 0, Buffer.from("ab"), "de");
+  await live.pump();
+  NodeAssert.deepEqual([result.accepted, result.received, result.text], [true, 2, ""]);
+  NodeAssert.equal(decoded, 0);
+  NodeAssert.deepEqual(live.recorded("voice-1"), {
+    path: NodePath.join(directory, "voice-1.aac"),
+    received: 2,
+  });
+});
