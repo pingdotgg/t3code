@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { hasCutLines } from "@t3tools/shared/diffCutLines";
 
 import {
   diffFileSection,
@@ -36,6 +37,25 @@ describe("truncateLongDiffLines", () => {
     );
 
     assert.strictEqual(truncateLongDiffLines(patch, 1000), patch);
+  });
+
+  it("agrees with cut detection on lines that only look cut", () => {
+    const header = patchOf("diff --git a/log.txt b/log.txt", "--- a/log.txt", "+++ b/log.txt");
+    const literal = `${header}@@ -50 +50 @@\n-old\n+Log preview …[42 more characters]\n`;
+    const long = `${header}@@ -0,0 +1 @@\n+${"x".repeat(1100)}\n`;
+
+    assert.strictEqual(truncateLongDiffLines(literal, 1000), literal);
+    assert.isFalse(hasCutLines(truncateLongDiffLines(literal, 1000)));
+    assert.notStrictEqual(truncateLongDiffLines(long, 1000), long);
+    assert.isTrue(hasCutLines(truncateLongDiffLines(long, 1000)));
+  });
+
+  it.each(["\r", "\u2028", "\u2029"])("detects a cut line holding %j", (separator) => {
+    const patch = `diff --git a/a.txt b/a.txt\n@@ -0,0 +1 @@\n+${"x".repeat(500)}${separator}${"y".repeat(600)}\n`;
+    const truncated = truncateLongDiffLines(patch, 1000);
+
+    assert.notStrictEqual(truncated, patch);
+    assert.isTrue(hasCutLines(truncated));
   });
 });
 

@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@t3tools/contracts";
+import { CUT_LINE_MAX_LENGTH } from "@t3tools/shared/diffCutLines";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import type {
   PullRequestAction,
@@ -350,8 +351,6 @@ const CONVERSATION_PAGES = 10;
 const DIFF_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const DIFF_TIMEOUT_MS = 60_000;
 const WITHHELD_FILE_DIFF_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
-// Withheld files are often generated or minified, where one line can be megabytes.
-const WITHHELD_FILE_MAX_LINE_LENGTH = 1_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
@@ -1935,7 +1934,7 @@ export const make = Effect.gen(function* () {
               ),
             )
           : Effect.succeed({
-              patch: truncateLongDiffLines(section, WITHHELD_FILE_MAX_LINE_LENGTH),
+              patch: truncateLongDiffLines(section, CUT_LINE_MAX_LENGTH),
               truncated: false,
               nextCursor: null,
             });
