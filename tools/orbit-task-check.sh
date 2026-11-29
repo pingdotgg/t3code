@@ -9,9 +9,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 echo "==> Checking shared Rust core (crates/*)"
-cargo fmt --manifest-path Cargo.toml --check
+cargo fmt --all --manifest-path Cargo.toml --check
 cargo clippy --locked --manifest-path Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --locked --manifest-path Cargo.toml --workspace --no-fail-fast
 
 echo "==> Checking Conn Server (apps/conn-server)"
-bash apps/conn-server/tools/check.sh --group rust
+env -u CONN_SERVER_BROWSER_PATH bash apps/conn-server/tools/check.sh --group rust
