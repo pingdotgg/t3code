@@ -643,7 +643,7 @@ function PreviewWidthHandle(props: {
       aria-label={gt("Preview width")}
       aria-valuenow={props.width}
       tabIndex={0}
-      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-divider hover:after:bg-primary/60 focus-visible:after:bg-primary"
+      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-divider hover:after:bg-primary focus-visible:after:bg-primary"
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
         dragRef.current = { x: event.clientX, width: props.width };
@@ -731,8 +731,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
       {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
       <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-card surface-well px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div
-          className="relative h-fit max-w-full shrink-0 rounded-control bg-sidebar text-sidebar-foreground"
-          style={{ width }}
+          className="relative h-fit max-w-full shrink-0 rounded-control text-sidebar-foreground"
+          // The sidebar's own color, as the theme previews paint theirs, so rows sit on what they sit on.
+          style={{ width, backgroundColor: "var(--color-sidebar)" }}
         >
           {/* Rows hover like the sidebar's, but a click only selects one: caught here before
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
@@ -774,6 +775,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
+                isOnScreen={false}
                 readOpensPullRequestsInRightPanel={() => false}
                 jumpLabel={null}
                 environmentLabel={
@@ -792,6 +794,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 timestampFormat={timestampFormat}
                 onThreadClick={noop}
                 onThreadActivate={noop}
+                onThreadOpen={noop}
+                onThreadDoubleClick={noop}
                 onStartRename={noop}
                 onRenameTitleChange={noop}
                 onCommitRename={noop}
@@ -914,7 +918,7 @@ function HeightSketch(props: { same: boolean }) {
                 className={cn(
                   "h-1 rounded-full",
                   SKETCH_LINE_WIDTHS[line],
-                  lines[line] && (line === 1 ? "bg-foreground/70" : "bg-muted-foreground/50"),
+                  lines[line] && (line === 1 ? "bg-muted-foreground" : "bg-muted-foreground/50"),
                 )}
               />
             ) : null,

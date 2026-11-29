@@ -20,6 +20,9 @@ const blockIdOf = (element: Element) => {
   return THREAD_DETAILS_BLOCKS.find((block) => block.id === id)?.id;
 };
 
+/** The rounded body cards and the workspace tray hold their rows in. */
+export const THREAD_DETAILS_COMPOSER_CLASS_NAME = "surface-composer rounded-lg p-0.5";
+
 /** Cards remember their collapse state and move by dragging their heading. */
 export function ThreadDetailsSection({
   title,
@@ -106,7 +109,7 @@ export function ThreadDetailsSection({
           hidden={card && isCollapsed}
           className={cn(
             variant === "usage" ? "contents" : "flex flex-col",
-            card && "surface-composer rounded-lg p-0.5",
+            card && THREAD_DETAILS_COMPOSER_CLASS_NAME,
             card && isCollapsed && "hidden",
           )}
         >

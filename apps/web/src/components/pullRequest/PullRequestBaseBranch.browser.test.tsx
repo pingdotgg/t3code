@@ -10,7 +10,7 @@ import { I18nProvider } from "~/i18n/I18nProvider";
 import { initializeI18n } from "~/i18n/initializeI18n";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
-import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
+import { PullRequestBaseFreshnessWarning } from "./PullRequestBaseBranch";
 
 it("groups the commits-behind count in the app language, not the browser's", async () => {
   const { persistence } = ensureLocalApi();
@@ -38,10 +38,9 @@ it("groups the commits-behind count in the app language, not the browser's", asy
     await setLanguage(language);
     await using screen = await render(
       <I18nProvider>
-        <PullRequestBaseBranch
+        <PullRequestBaseFreshnessWarning
           baseBranch="main"
           freshness={{ behindBy: 1234, methods: [] }}
-          stacked={false}
           pending={false}
           onUpdate={() => {}}
         />

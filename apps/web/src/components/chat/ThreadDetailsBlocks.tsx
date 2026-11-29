@@ -19,6 +19,7 @@ import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import type { ThreadDetailsCutUnit } from "./threadDetailsCardLayout";
+import { THREAD_DETAILS_COMPOSER_CLASS_NAME } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
@@ -245,7 +246,10 @@ export function ThreadDetailsBlocks(props: {
                   BLOCK_SURFACES[part[0]!.id] === "row" ? (
                     <div
                       key={`rows-${parts.slice(0, partIndex).filter((other) => BLOCK_SURFACES[other[0]!.id] === "row").length}`}
-                      className="surface-composer rounded-lg p-0.5 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
+                      className={cn(
+                        THREAD_DETAILS_COMPOSER_CLASS_NAME,
+                        "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
+                      )}
                     >
                       {part.map(blockElement)}
                     </div>
@@ -273,7 +277,7 @@ export function ThreadDetailsBlocks(props: {
             <div
               className={cn(
                 THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                "flex w-fit items-center surface-popover rounded-lg",
+                "flex w-fit items-center surface-popover",
               )}
             >
               <GripVerticalIcon className="size-3 text-dim-foreground" aria-hidden />

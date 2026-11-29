@@ -639,10 +639,10 @@ type SortableThreadRowBag = Pick<
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 export const SIDEBAR_CARD_BODY_CLASS_NAME =
   "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)";
-export const SIDEBAR_CARD_PROJECT_LABEL_CLASS_NAME =
-  "min-w-0 flex-1 truncate font-normal text-secondary-label text-meta";
-export const SIDEBAR_CARD_META_LINE_CLASS_NAME =
-  "mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-meta font-normal";
+// The card's secondary text, wherever the row layout places an item.
+const SIDEBAR_CARD_TEXT_CLASS_NAME = "font-normal text-secondary-label text-meta";
+export const SIDEBAR_CARD_PROJECT_LABEL_CLASS_NAME = `min-w-0 flex-1 truncate ${SIDEBAR_CARD_TEXT_CLASS_NAME}`;
+export const SIDEBAR_CARD_META_LINE_CLASS_NAME = `mt-0.5 flex min-w-0 items-center gap-1.5 ${SIDEBAR_CARD_TEXT_CLASS_NAME}`;
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
@@ -1541,7 +1541,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             role="img"
             aria-label={subagentsLabel}
-            className="inline-flex shrink-0 items-center gap-1 font-normal text-secondary-label text-meta"
+            className={cn("inline-flex shrink-0 items-center gap-1", SIDEBAR_CARD_TEXT_CLASS_NAME)}
           />
         }
         side="top"
@@ -1578,7 +1578,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return props.projectDisplayName ? (
           <span
             className={cn(
-              "truncate font-normal text-secondary-label text-meta",
+              "truncate",
+              SIDEBAR_CARD_TEXT_CLASS_NAME,
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
@@ -1592,7 +1593,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : (
           <span
             className={cn(
-              "flex items-center gap-1.5 font-normal text-secondary-label text-meta",
+              "flex items-center gap-1.5",
+              SIDEBAR_CARD_TEXT_CLASS_NAME,
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
@@ -1607,7 +1609,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : (
           <span
             className={cn(
-              "flex items-center gap-1.5 font-normal text-secondary-label text-meta",
+              "flex items-center gap-1.5",
+              SIDEBAR_CARD_TEXT_CLASS_NAME,
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
@@ -1634,7 +1637,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
-          <span className="min-w-0 shrink-[0.01] truncate font-normal text-secondary-label text-meta tabular-nums [&_svg]:size-3.5">
+          <span
+            className={cn(
+              "min-w-0 shrink-[0.01] truncate tabular-nums [&_svg]:size-3.5",
+              SIDEBAR_CARD_TEXT_CLASS_NAME,
+            )}
+          >
             {statusNode ?? activityTime}
           </span>
         );
@@ -1725,7 +1733,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <div
       className={cn(
         // A kept line holds its height with nothing on it.
-        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-hidden text-secondary-label text-meta font-normal",
+        SIDEBAR_CARD_META_LINE_CLASS_NAME,
+        "min-h-4 overflow-hidden",
         titleLine === "bottom" &&
           !inFolderVariant &&
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
