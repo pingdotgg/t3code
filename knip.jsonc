@@ -63,15 +63,11 @@
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
-      // The generated operations export every selection's class. Later Slack work consumes
-      // the Slack gateway, directory, live-event, reads and activity exports; drop these entries once it does.
+      // The generated operations export every selection's class. The Slack catch-up limits
+      // are exported for the inbox work that follows; drop that entry once it consumes them.
       "ignoreIssues": {
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
-        "src/slack/SlackGateway.ts": ["exports"],
-        "src/slack/SlackDirectory.ts": ["exports"],
         "src/slack/SlackLiveEvents.ts": ["exports"],
-        "src/slack/SlackReads.ts": ["exports"],
-        "src/slack/SlackActivity.ts": ["exports"],
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
@@ -166,9 +162,14 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // The Slack atoms are instantiated by the web and mobile inbox work that follows.
+      "ignoreIssues": { "src/state/slack.ts": ["exports"] },
+    },
     "packages/contracts": {
       "includeEntryExports": true,
-      // Later Slack work consumes these constants; drop the entry once it does.
+      // The preview limit is consumed by the Slack agent tools that follow.
       "ignoreIssues": { "src/slack.ts": ["exports"] },
     },
     "packages/effect-acp": {

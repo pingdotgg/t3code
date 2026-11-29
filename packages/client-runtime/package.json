@@ -287,6 +287,10 @@
       "types": "./src/state/issues.ts",
       "default": "./src/state/issues.ts"
     },
+    "./state/slack": {
+      "types": "./src/state/slack.ts",
+      "default": "./src/state/slack.ts"
+    },
     "./runs/presentation": {
       "types": "./src/runs/presentation.ts",
       "default": "./src/runs/presentation.ts"
