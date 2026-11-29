@@ -162,6 +162,27 @@ it.effect.each([
   }),
 );
 
+// Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
+it.effect("reports a browser that cannot spawn because PATH ends in a file as a launch error", () =>
+  Effect.gen(function* () {
+    const error = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+      launcher.launchBrowser("http://localhost:3773"),
+    ).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          onSpawn: () => {
+            throw Object.assign(new Error("spawn ENOTDIR"), { code: "ENOTDIR", syscall: "spawn" });
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.flip,
+    );
+    assert.equal(error._tag, "ExternalLauncherBrowserSpawnError");
+  }),
+);
+
 // macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.skipIf(windowsHost)("opens home-relative targets using the server home directory", () =>
   Effect.gen(function* () {

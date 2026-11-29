@@ -2865,7 +2865,7 @@
   "357744d0008a479d": "Desativar merge automático",
   "86522c53dd8e09d1": "Trabalhando…",
   "f33696668b3a710f": "Reconecte para mesclar",
-  "856d33dd50059360": "{count, plural, one {{label}, {count} camada da pilha até '#'{number}} other {{label}, {count} camadas da pilha até '#'{number}}}",
+  "d686b4f94fa6c0cd": "{count, plural, one {{label}, {count} camada da pilha até '#'{number}} other {{label}, {count} camadas da pilha até '#'{number}}}",
   "824af344a2f36c1b": "Opções de merge",
   "e1c256405d49078b": "Tentar consultar a pilha novamente",
   "8a764f8701428728": "Carregando detalhes do pull request",
