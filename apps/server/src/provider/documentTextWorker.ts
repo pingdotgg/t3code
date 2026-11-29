@@ -632,14 +632,9 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
-    if (
-      odf &&
-      node.name === "frame" &&
-      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
-      children(node).some((child) => child.name === "image")
-    ) {
-      // An image frame's SVG title and description are its alternative text. They stand in only
-      // for themselves, so a text box in the frame and text inside the image still read as text.
+    if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
+      // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
+      // alternative text. They stand in only for themselves, so text in the object still reads as text.
       const labels = children(node).filter(
         (child) => child.name === "title" || child.name === "desc",
       );
@@ -1933,11 +1928,13 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
               const formatId = formats[Number(cell.attrs.s ?? 0)];
               const format = formatId ? customFormats.get(formatId) : undefined;
+              // LibreOffice saves General as a custom format; it shows the value as stored.
               if (
                 (cell.attrs.t === undefined || cell.attrs.t === "n") &&
                 raw.trim() &&
                 formatId &&
-                formatId !== "0"
+                formatId !== "0" &&
+                format?.toLowerCase() !== "general"
               )
                 yield ` [Excel numFmtId=${formatId}${format ? `; format=${format}` : ""}; date system ${dateSystem}]`;
             }

@@ -1881,6 +1881,16 @@ describe("question answer paths", () => {
               '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"><text:p>Scale 1:500</text:p></draw:image><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
               "## Slide 1\nRoutes\nPier A\nScale 1:500\nHarbour map Piers A to D",
             ],
+            [
+              "odp",
+              "<office:presentation><draw:page><draw:custom-shape><svg:title>Arrow</svg:title><svg:desc>Points to the exit</svg:desc><text:p>Exit</text:p></draw:custom-shape></draw:page></office:presentation>",
+              "## Slide 1\nArrow Points to the exit\nExit",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:title>Arrow</svg:title><svg:desc>Points left</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+              "Turn left Arrow Points left here.",
+            ],
           ] as const
         ).map(([ext, body, exact]) => ({
           ext,
@@ -2080,6 +2090,24 @@ describe("question answer paths", () => {
           },
           expected: [],
           exact: "## Sheet: Dates\n1 [Excel numFmtId=14; date system 1904]",
+        },
+        {
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
+              '<workbook><sheets><sheet name="Totals" r:id="a"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/totals.xml"/></Relationships>',
+            // LibreOffice Calc saves its default cell format as a custom General format.
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="General"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/></numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+            "xl/worksheets/totals.xml":
+              '<worksheet><sheetData><row><c r="A1" s="0" t="n"><v>628</v></c><c r="B1" s="1" t="n"><v>46095</v></c></row></sheetData></worksheet>',
+          },
+          expected: [],
+          exact:
+            "## Sheet: Totals\n628\t46095 [Excel numFmtId=165; format=yyyy\\-mm\\-dd; date system 1900]",
         },
         {
           ext: "xlsx",
