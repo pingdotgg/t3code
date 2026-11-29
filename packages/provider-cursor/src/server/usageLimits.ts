@@ -32,15 +32,42 @@ const CursorPlanInfoResponse = Schema.Struct({
   planInfo: Schema.optional(
     Schema.Struct({
       planName: Schema.optional(Schema.String),
+      includedUsagePeriod: Schema.optional(Schema.Unknown),
+      includedUsageResetsAt: Schema.optional(Schema.Unknown),
     }),
   ),
 });
+
+type CursorPlanInfo = NonNullable<typeof CursorPlanInfoResponse.Type.planInfo>;
+const MINUTE_MS = 60_000;
+const WEEK_MS = 7 * 24 * 60 * MINUTE_MS;
+
+function declaredIncludedKind(value: unknown): "weekly" | "monthly" | undefined {
+  if (value === 2 || value === "WEEKLY") return "weekly";
+  if (value === 1 || value === "MONTHLY") return "monthly";
+  return undefined;
+}
+
+function plausibleWeeklyReset(value: unknown, checkedAt: string) {
+  const timestamp = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
+  const now = Date.parse(checkedAt);
+  if (
+    !Number.isFinite(now) ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= now ||
+    timestamp - now > WEEK_MS
+  ) {
+    return undefined;
+  }
+  const reset = DateTime.make(timestamp);
+  return Option.isSome(reset) ? DateTime.formatIso(reset.value) : undefined;
+}
 
 /** Cursor's dashboard percentages include bonus usage; spend / limit does not. */
 export function cursorUsageResponseToLimits(
   response: typeof CursorUsageResponse.Type,
   checkedAt: string,
-  plan?: string,
+  plan?: CursorPlanInfo,
 ) {
   const cycleEnd = Number(response.billingCycleEnd);
   const reset = DateTime.make(cycleEnd);
@@ -48,25 +75,43 @@ export function cursorUsageResponseToLimits(
     cycleEnd > 0 && Option.isSome(reset) ? DateTime.formatIso(reset.value) : undefined;
   const cycleStart = Number(response.billingCycleStart);
   const cycleDurationMillis = resetsAt && cycleStart > 0 ? cycleEnd - cycleStart : 0;
-  const windowDurationMins = Math.round(cycleDurationMillis / 60_000);
-  // The dashboard returns millisecond bounds for the actual allowance period.
-  const kind = cycleDurationMillis === 7 * 24 * 60 * 60_000 ? "weekly" : "monthly";
+  const windowDurationMins = Math.round(cycleDurationMillis / MINUTE_MS);
+  const periodKind = cycleDurationMillis === WEEK_MS ? "weekly" : "monthly";
+  // The plan declares the included allowance cadence separately from subscription billing.
+  const declaredKind = declaredIncludedKind(plan?.includedUsagePeriod);
+  const includedKind = declaredKind ?? periodKind;
+  const includedReset =
+    declaredKind === "weekly"
+      ? plausibleWeeklyReset(plan?.includedUsageResetsAt, checkedAt)
+      : undefined;
   const windows: ServerProviderUsageWindow[] = [];
   if (response.planUsage) {
     for (const { id, label } of CURSOR_USAGE_WINDOWS) {
       const usedPercent = response.planUsage[id];
       if (usedPercent === undefined || !Number.isFinite(usedPercent)) continue;
+      const included = id !== "apiPercentUsed";
+      const kind = included ? includedKind : periodKind;
+      const resetAt =
+        included && declaredKind === "weekly"
+          ? (includedReset ?? (periodKind === "weekly" ? resetsAt : undefined))
+          : resetsAt;
+      const duration =
+        included && declaredKind === "weekly" && resetAt
+          ? WEEK_MS / MINUTE_MS
+          : kind === "weekly" && periodKind !== "weekly"
+            ? 0
+            : windowDurationMins;
       windows.push({
         id,
         kind,
         label,
         usedPercent: clampPercent(usedPercent),
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+        ...(resetAt ? { resetsAt: resetAt } : {}),
+        ...(duration > 0 ? { windowDurationMins: duration } : {}),
       });
     }
   }
-  const named = plan?.trim();
+  const named = plan?.planName?.trim();
   return windows.length > 0
     ? makeUsageLimits({ checkedAt, windows, ...(named ? { plan: named } : {}) })
     : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
@@ -84,13 +129,13 @@ function dashboardRequest(endpoint: string, token: string, method: string) {
 }
 
 // Shorter than the usage timeout, so a slow plan lookup never costs the usage reading.
-const readCursorPlanName = Effect.fn("readCursorPlanName")(
+const readCursorPlanInfo = Effect.fn("readCursorPlanInfo")(
   function* (client: HttpClient.HttpClient, endpoint: string, token: string) {
     const response = yield* client.execute(dashboardRequest(endpoint, token, "GetPlanInfo"));
     const body = yield* HttpClientResponse.schemaBodyJson(CursorPlanInfoResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return body.planInfo?.planName;
+    return body.planInfo;
   },
   Effect.timeout("5 seconds"),
   Effect.orElseSucceed(() => undefined),
@@ -133,7 +178,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
             Ref.set(completedUsage, cursorUsageResponseToLimits(body, checkedAt)),
           ),
         ),
-        readCursorPlanName(client, endpoint, token),
+        readCursorPlanInfo(client, endpoint, token),
       ],
       { concurrency: "unbounded" },
     );
