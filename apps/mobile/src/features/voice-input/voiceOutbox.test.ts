@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   needsPhone,
+  VoiceAccessDeniedError,
   VoiceOutbox,
   type VoiceHandoffTarget,
   type VoiceJob,
@@ -48,9 +49,11 @@ function harness(
   };
   const startThread = vi.fn<VoiceOutboxDependencies["startThread"]>();
   const submitDraft = vi.fn<(ownerKey: string) => void>();
+  const renewAccess = vi.fn<VoiceOutboxDependencies["renewAccess"]>(async () => {});
   const outbox = new VoiceOutbox({
     store,
     getClient: () => client,
+    renewAccess,
     appendDraft,
     submitDraft,
     startThread,
@@ -99,6 +102,7 @@ function harness(
     stored,
     jobs,
     client,
+    renewAccess,
     drafts,
     appendDraft,
     submitDraft,
@@ -655,6 +659,68 @@ describe("VoiceOutbox", () => {
     expect(h.stored.get("voice-1")).toMatchObject({ phase: "uploading", error: null });
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+  });
+
+  it("renews a refused voice URL and carries on with the recording", async () => {
+    let clock = 0;
+    const saved = item({ phase: "processing", remoteStatus: "transcribing", environmentId: "env" });
+    const h = harness({ saved: [saved], now: () => clock });
+    let renewed = false;
+    h.renewAccess.mockImplementation(async () => {
+      renewed = true;
+    });
+    h.client.fetchJob.mockImplementation(async (id) => {
+      if (!renewed) throw new VoiceAccessDeniedError({});
+      return h.jobs.get(id) ?? null;
+    });
+    await h.outbox.recover();
+    await h.outbox.poll();
+    expect(h.renewAccess).toHaveBeenCalledExactlyOnceWith("env");
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+
+    h.jobs.set("voice-1", h.done("hallo"));
+    clock = 1_000;
+    await h.outbox.poll();
+    expect(h.drafts.get("owner")).toBe("hallo");
+    expect(h.stored.has("voice-1")).toBe(false);
+  });
+
+  it("re-sends an upload the server refused once its URL is renewed", async () => {
+    const h = harness({ saved: [item({ environmentId: "env" })] });
+    h.client.fetchJob.mockRejectedValueOnce(new VoiceAccessDeniedError({}));
+    await h.outbox.recover();
+    await h.outbox.poll();
+    expect(h.renewAccess).toHaveBeenCalledOnce();
+    h.client.enqueueUpload.mockClear();
+    await h.outbox.poll();
+    expect(h.client.enqueueUpload).toHaveBeenCalledOnce();
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+  });
+
+  it("fails a recording whose URL stays refused, keeping it for retry", async () => {
+    let clock = 0;
+    const saved = item({ phase: "processing", remoteStatus: "transcribing", environmentId: "env" });
+    const h = harness({ saved: [saved], now: () => clock });
+    h.client.fetchJob.mockRejectedValue(new VoiceAccessDeniedError({}));
+    await h.outbox.recover();
+    for (; clock <= 120_000; clock += 1_000) await h.outbox.poll();
+    // Backoff: 2, 4, 8, 16, 32 s apart, not once a second.
+    expect(h.renewAccess).toHaveBeenCalledTimes(5);
+    expect(h.stored.get("voice-1")).toMatchObject({
+      phase: "failed",
+      accessLost: true,
+      remoteStatus: "transcribing",
+    });
+    expect(h.outbox.getProgress("voice-1")).toBeNull();
+
+    h.client.fetchJob.mockReset();
+    h.client.fetchJob.mockResolvedValue(h.queued({ status: "transcribing" }));
+    await h.outbox.retry("voice-1");
+    expect(h.client.retry).not.toHaveBeenCalled();
+    expect(h.stored.get("voice-1")).toMatchObject({ phase: "processing", error: null });
+    expect(h.stored.get("voice-1")?.accessLost).toBeUndefined();
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
   });
 
   it("fails a stalled upload whose host answers with something that is not a job", async () => {

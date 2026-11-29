@@ -3,6 +3,7 @@ import type {
   VoiceRecordingHandoff,
 } from "@t3tools/client-runtime/voice-input";
 import { voiceMessagePrefix } from "@t3tools/client-runtime/user-message";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
@@ -14,6 +15,20 @@ const BACKGROUND_POLL_LIMIT_MS = 30 * 60_000;
 /** Long enough for a full upload of a long recording on a slow network. */
 const UPLOAD_STALL_MS = 5 * 60_000;
 const UPLOAD_ALIVE_REFRESH_MS = 30_000;
+/** A refused voice URL is renewed after 2, 4, 8, 16, 32 s; past that its recordings fail. */
+const ACCESS_RENEW_BASE_MS = 2_000;
+const ACCESS_RENEW_ATTEMPTS = 5;
+
+/** The T3 server refused the voice URL: it expired, or the session it was issued to is gone. */
+export class VoiceAccessDeniedError extends Schema.TaggedError<VoiceAccessDeniedError>()(
+  "VoiceAccessDeniedError",
+  {},
+) {
+  override get message(): string {
+    return "Voice server access denied: 401";
+  }
+}
+const isVoiceAccessDenied = Schema.is(VoiceAccessDeniedError);
 
 /** How far the service got; missing from services before progress reports. */
 export type VoiceProgress =
@@ -98,6 +113,8 @@ export type VoiceOutboxItem = {
   readonly language: string;
   /** Who uses this phone, from its settings; the service falls back to the name it paired. */
   readonly speaker?: string;
+  /** Failed because the voice URL kept being refused; Retry picks up where it stopped. */
+  readonly accessLost?: boolean;
   /** Set until the audio has moved into outbox storage. */
   readonly sourceUri: string | null;
   readonly phase: VoiceOutboxPhase;
@@ -139,6 +156,8 @@ export type VoiceOutboxDependencies = {
   readonly store: VoiceOutboxStore;
   /** The client of the voice service in that environment; null while it is not known. */
   readonly getClient: (environmentId: string | undefined) => VoiceServerClient | null;
+  /** Asks that environment for a fresh voice URL; getClient then hands out the renewed client. */
+  readonly renewAccess: (environmentId: string | undefined) => Promise<void>;
   /** Must resolve only once the text is durably part of the draft. */
   readonly appendDraft: (ownerKey: string, text: string) => Promise<void>;
   /** Without a composer listening the text simply stays in the draft. */
@@ -206,6 +225,11 @@ export class VoiceOutbox {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private foreground = false;
   private backgroundedAt: number | null = null;
+  /** Per environment: renewals since its URL last worked, and when the next one may run. */
+  private readonly accessRenewals = new Map<
+    string,
+    { attempts: number; nextAt: number; running: boolean }
+  >();
 
   constructor(dependencies: VoiceOutboxDependencies) {
     this.dependencies = dependencies;
@@ -406,6 +430,17 @@ export class VoiceOutbox {
         return;
       }
       if (!item || item.phase !== "failed") return;
+      if (item.accessLost) {
+        this.accessRenewals.delete(item.environmentId ?? "");
+        const { accessLost: _, ...rest } = item;
+        if (rest.remoteStatus === null) {
+          await this.upload(rest);
+          return;
+        }
+        await this.persist({ ...rest, phase: "processing", error: null });
+        this.schedulePoll();
+        return;
+      }
       if (item.sourceUri !== null) {
         await this.deliver(item);
         return;
@@ -452,11 +487,45 @@ export class VoiceOutbox {
         }
         try {
           await this.pollItem(client, item);
-        } catch {
+          this.accessRenewals.delete(item.environmentId ?? "");
+        } catch (error) {
           // Offline or a busy draft store: the next poll tries the same item again.
+          if (isVoiceAccessDenied(error)) await this.accessDenied(item);
         }
       }
     });
+  }
+
+  /**
+   * A voice URL ends after a day or with its session, so a refused one is renewed, with backoff.
+   * Renewing runs beside the outbox queue: a server slow to answer must not hold up recordings.
+   * Once renewals stop helping, the recording fails with its audio kept, so Retry can resume it.
+   */
+  private async accessDenied(item: VoiceOutboxItem): Promise<void> {
+    const key = item.environmentId ?? "";
+    const now = this.dependencies.now();
+    const state = this.accessRenewals.get(key) ?? { attempts: 0, nextAt: 0, running: false };
+    this.accessRenewals.set(key, state);
+    if (state.running || now < state.nextAt) return;
+    if (state.attempts >= ACCESS_RENEW_ATTEMPTS) {
+      await this.persist({
+        ...item,
+        phase: "failed",
+        accessLost: true,
+        error: m(msg("The server no longer lets this phone reach its voice service.")),
+      });
+      this.setProgress(item.id, null);
+      return;
+    }
+    state.attempts += 1;
+    state.nextAt = now + ACCESS_RENEW_BASE_MS * 2 ** (state.attempts - 1);
+    state.running = true;
+    void this.dependencies
+      .renewAccess(item.environmentId)
+      .catch(() => {})
+      .finally(() => {
+        state.running = false;
+      });
   }
 
   /** The link is stored before the message exists; a message that cannot be stored undoes it. */

@@ -5,7 +5,12 @@ import { writeFileAtomically } from "../../lib/atomic-file";
 import { enqueueVoiceUpload } from "../../native/voiceUpload";
 import type { VoiceServers } from "./voiceAccess";
 import type { VoiceLiveClient } from "./voiceLivePreview";
-import type { VoiceJob, VoiceProgress, VoiceServerClient } from "./voiceOutbox";
+import {
+  VoiceAccessDeniedError,
+  type VoiceJob,
+  type VoiceProgress,
+  type VoiceServerClient,
+} from "./voiceOutbox";
 import { voiceOutboxAudioFile, voiceOutboxMetaFile } from "./voiceOutboxStore";
 
 /** The one service of app versions before every host had its own; read once to migrate. */
@@ -83,11 +88,18 @@ export async function writeVoiceServers(
   // A removed service keeps its endpoint file: uploads queued for it retry once it is back.
 }
 
+const refuseDenied = (response: Response): Response => {
+  if (response.status === 401) throw new VoiceAccessDeniedError({});
+  return response;
+};
+
 export function createVoiceServerClient(
   config: VoiceServerConfig,
 ): VoiceServerClient & VoiceLiveClient {
   const post = async (id: string, action: "ack" | "retry") => {
-    const response = await fetch(`${config.url}/v1/jobs/${id}/${action}`, { method: "POST" });
+    const response = refuseDenied(
+      await fetch(`${config.url}/v1/jobs/${id}/${action}`, { method: "POST" }),
+    );
     if (!response.ok) throw new Error(`Voice server ${action} failed: ${response.status}`);
   };
   return {
@@ -100,7 +112,7 @@ export function createVoiceServerClient(
         path: `/v1/jobs/${item.id}`,
       }),
     fetchJob: async (id) => {
-      const response = await fetch(`${config.url}/v1/jobs/${id}`);
+      const response = refuseDenied(await fetch(`${config.url}/v1/jobs/${id}`));
       if (response.status === 404) {
         // A service still receiving the upload says how much arrived; older ones say nothing.
         const body = (await response.json().catch(() => null)) as {
@@ -115,11 +127,13 @@ export function createVoiceServerClient(
     },
     sendLiveAudio: async (id, offset, bytes, language) => {
       const query = new URLSearchParams({ offset: String(offset), language });
-      const response = await fetch(`${config.url}/v1/live/${id}?${query.toString()}`, {
-        method: "PUT",
-        headers: { "content-type": "application/octet-stream" },
-        body: bytes,
-      });
+      const response = refuseDenied(
+        await fetch(`${config.url}/v1/live/${id}?${query.toString()}`, {
+          method: "PUT",
+          headers: { "content-type": "application/octet-stream" },
+          body: bytes,
+        }),
+      );
       // 409 carries the position to resume from, so it is an answer like any other.
       if (!response.ok && response.status !== 409) {
         throw new Error(`Voice server live audio failed: ${response.status}`);
@@ -127,11 +141,13 @@ export function createVoiceServerClient(
       return (await response.json()) as { readonly received: number; readonly text: string };
     },
     handOver: async (id, target) => {
-      const response = await fetch(`${config.url}/v1/jobs/${id}/send`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(target),
-      });
+      const response = refuseDenied(
+        await fetch(`${config.url}/v1/jobs/${id}/send`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(target),
+        }),
+      );
       if (response.status === 404) return "missing";
       if (response.status === 409) return "too-late";
       if (!response.ok) throw new Error(`Voice server hand-over failed: ${response.status}`);

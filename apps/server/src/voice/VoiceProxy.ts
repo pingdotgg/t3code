@@ -29,8 +29,8 @@ import { requestUrl } from "../requestUrl.ts";
 import { VoiceAttestations } from "./VoiceAttestations.ts";
 
 const SIGNING_SECRET_NAME = "voice-access-signing-key";
-// The phone renews the URL while connected and on each connect; the background upload keeps it
-// while offline. Revoking the session that asked for it ends it at once.
+// The phone renews the URL while connected, on each connect and when the proxy answers 401; the
+// background upload keeps it while offline. Revoking the session that asked for it ends it at once.
 const ACCESS_TTL_MS = 24 * 60 * 60_000;
 const VOICE_API_PATH = /^\/v1\/(info|jobs\/[^/]+(\/(ack|retry|claim|send))?|live\/[^/]+)$/;
 
@@ -66,27 +66,32 @@ export const layerVoiceLink = Layer.effect(
   }),
 );
 
-/** Whether the session a voice URL was issued to is still signed in. */
+/**
+ * Whether the session a voice URL was issued to is still signed in. Only a revoke ends it: phone
+ * sessions that cannot renew in place last an hour and the phone moves on to a fresh one, while
+ * dictation recorded under the old one must still upload for the URL's own lifetime.
+ */
 export class VoiceAccessSessions extends Context.Service<
   VoiceAccessSessions,
   { readonly isActive: (sessionId: AuthSessionId) => Effect.Effect<boolean> }
 >()("t3/voice/VoiceProxy/VoiceAccessSessions") {}
 
+export const makeVoiceAccessSessions = Effect.gen(function* () {
+  const sessions = yield* AuthSessions.AuthSessionRepository;
+  return {
+    isActive: Effect.fn("VoiceAccessSessions.isActive")(
+      function* (sessionId: AuthSessionId) {
+        const row = yield* sessions.getById({ sessionId });
+        return Option.isSome(row) && row.value.revokedAt === null;
+      },
+      Effect.orElseSucceed(() => false),
+    ),
+  } satisfies VoiceAccessSessions["Service"];
+});
+
 export const layerVoiceAccessSessions = Layer.effect(
   VoiceAccessSessions,
-  Effect.gen(function* () {
-    const sessions = yield* AuthSessions.AuthSessionRepository;
-    return {
-      isActive: Effect.fn("VoiceAccessSessions.isActive")(
-        function* (sessionId: AuthSessionId) {
-          const row = yield* sessions.getById({ sessionId });
-          if (Option.isNone(row) || row.value.revokedAt !== null) return false;
-          return row.value.expiresAt.epochMilliseconds > (yield* Clock.currentTimeMillis);
-        },
-        Effect.orElseSucceed(() => false),
-      ),
-    } satisfies VoiceAccessSessions["Service"];
-  }),
+  makeVoiceAccessSessions,
 ).pipe(Layer.provide(AuthSessions.layer));
 
 /** The link counts only for the environment the service sends into. */

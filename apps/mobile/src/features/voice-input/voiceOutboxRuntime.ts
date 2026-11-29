@@ -1,6 +1,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { File, FileMode } from "expo-file-system";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
@@ -125,6 +125,10 @@ const voiceLivePreview = new VoiceLivePreview({
 export const voiceOutbox = new VoiceOutbox({
   store: voiceOutboxFileStore,
   getClient: clientFor,
+  renewAccess: async (environmentId) => {
+    const id = environmentId ?? legacyEnvironmentId;
+    if (id !== null) await lookUpVoiceAccess(EnvironmentId.make(id));
+  },
   appendDraft: appendDraftText,
   submitDraft: (ownerKey) => {
     for (const listener of draftSubmitListeners) listener(ownerKey);
@@ -341,7 +345,7 @@ const VOICE_ACCESS_RENEW_MS = 4 * 60 * 60_000;
 /**
  * Each (re)connect renews the URL, which also follows a relay address that changed meanwhile.
  * A connection that stays up renews it every few hours, and coming back to the foreground
- * renews one older than that.
+ * renews one older than that. A URL the server refuses is renewed by the outbox right away.
  */
 function watchVoiceAccess(): void {
   let connected = new Set<EnvironmentId>();
