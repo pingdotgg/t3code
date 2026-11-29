@@ -1,4 +1,12 @@
-import type { EnvironmentId, PluginManifest, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PluginManifest,
+  ProjectId,
+  ProviderInstanceId,
+  ScopedThreadRef,
+  ServerProvider,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as React from "react";
 import type { ComponentType } from "react";
@@ -90,6 +98,31 @@ export interface PluginAction<PaletteItem = never> {
   readonly getPaletteItem?: () => PaletteItem | undefined;
 }
 
+/** What a chat composer resolved: the thread, and the provider and model the next message uses. */
+export interface PluginComposerData {
+  readonly environmentId: EnvironmentId;
+  /** Null while the composer belongs to an unsent draft. */
+  readonly threadRef: ScopedThreadRef | null;
+  readonly provider: {
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ServerProvider["driver"];
+    readonly snapshot: ServerProvider | null;
+  } | null;
+  readonly model: string | null;
+  readonly providers: readonly ServerProvider[];
+  readonly usageLimitSources: UsageLimitSourceSnapshots;
+}
+export interface PluginDataApi {
+  /** React hook: the composer this component renders in, or null outside one. */
+  readonly useComposer: () => PluginComposerData | null;
+}
+/** The app's own state, hooks and helpers; plugins_authoring_guide topic "catalog" lists them. */
+export interface PluginModulesApi {
+  readonly ids: () => readonly string[];
+  /** Requires client:services. Load during activate, then call hooks from components. */
+  readonly load: <Module = Record<string, unknown>>(id: string) => Promise<Module>;
+}
+
 /** The web host also powers Electron's web client; main-process APIs live in /desktop. */
 export interface WebPluginHost<
   Ui extends object = WebPluginUi,
@@ -102,6 +135,8 @@ export interface WebPluginHost<
   readonly manifest: PluginManifest;
   readonly builtin: BuiltinRendererApi;
   readonly ui: Ui;
+  readonly data: PluginDataApi;
+  readonly modules: PluginModulesApi;
   readonly features: () => readonly PluginContributionMetadata[];
   readonly register: <Props extends object>(
     contributions: readonly ClientFeatureContribution<Props>[],
