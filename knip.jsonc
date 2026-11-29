@@ -64,12 +64,14 @@
         "graphql.config.ts",
       ],
       // The generated operations export every selection's class. Later Slack work consumes
-      // the Slack gateway, directory and live-event exports; drop these entries once it does.
+      // the Slack gateway, directory, live-event, reads and activity exports; drop these entries once it does.
       "ignoreIssues": {
         "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
         "src/slack/SlackGateway.ts": ["exports"],
         "src/slack/SlackDirectory.ts": ["exports"],
         "src/slack/SlackLiveEvents.ts": ["exports"],
+        "src/slack/SlackReads.ts": ["exports"],
+        "src/slack/SlackActivity.ts": ["exports"],
       },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.

@@ -1,0 +1,1170 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  applySlackStreamEvent,
+  type SlackActivityState,
+  SlackChannelId,
+  SlackError,
+  type SlackListTab,
+  type SlackStreamEvent,
+  SlackTs,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
+import * as Queue from "effect/Queue";
+import * as References from "effect/References";
+import * as Stream from "effect/Stream";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as SlackActivity from "./SlackActivity.ts";
+import * as SlackDirectory from "./SlackDirectory.ts";
+import {
+  SlackEventSource,
+  SlackGateway,
+  type SlackReadTool,
+  type SlackSseFrame,
+  type SlackStreamCursor,
+  type SlackToolArgs,
+  type SlackToolResponse,
+} from "./SlackGateway.ts";
+import * as SlackLocalState from "./SlackLocalState.ts";
+import * as SlackSearchBudget from "./SlackSearchBudget.ts";
+
+const NOW = 1_800_000_000_000;
+const HOUR = 3_600_000;
+const ME = "U0000000001";
+const ADA = "U0000000002";
+const TEAM = "T0000000001";
+const DEPLOYS = SlackChannelId.make("C0000000001");
+const INCIDENTS = SlackChannelId.make("C0000000003");
+const DM_ADA = SlackChannelId.make("D0000000001");
+const DM_SLACKBOT = SlackChannelId.make("D0000000009");
+const TS_A = SlackTs.make("1799999000.000100");
+const TS_B = SlackTs.make("1799999100.000200");
+const TS_C = SlackTs.make("1799999200.000300");
+const recent: SlackStreamCursor = { lastEventId: "e1", lastFrameAt: NOW };
+
+type Handlers = {
+  readonly [T in SlackReadTool]?: (
+    args: SlackToolArgs[T],
+  ) => Effect.Effect<SlackToolResponse<T>, SlackError>;
+};
+
+interface FakeConnection {
+  readonly frames: Queue.Queue<SlackSseFrame, SlackError | Cause.Done>;
+}
+
+const snapshotFrame: SlackSseFrame = {
+  _tag: "Event",
+  event: "snapshot",
+  data: JSON.stringify({ user_id: ME, team_id: TEAM }),
+  id: undefined,
+};
+
+const trigger = (
+  eventId: string,
+  state: {
+    readonly channel: string;
+    readonly ts: string;
+    readonly kind?: string;
+    readonly thread_ts?: string;
+    readonly reasons?: ReadonlyArray<string>;
+    readonly author?: string;
+  },
+): SlackSseFrame => ({
+  _tag: "Event",
+  event: "trigger",
+  data: JSON.stringify({
+    type: "trigger",
+    state: { event_id: eventId, kind: "message", ...state },
+  }),
+  id: undefined,
+});
+
+const history = (
+  messages: SlackToolResponse<"slack_get_channel_history">["messages"],
+): SlackToolResponse<"slack_get_channel_history"> => ({ messages });
+
+const start = Effect.fnUntraced(function* (options: {
+  readonly cursor?: SlackStreamCursor | undefined;
+  readonly handlers?: Handlers;
+  readonly ticketErrors?: Readonly<Record<number, SlackError>>;
+  readonly budget?: SlackSearchBudget.SlackSearchBudget["Service"];
+  readonly dismissed?: ReadonlyArray<string>;
+}) {
+  yield* TestClock.setTime(NOW);
+  const calls: Array<{ readonly tool: SlackReadTool; readonly args: unknown }> = [];
+  const connections = yield* Queue.unbounded<FakeConnection>();
+  let tickets = 0;
+  const handlers: Handlers = {
+    slack_stream_ticket: () => {
+      tickets++;
+      const error = options.ticketErrors?.[tickets];
+      return error === undefined
+        ? Effect.succeed({
+            ticket: "ticket",
+            stream_url: "https://stream.example.com",
+            user_id: ME,
+          })
+        : Effect.fail(error);
+    },
+    slack_get_channel_info: ({ channel_id }) =>
+      Effect.succeed({ channel: { id: channel_id, name: "deploys" } }),
+    slack_get_user_profile: () => Effect.succeed({ profile: { display_name: "Ada Park" } }),
+    ...options.handlers,
+  };
+  const gateway = SlackGateway.of({
+    call(tool, args) {
+      calls.push({ tool, args });
+      const handler = handlers[tool];
+      return handler === undefined
+        ? Effect.die(new Error(`Unexpected Slack tool: ${tool}`))
+        : handler(args);
+    },
+  });
+  const source = SlackEventSource.of({
+    connect: () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const frames = yield* Queue.unbounded<SlackSseFrame, SlackError | Cause.Done>();
+          yield* Queue.offer(connections, { frames });
+          return Stream.fromQueue(frames);
+        }),
+      ),
+  });
+
+  const store = yield* SlackLocalState.make.pipe(Effect.provide(KeyValueStore.layerMemory));
+  const cursor = "cursor" in options ? options.cursor : recent;
+  if (cursor !== undefined) yield* store.saveStreamCursor(cursor);
+  for (const key of options.dismissed ?? []) yield* store.dismiss(key);
+  const directory = yield* SlackDirectory.make.pipe(Effect.provideService(SlackGateway, gateway));
+  const budget = options.budget ?? (yield* SlackSearchBudget.make);
+
+  const activity = yield* SlackActivity.make({ command: Effect.succeed("my-gateway") }).pipe(
+    Effect.provideService(SlackGateway, gateway),
+    Effect.provideService(SlackEventSource, source),
+    Effect.provideService(SlackDirectory.SlackDirectory, directory),
+    Effect.provideService(SlackSearchBudget.SlackSearchBudget, budget),
+    Effect.provideService(SlackLocalState.SlackLocalState, store),
+  );
+
+  const subscribe = Effect.fnUntraced(function* () {
+    const queue = yield* Queue.unbounded<SlackStreamEvent, Cause.Done>();
+    yield* activity.events.pipe(Stream.runIntoQueue(queue), Effect.forkScoped);
+    const received: Array<SlackStreamEvent> = [];
+    let state: SlackActivityState | undefined;
+    const next = Effect.gen(function* () {
+      const event = yield* Queue.take(queue);
+      received.push(event);
+      state = applySlackStreamEvent(state, event);
+      return event;
+    });
+    const until = Effect.fnUntraced(function* (done: (state: SlackActivityState) => boolean) {
+      while (true) {
+        if (state !== undefined && done(state)) return state;
+        yield* next;
+      }
+    });
+    return { queue, received, next, until };
+  });
+
+  const invalidations = yield* Queue.unbounded<ReadonlyArray<SlackListTab>, Cause.Done>();
+  yield* activity.invalidations.pipe(Stream.runIntoQueue(invalidations), Effect.forkScoped);
+
+  return {
+    activity,
+    store,
+    subscribe,
+    invalidations,
+    callsTo: (tool: SlackReadTool) => calls.filter((call) => call.tool === tool).map((c) => c.args),
+    nextConnection: Queue.take(connections),
+    play: (
+      connection: FakeConnection,
+      frames: ReadonlyArray<SlackSseFrame>,
+      ending: "open" | "end" = "open",
+    ) =>
+      Effect.gen(function* () {
+        yield* Queue.offerAll(connection.frames, frames);
+        if (ending === "end") yield* Queue.end(connection.frames);
+      }),
+  };
+});
+
+const keysOf = (state: SlackActivityState) => state.rows.map((row) => row.key);
+
+describe("SlackActivity live triggers", () => {
+  it.effect("turns a mention trigger into one Activity row after exactly one history read", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: () =>
+            Effect.succeed(history([{ ts: TS_A, user: ADA, text: "deploy? <@U0000000001|me>" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(subscription.received[0]?._tag).toBe("snapshot");
+      expect(state.status).toEqual({ _tag: "connected", userId: ME, teamId: TEAM });
+      expect(state.rows[0]).toMatchObject({
+        key: "C0000000001@1799999000.000100",
+        ref: { channelId: DEPLOYS },
+        reason: "mention",
+        preview: "deploy? @me",
+        author: { id: ADA, name: "Ada Park", isBot: false },
+        readable: true,
+        unread: true,
+      });
+      expect(state.rows[0]?.conversation.teamId).toBe(TEAM);
+      expect(state.rows[0]?.permalink).toContain(TEAM);
+      expect(slack.callsTo("slack_get_channel_history")).toEqual([
+        { channel_id: DEPLOYS, latest: "1799999000.000101", limit: 1, resolve_names: true },
+      ]);
+      expect(yield* Queue.take(slack.invalidations)).toEqual(["channels"]);
+    }),
+  );
+
+  it.effect("names the reason mention over dm over thread and invalidates each matching tab", () =>
+    Effect.gen(function* () {
+      const byChannel: Record<string, string> = {
+        [DM_ADA]: TS_A,
+        [INCIDENTS]: TS_B,
+      };
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            Effect.succeed(history([{ ts: byChannel[channel_id] ?? "", user: ADA, text: "hi" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DM_ADA, ts: TS_A, reasons: ["thread", "dm"] }),
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["thread", "dm", "mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 2);
+
+      expect(Object.fromEntries(state.rows.map((row) => [row.ref.channelId, row.reason]))).toEqual({
+        [DM_ADA]: "dm",
+        [INCIDENTS]: "mention",
+      });
+      expect([...(yield* Queue.take(slack.invalidations))].sort()).toEqual(["dms", "threads"]);
+      expect([...(yield* Queue.take(slack.invalidations))].sort()).toEqual([
+        "channels",
+        "dms",
+        "threads",
+      ]);
+    }),
+  );
+
+  it.effect("reads a reply through the thread and judges it unread by the parent's marker", () =>
+    Effect.gen(function* () {
+      const replyRead = SlackTs.make("1799999300.000400");
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_info: ({ channel_id }) =>
+            Effect.succeed({
+              channel: { id: channel_id, name: "deploys", last_read: "1799999999.000000" },
+            }),
+          slack_get_thread_replies: ({ oldest }) =>
+            Effect.succeed(
+              oldest === "1799999100.000199"
+                ? history([
+                    { ts: TS_A, user: ADA, text: "parent" },
+                    { ts: TS_B, thread_ts: TS_A, user: ADA, text: "reply" },
+                  ])
+                : history([
+                    { ts: TS_A, user: ADA, text: "parent", last_read: replyRead },
+                    { ts: replyRead, thread_ts: TS_A, user: ADA, text: "seen reply" },
+                  ]),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_B, thread_ts: TS_A, reasons: ["thread"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: replyRead, thread_ts: TS_A, reasons: ["thread"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 2);
+
+      expect(slack.callsTo("slack_get_channel_history")).toEqual([]);
+      expect(slack.callsTo("slack_get_thread_replies")[0]).toEqual({
+        channel_id: DEPLOYS,
+        thread_ts: TS_A,
+        oldest: "1799999100.000199",
+        limit: 1,
+        resolve_names: true,
+      });
+      const byTs = Object.fromEntries(state.rows.map((row) => [row.ts, row]));
+      expect(byTs[TS_B]).toMatchObject({
+        reason: "thread",
+        ref: { channelId: DEPLOYS, threadTs: TS_A },
+        unread: true,
+      });
+      expect(byTs[replyRead]).toMatchObject({ reason: "thread", unread: false });
+      expect(yield* Queue.take(slack.invalidations)).toEqual(["threads"]);
+    }),
+  );
+
+  it.effect("does not read a trigger again after a reconnect, and an edit updates the row", () =>
+    Effect.gen(function* () {
+      let text = "first draft";
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: () =>
+            Effect.sync(() => history([{ ts: TS_A, user: ADA, text }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      const mention = trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] });
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame, mention], "end");
+      yield* subscription.until((current) => current.rows.length === 1);
+      const reconnecting = yield* subscription.until(
+        (current) => current.status._tag === "reconnecting",
+      );
+      expect(reconnecting.status).toMatchObject({ userId: ME, teamId: TEAM });
+      const retryAt = Date.parse(
+        reconnecting.status._tag === "reconnecting" ? (reconnecting.status.retryAt ?? "") : "",
+      );
+      expect(retryAt).toBeGreaterThanOrEqual(NOW + 2_000);
+      expect(retryAt).toBeLessThanOrEqual(NOW + 2_400);
+
+      yield* TestClock.adjust("3 seconds");
+      text = "final text";
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        mention,
+        trigger("Ev3", { channel: DEPLOYS, ts: TS_A, reasons: ["mention", "dm"] }),
+        trigger("Ev2", {
+          kind: "message_changed",
+          channel: DEPLOYS,
+          ts: TS_A,
+          reasons: ["mention"],
+        }),
+      ]);
+      const state = yield* subscription.until(
+        (current) => current.rows[0]?.preview === "final text",
+      );
+
+      expect(state.rows).toHaveLength(1);
+      expect(slack.callsTo("slack_get_channel_history")).toHaveLength(2);
+      expect(
+        subscription.received.flatMap((event) =>
+          event._tag === "status" ? [event.status._tag] : [],
+        ),
+      ).toEqual(["reconnecting", "connected"]);
+    }),
+  );
+
+  it.effect("ignores an edit of a message that has no row", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            Effect.succeed(history([{ ts: channel_id === DEPLOYS ? TS_A : TS_B, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", {
+          kind: "message_changed",
+          channel: DEPLOYS,
+          ts: TS_A,
+          reasons: ["mention"],
+        }),
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(keysOf(state)).toEqual(["C0000000003@1799999100.000200"]);
+      expect(slack.callsTo("slack_get_channel_history")).toEqual([
+        expect.objectContaining({ channel_id: INCIDENTS }),
+      ]);
+    }),
+  );
+
+  it.effect("removes the row when the message is deleted or the mention is removed", () =>
+    Effect.gen(function* () {
+      const byChannel: Record<string, string> = { [DEPLOYS]: TS_A, [DM_ADA]: TS_B };
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            Effect.succeed(history([{ ts: byChannel[channel_id] ?? "", user: ADA, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      const connection = yield* slack.nextConnection;
+      yield* slack.play(connection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DM_ADA, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 2);
+      yield* slack.play(connection, [
+        trigger("Ev3", { kind: "message_deleted", channel: DEPLOYS, ts: TS_A }),
+        trigger("Ev4", {
+          kind: "message_changed",
+          channel: DM_ADA,
+          ts: TS_B,
+          reasons: ["unmentioned"],
+        }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 0);
+
+      expect(
+        subscription.received.flatMap((event) =>
+          event._tag === "activity-remove" ? [event.key] : [],
+        ),
+      ).toEqual(["C0000000001@1799999000.000100", "D0000000001@1799999100.000200"]);
+      expect(slack.callsTo("slack_get_channel_history")).toHaveLength(2);
+    }),
+  );
+
+  it.effect("makes no row and no Slack call for a reaction", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: () => Effect.succeed(history([{ ts: TS_B, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", {
+          kind: "reaction_added",
+          channel: DEPLOYS,
+          ts: TS_A,
+          reasons: ["mention"],
+        }),
+        trigger("Ev1b", {
+          kind: "reaction_removed",
+          channel: DEPLOYS,
+          ts: TS_A,
+          reasons: ["mention"],
+        }),
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(keysOf(state)).toEqual(["C0000000003@1799999100.000200"]);
+      expect(slack.callsTo("slack_get_channel_history")).toEqual([
+        expect.objectContaining({ channel_id: INCIDENTS }),
+      ]);
+    }),
+  );
+
+  it.effect(
+    "shows a conversation Slack will not read as an unreadable row and skips failed reads",
+    () =>
+      Effect.gen(function* () {
+        const slack = yield* start({
+          handlers: {
+            slack_get_channel_history: ({ channel_id }) =>
+              Effect.fail(
+                new SlackError({
+                  reason: channel_id === DM_SLACKBOT ? "not-found" : "unavailable",
+                  message: "refused",
+                }),
+              ),
+          },
+        });
+        const subscription = yield* slack.subscribe();
+        yield* slack.play(yield* slack.nextConnection, [
+          snapshotFrame,
+          trigger("Ev1", { channel: INCIDENTS, ts: TS_A, reasons: ["mention"] }),
+          trigger("Ev2", { channel: DM_SLACKBOT, ts: TS_B, reasons: ["dm"], author: "USLACKBOT" }),
+        ]);
+        const state = yield* subscription.until((current) => current.rows.length === 1);
+
+        expect(state.rows[0]).toMatchObject({
+          key: "D0000000009@1799999100.000200",
+          reason: "dm",
+          readable: false,
+          preview: "",
+          author: { id: "USLACKBOT", isBot: true },
+        });
+      }),
+  );
+});
+
+const heldRead = Effect.fnUntraced(function* () {
+  const started = yield* Deferred.make<void>();
+  const open = yield* Deferred.make<void>();
+  return {
+    started,
+    open,
+    hold: <A>(value: A) =>
+      Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(open)),
+        Effect.as(value),
+      ),
+  };
+});
+
+const messageIn = (ts: SlackTs) => history([{ ts, user: ADA, text: "hello" }]);
+
+describe("SlackActivity unread state", () => {
+  it.effect("judges a row by its own message against the conversation's read marker", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_info: ({ channel_id }) =>
+            Effect.succeed({
+              channel: {
+                id: channel_id,
+                name: "deploys",
+                last_read: TS_B,
+                latest: { ts: TS_C },
+              },
+            }),
+          slack_get_channel_history: () =>
+            Effect.succeed(
+              history([
+                { ts: TS_A, text: "old" },
+                { ts: TS_C, text: "new" },
+              ]),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: TS_C, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 2);
+
+      expect(Object.fromEntries(state.rows.map((row) => [row.ts, row.unread]))).toEqual({
+        [TS_A]: false,
+        [TS_C]: true,
+      });
+    }),
+  );
+});
+
+describe("SlackActivity concurrent reads", () => {
+  it.effect("applies a later trigger while an earlier read is still pending", () =>
+    Effect.gen(function* () {
+      const slow = yield* heldRead();
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === DEPLOYS ? slow.hold(messageIn(TS_A)) : Effect.succeed(messageIn(TS_B)),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      yield* Deferred.await(slow.started);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(keysOf(state)).toEqual(["C0000000003@1799999100.000200"]);
+      yield* Deferred.succeed(slow.open, undefined);
+      yield* subscription.until((current) => current.rows.length === 2);
+    }),
+  );
+
+  it.effect("reads a message once when a second event names it while its read is pending", () =>
+    Effect.gen(function* () {
+      const slow = yield* heldRead();
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === DEPLOYS ? slow.hold(messageIn(TS_A)) : Effect.succeed(messageIn(TS_B)),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: TS_A, reasons: ["mention", "thread"] }),
+        trigger("Ev3", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 1);
+      yield* Deferred.succeed(slow.open, undefined);
+      yield* subscription.until((current) => current.rows.length === 2);
+
+      expect(slack.callsTo("slack_get_channel_history")).toHaveLength(2);
+    }),
+  );
+
+  it.effect.each([
+    ["a deletion", { kind: "message_deleted" }],
+    ["an unmention", { kind: "message_changed", reasons: ["unmentioned"] }],
+  ] as const)("%s wins over an earlier read that has not finished", ([, removal]) =>
+    Effect.gen(function* () {
+      const slowX = yield* heldRead();
+      const slowY = yield* heldRead();
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === DEPLOYS
+              ? slowX.hold(messageIn(TS_A))
+              : channel_id === INCIDENTS
+                ? slowY.hold(messageIn(TS_B))
+                : Effect.succeed(messageIn(TS_C)),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: TS_A, ...removal }),
+        trigger("Ev3", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+        trigger("Ev4", { channel: DM_ADA, ts: TS_C, reasons: ["dm"] }),
+      ]);
+      yield* Deferred.await(slowX.started);
+      yield* Deferred.await(slowY.started);
+      yield* Deferred.succeed(slowX.open, undefined);
+      const state = yield* subscription.until((current) => current.rows.length >= 1);
+
+      expect(keysOf(state)).toEqual(["D0000000001@1799999200.000300"]);
+      yield* Deferred.succeed(slowY.open, undefined);
+    }),
+  );
+
+  it.effect("keeps a row dismissed while its read was pending out of the list", () =>
+    Effect.gen(function* () {
+      const slowX = yield* heldRead();
+      const slowY = yield* heldRead();
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === DEPLOYS
+              ? slowX.hold(messageIn(TS_A))
+              : channel_id === INCIDENTS
+                ? slowY.hold(messageIn(TS_B))
+                : Effect.succeed(messageIn(TS_C)),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+        trigger("Ev3", { channel: DM_ADA, ts: TS_C, reasons: ["dm"] }),
+      ]);
+      yield* Deferred.await(slowX.started);
+      yield* Deferred.await(slowY.started);
+      yield* slack.activity.dismiss({ key: "C0000000001@1799999000.000100" });
+      yield* Deferred.succeed(slowX.open, undefined);
+      const state = yield* subscription.until((current) => current.rows.length >= 1);
+
+      expect(keysOf(state)).toEqual(["D0000000001@1799999200.000300"]);
+      yield* slack.activity.undismiss({ key: "C0000000001@1799999000.000100" });
+      yield* subscription.until((current) => current.rows.length === 2);
+      yield* Deferred.succeed(slowY.open, undefined);
+    }),
+  );
+});
+
+describe("SlackActivity catch-up", () => {
+  const searchMessage = (channel: string, ts: string) => ({
+    channel_id: channel,
+    message_ts: ts,
+    content: `<@${ME}> look`,
+    author_user_id: ADA,
+  });
+
+  it.effect("runs one search from the stored cursor time and adds mentions and DMs", () =>
+    Effect.gen(function* () {
+      const gapStart = NOW - 2 * HOUR + 999;
+      const dismissedKey = "C0000000003@1799999200.000300";
+      const slack = yield* start({
+        cursor: { lastEventId: "e1", lastFrameAt: gapStart },
+        dismissed: [dismissedKey],
+        handlers: {
+          slack_search: () =>
+            Effect.succeed({
+              results: {
+                messages: [
+                  searchMessage(INCIDENTS, TS_C),
+                  searchMessage(DEPLOYS, TS_A),
+                  searchMessage(DM_ADA, TS_B),
+                ],
+              },
+            }),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      yield* subscription.until((current) => current.rows.length === 2);
+
+      expect(slack.callsTo("slack_search")).toEqual([
+        {
+          query: "<@U0000000001>",
+          channel_types: ["public_channel", "private_channel", "mpim", "im"],
+          after: 1_799_992_800,
+          sort: "timestamp",
+          limit: 20,
+        },
+      ]);
+      const fresh = yield* slack.subscribe();
+      const snapshot = yield* fresh.next;
+      expect(snapshot._tag).toBe("snapshot");
+      expect(
+        snapshot._tag === "snapshot"
+          ? snapshot.activity.map((row) => [row.key, row.reason])
+          : undefined,
+      ).toEqual([
+        ["D0000000001@1799999100.000200", "dm"],
+        ["C0000000001@1799999000.000100", "mention"],
+      ]);
+    }),
+  );
+
+  it.effect("retries the search once without group DMs when Slack lacks that scope", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        cursor: undefined,
+        handlers: {
+          slack_search: ({ channel_types }) =>
+            channel_types?.includes("mpim")
+              ? Effect.fail(new SlackError({ reason: "missing-scope", message: "mpim:read" }))
+              : Effect.succeed({ results: { messages: [searchMessage(DEPLOYS, TS_A)] } }),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(
+        slack
+          .callsTo("slack_search")
+          .map((args) => (args as { channel_types: unknown }).channel_types),
+      ).toEqual([
+        ["public_channel", "private_channel", "mpim", "im"],
+        ["public_channel", "private_channel", "im"],
+      ]);
+    }),
+  );
+
+  it.effect("skips the catch-up without failing when the search budget refuses", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        cursor: { lastEventId: "e1", lastFrameAt: NOW - 2 * HOUR },
+        budget: SlackSearchBudget.SlackSearchBudget.of({
+          acquire: Effect.fail(
+            new SlackError({ reason: "rate-limited", message: "spent", retryAfterSeconds: 30 }),
+          ),
+          reportRateLimited: () => Effect.void,
+        }),
+        handlers: {
+          slack_get_channel_history: () => Effect.succeed(history([{ ts: TS_A, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+      ]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(state.status._tag).toBe("connected");
+      expect(slack.callsTo("slack_search")).toEqual([]);
+    }),
+  );
+  it.effect(
+    "keeps a row that is already present when the catch-up search finds the same message",
+    () =>
+      Effect.gen(function* () {
+        const slack = yield* start({
+          handlers: {
+            slack_get_channel_history: () =>
+              Effect.succeed(history([{ ts: TS_A, user: ADA, text: "live text" }])),
+            slack_search: () =>
+              Effect.succeed({
+                results: {
+                  messages: [
+                    { ...searchMessage(DEPLOYS, TS_A), content: "search text" },
+                    searchMessage(INCIDENTS, TS_B),
+                  ],
+                },
+              }),
+          },
+        });
+        const subscription = yield* slack.subscribe();
+        const first = yield* slack.nextConnection;
+        yield* slack.play(first, [
+          snapshotFrame,
+          trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        ]);
+        yield* subscription.until((current) => current.rows.length === 1);
+        yield* TestClock.adjust("2 hours");
+        yield* slack.play(first, [], "end");
+        yield* subscription.until((current) => current.status._tag === "reconnecting");
+        yield* TestClock.adjust("3 seconds");
+        yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+        const state = yield* subscription.until((current) => current.rows.length === 2);
+
+        expect(slack.callsTo("slack_search")).toHaveLength(1);
+        expect(state.rows.find((row) => row.ref.channelId === DEPLOYS)?.preview).toBe("live text");
+        expect(
+          subscription.received.filter(
+            (event) => event._tag === "activity-upsert" && event.row.ref.channelId === DEPLOYS,
+          ),
+        ).toHaveLength(1);
+      }),
+  );
+
+  it.effect("reports a rate-limited catch-up search to the search budget", () =>
+    Effect.gen(function* () {
+      const reported = yield* Deferred.make<number>();
+      const slack = yield* start({
+        cursor: undefined,
+        budget: SlackSearchBudget.SlackSearchBudget.of({
+          acquire: Effect.void,
+          reportRateLimited: (seconds) => Deferred.succeed(reported, seconds),
+        }),
+        handlers: {
+          slack_search: () =>
+            Effect.fail(
+              new SlackError({ reason: "rate-limited", message: "slow", retryAfterSeconds: 30 }),
+            ),
+        },
+      });
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+
+      expect(yield* Deferred.await(reported)).toBe(30);
+    }),
+  );
+});
+
+describe("SlackActivity seen and dismiss", () => {
+  const withOneRow = Effect.fnUntraced(function* () {
+    const slack = yield* start({
+      handlers: {
+        slack_get_channel_history: ({ channel_id }) =>
+          Effect.succeed(history([{ ts: channel_id === DEPLOYS ? TS_B : TS_C, text: "x" }])),
+      },
+    });
+    const subscription = yield* slack.subscribe();
+    const connection = yield* slack.nextConnection;
+    yield* slack.play(connection, [
+      snapshotFrame,
+      trigger("Ev1", { channel: DEPLOYS, ts: TS_B, reasons: ["mention"] }),
+    ]);
+    yield* subscription.until((current) => current.rows.length === 1);
+    return { slack, subscription, connection };
+  });
+  const rowKey = "C0000000001@1799999100.000200";
+
+  it.effect("removes a dismissed row for every subscriber and restores it on undo", () =>
+    Effect.gen(function* () {
+      const { slack, subscription } = yield* withOneRow();
+      const other = yield* slack.subscribe();
+      yield* other.until((current) => current.rows.length === 1);
+
+      yield* slack.activity.dismiss({ key: rowKey });
+      yield* subscription.until((current) => current.rows.length === 0);
+      yield* other.until((current) => current.rows.length === 0);
+      const afterDismiss = yield* (yield* slack.subscribe()).next;
+      expect(afterDismiss).toMatchObject({ _tag: "snapshot", activity: [] });
+      expect(yield* slack.store.isDismissed(rowKey)).toBe(true);
+
+      yield* slack.activity.undismiss({ key: rowKey });
+      const restored = yield* subscription.until((current) => current.rows.length === 1);
+      expect(keysOf(restored)).toEqual([rowKey]);
+      const afterUndo = yield* (yield* slack.subscribe()).next;
+      expect(
+        afterUndo._tag === "snapshot" ? afterUndo.activity.map((row) => row.key) : undefined,
+      ).toEqual([rowKey]);
+    }),
+  );
+
+  it.effect("does not read a trigger for a message that was dismissed", () =>
+    Effect.gen(function* () {
+      const { slack, subscription, connection } = yield* withOneRow();
+      yield* slack.activity.dismiss({ key: "C0000000003@1799999200.000300" });
+      yield* slack.play(connection, [
+        trigger("Ev2", { channel: INCIDENTS, ts: TS_C, reasons: ["mention"] }),
+        trigger("Ev3", { kind: "message_changed", channel: DEPLOYS, ts: TS_B }),
+      ]);
+      yield* subscription.until(() => slack.callsTo("slack_get_channel_history").length >= 2);
+
+      expect(slack.callsTo("slack_get_channel_history")).toEqual([
+        expect.objectContaining({ channel_id: DEPLOYS }),
+        expect.objectContaining({ channel_id: DEPLOYS }),
+      ]);
+    }),
+  );
+
+  it.effect("marks a conversation's rows read for every subscriber and back", () =>
+    Effect.gen(function* () {
+      const { slack, subscription } = yield* withOneRow();
+      const read = (yield* subscription.until(() => true)).rows[0];
+      expect(read?.unread).toBe(true);
+      const allTabs = { _tag: "lists-invalidated", tabs: ["dms", "threads", "channels"] };
+
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_A });
+      expect(yield* subscription.next).toEqual(allTabs);
+
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_B });
+      expect(yield* subscription.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: false },
+      });
+      expect(yield* subscription.next).toEqual(allTabs);
+
+      yield* slack.activity.markUnseen({ channelId: DEPLOYS });
+      expect(yield* subscription.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { key: rowKey, unread: true },
+      });
+      expect(yield* subscription.next).toEqual(allTabs);
+    }),
+  );
+
+  it.effect("leaves a thread's rows alone when the channel is marked seen", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_thread_replies: () =>
+            Effect.succeed(history([{ ts: TS_B, thread_ts: TS_A, text: "reply" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_B, thread_ts: TS_A, reasons: ["thread"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 1);
+
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_C });
+      expect((yield* subscription.next)._tag).toBe("lists-invalidated");
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, threadTs: TS_A, ts: TS_B });
+      expect(yield* subscription.next).toMatchObject({
+        _tag: "activity-upsert",
+        row: { unread: false },
+      });
+    }),
+  );
+  it.effect("updates only the rows of the marked conversation that actually changed", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: () =>
+            Effect.succeed(
+              history([
+                { ts: TS_A, text: "a" },
+                { ts: TS_B, text: "b" },
+                { ts: TS_C, text: "c" },
+              ]),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: TS_B, reasons: ["mention"] }),
+        trigger("Ev3", { channel: INCIDENTS, ts: TS_C, reasons: ["mention"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 3);
+      const keyA = "C0000000001@1799999000.000100";
+      const keyB = "C0000000001@1799999100.000200";
+      const upserts = Effect.fnUntraced(function* (count: number) {
+        const seen: Array<string> = [];
+        for (let i = 0; i < count; i++) {
+          const event = yield* subscription.next;
+          if (event._tag === "activity-upsert") seen.push(`${event.row.key}:${event.row.unread}`);
+        }
+        return seen.sort();
+      });
+
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_A });
+      expect(yield* upserts(2)).toEqual([`${keyA}:false`]);
+      yield* slack.activity.markSeen({ channelId: DEPLOYS, ts: TS_B });
+      expect(yield* upserts(2)).toEqual([`${keyB}:false`]);
+      yield* slack.activity.markUnseen({ channelId: DEPLOYS });
+      expect(yield* upserts(3)).toEqual([`${keyA}:true`, `${keyB}:true`]);
+    }),
+  );
+});
+
+describe("SlackActivity status and snapshot", () => {
+  it.effect.each([
+    ["missing-tool", "missing-tool"],
+    ["unauthenticated", "unauthenticated"],
+  ] as const)("reports not-connected %s with the configured command", ([reason, expected]) =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        ticketErrors: { 1: new SlackError({ reason, message: "no" }) },
+      });
+      const first = yield* (yield* slack.subscribe()).next;
+
+      const status = { _tag: "not-connected", reason: expected, command: "my-gateway" };
+      expect(first).toEqual({ _tag: "snapshot", status, activity: [] });
+      expect(yield* slack.activity.status).toEqual(status);
+    }),
+  );
+
+  it.effect("sends the snapshot first, after at most ten seconds while the stream is silent", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({});
+      const subscription = yield* slack.subscribe();
+      yield* slack.nextConnection;
+      yield* TestClock.adjust("9999 millis");
+      expect(yield* Queue.size(subscription.queue)).toBe(0);
+
+      yield* TestClock.adjust("1 millis");
+      expect(yield* subscription.next).toEqual({
+        _tag: "snapshot",
+        status: { _tag: "reconnecting" },
+        activity: [],
+      });
+    }),
+  );
+
+  it.effect("restarts the loop and returns the status the new attempt settles on", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        ticketErrors: { 1: new SlackError({ reason: "missing-tool", message: "no" }) },
+      });
+      yield* (yield* slack.subscribe()).until((state) => state.status._tag === "not-connected");
+
+      const restart = yield* Effect.forkChild(slack.activity.restart);
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      expect(yield* Fiber.join(restart)).toEqual({ _tag: "connected", userId: ME, teamId: TEAM });
+    }),
+  );
+});
+
+describe("SlackActivity bounds and bookkeeping", () => {
+  const stamp = (seconds: number) => SlackTs.make(`${seconds}.000100`);
+
+  it.effect("saves each stream cursor it receives", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        handlers: { slack_get_channel_history: () => Effect.succeed(messageIn(TS_A)) },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        { _tag: "Id", id: "e9" },
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+      ]);
+      yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(yield* slack.store.streamCursor).toEqual({ lastEventId: "e9", lastFrameAt: NOW });
+    }),
+  );
+
+  it.effect("drops rows older than seven days when a later row is inserted", () =>
+    Effect.gen(function* () {
+      const edge = stamp(NOW / 1_000 - 7 * 24 * 3_600);
+      const stale = stamp(NOW / 1_000 - 7 * 24 * 3_600 - 1);
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            Effect.succeed(
+              history([
+                { ts: channel_id === DEPLOYS ? edge : channel_id === INCIDENTS ? stale : TS_B },
+              ]),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      const connection = yield* slack.nextConnection;
+      yield* slack.play(connection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: INCIDENTS, ts: stale, reasons: ["mention"] }),
+        trigger("Ev2", { channel: DEPLOYS, ts: edge, reasons: ["mention"] }),
+      ]);
+      const first = yield* subscription.until((current) => current.rows.length === 1);
+      expect(first.rows[0]?.ts).toBe(edge);
+
+      yield* TestClock.adjust("1 second");
+      yield* slack.play(connection, [
+        trigger("Ev3", { channel: DM_ADA, ts: TS_B, reasons: ["dm"] }),
+      ]);
+      const second = yield* subscription.until((current) => current.rows[0]?.ts === TS_B);
+
+      expect(second.rows).toHaveLength(1);
+      expect(
+        subscription.received.filter((event) => event._tag === "activity-remove"),
+      ).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps at most 200 rows and drops the oldest", () =>
+    Effect.gen(function* () {
+      const stamps = Array.from({ length: 201 }, (_, index) => stamp(1_799_990_000 + index));
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ latest }) =>
+            Effect.succeed(history([{ ts: `${latest?.slice(0, -1)}0`, text: "x" }])),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        ...stamps.map((ts, index) =>
+          trigger(`Ev${index}`, { channel: DEPLOYS, ts, reasons: ["mention"] }),
+        ),
+      ]);
+      const last = stamps[200];
+      const state = yield* subscription.until((current) =>
+        current.rows.some((row) => row.ts === last),
+      );
+
+      expect(state.rows).toHaveLength(200);
+      expect(state.rows.some((row) => row.ts === stamps[0])).toBe(false);
+      expect(
+        subscription.received.flatMap((event) =>
+          event._tag === "activity-remove" ? [event.key] : [],
+        ),
+      ).toEqual([`${DEPLOYS}@${stamps[0]}`]);
+    }),
+  );
+
+  it.effect("never logs message text", () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = [];
+      const collector = Logger.make<unknown, void>((options) => {
+        lines.push(`${JSON.stringify(options.message)} ${Cause.pretty(options.cause)}`);
+      });
+      const text = "secret-deploy-words";
+      yield* Effect.gen(function* () {
+        const slack = yield* start({
+          handlers: {
+            slack_get_channel_history: ({ channel_id }) =>
+              channel_id === INCIDENTS
+                ? Effect.fail(new SlackError({ reason: "unavailable", message: text }))
+                : channel_id === DEPLOYS
+                  ? Effect.succeed(history([{ ts: TS_C, text }]))
+                  : Effect.succeed(history([{ ts: TS_B, text }])),
+            slack_search: () => Effect.fail(new SlackError({ reason: "failed", message: text })),
+          },
+          cursor: undefined,
+        });
+        const subscription = yield* slack.subscribe();
+        yield* slack.play(yield* slack.nextConnection, [
+          snapshotFrame,
+          trigger("Ev1", { channel: INCIDENTS, ts: TS_A, reasons: ["mention"] }),
+          trigger("Ev2", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+          trigger("Ev3", { channel: DM_ADA, ts: TS_B, reasons: ["dm"] }),
+        ]);
+        yield* subscription.until((current) => current.rows.length === 1);
+      }).pipe(
+        Effect.provide(Logger.layer([collector])),
+        Effect.provideService(References.MinimumLogLevel, "All"),
+      );
+
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.filter((line) => line.includes(text))).toEqual([]);
+    }),
+  );
+});
