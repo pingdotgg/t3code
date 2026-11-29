@@ -1,5 +1,7 @@
 import { T, useGT, useLocale, useMessages } from "gt-react";
+import * as Schema from "effect/Schema";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -64,6 +66,7 @@ import {
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
+import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
@@ -172,6 +175,7 @@ function adjacentModelPickerProvider(input: {
 }
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
+const MODEL_PICKER_SIDEBAR_COLLAPSED_STORAGE_KEY = "t3code:model-picker-sidebar-collapsed:v1";
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
@@ -301,30 +305,32 @@ function ModelPickerList({
         itemKeys.length > 0 ? "flex-1" : "h-0",
       )}
     >
-      <ComboboxListVirtualized>
-        <LegendList<string>
-          ref={scrollRef}
-          data={itemKeys}
-          extraData={extraData}
-          keyExtractor={(modelKey) => modelKey}
-          renderItem={renderItem}
-          estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
-          drawDistance={480}
-          recycleItems
-          contentContainerClassName="pl-2 pr-px"
-          ItemSeparatorComponent={ModelListSeparator}
-          onLayout={updateScrollFades}
-          onScroll={updateScrollFades}
-          onReady={updateScrollFades}
-          className={cn(
-            "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
-            getVirtualizedScrollFadeClassName({
-              top: showTopScrollFade,
-              bottom: showBottomScrollFade,
-            }),
-          )}
-        />
-      </ComboboxListVirtualized>
+      <TooltipScrollDismissArea holdPositionOnExit className="h-full">
+        <ComboboxListVirtualized>
+          <LegendList<string>
+            ref={scrollRef}
+            data={itemKeys}
+            extraData={extraData}
+            keyExtractor={(modelKey) => modelKey}
+            renderItem={renderItem}
+            estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
+            drawDistance={480}
+            recycleItems
+            contentContainerClassName="pl-2 pr-px"
+            ItemSeparatorComponent={ModelListSeparator}
+            onLayout={updateScrollFades}
+            onScroll={updateScrollFades}
+            onReady={updateScrollFades}
+            className={cn(
+              "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
+              getVirtualizedScrollFadeClassName({
+                top: showTopScrollFade,
+                bottom: showBottomScrollFade,
+              }),
+            )}
+          />
+        </ComboboxListVirtualized>
+      </TooltipScrollDismissArea>
     </div>
   );
 }
@@ -385,6 +391,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage(
+    MODEL_PICKER_SIDEBAR_COLLAPSED_STORAGE_KEY,
+    false,
+    Schema.Boolean,
+  );
+  const sidebarExpanded = props.docked === true && !sidebarCollapsed;
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
@@ -984,7 +996,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             showFavorites
-            expanded={props.docked === true}
+            docked={props.docked === true}
+            expanded={sidebarExpanded}
+            {...(props.docked === true
+              ? { onToggleExpanded: () => setSidebarCollapsed((collapsed) => !collapsed) }
+              : {})}
             favoriteCount={
               flatModels.filter((model) =>
                 favoritesSet.has(providerModelKey(model.instanceId, model.slug)),

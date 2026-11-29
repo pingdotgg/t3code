@@ -2,8 +2,10 @@ import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
-import { StarIcon } from "lucide-react";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "../../i18n/messages";
@@ -74,7 +76,9 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   showFavorites?: boolean;
   favoriteCount?: number;
+  docked?: boolean;
   expanded?: boolean;
+  onToggleExpanded?: () => void;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
@@ -92,11 +96,13 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     <Toolbar.Root
       className={cn(
         "w-11 shrink-0 overflow-hidden bg-muted/30",
-        expanded
-          ? "sm:w-40 stock-dark:bg-transparent stock-dark:bg-(image:--silk-picker-sidebar-bg)"
+        expanded && "sm:w-40",
+        props.docked || expanded
+          ? "stock-dark:bg-transparent stock-dark:bg-(image:--silk-picker-sidebar-bg)"
           : "stock-dark:bg-(--silk-surface-recessed)",
       )}
       data-model-picker-sidebar="true"
+      data-sidebar-expanded={expanded ? "true" : "false"}
       aria-label={m(msg("Providers"))}
       orientation="vertical"
       onKeyDown={(event) => {
@@ -111,8 +117,49 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
       <div className="h-full overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className={cn("relative flex min-h-full flex-col gap-1 p-1", expanded && "sm:p-2.5")}>
           {expanded ? (
-            <div className="hidden px-1 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground sm:block">
-              {m(msg("Providers"))}
+            <div className="hidden items-center justify-between gap-1 px-1 pb-1 sm:flex">
+              <span className="truncate text-xs font-semibold text-muted-foreground">
+                {m(msg("Providers"))}
+              </span>
+              {props.onToggleExpanded ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={m(msg("Collapse providers"))}
+                      aria-expanded={true}
+                      onClick={props.onToggleExpanded}
+                    >
+                      <PanelLeftCloseIcon />
+                    </Button>
+                  }
+                  label={m(msg("Collapse providers"))}
+                  side={PICKER_TOOLTIP_SIDE}
+                  sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+                />
+              ) : null}
+            </div>
+          ) : props.onToggleExpanded ? (
+            <div className="hidden justify-center pb-0.5 sm:flex">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={m(msg("Expand providers"))}
+                    aria-expanded={false}
+                    onClick={props.onToggleExpanded}
+                  >
+                    <PanelLeftOpenIcon />
+                  </Button>
+                }
+                label={m(msg("Expand providers"))}
+                side={PICKER_TOOLTIP_SIDE}
+                sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+              />
             </div>
           ) : null}
           {showFavorites ? (
@@ -133,7 +180,10 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                             "size-5 shrink-0",
                             expanded
                               ? "max-sm:fill-current sm:size-4 stock-dark:text-(--silk-violet)"
-                              : "fill-current",
+                              : cn(
+                                  "fill-current",
+                                  props.docked && "stock-dark:text-(--silk-violet)",
+                                ),
                           )}
                           aria-hidden
                         />

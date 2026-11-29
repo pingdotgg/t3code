@@ -42,6 +42,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   };
+  const displayName = getDisplayModelName(model);
+  const fullNameTooltip = props.subProvider ? `${displayName} · ${props.subProvider}` : displayName;
 
   const row = (
     <ComboboxItem
@@ -70,16 +72,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
-          {getDisplayModelName(model)}
+      <SharedTooltipTrigger
+        render={<div className="flex min-w-0 flex-1 items-center gap-2 text-left" />}
+        label={fullNameTooltip}
+        side="top"
+        align="start"
+        disabled={Boolean(props.disabledReason)}
+      >
+        <div className="min-w-0 truncate text-sm font-normal leading-snug">
+          {displayName}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
@@ -116,7 +117,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
             <T context="badge on a model that cannot be selected">Unavailable</T>
           </Badge>
         ) : null}
-      </div>
+      </SharedTooltipTrigger>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <SharedTooltipTrigger
