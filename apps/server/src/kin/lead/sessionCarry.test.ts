@@ -46,8 +46,8 @@ describe("decides carry only when every condition holds", () => {
     ["members", { sameMembers: false, paused: true }],
     ["paused", { paused: true, sameStanding: false }],
     ["standing", { sameStanding: false, missed: true }],
-    ["unseen", { sameStanding: undefined, missed: true }],
-    ["missed", { missed: true }],
+    ["missed", { sameStanding: undefined, missed: true }],
+    ["unseen", { sameStanding: undefined }],
   ] satisfies ReadonlyArray<readonly [string, Partial<CarryFacts>]>)(
     "%s wins over later failures",
     (reason, patch) => {

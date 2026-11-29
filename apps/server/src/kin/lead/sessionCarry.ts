@@ -85,12 +85,12 @@ export function decideCarry(facts: CarryFacts) {
                             ? "members"
                             : facts.paused
                               ? "paused"
-                              : facts.sameStanding === undefined
-                                ? "unseen"
-                                : !facts.sameStanding
-                                  ? "standing"
-                                  : facts.missed
-                                    ? "missed"
+                              : facts.sameStanding === false
+                                ? "standing"
+                                : facts.missed
+                                  ? "missed"
+                                  : facts.sameStanding === undefined
+                                    ? "unseen"
                                     : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
