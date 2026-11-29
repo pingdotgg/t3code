@@ -5770,7 +5770,6 @@
   "7bb6d3c4fe5cea0f": "{count} máquinas estão sobrecarregadas",
   "b48a4b390016a4f0": "Usando {usage} enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais.",
   "0d23483df1d6fc87": "Usando {usage} enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais.",
-,
   "8d712e3b01096e79": "Detalhes",
   "2c53eb892bac43e3": "Até resolver",
   "e8ee3c10be8c2336": "1 hora",
@@ -5819,4 +5818,7 @@
   "7385ca17ce898a69": "Subagentes em execução",
   "f1fe5ff1f4c8bef4": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para escondê-lo. Toque no título, Branch ou Ambiente para mudar como ele aparece.",
   "0d42104c6921fb4a": "Uma linha",
-  "c799f2ecb8c6429a": "Quebrar em duas linhas"
+  "c799f2ecb8c6429a": "Quebrar em duas linhas",
+  "a7384e7d2952afad": "Campo de mensagem",
+  "02a4a2c045114cf8": "Mostrar uma barra de uso de cinco horas abaixo do nome do modelo quando o campo de mensagem estiver expandido."
+}

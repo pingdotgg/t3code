@@ -5770,7 +5770,6 @@
   "7bb6d3c4fe5cea0f": "{count} machines sont surchargées",
   "b48a4b390016a4f0": "Utilise {usage} alors que la mémoire ralentit les agents. L’arrêter aide les autres.",
   "0d23483df1d6fc87": "Utilise {usage} alors que cette machine est surchargée. L’arrêter aide les autres.",
-,
   "8d712e3b01096e79": "Détails",
   "2c53eb892bac43e3": "Jusqu’à résolution",
   "e8ee3c10be8c2336": "1 heure",
@@ -5819,4 +5818,7 @@
   "7385ca17ce898a69": "Sous-agents en cours",
   "f1fe5ff1f4c8bef4": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage.",
   "0d42104c6921fb4a": "Une ligne",
-  "c799f2ecb8c6429a": "Sur deux lignes"
+  "c799f2ecb8c6429a": "Sur deux lignes",
+  "a7384e7d2952afad": "Zone de saisie",
+  "02a4a2c045114cf8": "Afficher une jauge d'utilisation de cinq heures sous le nom du modèle lorsque la zone de saisie est déployée."
+}

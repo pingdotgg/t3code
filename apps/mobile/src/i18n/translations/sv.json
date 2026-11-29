@@ -5776,7 +5776,6 @@
   "7bb6d3c4fe5cea0f": "{count} datorer är överbelastade",
   "b48a4b390016a4f0": "Använder {usage} medan minnet gör agenterna långsamma. Att stoppa den hjälper resten.",
   "0d23483df1d6fc87": "Använder {usage} medan den här datorn är överbelastad. Att stoppa den hjälper resten.",
-,
   "8d712e3b01096e79": "Detaljer",
   "2c53eb892bac43e3": "Tills det släpper",
   "e8ee3c10be8c2336": "1 timme",
@@ -5825,4 +5824,7 @@
   "7385ca17ce898a69": "Körande subagenter",
   "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "0d42104c6921fb4a": "En rad",
-  "c799f2ecb8c6429a": "Radbryt till två rader"
+  "c799f2ecb8c6429a": "Radbryt till två rader",
+  "a7384e7d2952afad": "Meddelandefält",
+  "02a4a2c045114cf8": "Visa en femtimmarsmätare under modellnamnet när meddelandefältet är expanderat."
+}

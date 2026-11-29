@@ -5778,7 +5778,6 @@
   "7bb6d3c4fe5cea0f": "{count, plural, one {{count} maszyna jest przeciążona} few {{count} maszyny są przeciążone} many {{count} maszyn jest przeciążonych} other {{count} maszyny są przeciążone}}",
   "b48a4b390016a4f0": "Zajmuje {usage}, gdy pamięć spowalnia agentów. Zatrzymanie go pomoże pozostałym.",
   "0d23483df1d6fc87": "Zajmuje {usage}, gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym.",
-,
   "8d712e3b01096e79": "Szczegóły",
   "2c53eb892bac43e3": "Do ustąpienia problemu",
   "e8ee3c10be8c2336": "1 godzina",
@@ -5827,4 +5826,7 @@
   "7385ca17ce898a69": "Działające podagenty",
   "f1fe5ff1f4c8bef4": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
   "0d42104c6921fb4a": "Jedna linia",
-  "c799f2ecb8c6429a": "Zawijaj do dwóch linii"
+  "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
+  "a7384e7d2952afad": "Pole wiadomości",
+  "02a4a2c045114cf8": "Pokazuj pięciogodzinny wskaźnik użycia pod nazwą modelu, gdy pole wiadomości jest rozwinięte."
+}
