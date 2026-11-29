@@ -49,7 +49,8 @@ the variable is `unsigned`.
 - Linux: AppImage auto-update works and is checked against the SHA-512 in the manifest.
 - macOS: Gatekeeper blocks the first launch until the user allows it in System Settings.
   Auto-update does not work, because Squirrel.Mac requires a Developer ID signature; users
-  must download new versions by hand.
+  must download new versions by hand. In-app passkeys are unavailable, because their
+  entitlements are applied only when signing.
 
 ### Versions and channels
 
