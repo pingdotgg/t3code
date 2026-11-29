@@ -62,6 +62,7 @@ function mountTrack({
   levels,
   initial,
   onPick,
+  size,
 }: {
   track: HTMLDivElement;
   scene: HTMLCanvasElement;
@@ -69,6 +70,7 @@ function mountTrack({
   levels: ReturnType<typeof mapNebulaLevels>;
   initial: number;
   onPick: (index: number) => void;
+  size: "default" | "tv";
 }) {
   const ctx = scene.getContext("2d", { alpha: false });
   const lensCtx = lens.getContext("2d", { alpha: false });
@@ -91,6 +93,7 @@ function mountTrack({
   let layers: ReturnType<typeof createNebulaLayers> | null = null;
   let visible = false;
   let frame = 0,
+    ambientTimer = 0,
     last = 0,
     time = 0;
   let selection = initial;
@@ -108,11 +111,14 @@ function mountTrack({
   }
 
   function pause() {
+    clearTimeout(ambientTimer);
     cancelAnimationFrame(frame);
-    frame = last = 0;
+    frame = ambientTimer = last = 0;
   }
 
   function wake() {
+    clearTimeout(ambientTimer);
+    ambientTimer = 0;
     if (allowed() && !frame) frame = requestAnimationFrame(draw);
   }
 
@@ -184,10 +190,16 @@ function mountTrack({
       palette,
       layers,
     );
-    if (!reduced && (position !== target || velocity !== 0 || intensity !== targetIntensity)) {
+    if (reduced) {
+      last = 0;
+    } else if (drag || position !== target || velocity !== 0 || intensity !== targetIntensity) {
       wake();
     } else {
-      last = 0;
+      // The scene still drifts after the lens settles; reserve full-rate paints for interaction.
+      ambientTimer = window.setTimeout(
+        wake,
+        Math.max(0, 1000 / 30 - (performance.now() - now) - 8),
+      );
     }
   }
 
@@ -207,7 +219,7 @@ function mountTrack({
       layers
     )
       return;
-    const start = Math.min(35, outer * 0.21);
+    const start = Math.min(size === "tv" ? 44 : 35, outer * 0.21);
     dimensions = {
       width,
       height,
@@ -333,11 +345,13 @@ function NeuralNebulaTrack({
   index,
   onPick,
   open,
+  size,
 }: {
   levels: ReturnType<typeof mapNebulaLevels>;
   index: number;
   onPick: (index: number) => void;
   open: boolean;
+  size: "default" | "tv";
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLCanvasElement>(null);
@@ -358,6 +372,7 @@ function NeuralNebulaTrack({
       lens,
       levels: initial.levels,
       initial: initial.index,
+      size,
       onPick: (next) => pick(next),
     });
     controller.current = renderer;
@@ -365,7 +380,7 @@ function NeuralNebulaTrack({
       renderer?.destroy();
       controller.current = undefined;
     };
-  }, [open]);
+  }, [open, size]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the external canvas when a keyboard or remote selection changes
   useEffect(() => controller.current?.select(index), [index]);
 
@@ -374,7 +389,10 @@ function NeuralNebulaTrack({
       ref={trackRef}
       data-nebula-track
       aria-hidden="true"
-      className="nebula-effort-track relative isolate mt-2 h-[60px] cursor-grab touch-pan-y rounded-full data-grabbing:cursor-grabbing"
+      className={cn(
+        "nebula-effort-track relative isolate mt-2 cursor-grab touch-pan-y rounded-full data-grabbing:cursor-grabbing",
+        size === "tv" ? "h-[74px]" : "h-[60px]",
+      )}
       style={
         {
           "--nebula-initial-position": stopPosition(
@@ -392,7 +410,12 @@ function NeuralNebulaTrack({
           style={{ left: stopPosition(levels.overload.position) }}
         />
       ) : null}
-      <div className="nebula-effort-lens pointer-events-none absolute top-1/2 z-10 size-[68px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full">
+      <div
+        className={cn(
+          "nebula-effort-lens pointer-events-none absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full",
+          size === "tv" ? "size-[84px]" : "size-[68px]",
+        )}
+      >
         <canvas ref={lensRef} className="block size-full" />
       </div>
     </div>
@@ -434,6 +457,7 @@ export function NeuralNebulaEffortSlider({
   value,
   open,
   onPick,
+  size = "default",
 }: {
   label: string;
   choices: readonly EffortChoice[];
@@ -441,6 +465,7 @@ export function NeuralNebulaEffortSlider({
   value: string | null;
   open: boolean;
   onPick: (id: string) => void;
+  size?: "default" | "tv";
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -455,13 +480,23 @@ export function NeuralNebulaEffortSlider({
   const hot = value !== null && isOverloadLevel(value);
   const levels = mapNebulaLevels(linear.map((option) => option.id));
   return (
-    <div className="mx-auto flex w-full max-w-[292px] shrink-0 flex-col">
+    <div
+      className={cn("mx-auto flex w-full shrink-0 flex-col", size === "default" && "max-w-[292px]")}
+    >
       <div className="flex min-w-0 items-center gap-2 pb-1">
-        <span className="min-w-0 flex-1 truncate text-xs font-semibold">{label}</span>
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate font-semibold",
+            size === "tv" ? "text-lg" : "text-xs",
+          )}
+        >
+          {label}
+        </span>
         {current ? (
           <span
             className={cn(
               "max-w-[45%] truncate rounded-md bg-muted px-2 py-1 text-xs font-bold",
+              size === "tv" && "text-base",
               hot
                 ? "stock-dark:bg-(image:--silk-overload-bg) stock-dark:text-(--silk-cta-foreground) stock-dark:shadow-(--silk-overload-shadow)"
                 : "stock-dark:bg-(image:--silk-cta-bg) stock-dark:text-(--silk-cta-foreground) stock-dark:shadow-(--silk-cta-shadow)",
@@ -481,13 +516,17 @@ export function NeuralNebulaEffortSlider({
         role="radiogroup"
         aria-label={label}
         aria-describedby={description ? hintId : undefined}
-        className="nebula-effort"
+        className={cn(
+          "nebula-effort",
+          size === "tv" && "[--nebula-silk:1] [--nebula-stop-inset:min(44px,21%)]",
+        )}
       >
         <NeuralNebulaTrack
           key={JSON.stringify(linear.map((option) => option.id))}
           index={index}
           levels={levels}
           open={open}
+          size={size}
           onPick={(next) => {
             groupRef.current
               ?.querySelector<HTMLButtonElement>(`[data-nebula-stop="${next}"]`)
@@ -496,7 +535,7 @@ export function NeuralNebulaEffortSlider({
             if (option && option.id !== value) onPick(option.id);
           }}
         />
-        <div className="relative mt-1 h-7" dir="ltr">
+        <div className={cn("relative mt-1", size === "tv" ? "h-12" : "h-7")} dir="ltr">
           {linear.map((option, i) => {
             const selected = option.id === value;
             const text =
@@ -523,7 +562,8 @@ export function NeuralNebulaEffortSlider({
                 data-nebula-stop={i}
                 tabIndex={selected || (!current && i === 0) ? 0 : -1}
                 className={cn(
-                  "absolute top-0 flex h-full -translate-x-1/2 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-sm text-3xs font-medium text-muted-foreground outline-none before:h-1.5 before:w-px before:bg-current before:opacity-65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-checked:font-bold aria-checked:text-primary aria-checked:before:w-0.5 aria-checked:before:opacity-100 stock-dark:aria-checked:text-(--silk-violet)",
+                  "absolute top-0 flex h-full -translate-x-1/2 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-sm font-medium text-muted-foreground outline-none before:h-1.5 before:w-px before:bg-current before:opacity-65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-checked:font-bold aria-checked:text-primary aria-checked:before:w-0.5 aria-checked:before:opacity-100 stock-dark:aria-checked:text-(--silk-violet)",
+                  size === "tv" ? "text-base" : "text-3xs",
                   isOverloadLevel(option.id) &&
                     "stock-dark:text-(--silk-amber) stock-dark:aria-checked:text-(--silk-amber) stock-dark:aria-checked:before:shadow-(--silk-amber-tick-glow)",
                 )}
@@ -559,7 +599,10 @@ export function NeuralNebulaEffortSlider({
             data-effort-level={auto.label}
             data-nebula-stop={linear.length}
             tabIndex={auto.id === value ? 0 : -1}
-            className="my-1 cursor-pointer rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-checked:bg-muted aria-checked:text-foreground stock-dark:border-(--silk-soft-edge) stock-dark:aria-checked:bg-(--silk-surface-selected) stock-dark:aria-checked:text-(--silk-violet)"
+            className={cn(
+              "my-1 cursor-pointer rounded-full border border-border px-2 py-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-checked:bg-muted aria-checked:text-foreground stock-dark:border-(--silk-soft-edge) stock-dark:aria-checked:bg-(--silk-surface-selected) stock-dark:aria-checked:text-(--silk-violet)",
+              size === "tv" ? "min-h-12 text-base" : "text-xs",
+            )}
             onClick={() => {
               if (auto.id !== value) onPick(auto.id);
             }}

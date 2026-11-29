@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
-@custom-variant stock-dark (&:is(.dark:where(html:not([data-theme-id])) *));
+@custom-variant stock-dark (&:is(.dark:where(html:not([data-theme-id])) *, :where(.tv-shell, .tv-overlay, html[data-tv-surface="true"]) *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
 
@@ -234,6 +234,26 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @theme inline {
+  --color-tv-ink: #f5f1ff;
+  --color-tv-muted: #b8aed0;
+  --color-tv-backdrop: rgb(8 5 17 / 73%);
+  --color-tv-frame-edge: rgb(224 199 255 / 36%);
+  --color-tv-selection: rgb(101 63 150 / 42%);
+  --radius-tv-chassis: 22px;
+  --radius-tv-led: 3px;
+  --shadow-tv-led: 0 0 6px color-mix(in srgb, var(--tv-led-color) 38%, transparent);
+  --text-tv-base: var(--tv-font, 1rem);
+  --text-tv-small: calc(var(--tv-font, 1rem) * 0.85);
+  --text-tv-heading: calc(var(--tv-font, 1rem) * 1.25);
+  --text-tv-title: calc(var(--tv-font, 1rem) * 1.45);
+  --spacing-tv-frame: clamp(10px, 1vw, 14px);
+  --spacing-tv-overscan: max(
+    3vw,
+    env(safe-area-inset-top),
+    env(safe-area-inset-right),
+    env(safe-area-inset-bottom),
+    env(safe-area-inset-left)
+  );
   --color-silk-chat-glass: #140e22;
   --color-silk-picker-search: #100d1f;
   --color-silk-picker-model: #171225;
@@ -2509,6 +2529,134 @@ code {
 .drag-region select,
 .drag-region a {
   -webkit-app-region: no-drag;
+}
+
+.tv-shell {
+  background: var(--silk-frame-bg);
+}
+
+.tv-chassis {
+  background:
+    radial-gradient(ellipse at 0% 0%, rgb(153 62 131 / 32%), transparent 43%),
+    radial-gradient(ellipse at 75% -8%, rgb(87 53 173 / 38%), transparent 54%),
+    radial-gradient(ellipse at 104% 108%, rgb(51 134 159 / 26%), transparent 44%),
+    rgb(12 11 22 / 84%);
+  box-shadow:
+    0 0 26px rgb(31 18 54 / 60%),
+    inset 0 1px rgb(236 224 255 / 14%);
+}
+
+/* Shared dialogs and menus portal to body, outside the TV chassis. */
+:is(.tv-shell, .tv-overlay, html[data-tv-surface="true"] body) {
+  color-scheme: dark;
+  color: #f5f1ff;
+  --foreground: #f5f1ff;
+  --card-foreground: #f5f1ff;
+  --popover-foreground: #f5f1ff;
+  --muted-foreground: #b8aed0;
+  --secondary-foreground: #f0eafc;
+  --accent-foreground: #f5f1ff;
+  --background: var(--silk-surface-deep);
+  --card: var(--silk-surface-glass);
+  --popover: var(--silk-surface-glass);
+  --secondary: var(--silk-surface-well);
+  --muted: var(--silk-surface-well);
+  --accent: var(--silk-surface-selected);
+  --border: var(--silk-soft-edge);
+  --input: var(--silk-glass-border);
+  --ring: var(--silk-violet);
+  --primary: var(--silk-violet);
+  --primary-foreground: var(--silk-cta-foreground);
+  /* The root resolves these against its own palette before TV inherits them. */
+  --contrast-foreground: var(--foreground);
+  --contrast-card-foreground: var(--card-foreground);
+  --contrast-popover-foreground: var(--popover-foreground);
+  --contrast-muted-foreground: var(--muted-foreground);
+  --contrast-secondary-foreground: var(--secondary-foreground);
+  --contrast-accent-foreground: var(--accent-foreground);
+  --contrast-placeholder: var(--muted-foreground);
+  --contrast-secondary-label: var(--muted-foreground);
+  --contrast-icon-muted: var(--muted-foreground);
+  --contrast-border: var(--border);
+  --contrast-input: var(--input);
+  --contrast-toolbar-foreground: var(--foreground);
+  --contrast-toolbar-control-foreground: var(--foreground);
+  --contrast-toolbar-border: var(--border);
+  --message-surface: var(--silk-surface-well);
+  --contrast-message-foreground: var(--foreground);
+  --nebula-silk: 1;
+  --app-scrollbar-width: 5px;
+  --app-scrollbar-thumb: rgba(206, 192, 255, 0.24);
+  --app-scrollbar-thumb-hover: rgba(206, 192, 255, 0.42);
+}
+
+:is(.tv-shell, .tv-overlay, html[data-tv-surface="true"] body) :not(iframe) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+
+:is(.tv-shell, .tv-overlay, html[data-tv-surface="true"] body) :not(iframe)::-webkit-scrollbar {
+  width: var(--app-scrollbar-width);
+  height: var(--app-scrollbar-width);
+}
+
+:is(.tv-shell, .tv-overlay, html[data-tv-surface="true"] body)
+  :not(iframe)::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+}
+
+:is(.tv-shell, .tv-overlay, html[data-tv-surface="true"] body)
+  :not(iframe)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html[data-tv-surface="true"]
+  :is(
+    [data-slot="menu-popup"],
+    [data-slot="popover-popup"],
+    [data-slot="select-popup"],
+    [role="menu"],
+    [role="listbox"]:not([data-slot="select-list"])
+  ) {
+  --popover: #140f22;
+  background:
+    linear-gradient(155deg, rgba(24, 18, 40, 0.97), rgba(13, 10, 24, 0.985)), var(--popover);
+  border: 1px solid rgba(206, 192, 255, 0.26);
+  color: #f5f1ff;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+}
+
+html[data-tv-surface="true"] [data-slot="select-popup"] > .dropdown-glass {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background: none !important;
+  }
+}
+
+html[data-tv-surface="true"]
+  :is([role="option"], [role^="menuitem"]):not([aria-disabled="true"]):is(
+    :hover,
+    [data-highlighted]
+  ) {
+  background-color: var(--silk-surface-hover);
+  color: #f5f1ff;
+}
+
+html[data-tv-surface="true"]
+  :is([role="option"][aria-selected="true"], [role^="menuitem"][aria-checked="true"]) {
+  background-color: var(--silk-surface-selected);
+}
+
+html[data-tv-surface="true"]
+  :is([role="option"][aria-selected="true"], [role^="menuitem"][aria-checked="true"]):is(
+    :hover,
+    [data-highlighted]
+  ) {
+  background-color: var(--color-tv-selection);
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */

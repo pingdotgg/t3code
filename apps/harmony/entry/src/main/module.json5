@@ -1,0 +1,28 @@
+{
+  module: {
+    name: "entry",
+    type: "entry",
+    mainElement: "EntryAbility",
+    deviceTypes: ["tv"],
+    deliveryWithInstall: true,
+    installationFree: false,
+    pages: "$profile:main_pages",
+    requestPermissions: [
+      { name: "ohos.permission.INTERNET" },
+      { name: "ohos.permission.GET_NETWORK_INFO" },
+    ],
+    abilities: [
+      {
+        name: "EntryAbility",
+        srcEntry: "./ets/entryability/EntryAbility.ets",
+        icon: "$media:app_icon",
+        label: "$string:app_name",
+        startWindowIcon: "$media:app_icon",
+        startWindowBackground: "$color:window_background",
+        orientation: "landscape",
+        exported: true,
+        skills: [{ entities: ["entity.system.home"], actions: ["ohos.want.action.home"] }],
+      },
+    ],
+  },
+}

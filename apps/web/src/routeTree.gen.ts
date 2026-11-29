@@ -10,13 +10,19 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WelcomeRouteImport } from './routes/welcome'
+import { Route as TvRouteImport } from './routes/tv'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as GuestRouteImport } from './routes/guest'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
 import { Route as ChatRouteImport } from './routes/_chat'
+import { Route as TvIndexRouteImport } from './routes/tv.index'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
+import { Route as TvUsageRouteImport } from './routes/tv.usage'
+import { Route as TvSettingsRouteImport } from './routes/tv.settings'
+import { Route as TvPullRequestsRouteImport } from './routes/tv.pull-requests'
+import { Route as TvIssuesRouteImport } from './routes/tv.issues'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
@@ -24,6 +30,7 @@ import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+import { Route as TvEnvironmentIdThreadIdRouteImport } from './routes/tv.$environmentId.$threadId'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -61,6 +68,11 @@ const WelcomeRoute = WelcomeRouteImport.update({
   path: '/welcome',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TvRoute = TvRouteImport.update({
+  id: '/tv',
+  path: '/tv',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PairRoute = PairRouteImport.update({
   id: '/pair',
   path: '/pair',
@@ -90,10 +102,35 @@ const ChatRoute = ChatRouteImport.update({
   id: '/_chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TvIndexRoute = TvIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => TvRoute,
+} as any)
 const ChatIndexRoute = ChatIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => ChatRoute,
+} as any)
+const TvUsageRoute = TvUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => TvRoute,
+} as any)
+const TvSettingsRoute = TvSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => TvRoute,
+} as any)
+const TvPullRequestsRoute = TvPullRequestsRouteImport.update({
+  id: '/pull-requests',
+  path: '/pull-requests',
+  getParentRoute: () => TvRoute,
+} as any)
+const TvIssuesRoute = TvIssuesRouteImport.update({
+  id: '/issues',
+  path: '/issues',
+  getParentRoute: () => TvRoute,
 } as any)
 const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
   id: '/projects/$projectKey',
@@ -129,6 +166,11 @@ const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
   getParentRoute: () => ChatRoute,
+} as any)
+const TvEnvironmentIdThreadIdRoute = TvEnvironmentIdThreadIdRouteImport.update({
+  id: '/$environmentId/$threadId',
+  path: '/$environmentId/$threadId',
+  getParentRoute: () => TvRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
   ThreadsEnvironmentIdThreadIdRouteImport.update({
@@ -302,6 +344,7 @@ export interface FileRoutesByFullPath {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/tv': typeof TvRouteWithChildren
   '/welcome': typeof WelcomeRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
@@ -310,6 +353,11 @@ export interface FileRoutesByFullPath {
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/issues': typeof TvIssuesRoute
+  '/tv/pull-requests': typeof TvPullRequestsRoute
+  '/tv/settings': typeof TvSettingsRoute
+  '/tv/usage': typeof TvUsageRoute
+  '/tv/': typeof TvIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
@@ -340,6 +388,7 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/tv/$environmentId/$threadId': typeof TvEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -356,7 +405,12 @@ export interface FileRoutesByTo {
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/issues': typeof TvIssuesRoute
+  '/tv/pull-requests': typeof TvPullRequestsRoute
+  '/tv/settings': typeof TvSettingsRoute
+  '/tv/usage': typeof TvUsageRoute
   '/': typeof ChatIndexRoute
+  '/tv': typeof TvIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
@@ -387,6 +441,7 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/tv/$environmentId/$threadId': typeof TvEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -397,6 +452,7 @@ export interface FileRoutesById {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
+  '/tv': typeof TvRouteWithChildren
   '/welcome': typeof WelcomeRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
@@ -405,7 +461,12 @@ export interface FileRoutesById {
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/issues': typeof TvIssuesRoute
+  '/tv/pull-requests': typeof TvPullRequestsRoute
+  '/tv/settings': typeof TvSettingsRoute
+  '/tv/usage': typeof TvUsageRoute
   '/_chat/': typeof ChatIndexRoute
+  '/tv/': typeof TvIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
@@ -436,6 +497,7 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/tv/$environmentId/$threadId': typeof TvEnvironmentIdThreadIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -447,6 +509,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/tv'
     | '/welcome'
     | '/issues'
     | '/new'
@@ -455,6 +518,11 @@ export interface FileRouteTypes {
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
+    | '/tv/issues'
+    | '/tv/pull-requests'
+    | '/tv/settings'
+    | '/tv/usage'
+    | '/tv/'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
     | '/settings/about'
@@ -485,6 +553,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/tv/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -501,7 +570,12 @@ export interface FileRouteTypes {
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
+    | '/tv/issues'
+    | '/tv/pull-requests'
+    | '/tv/settings'
+    | '/tv/usage'
     | '/'
+    | '/tv'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
     | '/settings/about'
@@ -532,6 +606,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/tv/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -541,6 +616,7 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
+    | '/tv'
     | '/welcome'
     | '/_chat/issues'
     | '/_chat/new'
@@ -549,7 +625,12 @@ export interface FileRouteTypes {
     | '/_chat/usage'
     | '/_chat/workflows'
     | '/projects/$projectKey'
+    | '/tv/issues'
+    | '/tv/pull-requests'
+    | '/tv/settings'
+    | '/tv/usage'
     | '/_chat/'
+    | '/tv/'
     | '/_chat/$environmentId/$threadId'
     | '/_chat/draft/$draftId'
     | '/_chat/settings/about'
@@ -580,6 +661,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/tv/$environmentId/$threadId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -590,6 +672,7 @@ export interface RootRouteChildren {
   ConnectAgentRoute: typeof ConnectAgentRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
+  TvRoute: typeof TvRouteWithChildren
   WelcomeRoute: typeof WelcomeRoute
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
@@ -602,6 +685,13 @@ declare module '@tanstack/react-router' {
       path: '/welcome'
       fullPath: '/welcome'
       preLoaderRoute: typeof WelcomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tv': {
+      id: '/tv'
+      path: '/tv'
+      fullPath: '/tv'
+      preLoaderRoute: typeof TvRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pair': {
@@ -646,12 +736,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tv/': {
+      id: '/tv/'
+      path: '/'
+      fullPath: '/tv/'
+      preLoaderRoute: typeof TvIndexRouteImport
+      parentRoute: typeof TvRoute
+    }
     '/_chat/': {
       id: '/_chat/'
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof ChatIndexRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/tv/usage': {
+      id: '/tv/usage'
+      path: '/usage'
+      fullPath: '/tv/usage'
+      preLoaderRoute: typeof TvUsageRouteImport
+      parentRoute: typeof TvRoute
+    }
+    '/tv/settings': {
+      id: '/tv/settings'
+      path: '/settings'
+      fullPath: '/tv/settings'
+      preLoaderRoute: typeof TvSettingsRouteImport
+      parentRoute: typeof TvRoute
+    }
+    '/tv/pull-requests': {
+      id: '/tv/pull-requests'
+      path: '/pull-requests'
+      fullPath: '/tv/pull-requests'
+      preLoaderRoute: typeof TvPullRequestsRouteImport
+      parentRoute: typeof TvRoute
+    }
+    '/tv/issues': {
+      id: '/tv/issues'
+      path: '/issues'
+      fullPath: '/tv/issues'
+      preLoaderRoute: typeof TvIssuesRouteImport
+      parentRoute: typeof TvRoute
     }
     '/projects/$projectKey': {
       id: '/projects/$projectKey'
@@ -701,6 +826,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/tv/$environmentId/$threadId': {
+      id: '/tv/$environmentId/$threadId'
+      path: '/$environmentId/$threadId'
+      fullPath: '/tv/$environmentId/$threadId'
+      preLoaderRoute: typeof TvEnvironmentIdThreadIdRouteImport
+      parentRoute: typeof TvRoute
     }
     '/threads/$environmentId/$threadId': {
       id: '/threads/$environmentId/$threadId'
@@ -1015,6 +1147,26 @@ const ChatRouteChildren: ChatRouteChildren = {
 
 const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 
+interface TvRouteChildren {
+  TvIssuesRoute: typeof TvIssuesRoute
+  TvPullRequestsRoute: typeof TvPullRequestsRoute
+  TvSettingsRoute: typeof TvSettingsRoute
+  TvUsageRoute: typeof TvUsageRoute
+  TvIndexRoute: typeof TvIndexRoute
+  TvEnvironmentIdThreadIdRoute: typeof TvEnvironmentIdThreadIdRoute
+}
+
+const TvRouteChildren: TvRouteChildren = {
+  TvIssuesRoute: TvIssuesRoute,
+  TvPullRequestsRoute: TvPullRequestsRoute,
+  TvSettingsRoute: TvSettingsRoute,
+  TvUsageRoute: TvUsageRoute,
+  TvIndexRoute: TvIndexRoute,
+  TvEnvironmentIdThreadIdRoute: TvEnvironmentIdThreadIdRoute,
+}
+
+const TvRouteWithChildren = TvRoute._addFileChildren(TvRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRouteWithChildren,
   ApproveAgentRoute: ApproveAgentRoute,
@@ -1022,6 +1174,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectAgentRoute: ConnectAgentRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
+  TvRoute: TvRouteWithChildren,
   WelcomeRoute: WelcomeRoute,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,

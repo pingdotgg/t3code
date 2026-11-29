@@ -11,13 +11,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../../test/render";
 import {
   ComposerEffortColumn,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
+import { NeuralNebulaEffortSlider } from "./NeuralNebulaEffortSlider";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
 const models: ReadonlyArray<ServerProviderModel> = [
@@ -155,29 +156,107 @@ it("renders the canvas and lets the track and horizontal keys choose the same le
   await expect.element(high).toHaveAttribute("aria-checked", "true");
 });
 
-it("redraws the nebula when the level changes, then stops drawing", async () => {
-  using _timers = fakeTimers();
-  await using screen = await render(<Column />, { router: false }); // no routes involved
-  const lens = screen.container.querySelectorAll<HTMLCanvasElement>(
-    "[data-nebula-track] canvas",
-  )[1]!;
-  await vi.waitFor(() => {
-    expect(lens.width).toBe(Math.ceil(lens.clientWidth * Math.min(devicePixelRatio, 2)));
-  });
-  vi.advanceTimersByTime(1_000);
+it.each(["default", "tv"] as const)(
+  "animates the %s nebula at rest only while open and visible",
+  async (size) => {
+    const choices = [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+    ];
+    const pick = vi.fn();
+    const slider = (open: boolean, visible = true) => (
+      <div className={visible ? "w-[480px]" : "fixed -left-[1000px] w-[480px]"}>
+        <NeuralNebulaEffortSlider
+          label="Thinking"
+          choices={choices}
+          linear={choices}
+          value="high"
+          open={open}
+          size={size}
+          onPick={pick}
+        />
+      </div>
+    );
+    const NativeIntersectionObserver = window.IntersectionObserver;
+    let intersecting: boolean | undefined;
+    using _observer = stubGlobal(
+      "IntersectionObserver",
+      class extends NativeIntersectionObserver {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super((entries, observer) => {
+            callback(entries, observer);
+            for (const entry of entries) {
+              if (entry.target.hasAttribute("data-nebula-track"))
+                intersecting = entry.isIntersecting;
+            }
+          }, options);
+        }
+      },
+    );
+    const query = "(prefers-reduced-motion: reduce)";
+    const matchMedia = window.matchMedia.bind(window);
+    const motion = Object.assign(new EventTarget(), { matches: false, media: query });
+    using _motion = stubGlobal("matchMedia", (media: string) =>
+      media === query ? motion : matchMedia(media),
+    );
+    using _timers = fakeTimers();
+    await using screen = await render(slider(true), { router: false }); // no routes involved
+    const track = screen.container.querySelector<HTMLElement>("[data-nebula-track]")!;
+    const [scene, lens] = track.querySelectorAll("canvas");
+    await vi.waitFor(() => {
+      expect(lens!.width).toBe(Math.ceil(lens!.clientWidth * Math.min(devicePixelRatio, 2)));
+      expect(intersecting).toBe(true);
+    });
+    vi.advanceTimersByTime(1_000);
 
-  using draw = vi.spyOn(lens.getContext("2d")!, "drawImage");
-  vi.advanceTimersByTime(200);
-  expect(draw.mock.calls).toHaveLength(0);
+    const ctx = scene!.getContext("2d")!;
+    const before = ctx.getImageData(0, 0, scene!.width, scene!.height).data;
+    using draw = vi.spyOn(lens!.getContext("2d")!, "resetTransform");
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls.length).toBeGreaterThan(2);
+    expect(draw.mock.calls.length).toBeLessThan(10);
+    const after = ctx.getImageData(0, 0, scene!.width, scene!.height).data;
+    expect(after.some((value, i) => value !== before[i])).toBe(true);
 
-  const high = screen.getByRole("radio", { name: "High" }).element() as HTMLButtonElement;
-  await act(() => high.click());
-  vi.advanceTimersByTime(1_000);
-  const settledDraws = draw.mock.calls.length;
-  expect(settledDraws).toBeGreaterThan(0);
-  vi.advanceTimersByTime(200);
-  expect(draw.mock.calls).toHaveLength(settledDraws);
-});
+    await screen.rerender(slider(true, false));
+    await vi.waitFor(() => expect(intersecting).toBe(false));
+    draw.mockClear();
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls).toHaveLength(0);
+
+    await screen.rerender(slider(true));
+    await vi.waitFor(() => expect(intersecting).toBe(true));
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls.length).toBeGreaterThan(0);
+
+    using documentHidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    draw.mockClear();
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls).toHaveLength(0);
+    documentHidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls.length).toBeGreaterThan(0);
+
+    motion.matches = true;
+    motion.dispatchEvent(new Event("change"));
+    vi.advanceTimersByTime(200);
+    draw.mockClear();
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls).toHaveLength(0);
+
+    motion.matches = false;
+    motion.dispatchEvent(new Event("change"));
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls.length).toBeGreaterThan(0);
+
+    await screen.rerender(slider(false));
+    draw.mockClear();
+    vi.advanceTimersByTime(200);
+    expect(draw.mock.calls).toHaveLength(0);
+  },
+);
 
 it("focuses a reasoning level by its first letter without selecting it", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
@@ -284,4 +363,48 @@ it("sets Codey ChatGPT speed separately from thinking and restores Standard", as
   await userEvent.click(standard);
   await expect.element(high).toHaveAttribute("aria-checked", "true");
   await expect.element(standard).toHaveAttribute("aria-checked", "true");
+});
+
+it("uses an expanded touch track and lens in TV without resizing the composer track", async () => {
+  const choices = [
+    { id: "low", label: "Low" },
+    { id: "high", label: "High" },
+  ];
+  const pick = vi.fn();
+  await using screen = await render(
+    <div className="w-[480px]">
+      <NeuralNebulaEffortSlider
+        label="Standard effort"
+        choices={choices}
+        linear={choices}
+        value="low"
+        open={false}
+        onPick={pick}
+      />
+      <NeuralNebulaEffortSlider
+        label="TV effort"
+        choices={choices}
+        linear={choices}
+        value="low"
+        open
+        size="tv"
+        onPick={pick}
+      />
+    </div>,
+  );
+  const standard = screen.getByRole("radiogroup", { name: "Standard effort" });
+  const tv = screen.getByRole("radiogroup", { name: "TV effort" });
+  expect(
+    standard.element().querySelector("[data-nebula-track]")?.getBoundingClientRect().height,
+  ).toBe(60);
+  expect(tv.element().querySelector("[data-nebula-track]")?.getBoundingClientRect()).toMatchObject({
+    width: 480,
+    height: 74,
+  });
+  expect(tv.element().querySelector(".nebula-effort-lens")?.getBoundingClientRect().width).toBe(84);
+  expect(
+    tv.getByRole("radio", { name: "High" }).element().getBoundingClientRect().height,
+  ).toBeGreaterThanOrEqual(48);
+  await userEvent.click(tv.getByRole("radio", { name: "High" }));
+  expect(pick).toHaveBeenCalledWith("high");
 });

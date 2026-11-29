@@ -169,6 +169,16 @@ function RootRouteBranch() {
 
   if (pathname === GUEST_PAGE_PATH) return <Outlet />;
 
+  if (pathname === "/tv" || pathname.startsWith("/tv/")) {
+    return (
+      <>
+        <ConfirmDialogHost />
+        <WorktreeLayoutApprovalDialogHost />
+        <Outlet />
+      </>
+    );
+  }
+
   if (
     pathname === "/pair" ||
     pathname === "/connect" ||

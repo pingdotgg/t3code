@@ -65,6 +65,7 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
+import { subscribeTvWakeups } from "./tvWakeup";
 
 let nextObservedRpcRequestId = 0;
 
@@ -143,6 +144,21 @@ const layerWakeups = Wakeups.layer({
             Effect.sync(() => {
               document.removeEventListener("visibilitychange", listener);
             }),
+        ).pipe(Effect.asVoid),
+      ),
+      // ArkWeb may stay visible and report online through suspend, so give TV wakes a liveness probe.
+      Stream.callback<"application-active-probe">((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            subscribeTvWakeups(
+              window,
+              () => window.location.pathname,
+              () => {
+                Queue.offerUnsafe(queue, "application-active-probe");
+              },
+            ),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
         ).pipe(Effect.asVoid),
       ),
       // A window left visible beside another app never fires visibilitychange when refocused.
