@@ -554,7 +554,7 @@ export function IssueDetailPanel({
   const currentState = issueStatePresentation(detail.state);
   const sourceControl = sourceControlClients.find(detail.tracker);
   const profileUrl = (actor: { readonly login: string } | null) =>
-    actor && sourceControl ? sourceControl.authorProfileUrl(actor.login, detail.url) : null;
+    actor && sourceControl ? sourceControl.authorProfileUrl(actor, detail.url) : null;
   const openOnHostText = gt("Open {issue} on {provider}", {
     issue: detail.displayKey,
     provider: tracker.providerName,
