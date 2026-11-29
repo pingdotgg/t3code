@@ -2247,6 +2247,38 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a command pinned across a short follow-up turn", () =>
+    Effect.gen(function* () {
+      const { session, startTurn, send, releaseSteer, throughPromptSettled, throughTerminal } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* startTurn(1, false);
+      yield* throughPromptSettled;
+      yield* TestClock.adjust("31 minutes");
+      yield* throughTerminal;
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "the running command is pinned");
+
+      // A user follow-up that starts no command of its own must not drop the earlier pin.
+      yield* TestClock.adjust("4 minutes");
+      yield* startTurn(2, false);
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Still running." },
+      });
+      yield* releaseSteer;
+      yield* TestClock.adjust("27 seconds");
+      assert.include(JSON.stringify(yield* throughTerminal), "Still running.");
+      assert.isTrue(
+        yield* session.keepsIdleSessionAlive!,
+        "the follow-up turn leaves the earlier command pinned",
+      );
+      yield* TestClock.adjust("31 minutes");
+      assert.isTrue(
+        yield* session.keepsIdleSessionAlive!,
+        "the command stays pinned past the follow-up turn's idle window",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("drops command pins when the inactivity watchdog retires the agent", () =>
     Effect.gen(function* () {
       const { session, startTurn, until, throughPromptSettled, throughTerminal } =
