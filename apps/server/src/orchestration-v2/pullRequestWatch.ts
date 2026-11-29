@@ -102,16 +102,6 @@ export function evaluatePullRequestWatch(
     if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
-    // A hold can come up while other checks run, as a deployment job does; one wake once they finish
-    // says the rest is done.
-    if (
-      !approvalAnnounced &&
-      awaiting.length > 0 &&
-      !checks.some((check) => check.status === "pending")
-    ) {
-      if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
-      approvalAnnounced = true;
-    }
     failedChecks = failed.map((check) => check.name);
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
@@ -144,6 +134,24 @@ export function evaluatePullRequestWatch(
           (workflowRunOf(key) === key ? !finished.has(key) : nameUnfinished(key)),
       ),
     ];
+    // Wait for the other checks to finish before announcing a hold, even if this read omits it.
+    if (!approvalAnnounced && !checksPending && awaitingApproval.length > 0) {
+      if (!checksBaseline) {
+        const omitted = awaitingApproval
+          .filter((key) => !awaitingNow.includes(key))
+          .map((key): PullRequestCheck => {
+            const url = workflowRunOf(key);
+            return {
+              name: url === null ? key : "Workflow run",
+              status: "action-required",
+              description: null,
+              url,
+            };
+          });
+        changes.push({ kind: "checks-awaiting-approval", checks: [...awaiting, ...omitted] });
+      }
+      approvalAnnounced = true;
+    }
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;

@@ -482,7 +482,7 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect("adds unstarted same-repository workflow runs as pending or held, not as approvals", () =>
+it.effect("shows deployment reviewer holds without adding fork workflow approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
     const detail = yield* provider.getChangeRequest({
@@ -504,7 +504,7 @@ it.effect("adds unstarted same-repository workflow runs as pending or held, not 
       {
         name: "Deploy",
         status: "action-required",
-        description: "This workflow run is waiting for its environment's protection rules.",
+        description: "This workflow run is waiting for its environment's reviewers.",
         url: "https://github.com/acme/web/actions/runs/203",
       },
     ]);
@@ -523,19 +523,21 @@ it.effect("adds unstarted same-repository workflow runs as pending or held, not 
               id: 201,
               name: "Lint",
               url: "https://github.com/acme/web/actions/runs/201",
+              status: "pending",
             },
             {
               pullRequestNumbers: [],
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+              status: "pending",
             },
             {
               pullRequestNumbers: [],
               id: 203,
               name: "Deploy",
               url: "https://github.com/acme/web/actions/runs/203",
-              waiting: true,
+              status: "action-required",
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),

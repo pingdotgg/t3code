@@ -3,6 +3,24 @@ import { GraphQL, GraphQLGroup } from "effect/graphql"
 import * as Schema from "effect/Schema"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/** The connection type for DeploymentReviewer. */
+export const DeploymentReviewerConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface DeploymentReviewerConnection extends Schema.Struct.Type<typeof DeploymentReviewerConnection.fields> {}
+
+/**
+ * `fragment DeploymentReviewers on DeploymentRequest`
+ *
+ * A request to deploy a workflow run to an environment.
+ */
+export const DeploymentReviewers = Schema.Struct({
+  /** The teams or users that can review the deployment */
+  reviewers: DeploymentReviewerConnection
+})
+export interface DeploymentReviewers extends Schema.Struct.Type<typeof DeploymentReviewers.fields> {}
+
 /** Represents an individual commit status context */
 export const StatusContext = Schema.Struct({
   __typename: Schema.Literal("StatusContext"),
@@ -31,7 +49,7 @@ export const Workflow = Schema.Struct({
 export interface Workflow extends Schema.Struct.Type<typeof Workflow.fields> {}
 
 /** A workflow run. */
-export const WorkflowRun = Schema.Struct({
+export const WorkflowRunWorkflowRun = Schema.Struct({
   /** The event that triggered the workflow run */
   event: Schema.String,
   /** A number that uniquely identifies this workflow run in its parent workflow. */
@@ -39,17 +57,17 @@ export const WorkflowRun = Schema.Struct({
   /** The workflow executed in this workflow run. */
   workflow: Workflow
 })
-export interface WorkflowRun extends Schema.Struct.Type<typeof WorkflowRun.fields> {}
+export interface WorkflowRunWorkflowRun extends Schema.Struct.Type<typeof WorkflowRunWorkflowRun.fields> {}
 
 /** A check suite. */
-export const CheckSuite = Schema.Struct({
+export const CheckContextCheckSuiteCheckSuite = Schema.Struct({
   /** The workflow run associated with this check suite. */
-  workflowRun: Schema.NullOr(WorkflowRun)
+  workflowRun: Schema.NullOr(WorkflowRunWorkflowRun)
 })
-export interface CheckSuite extends Schema.Struct.Type<typeof CheckSuite.fields> {}
+export interface CheckContextCheckSuiteCheckSuite extends Schema.Struct.Type<typeof CheckContextCheckSuiteCheckSuite.fields> {}
 
 /** A check run. */
-export const CheckRun = Schema.Struct({
+export const CheckContextCheckRun = Schema.Struct({
   __typename: Schema.Literal("CheckRun"),
   /** The name of the check for this check run. */
   name: Schema.String,
@@ -63,12 +81,14 @@ export const CheckRun = Schema.Struct({
   completedAt: Schema.NullOr(Shared.DateTime),
   /** The URL from which to find full details of the check run on the integrator's site. */
   detailsUrl: Schema.NullOr(Shared.URI),
+  /** Information about a pending deployment, if any, in this check run */
+  pendingDeploymentRequest: Schema.optionalKey(Schema.NullOr(DeploymentReviewers)),
   /** Whether this is required to pass before merging for a specific pull request. */
   isRequired: Schema.optionalKey(Schema.Boolean),
   /** The check suite that this run is a part of. */
-  checkSuite: CheckSuite
+  checkSuite: CheckContextCheckSuiteCheckSuite
 })
-export interface CheckRun extends Schema.Struct.Type<typeof CheckRun.fields> {}
+export interface CheckContextCheckRun extends Schema.Struct.Type<typeof CheckContextCheckRun.fields> {}
 
 /** Types that can be inside a StatusCheckRollup context. */
 export const StatusCheckRollupContextOther = Schema.Struct({
@@ -83,7 +103,7 @@ export interface StatusCheckRollupContextOther extends Schema.Struct.Type<typeof
  */
 export const CheckContext = Schema.Union([
   StatusContext,
-  CheckRun,
+  CheckContextCheckRun,
   StatusCheckRollupContextOther
 ])
 export type CheckContext = typeof CheckContext.Type
@@ -210,6 +230,74 @@ export const ActorAvatars = GraphQL.query("ActorAvatars", {
 export declare namespace ActorAvatars {
   export type Variables = typeof ActorAvatars.variables.Type
   export type Result = typeof ActorAvatars.result.Type
+}
+
+/** A check run. */
+export const NodesCheckRun = Schema.Struct({
+  /** Information about a pending deployment, if any, in this check run */
+  pendingDeploymentRequest: Schema.NullOr(DeploymentReviewers)
+})
+export interface NodesCheckRun extends Schema.Struct.Type<typeof NodesCheckRun.fields> {}
+
+/** The connection type for CheckRun. */
+export const CheckRunConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesCheckRun)))
+})
+export interface CheckRunConnection extends Schema.Struct.Type<typeof CheckRunConnection.fields> {}
+
+/** A check suite. */
+export const NodesCheckSuiteCheckSuite = Schema.Struct({
+  /** The check runs associated with a check suite. */
+  checkRuns: Schema.NullOr(CheckRunConnection)
+})
+export interface NodesCheckSuiteCheckSuite extends Schema.Struct.Type<typeof NodesCheckSuiteCheckSuite.fields> {}
+
+/** A workflow run. */
+export const NodesWorkflowRun = Schema.Struct({
+  __typename: Schema.Literal("WorkflowRun"),
+  /** The Node ID of the WorkflowRun object */
+  id: Shared.ID,
+  /** The check suite this workflow run belongs to. */
+  checkSuite: NodesCheckSuiteCheckSuite
+})
+export interface NodesWorkflowRun extends Schema.Struct.Type<typeof NodesWorkflowRun.fields> {}
+
+/** An object with an ID. */
+export const WaitingWorkflowRunsNodesNodeOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Node>()(["WorkflowRun"])
+})
+export interface WaitingWorkflowRunsNodesNodeOther extends Schema.Struct.Type<typeof WaitingWorkflowRunsNodesNodeOther.fields> {}
+
+/** `query WaitingWorkflowRuns` */
+export const WaitingWorkflowRuns = GraphQL.query("WaitingWorkflowRuns", {
+  document: {
+    variables: [
+      { name: "ids", body: "[ID!]!" }
+    ],
+    selections: [
+      { name: "nodes", body: ["(ids:$", "ids", "){__typename...on WorkflowRun{id checkSuite{checkRuns(first:100 filterBy:{status:WAITING}){totalCount nodes{pendingDeploymentRequest{...DeploymentReviewers}}}}}}"] }
+    ],
+    fragments: [
+      { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
+    ]
+  },
+  variables: {
+    ids: Schema.Array(Shared.ID)
+  },
+  result: Schema.Struct({
+    /** Lookup nodes by a list of IDs. */
+    nodes: Schema.Array(Schema.NullOr(Schema.Union([
+      NodesWorkflowRun,
+      WaitingWorkflowRunsNodesNodeOther
+    ])))
+  })
+})
+export declare namespace WaitingWorkflowRuns {
+  export type Variables = typeof WaitingWorkflowRuns.variables.Type
+  export type Result = typeof WaitingWorkflowRuns.result.Type
 }
 
 /** Represents a Git commit. */
@@ -571,7 +659,8 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$", "number", "){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$", "headRef", "){behindBy}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
-      { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] }
+      { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{name status conclusion startedAt completedAt detailsUrl pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
+      { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
     ]
   },
   variables: {
@@ -623,7 +712,8 @@ export const PullRequestCheckContexts = GraphQL.query("PullRequestCheckContexts"
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
-      { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] }
+      { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{name status conclusion startedAt completedAt detailsUrl pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
+      { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
     ]
   },
   variables: {
@@ -1871,4 +1961,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestBranchToDelete, PullRequestSourceBranch)

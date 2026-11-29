@@ -555,14 +555,23 @@ describe("pull request detail decoding", () => {
     const detail = detailOf([
       check({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),
       check({ name: "contributor tests", status: "COMPLETED", conclusion: "ACTION_REQUIRED" }),
-      // A job held for an environment's required reviewers.
-      check({ name: "deploy", status: "WAITING", conclusion: null }),
+      check({
+        name: "deploy after review",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 1 } },
+      }),
+      check({
+        name: "deploy after timer",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 0 } },
+      }),
     ]);
 
     expect(detail.checks.map((check) => check.status)).toEqual([
       "success",
       "action-required",
       "action-required",
+      "pending",
     ]);
     expect(detail.checksState).toBe("pending");
   });
