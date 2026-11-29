@@ -1687,7 +1687,13 @@ function FilePreviewPanelContent({
               environmentId={environmentId}
               cwd={cwd}
               path={relativePath}
-              onOpen={(path) => onOpenFile(path, revealLine ?? undefined)}
+              onOpen={(path) => {
+                if (resolvePathLinkTarget(path, cwd) === absolutePath) {
+                  file.refresh();
+                  setFileRefreshRevision((value) => value + 1);
+                }
+                onOpenFile(path, revealLine ?? undefined);
+              }}
             />
           ) : null}
         </div>

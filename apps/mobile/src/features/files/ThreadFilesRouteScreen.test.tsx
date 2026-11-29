@@ -4,7 +4,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
-  harness: { appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }> },
+  harness: {
+    appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }>,
+    missingMetadata: false,
+    assetAvailable: true,
+    metadataRefresh: vi.fn(),
+    readRefresh: vi.fn(),
+  },
   stub: () => null,
 }));
 
@@ -34,8 +40,14 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) =>
     atom === "metadata"
-      ? { data: { kind: "file" }, error: null, isSuccess: true, failure: null }
-      : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
+      ? {
+          data: harness.missingMetadata ? null : { kind: "file" },
+          error: null,
+          isSuccess: true,
+          failure: null,
+          refresh: harness.metadataRefresh,
+        }
+      : { data: null, error: null, isSuccess: false, failure: null, refresh: harness.readRefresh },
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
@@ -72,7 +84,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 vi.mock("../threads/ThreadRouteScreen", () => ({ ThreadRouteScreen: stub }));
 vi.mock("./workspaceFileAssetUrl", () => ({
   useWorkspaceFileAssetUrlState: (input: { relativePath: string | null }) =>
-    input.relativePath === null
+    input.relativePath === null || !harness.assetAvailable
       ? { _tag: "Initial", resource: null, refresh: async () => null }
       : {
           _tag: "Success",
@@ -109,7 +121,16 @@ vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: stub }));
 vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: stub }));
 vi.mock("./preload-workspace-file", () => ({ preloadWorkspaceFileContents: () => {} }));
 vi.mock("./SourceFileSurface", () => ({ SourceFileSurface: stub }));
-vi.mock("./WorkspaceFileImagePreview", () => ({ WorkspaceFileImagePreview: stub }));
+vi.mock("./WorkspaceFileImagePreview", () => ({
+  WorkspaceFileImagePreview: () => <div data-testid="image-preview" />,
+}));
+vi.mock("./MissingFileSearch", () => ({
+  MissingFileSearch: (props: { path: string; onOpen: (path: string) => void }) => (
+    <button type="button" onClick={() => props.onOpen(props.path)}>
+      Recover file
+    </button>
+  ),
+}));
 vi.mock("./WorkspaceFilePreviewError", () => ({ WorkspaceFilePreviewError: stub }));
 vi.mock("./WorkspaceFileVideoPreview", () => ({ WorkspaceFileVideoPreview: stub }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
@@ -134,4 +155,49 @@ function fileMenuIds(path: readonly string[]) {
 
 it("offers Open PDF for a workspace PDF with # in its name", () => {
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
+});
+
+it("shows an available asset even when its earlier metadata was missing", () => {
+  harness.missingMetadata = true;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    const route = { params: { environmentId: "env", threadId: "thread", path: ["image.png"] } };
+    const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
+    act(() => root.render(<ThreadFileScreen {...props} />));
+    expect(container.querySelector('[data-testid="image-preview"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("Recover file");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    harness.missingMetadata = false;
+  }
+});
+
+it("refreshes metadata and contents when recovery finds the original path", () => {
+  harness.missingMetadata = true;
+  harness.assetAvailable = false;
+  harness.metadataRefresh.mockClear();
+  harness.readRefresh.mockClear();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    const route = { params: { environmentId: "env", threadId: "thread", path: ["notes.txt"] } };
+    const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
+    act(() => root.render(<ThreadFileScreen {...props} />));
+    const recover = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Recover file",
+    );
+    expect(recover).toBeDefined();
+    act(() => recover?.click());
+    expect(harness.metadataRefresh).toHaveBeenCalledOnce();
+    expect(harness.readRefresh).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    harness.missingMetadata = false;
+    harness.assetAvailable = true;
+  }
 });

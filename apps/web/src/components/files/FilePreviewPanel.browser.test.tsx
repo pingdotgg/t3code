@@ -2432,6 +2432,49 @@ describe("missing file search", () => {
     expect(onOpen).toHaveBeenCalledExactlyOnceWith("packages/app/src/config.ts", undefined);
   });
 
+  it("refreshes a recovered file at the original path", async () => {
+    using _settings = setup();
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "src/config.ts",
+      failure: "operation_failed",
+      operation: "realpath-target",
+      operationPath: "/workspace/src/config.ts",
+    });
+    state.searchFile.mockResolvedValueOnce(
+      AsyncResult.success({
+        entries: [{ path: "src/config.ts", kind: "file" }],
+        truncated: false,
+      }),
+    );
+    const onOpen = vi.fn();
+    const panel = (
+      <FilePreviewPanel
+        environmentId={environmentId}
+        cwd="/workspace"
+        projectName="Project"
+        relativePath="src/config.ts"
+        threadRef={threadRef}
+        composerDraftTarget={threadRef}
+        keybindings={[]}
+        availableEditors={[]}
+        openInShortcutEnabled
+        revealLine={10}
+        revealRequestId={1}
+        onOpenFile={onOpen}
+        onNavigateFolder={vi.fn()}
+        folderTrail={undefined}
+        onPendingChange={vi.fn()}
+        selectedFilePending={false}
+        workspaceMutationId={null}
+      />
+    );
+    await using screen = await render(panel);
+    await userEvent.click(screen.getByRole("button", { name: "Search projects for file" }));
+    await vi.waitFor(() => expect(onOpen).toHaveBeenCalledExactlyOnceWith("src/config.ts", 10));
+    expect(state.fileRefresh).toHaveBeenCalledOnce();
+  });
+
   it("retries failures and cancels recovery for a superseded reveal request", async () => {
     using _settings = setup();
     state.readError = new ProjectReadFileError({

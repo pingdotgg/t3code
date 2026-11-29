@@ -1159,6 +1159,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       />
       <ScreenContent>
         {fileContents === null &&
+        assetPreviewUri === null &&
         metadata.isSuccess &&
         metadata.data === null &&
         cwd !== null &&
@@ -1169,7 +1170,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               environmentId={environmentId}
               cwd={cwd}
               path={relativePath}
-              onOpen={(path) => handleSelectFile(path, targetLine ?? undefined)}
+              onOpen={(path) => {
+                if (resolveWorkspaceFilePath(cwd, path) === targetPath) {
+                  metadata.refresh();
+                  fileQuery.refresh();
+                  setFileRefreshCount((count) => count + 1);
+                  if (assetPreviewPath !== null) handleRetryPreview();
+                  return;
+                }
+                handleSelectFile(path, targetLine ?? undefined);
+              }}
             />
           </View>
         ) : (
