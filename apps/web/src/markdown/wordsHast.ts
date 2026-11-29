@@ -527,11 +527,12 @@ function recoverIndentedCode(
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
   const source = `${walk.definitions(value)}${INLINE_PREFIX}${value.trim()}`;
   const recovered = walk.render(source, indent);
-  const paragraph = recovered.children.find((child) => child.type === "element");
-  const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
+  const block = recovered.children.find((child) => child.type === "element");
+  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
+  const first = block.children[0];
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
-  if (first.value === "") paragraph!.children.shift();
+  if (first.value === "") block.children.shift();
   transform(recovered, { ...walk, source }, inLink, inCode);
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
@@ -547,10 +548,12 @@ function recoverIndentedCode(
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
       ...(isElement(block, "p") ? block.children : [block]),
     ]);
-    const isBlank = (node: ElementContent | undefined) =>
-      node?.type === "text" && node.value.trim() === "";
-    if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
-    if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
+    if (block.tagName === "p") {
+      const isBlank = (node: ElementContent | undefined) =>
+        node?.type === "text" && node.value.trim() === "";
+      if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
+      if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
+    }
   }
   item.children.splice(at, remove, ...blocks);
   return true;

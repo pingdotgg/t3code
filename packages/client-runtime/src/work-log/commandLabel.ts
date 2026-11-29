@@ -741,6 +741,11 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
 
+    if (character === ">" && command[index + 1] === "|") {
+      index += 1;
+      continue;
+    }
+
     const isDoubleOperator =
       (character === "&" && command[index + 1] === "&") ||
       (character === "|" && (command[index + 1] === "|" || command[index + 1] === "&"));
@@ -943,7 +948,13 @@ function staticProgramName(value: string): string | null {
 function leadingPowerShellLiteral(command: string): string | null {
   const input = command.trimStart();
   const quote = input[0];
-  if (quote !== '"' && quote !== "'") return staticProgramName(input.match(/^\S+/u)?.[0] ?? "");
+  if (quote !== '"' && quote !== "'") {
+    const token = input.match(/^\S+/u)?.[0] ?? "";
+    // Quotes (including PowerShell's typographic ones), escapes and subexpressions
+    // can hide a delimiter, so only cut at a delimiter that comes before any of them.
+    const stop = token.match(/[;|&'"`$({‘’‚‛“”„]/u);
+    return staticProgramName(stop && /[;|&]/u.test(stop[0]) ? token.slice(0, stop.index) : token);
+  }
 
   let value = "";
   for (let index = 1; index < input.length; index += 1) {
@@ -1033,8 +1044,13 @@ function windowsShellPayloadProgramName(
   separator: string | null,
   segmentsRemaining: number,
 ): WindowsShellPayload {
-  const parsePayload = (payload: string | undefined): string | null => {
-    if (!payload) return null;
+  const parsePayload = (startIndex: number): string | null => {
+    const firstToken = tokens[startIndex];
+    if (!firstToken) return null;
+    const payload =
+      startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
+        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
+        : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
     return commandProgramNameInternal(command, depth + 1, "shell", segmentsRemaining);
@@ -1044,10 +1060,9 @@ function windowsShellPayloadProgramName(
     for (let index = start; index < tokens.length; index += 1) {
       const option = tokens[index]!.toLowerCase();
       if (option !== "/c" && option !== "/k") continue;
-      const payload = tokens[index + 1];
       return {
         matched: true,
-        program: parsePayload(payload),
+        program: parsePayload(index + 1),
       };
     }
     return { matched: false, program: null };
@@ -1057,10 +1072,9 @@ function windowsShellPayloadProgramName(
     const option = tokens[index]!;
     const parameter = powerShellParameter(option);
     if (parameter === "command") {
-      const payload = tokens[index + 1];
       return {
         matched: true,
-        program: parsePayload(payload),
+        program: parsePayload(index + 1),
       };
     }
     if (parameter === "file") {
