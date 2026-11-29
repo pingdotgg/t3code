@@ -77,6 +77,8 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { refreshKinCacheDays } from "../../kin/kinClient";
+import { UsageKinCacheLines } from "./UsageKinCacheLine";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -300,6 +302,7 @@ export function UsagePage() {
 
   const refreshWindow = () => {
     if (refreshingRef.current) return;
+    for (const environment of selectedEnvironments) refreshKinCacheDays(environment.environmentId);
 
     if (showingLimits) {
       refreshingRef.current = true;
@@ -521,6 +524,7 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
+            <UsageKinCacheLines environments={selectedEnvironments} />
             {selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0

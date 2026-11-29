@@ -118,6 +118,7 @@ export const refreshKinAccessMe = kin.refreshAccessMe;
 export const refreshKinAgents = kin.refreshKinAgents;
 export const refreshKinBriefs = kin.refreshKinBriefs;
 export const refreshKinHost = kin.refreshKinHost;
+export const refreshKinCacheDays = kin.refreshKinCacheDays;
 
 const approvalRead = createKinRpcCommand(connectionAtomRuntime, {
   label: "kin:approval:read",
