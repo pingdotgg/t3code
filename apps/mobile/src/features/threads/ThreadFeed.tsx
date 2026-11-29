@@ -2400,7 +2400,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by T3 Code"))}
+              {m(msg("Sent by S3 Code"))}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (

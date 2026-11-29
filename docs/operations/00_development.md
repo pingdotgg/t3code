@@ -95,6 +95,12 @@ sudo dnf install gcc gcc-c++ make libsecret-devel pkgconf-pkg-config ImageMagick
 sudo pacman -S base-devel libsecret pkgconf imagemagick gtk3 nss alsa-lib mesa
 ```
 
+Local builds on a newer distribution can set `T3CODE_LINUX_GLIBC_BUILD_CEILING`
+to its glibc version, for example `T3CODE_LINUX_GLIBC_BUILD_CEILING=2.42 vp run dist:desktop:linux`
+on Omarchy. The scanner still records the artifact’s actual minimum glibc version.
+The default ceiling remains 2.39 for Ubuntu release builders; an artifact built
+against newer glibc cannot be used on older systems.
+
 ### macOS DMG prerequisites
 
 Install Xcode Command Line Tools (`xcode-select --install`) and Rust. For cross-arch/universal builds:

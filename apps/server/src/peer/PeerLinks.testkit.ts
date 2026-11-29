@@ -186,7 +186,11 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
         .listSessions()
         .pipe(
           Effect.map((sessions) =>
-            sessions.filter((session) => session.client.label?.startsWith("T3 Code · ")),
+            sessions.filter(
+              (session) =>
+                session.client.label?.startsWith("S3 Code · ") ||
+                session.client.label?.startsWith("T3 Code · "),
+            ),
           ),
         ),
     };

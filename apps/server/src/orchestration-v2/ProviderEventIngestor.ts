@@ -567,6 +567,9 @@ export const layer: Layer.Layer<
                   : []),
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
+                  ...(input.event.bindingRunId === undefined
+                    ? {}
+                    : { runId: input.event.bindingRunId }),
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
                   payload: input.event.providerTurn,
                   nodeId: input.event.providerTurn.nodeId,
@@ -603,6 +606,15 @@ export const layer: Layer.Layer<
                   payload: input.event.message,
                   runId: input.event.message.runId,
                   nodeId: input.event.message.nodeId,
+                }),
+              ];
+            case "skill_invocation.observed":
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "skill-invocation.observed",
+                  threadId: input.event.invocation.threadId,
+                  runId: input.event.invocation.runId,
+                  payload: input.event.invocation,
                 }),
               ];
             case "turn_item.updated":

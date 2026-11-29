@@ -132,6 +132,9 @@ function layerProjectionStore(
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
+      getSkillStatistics: () => Effect.die("unused getSkillStatistics"),
+      getSkillInvocations: () => Effect.die("unused getSkillInvocations"),
+      getSkillAnalytics: () => Effect.die("unused getSkillAnalytics"),
       apply: () => Effect.void,
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

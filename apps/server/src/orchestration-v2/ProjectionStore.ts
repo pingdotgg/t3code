@@ -1,3 +1,4 @@
+import { makeSkillStatistics } from "./SkillStatistics.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -550,6 +551,9 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface ProjectionStoreV2Shape {
+  readonly getSkillStatistics: Effect.Success<typeof makeSkillStatistics>["getSkillStatistics"];
+  readonly getSkillInvocations: Effect.Success<typeof makeSkillStatistics>["getSkillInvocations"];
+  readonly getSkillAnalytics: Effect.Success<typeof makeSkillStatistics>["getSkillAnalytics"];
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
@@ -1204,6 +1208,8 @@ export function applyToProjection(
         ...base,
         messages: upsertById(base.messages, event.payload),
       };
+    case "skill-invocation.observed":
+      return base;
     case "turn-item.updated":
       return withLocalVisibleTurnItems({
         ...base,
@@ -2380,6 +2386,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const skillStatistics = yield* makeSkillStatistics;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3053,6 +3060,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 provider_thread_id,
                 node_id,
                 run_attempt_id,
+                binding_run_id,
                 ordinal,
                 status,
                 started_at,
@@ -3065,6 +3073,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${providerTurn.providerThreadId},
                 ${providerTurn.nodeId},
                 ${providerTurn.runAttemptId},
+                ${event.runId ?? null},
                 ${providerTurn.ordinal},
                 ${providerTurn.status},
                 ${nullableStringField(payload, "startedAt")},
@@ -3077,6 +3086,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 provider_thread_id = excluded.provider_thread_id,
                 node_id = excluded.node_id,
                 run_attempt_id = excluded.run_attempt_id,
+                binding_run_id = COALESCE(orchestration_v2_projection_provider_turns.binding_run_id, excluded.binding_run_id),
                 ordinal = excluded.ordinal,
                 status = excluded.status,
                 started_at = excluded.started_at,
@@ -3197,6 +3207,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 status = excluded.status,
                 payload_json = excluded.payload_json
             `;
+              break;
+            }
+            case "skill-invocation.observed": {
+              yield* skillStatistics.recordSkillInvocation(event.payload);
               break;
             }
             case "turn-item.updated": {
@@ -10038,6 +10052,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
+      getSkillStatistics: readOnReader(skillStatistics.getSkillStatistics),
+      getSkillInvocations: readOnReader(skillStatistics.getSkillInvocations),
+      getSkillAnalytics: readOnReader(skillStatistics.getSkillAnalytics),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),

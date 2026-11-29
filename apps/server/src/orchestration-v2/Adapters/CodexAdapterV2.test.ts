@@ -956,6 +956,564 @@ function withReplayRequestId(
     : entry;
 }
 
+it.effect(
+  "persists Codex skill selections, steer selections and repeated reads through orchestration",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-skill-statistics-" });
+      const nativeThreadId = "skills-native-thread";
+      const nativeTurnId = "skills-native-turn";
+      const prompt = "$review $review";
+      const skill = {
+        name: "review",
+        path: "/skills/review/SKILL.md",
+        scope: "user" as const,
+        description: "Review",
+        enabled: true,
+      };
+      const selectedInput = [
+        { type: "skill", name: skill.name, path: skill.path },
+        { type: "text", text: prompt },
+      ];
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }).map(
+        (entry) => {
+          if (
+            entry.type !== "expect_outbound" ||
+            !Predicate.isObject(entry.frame) ||
+            entry.frame.method !== "turn/start" ||
+            !Predicate.isObject(entry.frame.params)
+          )
+            return entry;
+          return {
+            ...entry,
+            frame: { ...entry.frame, params: { ...entry.frame.params, input: selectedInput } },
+          };
+        },
+      );
+      const read: CodexReplay.CodexAppServerReplayEntry = {
+        type: "emit_inbound",
+        frame: {
+          method: "item/completed",
+          params: {
+            threadId: nativeThreadId,
+            turnId: nativeTurnId,
+            completedAtMs: 1782622440000,
+            item: {
+              type: "commandExecution",
+              id: "skill-read",
+              command: "cat /skills/review/SKILL.md && cat /skills/review/SKILL.md",
+              cwd: "/workspace",
+              processId: null,
+              status: "completed",
+              aggregatedOutput: "Review instructions",
+              exitCode: 0,
+              durationMs: 1,
+              commandActions: [
+                {
+                  type: "read",
+                  command: "cat /skills/review/SKILL.md",
+                  name: "SKILL.md",
+                  path: skill.path,
+                },
+              ],
+            },
+          },
+        },
+      };
+      const transcript = yield* decodeReplayTranscriptJson(
+        (yield* encodeReplayTranscriptJson(
+          makeCodexReplayTranscript({
+            scenario: "skill-statistics",
+            entries: [
+              ...preamble,
+              read,
+              read,
+              {
+                type: "expect_outbound",
+                frame: {
+                  id: 4,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    expectedTurnId: nativeTurnId,
+                    input: selectedInput,
+                  },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 4, result: { turnId: nativeTurnId } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
+      );
+      const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:skills");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-skills"),
+          threadId,
+          projectId: ProjectId.make("project:skills"),
+          title: "Skills",
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const readCommitted = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn-item.updated" && event.payload.type === "command_execution",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-skills"),
+          threadId,
+          messageId: MessageId.make("message:skills"),
+          text: prompt,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        yield* Fiber.join(readCommitted);
+        const first = yield* orchestrator.getSkillStatistics({ threadId });
+        assert.equal(first.total, 3);
+        assert.equal(first.userRequested, 1);
+        assert.equal(first.agentObserved, 2);
+        const runId = first.threads[0]!.latestRunId!;
+        const completed = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider-turn.updated" && event.payload.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("steer-skills"),
+          threadId,
+          messageId: MessageId.make("message:skills-steer"),
+          text: prompt,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "steer_active", targetRunId: runId },
+        });
+        yield* worker.drain();
+        yield* Fiber.join(completed);
+        yield* worker.drain();
+        const stats = yield* orchestrator.getSkillStatistics({ threadId });
+        assert.equal(stats.total, 4);
+        assert.equal(stats.userRequested, 2);
+        assert.equal(stats.runs[0]?.total, 4);
+        const page = yield* orchestrator.getSkillInvocations({ threadId });
+        assert.deepEqual(
+          page.invocations
+            .filter((invocation) => invocation.source === "user_requested")
+            .map((invocation) => invocation.messageId),
+          [MessageId.make("message:skills"), MessageId.make("message:skills-steer")],
+        );
+        assert.isTrue(page.invocations.every((invocation) => invocation.runId === runId));
+        assert.isNull((yield* Ref.get(driver.state)).failure);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "skill-statistics", runtimePolicyOverride: { cwd } },
+            CodexAdapterV2Testkit.layer({ transcript, driver, skills: [skill] }),
+            { runEffectWorker: false },
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("does not count a delegated prompt as a requested skill", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-skill-delegated-" });
+    const nativeThreadId = "delegated-skill-thread";
+    const nativeTurnId = "delegated-skill-turn";
+    const prompt = "$review";
+    const transcript = yield* decodeReplayTranscriptJson(
+      (yield* encodeReplayTranscriptJson(
+        makeCodexReplayTranscript({
+          scenario: "delegated-skill",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
+    );
+    const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:delegated-skill");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-delegated-skill"),
+        threadId,
+        projectId: ProjectId.make("project:delegated-skill"),
+        title: "Delegated skill",
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const completed = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "completed",
+        ),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-delegated-skill"),
+        threadId,
+        messageId: MessageId.make("message:delegated-skill"),
+        text: prompt,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "provider",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* Fiber.join(completed);
+      const stats = yield* orchestrator.getSkillStatistics({ threadId });
+      assert.equal(stats.total, 0);
+      assert.equal(stats.userRequested, 0);
+      assert.isNull((yield* Ref.get(driver.state)).failure);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "delegated-skill", runtimePolicyOverride: { cwd } },
+          CodexAdapterV2Testkit.layer({
+            transcript,
+            driver,
+            skills: [
+              {
+                name: "review",
+                path: "/skills/review/SKILL.md",
+                scope: "user",
+                description: "Review",
+                enabled: true,
+              },
+            ],
+          }),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("counts native and nested Codex child skill reads on the owning run", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-skill-children-" });
+    const nativeThreadId = "skill-child-thread";
+    const nativeTurnId = "skill-child-turn";
+    const childThreadId = "skill-child-native";
+    const childTurnId = "skill-child-native-turn";
+    const nestedThreadId = "skill-nested-native";
+    const nestedTurnId = "skill-nested-native-turn";
+    const prompt = "$review";
+    const skill = {
+      name: "review",
+      path: "/skills/review/SKILL.md",
+      scope: "user" as const,
+      description: "Review",
+      enabled: true,
+    };
+    const selectedInput = [
+      { type: "skill", name: skill.name, path: skill.path },
+      { type: "text", text: prompt },
+    ];
+    const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }).map((entry) => {
+      if (
+        entry.type !== "expect_outbound" ||
+        !Predicate.isObject(entry.frame) ||
+        entry.frame.method !== "turn/start" ||
+        !Predicate.isObject(entry.frame.params)
+      )
+        return entry;
+      return {
+        ...entry,
+        frame: { ...entry.frame, params: { ...entry.frame.params, input: selectedInput } },
+      };
+    });
+    const read = (
+      threadId: string,
+      turnId: string,
+      itemId: string,
+      command: string,
+    ): CodexReplay.CodexAppServerReplayEntry => ({
+      type: "emit_inbound",
+      frame: {
+        method: "item/completed",
+        params: {
+          threadId,
+          turnId,
+          completedAtMs: 1782622440000,
+          item: {
+            type: "commandExecution",
+            id: itemId,
+            command,
+            cwd: "/workspace",
+            processId: null,
+            status: "completed",
+            aggregatedOutput: "Review instructions",
+            exitCode: 0,
+            durationMs: 1,
+            commandActions: [],
+          },
+        },
+      },
+    });
+    const spawn = (
+      threadId: string,
+      turnId: string,
+      itemId: string,
+      childId: string,
+    ): CodexReplay.CodexAppServerReplayEntry => ({
+      type: "emit_inbound",
+      frame: {
+        method: "item/completed",
+        params: {
+          threadId,
+          turnId,
+          completedAtMs: 1782622441000,
+          item: {
+            type: "collabAgentToolCall",
+            id: itemId,
+            tool: "spawnAgent",
+            status: "completed",
+            senderThreadId: threadId,
+            receiverThreadIds: [childId],
+            prompt: "read the skill",
+            model: "gpt-5.4",
+            reasoningEffort: "low",
+            agentsStates: { [childId]: { status: "running", message: null } },
+          },
+        },
+      },
+    });
+    const started = (threadId: string, turnId: string): CodexReplay.CodexAppServerReplayEntry => ({
+      type: "emit_inbound",
+      frame: {
+        method: "turn/started",
+        params: {
+          threadId,
+          turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }),
+        },
+      },
+    });
+    const childRead = read(
+      childThreadId,
+      childTurnId,
+      "child-skill-read",
+      "cat /skills/review/SKILL.md && cat /skills/review/SKILL.md",
+    );
+    const transcript = yield* decodeReplayTranscriptJson(
+      (yield* encodeReplayTranscriptJson(
+        makeCodexReplayTranscript({
+          scenario: "skill-children",
+          entries: [
+            ...preamble,
+            read(nativeThreadId, nativeTurnId, "parent-skill-read", "cat /skills/review/SKILL.md"),
+            spawn(nativeThreadId, nativeTurnId, "spawn-child", childThreadId),
+            started(childThreadId, childTurnId),
+            childRead,
+            spawn(childThreadId, childTurnId, "spawn-nested", nestedThreadId),
+            started(nestedThreadId, nestedTurnId),
+            read(nestedThreadId, nestedTurnId, "nested-skill-read", "cat /skills/review/SKILL.md"),
+            childRead,
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: childThreadId,
+                  turn: makeCodexReplayTurn({ id: childTurnId, status: "completed" }),
+                },
+              },
+            },
+            started(childThreadId, "skill-child-empty-turn"),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: childThreadId,
+                  turn: makeCodexReplayTurn({ id: "skill-child-empty-turn", status: "completed" }),
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
+    );
+    const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript));
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:skill-children");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-skill-children"),
+        threadId,
+        projectId: ProjectId.make("project:skill-children"),
+        title: "Skill children",
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const reads = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.nativeTurnRef?.nativeId === "skill-child-empty-turn" &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-skill-children"),
+        threadId,
+        messageId: MessageId.make("message:skill-children"),
+        text: prompt,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* Fiber.join(reads);
+      yield* worker.drain();
+      const own = yield* orchestrator.getSkillStatistics({ threadId, scope: "own" });
+      const inclusive = yield* orchestrator.getSkillStatistics({ threadId, scope: "inclusive" });
+      assert.equal(own.total, 2);
+      assert.equal(own.userRequested, 1);
+      assert.equal(own.agentObserved, 1);
+      assert.equal(inclusive.total, 5);
+      assert.equal(inclusive.agentObserved, 4);
+      assert.equal(inclusive.runs[0]?.total, 5);
+      const page = yield* orchestrator.getSkillInvocations({ threadId, scope: "inclusive" });
+      const runId = own.threads[0]!.latestRunId!;
+      assert.isTrue(page.invocations.every((invocation) => invocation.runId === runId));
+      const byThread = new Map<string, number>();
+      for (const invocation of page.invocations) {
+        byThread.set(invocation.threadId, (byThread.get(invocation.threadId) ?? 0) + 1);
+      }
+      assert.equal(byThread.get(threadId), 2);
+      assert.deepEqual(
+        [...byThread.values()].toSorted((left, right) => left - right),
+        [1, 2, 2],
+      );
+      const childThreads = [...byThread.keys()].filter((id) => id !== threadId);
+      for (const child of childThreads) {
+        const childOwn = yield* orchestrator.getSkillStatistics({
+          threadId: ThreadId.make(child),
+          scope: "own",
+        });
+        assert.equal(childOwn.total, byThread.get(child));
+        if (childOwn.total === 2) {
+          assert.equal(childOwn.nativeTurns.length, 2);
+          assert.equal(childOwn.threads[0]?.latestNativeTurnCount, 0);
+          assert.equal(childOwn.threads[0]?.beforeLatestNativeTurnCount, 2);
+          assert.deepEqual(childOwn.threads[0]?.activeNativeTurnIds, []);
+          const firstTurn = childOwn.nativeTurns[0]!.providerTurnId;
+          assert.equal(
+            (yield* orchestrator.getSkillStatistics({
+              threadId: ThreadId.make(child),
+              providerTurnId: firstTurn,
+            })).total,
+            2,
+          );
+          assert.equal(
+            (yield* orchestrator.getSkillStatistics({
+              threadId: ThreadId.make(child),
+              providerTurnId: firstTurn,
+              scope: "inclusive",
+            })).total,
+            3,
+          );
+        }
+      }
+      assert.deepEqual(
+        inclusive.executors
+          .map((executor) => [executor.role, executor.origin, executor.total] as const)
+          .toSorted((left, right) => left[2] - right[2] || left[0].localeCompare(right[0])),
+        [
+          ["descendant", "provider_native", 1],
+          ["descendant", "provider_native", 2],
+          ["self", "root", 2],
+        ],
+      );
+      assert.isNull((yield* Ref.get(driver.state)).failure);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "skill-children", runtimePolicyOverride: { cwd } },
+          CodexAdapterV2Testkit.layer({ transcript, driver, skills: [skill] }),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 describe("CodexAdapterV2 process exit", () => {
   it.effect.each([
     { exit: "numeric", active: false },
@@ -1021,7 +1579,15 @@ describe("CodexAdapterV2 process exit", () => {
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
-        clientFactory: { open: () => Effect.succeed(client) },
+        clientFactory: {
+          open: () =>
+            Effect.succeed(
+              withCodexReplayChildMetadata(
+                client,
+                makeCodexReplayTranscript({ scenario, entries: [] }),
+              ),
+            ),
+        },
         digest: yield* Digest.Digest,
         fileSystem: yield* FileSystem.FileSystem,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -1199,7 +1765,10 @@ describe("CodexAdapterV2 session initialize", () => {
               Effect.map(
                 (client) =>
                   ({
-                    ...client,
+                    ...withCodexReplayChildMetadata(
+                      client,
+                      makeCodexReplayTranscript({ scenario: "initialize", entries: [] }),
+                    ),
                     request: (method, params) =>
                       Effect.sync(() => {
                         if (method === "initialize") initializeRequests++;

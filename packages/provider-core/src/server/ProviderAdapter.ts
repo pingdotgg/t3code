@@ -1,3 +1,4 @@
+import { SkillInvocation } from "@t3tools/contracts";
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
@@ -100,6 +101,11 @@ export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStat
 
 export const ProviderAdapterV2Event = Schema.Union([
   Schema.Struct({
+    type: Schema.Literal("skill_invocation.observed"),
+    driver: ProviderDriverKind,
+    invocation: SkillInvocation,
+  }),
+  Schema.Struct({
     type: Schema.Literal("app_thread.created"),
     driver: ProviderDriverKind,
     appThread: OrchestrationV2AppThread,
@@ -135,6 +141,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("provider_turn.updated"),
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
+    bindingRunId: Schema.optional(RunId),
     providerTurn: OrchestrationV2ProviderTurn,
     /** Questions the adapter keeps open after this turn ends; the rest of the turn's are dismissed. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),

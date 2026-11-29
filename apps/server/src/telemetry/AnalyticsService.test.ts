@@ -334,6 +334,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, telemetryEnv).pipe(
           Effect.provideService(HostProcess.Environment, { GITHUB_ACTIONS: "true" }),
         );
+      assert.deepEqual(
+        yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, {}).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        ),
+        [],
+      );
       assert.deepEqual(yield* onCi({}), []);
       assert.equal((yield* onCi({ T3CODE_TELEMETRY_ENABLED: true })).length, 1);
     }),

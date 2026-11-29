@@ -1,7 +1,4 @@
 {
-  "6c6e16b9488f8b91": "スクロールしてすべて読んでください。",
-  "035aab5e99159bd8": "{count, plural, other {… 途中の {hidden} 文字は表示されていません。}} テキストの末尾:",
-  "011b1ef726fa9928": "それぞれの部分をスクロールしてすべて読んでください。",
   "4bcfa3b976a421cf": "サイドチャット",
   "23be753133ae6950": "スレッド",
   "0001ae5846061bb6": "{machine} 上のスレッド",
@@ -32,6 +29,7 @@
   "986b0873f913a840": "{organization} のポリシーでは、Webhook タスクは許可されていません。",
   "eebc538e25b09fe2": "{organization} のポリシーでは、ブラウザーの Cookie のインポートは許可されていません。",
   "7642a133db05f164": "{organization} のポリシーでは、このマシンのローカルサーバーを他のデバイスで開くことは許可されていません。",
+  "e0856d6a402ad821": "{organization} のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。",
   "39f6771b49f9b3b6": "デフォルトを使用",
   "45bb0e90e1c42046": "戻ってきたとき",
   "d8fa0a55446bbb0d": "キャッシュの期限切れ前 (ベータ)",
@@ -78,6 +76,7 @@
   "cd03eb1b84271c02": "エージェント",
   "bfe1a60f3f9c60fb": "ターン {turn} · {what}",
   "dfdaa6255a416140": "{turns, plural, one {直近 {turns} ターン} other {直近 {turns} ターン}}の概要、{textTurns, plural, =0 {メッセージ本文なし} one {最後のターンのメッセージ本文} other {直近 {textTurns} ターンのメッセージ本文}}{truncated, select, yes {、収まる長さに短縮済み} other {}}",
+  "260c6b45f52d2f27": "直近 {textTurns} ターンでのあなたのメッセージとエージェントの返信の本文を追加します。",
   "afac52a5cc2dc801": "回答を送信できませんでした。もう一度お試しください。",
   "79d776428f4d0650": "ファイルを読み込めませんでした。再接続してもう一度お試しください。",
   "3ea34cbb1ca5ba9b": "プレビューをキャンセルしました。",
@@ -411,6 +410,7 @@
   "834ca879c14c167b": "作業中",
   "582d6df7dfab86fb": "一時停止中",
   "ea6583ce92507ee3": "スリープ中",
+  "7150557773b3818b": "待機中",
   "7ea8cb8af281ce93": "待機中",
   "1347868f2523140e": "完了",
   "57d76c4614054271": "停止",
@@ -422,6 +422,7 @@
   "d3890f4eb1508781": "自身のステップを実行中",
   "3e7ced10c9482af0": "{step} が作業中",
   "237e1bcb1cf1bdec": "{step} でスリープ中",
+  "efbeb3993ee2c3f5": "{pool} を待機中",
   "3f7b17ac5a20c8d2": "{run} を実行",
   "0306f5f324b8aaa5": "{count} 件の実行が進行中",
   "e8fd779b84a202a2": "待機中",
@@ -436,19 +437,19 @@
   "960aa0b106793f99": "環境の認可キーを読み込めませんでした。",
   "facb167869d93774": "環境の資格情報の更新がタイムアウトしました。",
   "5f68899450a25421": "このクライアントはこのサーバーでサポートされていません。{host} に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。",
-  "64d380898f3dc4ee": "このクライアントには新しいサーバーが必要です。接続するには {host} の T3 Code を更新してください。",
+  "7ef8fd935df5925c": "This client requires a newer server. Update S3 Code on {host} to connect.",
   "b7554d48eece78bf": "このデバイスはオフラインです",
   "ad2b3faedb0bd846": "このデバイスは T3 Connect のサインイン情報を読み込み中です",
   "150d1298d7e12a18": "{host} はこのデバイスの承認を待っています",
-  "64e8bf8f894e8d4b": "{host} の T3 Code は古いバージョンです",
+  "0b8e483eaf21ecfc": "{host} runs an older S3 Code",
   "7978b128f836c1ca": "このデバイスの時計がずれています",
   "26f98026953e6835": "{host} はあなたの T3 Connect アカウントにリンクされていません",
   "df82277b5fdf21ad": "T3 Connect がエラーを返しました",
   "d2c536acf6fef486": "{host} のトンネルはまだ設定中です",
   "4e554b7a57549e72": "{host} で T3 Connect が有効になっていません",
   "919dcd4227cf751a": "{host} のトンネルはオフラインです",
-  "34e205f55d30b081": "トンネルは動作していますが、{host} の T3 Code が応答しませんでした",
-  "ff444db47a6c5d7b": "{host} の T3 Code から予期しない応答がありました",
+  "923c4508c4862ad1": "Tunnel works, but S3 Code on {host} did not answer",
+  "e857040529849e70": "S3 Code on {host} sent an unexpected answer",
   "382dbe658dff5a11": "{host} のトンネルアドレスを解決できませんでした",
   "7b15ef746f8fe359": "{host} のトンネルへの安全な接続に失敗しました",
   "6545cbf2f3aca443": "{host} のトンネルが接続を拒否しました",
@@ -458,27 +459,27 @@
   "fbd2d87881e54615": "このデバイスから T3 Connect に接続できません",
   "7ac7d2bd5d3c3b74": "このデバイスから {host} のトンネルに接続できません",
   "9cf0001d0c442fe2": "T3 Connect が {host} のトンネルに接続できませんでした",
-  "e7d37a933a7e89f5": "{host} の T3 Code がこのデバイスを受け付けませんでした",
-  "b7e1fa98dd44a903": "{host} の T3 Code が応答しませんでした",
+  "9ec6b714f5af7a53": "S3 Code on {host} did not accept this device",
+  "ddac903c2cc8a9f7": "S3 Code on {host} did not answer",
   "5d11910833c27d35": "{host} で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。",
-  "b73e30d8d9cf80ae": "このデバイスをインターネットに接続してください。T3 Code は自動的に再接続します。",
-  "c8a0daf6db0928f3": "しばらくお待ちください。T3 Code は自動的に再試行します。",
-  "25bb53e6f08b6ce6": "待機が続く場合は、このデバイスで T3 Code を再読み込みまたは再起動してください。",
+  "04b5f6a21fd5fc2a": "Connect this device to the internet. S3 Code reconnects on its own.",
+  "69600eb58cd670a8": "Wait a moment. S3 Code retries on its own.",
+  "9d0c150b3484ff23": "If it keeps waiting, reload or restart S3 Code on this device.",
   "570aaeb32dc600a7": "{host} に接続済みのデバイスで [設定] > [共有とアクセス] を開き、{code} と表示されているデバイスを承認してください。",
   "08a2d57d02f30799": "{host} に接続済みのデバイスで [設定] > [共有とアクセス] を開き、このデバイスを承認してください。",
   "9cc57bb41f513f35": "または {host} で `t3 auth connect-device approve {code}` を実行してください。",
-  "6c043146ff104471": "{host} の T3 Code を更新してください。",
+  "b0979141285d3c66": "Update S3 Code on {host}.",
   "3c35e0980e06bfa6": "このデバイスと {host} で日付と時刻の自動設定をオンにしてから、再試行してください。",
   "0f441d0e53f2e965": "このデバイスがホストと同じ T3 Connect アカウントにサインインしているか確認してください。",
   "1e02d6062710ffb3": "{host} で [設定] > [共有とアクセス] を開き、T3 Connect をオンにしてください。",
-  "3ca9e905a0e76944": "1 分ほどお待ちください。T3 Code は自動的に再試行します。",
-  "62d01449990d28a4": "数分お待ちください。T3 Code は自動的に再試行します。",
+  "dfb023b3758e72f1": "Wait a minute. S3 Code retries on its own.",
+  "a7e421fa3086b85b": "Wait a few minutes. S3 Code retries on its own.",
   "6c9d04c73fe1eb63": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "6671e2adfb0e35b3": "{host} がスリープしておらず、T3 Code が実行中であることを確認してください。",
+  "893f22f277ee8d7e": "Make sure {host} is awake and S3 Code is running on it.",
   "3c988e8ceac72484": "{host} の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。",
-  "b5aacc0b9163c0e3": "{host} で T3 Code を開くか再起動してください。",
+  "b8a9047565478666": "Open or restart S3 Code on {host}.",
   "a80f88e893129bd9": "{host} がスリープしておらず、オンラインであることを確認してください。",
-  "a11d4c010567faac": "このデバイスで T3 Code を再起動してください。",
+  "6490d7e229705c6e": "Restart S3 Code on this device.",
   "6a1d53c7bee371aa": "失敗が続く場合は、このデバイスから {host} を削除して追加し直してください。",
   "41dd22a83e2fa219": "T3 Connect からサインアウトして、もう一度サインインしてください。",
   "a569ba31753e80a3": "このデバイスのインターネット接続を確認してください。",
@@ -486,11 +487,11 @@
   "13d74302502bdb92": "このデバイスの VPN、ファイアウォール、DNS フィルターがトンネルをブロックしている可能性があります。",
   "6538d9af1dc853bc": "別のネットワークを試すか、Tailscale アドレスなどの直接ルートを追加してください。",
   "e950948b20d099cf": "このデバイスの {host} へのサインインは期限切れか、取り消されました。{host} の新しいペアリングリンクでもう一度ペアリングしてください。",
-  "964a38e20cc7ecda": "{host} で T3 Code が実行中であることを確認してください。",
+  "626e441afe87092d": "Make sure S3 Code is running on {host}.",
   "00fcb4f22434502b": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "589f3050d8371c67": "このデバイス",
   "f8561e25d9a3d132": "{host} のトンネル",
-  "11e2222747466460": "{host} の T3 Code",
+  "4d1042bc67a23512": "S3 Code on {host}",
   "3d1e8943c6f1623f": "原因",
   "68c94644988bb4d7": "HTTP ステータス",
   "c86eb684e1531ef8": "試行回数",
@@ -513,15 +514,15 @@
   "94c2caab0a9d17a6": "環境が接続を認可できませんでした。",
   "d084f7f88e5bf041": "{host} が {seconds} 秒間フリーズしました",
   "ca97b6934f016952": "CPU が過負荷です ({cpuCount} コアで負荷 {load})。",
-  "93e37fedae7eaa5b": "{host} の T3 Code はビジー状態で応答できませんでした。",
+  "cd28b54c12ed6562": "S3 Code on {host} was too busy to answer.",
   "5c5941732d5dfac6": "ペアリングの詳細が無効です。",
   "b8ca23ad7dda376e": "そのアドレスは別のマシンである {host} につながります。代わりに独立した環境として追加してください。",
   "0c0150a90b582a7a": "環境の URL が無効です。",
   "693cb5c4fb40f109": "編集できるのは保存済みのベアラー環境のみです。",
   "5f5844b910cb1544": "保存済みのベアラー資格情報は利用できません。",
   "51b0133f1ed3cf5c": "環境のラベルは空にできません。",
-  "3aa15bfbe1920376": "{host} の T3 Code は自動で更新できないため、手動で更新してください。",
-  "71907f57b7ec64d5": "{host} は互換性のある T3 Code のバージョンで復帰しませんでした。",
+  "0e18deb80f4673f0": "Update S3 Code on {host} manually; it cannot update itself.",
+  "c6d2e7b9ce765fb8": "{host} did not come back on a compatible S3 Code version.",
   "e77ac580a4ddcd3b": "利用可能",
   "a980c44b06fc7b26": "オフライン",
   "fef710ef9d9e365d": "接続しています...",
@@ -693,6 +694,7 @@
   "56b4ff3993c93eca": "{host} から互換性のないサーバー設定が送信されました。",
   "368c4d4f99c66bfb": "クライアントとサーバーを互換性のあるバージョンに更新してください。",
   "e5fd422e445391fc": "アップロードに失敗しました。タップして再試行してください。",
+  "13b14784f8707ddd": "0 バイト",
   "b2bc6bd92ea24e5c": "{size} MB",
   "88f84178edbb7f57": "{size} KB",
   "5a78fd0a1d8e9945": "{count} MB",
@@ -776,12 +778,12 @@
   "aabe73e973995bf4": "パス: {path}",
   "261682788ab9a3ac": "環境: {environment}",
   "bac5ef48aafb20b1": "グループ化された {count} 件のプロジェクトエントリを削除します。",
-  "3e46fbf3eadf0745": "それらのスレッドとアーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
-  "1a50cbc984f8fe1c": "アーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
+  "03da11d3a395da07": "Those threads and any archived threads are deleted from S3 Code. Provider sessions are kept.",
+  "903abb5b7e96ec26": "Any archived threads are deleted from S3 Code. Provider sessions are kept.",
   "4f076ebbf1c8846e": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "19b8f3ad79efb9e1": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "2207c69b042b2e37": "この操作は元に戻せません。",
-  "0b3de745be8aee67": "この環境のセッションは無効になりました (invalid_credential)。ページを再読み込みするか、T3 Code を終了して開き直してください。",
+  "3579f90f397f2739": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen S3 Code.",
   "a414f5045fa2e8da": "環境が PR のリクエストに応答しませんでした。",
   "e1b5268aa311f464": "環境が削除されました。",
   "00d50f88c665cc51": "環境の HTTP 接続の準備ができていません。",
@@ -885,7 +887,7 @@
   "ade585910165bb52": "設定されたフック",
   "e94aa66471dae6aa": "なぜこれを尋ねられているのですか？",
   "228a325b5708e675": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "3f9101f696c738a8": "フルアクセスでは承認がスキップされますが、エージェントには設定でスキップできない独自の安全確認がいくつかあります (パスを検証できない削除など)。T3 Code ではオフにできないため、リクエスト内容を確認し、想定どおりであれば承認してください。",
+  "04671b3c0c54f03c": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. S3 Code can't turn these off, so check the request and approve it if it's what you expect.",
   "508591c3b632b254": "{count, plural, other {{count} 日後}}",
   "b6e3cd6c7a081b8c": "{count, plural, other {{count} 時間後}}",
   "3b8e428bf67b3a2d": "{count, plural, other {{count} 分後}}",
@@ -1353,9 +1355,9 @@
   "a9b663922945a4fa": "この接続では、この環境でエディターを開けません。",
   "868596d482a1a2bd": "開く",
   "f58caaa68c09fbeb": "プログラムから開く",
+  "75b6d7c3bc9c72da": "{editor} で開けませんでした",
   "415d9fed5542d278": "ファイルを開けませんでした",
   "1d1bbe5b700afe63": "ファイルを表示できません",
-  "75b6d7c3bc9c72da": "{editor} で開けませんでした",
   "31dc19d033af2774": "リンクを開けません。",
   "029d8d0201aed231": "システム設定を開けません。",
   "9af3083226778d3c": "Open VSX から不正な形式のテーマ詳細が返されました。",
@@ -1531,10 +1533,12 @@
   "64e17b9414ed5dd4": "{duration} 後に期限切れ",
   "85632ff85a7d923d": "このファイルはこのコンピューターでは利用できません。",
   "3d2036743bbda4c9": "ファイルをドラッグできません",
-  "111a308f2cba6e4b": "バージョンが一致しません。クライアントとサーバーを同じ T3 Code バージョンに揃えてください。",
+  "9ce8de72d064e0f0": "Version mismatch. Try syncing the client and server to the same S3 Code version.",
   "4eb599c7f36c99ba": "そのテーマファイルは有効な JSON ではありません。",
   "29a5ff50ce55c4f9": "VS Code テーマ",
   "10348092dfed8b11": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",
+  "206811f6f441bfc7": "このプロジェクトは独自のコマンドでワークツリーを準備しますが、現在の内容はまだ誰も承認していません。この接続では承認できません。ターミナルを使用できるクライアントから承認してください。",
+  "b8087c9a70c26da9": "ワークツリーレイアウトコマンドを承認できませんでした。",
   "6dff8d487001c6cf": "レスポンシブ",
   "f5f61c338cc5aeb5": "ブラウザーのデバイスツールバー",
   "3b4eb5b5ec5e60cb": "ブラウザーのデバイスプリセット",
@@ -1597,7 +1601,7 @@
   "87338da304e4dd3e": "DPoP 証明キーを読み込めませんでした。",
   "b2ee6fa8c91540d0": "DPoP 証明に署名できませんでした。",
   "73234ec7fb238593": "リレークライアントが利用可能か確認できませんでした。",
-  "5913ebf4c3738995": "T3 Code は {platform}-{arch} にリレークライアントを自動インストールできません。",
+  "5cb47bb0cb9083e0": "S3 Code cannot install the relay client automatically on {platform}-{arch}.",
   "7de7f474bc1851fc": "リレークライアントのインストールを確認できませんでした。",
   "93db3eb61750d7eb": "リレークライアントのインストールがキャンセルされました。",
   "02ae701ff75eaad7": "リレークライアントをインストールできませんでした。",
@@ -1798,7 +1802,7 @@
   "94d640e2a0d2e849": "サイドチャットからサイドチャットは開始できません。",
   "3208297e5c0ed324": "サブエージェントのスレッドではサイドチャットを開始できません。",
   "cbf94e4eba3e039f": "サイドチャットの準備がまだできていません。しばらくしてからもう一度お試しください。",
-  "2dc0997e37a2287f": "サイドチャットを使うには、この環境の T3 Code サーバーを更新してください。",
+  "1a045c7f4024c312": "Update this environment's S3 Code server to use side chats.",
   "98f445984c075971": "サイドチャットは最初のメッセージの後に開始できます。",
   "e9cf5c708ad52a85": "スレッドのワークツリーの準備ができると利用できます。",
   "6b1c0d7732da6648": "コンテキストを圧縮できませんでした。",
@@ -1854,7 +1858,7 @@
   "4b4b64cc95acb8da": "新しいスレッドの作成先...",
   "3f581e98c86df72a": "プロジェクトなしで新しいスレッド",
   "e510d9a7b684fbfe": "問題をトリアージ",
-  "cce3d80a2ddf1125": "エージェントが T3 Code の問題を調査し、Issue の作成を手伝います",
+  "785ac741e4e2e724": "An agent investigates a S3 Code problem and helps file an issue",
   "44e13c9deb30e03c": "現在のスレッド内を検索",
   "2a5cc71a171eca12": "ブラウザーでページ内を検索",
   "f496ce44f0581269": "プロンプトのリンクをコピー",
@@ -1872,16 +1876,16 @@
   "594bcbef04093f72": "WSL のフォルダーを開く",
   "04fd71efaa2c3b92": "プルリクエストを開く",
   "57e875b79b98ab82": "Issue を開く",
-  "f1db0a234c777a1d": "他のアプリで T3 Code を使用 (MCP)",
+  "94638e207e1186c1": "Use S3 Code in another app (MCP)",
   "6050f22f63e2bcb5": "ワークフローを開く",
   "a0cc19e60dd99851": "使用量を開く",
+  "828935d4d2723129": "Open skill analytics",
   "46694969044eee98": "次のワークスペース領域にフォーカス",
   "0a1011328ba42eef": "前のワークスペース領域にフォーカス",
   "90896a7348c4e7ce": "設定を開く",
   "1d17dc60c59e0524": "プロジェクトのピン留めを解除",
   "5cfaaa20c460c328": "プロジェクトをピン留め",
   "24adf508b4c5d6b5": "プロジェクトの設定",
-  "60e47b3da5901619": "設定 · {section}",
   "0c659f9a193255dd": "プロジェクトを追加できませんでした",
   "4b3fc098d5a08a66": "Windows 形式のパスは Windows でのみサポートされます。",
   "2c2637dc1e236fb4": "相対パスを使うにはアクティブなプロジェクトが必要です。",
@@ -1971,6 +1975,7 @@
   "f844c41fac2d339c": "現在",
   "69154433587763c0": "一致するアクションはありません。",
   "90c3a382ecefa0ce": "一致するコマンド、プロジェクト、スレッドはありません。",
+  "60e47b3da5901619": "設定 · {section}",
   "a03e4c1348ad9ba8": "システム",
   "8bf65a425f50d140": "ライト",
   "d604bc5cf3386f00": "ダーク",
@@ -1987,13 +1992,16 @@
   "7af7f00b85cc2930": "操作の確認",
   "8b418a02b73f49b8": "この操作には確認が必要です。",
   "e74139c17fab1fa1": "確認",
+  "4a18481bea4b4ad5": "{environmentLabel} に新しいデバイスがサインインしました",
+  "4144ab6aa487528a": "{device} が {product} 経由で接続しました。心当たりがない場合は確認してください。",
+  "a10cfdb27152c757": "{count, plural, other {{count} 台のデバイス}}が {product} 経由で接続しました。心当たりがない場合は確認してください。",
+  "4672f332c89dbcd9": "確認",
   "775a3e99e2638341": "デバイスが {environmentLabel} への接続を求めています",
   "a8befcb9f1c61f60": "{device}。コード {code} が表示されている場合のみ承認してください。",
   "ac48cc297029db41": "承認",
   "c12ca3fea745def0": "デバイスを承認できませんでした",
   "af63f05ed2f5eeb3": "拒否",
   "b735bab216b27041": "デバイスを拒否できませんでした",
-  "4672f332c89dbcd9": "確認",
   "913fc23f62321556": "未来の有効な日時を選択してください。",
   "9485a52216cfc0d5": "正の期間を入力してください。",
   "9bc551235d78e133": "スケジュールの種類",
@@ -2087,6 +2095,8 @@
   "b2c35cd235de63e0": "変更を読み込んでいます...",
   "bcbd16c97c6c1215": "この選択には正味の変更がありません。",
   "7e9cb3ca9f5470ae": "この選択に使用できるパッチがありません。",
+  "ccd5fc4db08374d7": "{count, plural, other {{count} 個のテストファイルを非表示}}",
+  "a92edf8d81354772": "テストファイルを表示",
   "e797245c587e7e29": "変更ファイル一覧のサイズを変更",
   "99c76aa12c632a36": "{section} のファイル",
   "3e9ddb26c2c59bcc": "変更",
@@ -2117,7 +2127,7 @@
   "2c7dd1701c1e4878": "プロバイダーは差分なしでファイルの内容を記録しました。",
   "7af7238975f15a8f": "コードを読み込んでいます...",
   "c53cf4b26ec0586d": "マシン、{label}",
-  "0c01f791ecef34ad": "T3 Code 環境",
+  "62b1da01dddec519": "S3 Code environment",
   "6ba599e5a409f99d": "このアプリにないマシン",
   "5535e67982c7367c": "クラウド VM",
   "f48912705512b192": "Linux/WSL",
@@ -2238,9 +2248,9 @@
   "809d74fd98dd8b0f": "機能ブランチをチェックアウトして続行",
   "88b4d905ceab8dd2": "スターを付けています…",
   "a3b65ac8567c151f": "スターをありがとうございます!",
-  "eaaab38a83bf32cf": "T3 Code の成長の大きな助けになります。",
+  "f557cdc2500e3f0f": "It really helps S3 Code grow.",
   "627b9319f42ac2d5": "GitHub を開く",
-  "a76da92cec318964": "T3 Code を気に入っていただけましたか？",
+  "66dd45b58f656244": "Enjoying S3 Code?",
   "7ffe3705e7b0ed0b": "GitHub でスターを付けてお知らせください!",
   "4c58cf06d9a4496c": "GitHub でスターを付ける",
   "5bbf199afe39d5e1": "閉じる",
@@ -2248,7 +2258,7 @@
   "ae659281075cedc6": "コンピューターが接続されていません",
   "3ad17519c118edf8": "電源を入れ直すか、別のコンピューターを接続してください。",
   "1fa714c0c7855545": "エージェントはあなたのコンピューターで実行されます。",
-  "5ba39b13f1bfe4f5": "エージェントはあなたのコンピューターで実行されます。まずそのコンピューターで T3 Code を起動してください。",
+  "e6993cc7ea4b382d": "Your agents run on your computer. Start S3 Code there first.",
   "0e2f68b7c6915c72": "環境を開く",
   "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
@@ -2424,7 +2434,7 @@
   "404941d325a2755b": "終了するにはもう一度 {shortcut} を押します",
   "48ef9d3971c97e7d": "ビューを再度開けませんでした",
   "158a785cabe10dda": "ワークスペースパネル",
-  "9371d8cc390a8a1b": "ブラウザーのプレビューは T3 Code デスクトップアプリでのみ利用できます。",
+  "a931ac74742aaace": "Browser previews are only available in the S3 Code desktop app.",
   "05037ca1666fd421": "ターミナルはプロジェクトのスレッドからのみ利用できます。",
   "a3aa1e49af278d41": "ファイルはプロジェクトが開いているときのみ利用できます。",
   "87ea6995ea1e7aa4": "差分は Git リポジトリ内のサーバースレッドでのみ利用できます。",
@@ -2503,14 +2513,14 @@
   "d8e50e9835a12e8d": "更新コマンドをクリップボードにコピーできませんでした。",
   "9b947c837e3756c0": "再起動コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "4321f91645a6516a": "再起動コマンドをクリップボードにコピーできませんでした。",
-  "c5422ea828b540ed": "{servers} の T3 Code デスクトップアプリを更新しますか？それらのマシンでアプリが終了し、再起動します。",
+  "24d63318ef5cb247": "Update the S3 Code desktop apps on {servers}? They will close and relaunch on those machines.",
   "b25472ef70df9b5d": "すべて更新",
   "febf4ec3cdcdf372": "更新コマンドをコピーしました",
   "bee440d0da53841c": "再起動コマンドをコピーしました",
   "9e17a8beb64d6130": "{serverLabel} で `{command}` を実行してから、いつものオプションで t3 を再起動してください。",
   "218253b96de09d5d": "{serverLabel} で t3 を停止してから、同じサブコマンドとオプションで `{command}` を使って再起動してください。インストール済みの t3 コマンドは更新されません。",
   "3cb4fcae1546e2eb": "更新コマンドをコピーできませんでした",
-  "c10262062b7f9a5e": "{serverLabel} を実行している T3 Code デスクトップアプリを更新しますか？そのマシンでアプリが終了し、再起動します。",
+  "d2525c3dca59cf7f": "Update the S3 Code desktop app that runs the {serverLabel}? It will close and relaunch on that machine.",
   "a1581c125ff5ba06": "更新コマンドをコピー",
   "b3ba2b8e2eb87795": "再起動コマンドをコピー",
   "deeb29ec7a4749c1": "更新",
@@ -2664,6 +2674,24 @@
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "ターミナルのプロセスが実行中",
   "fc2c9a91f498ad6b": "{count, plural, other {{count} 個のターミナルプロセスが実行中。ターミナルを開く}}",
+  "06d3fe3e6b255d15": [
+    "他 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件"
+  ],
+  "f1b18820c0ab93ac": [
+    "他 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件をリンクされた項目で表示"
+  ],
   "56f37ff8ca568059": "スタック",
   "6831e9a46cbd8939": "チェーン",
   "9aa9e74a3b7eee91": "チャットに追加",
@@ -2707,6 +2735,24 @@
   "a707abf0a4a73ffa": "ターミナルを閉じる ({shortcut})",
   "9206ecf328948f90": "ターミナルを閉じる",
   "9b1326a11cfe3308": "このスレッドにはまだターミナルセッションがありません。",
+  "49eda70cfd56e621": "ワークツリースレッドの開始時と、そのフォルダーの復元時に実行されます",
+  "188ccaa1199f5611": "スレッドのワークツリーが削除されるときに実行されます",
+  "7e8476e7306acabe": "このプロジェクトにワークツリーコマンドの実行を許可しますか？",
+  "8e11914556fd8b13": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " は ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3.json"
+    },
+    " にある独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、エージェントのサンドボックスの外で実行されます。コマンドの内容が変わるたびに、もう一度確認されます。"
+  ],
+  "46807acd02a4ff72": "承認して続行",
   "2ac142f34e5dabc2": "新しいワークツリーのリポジトリ: {selection}",
   "c514773a8031f00b": "リポジトリを絞り込む",
   "e32b730f6d27753f": "このスレッドが作業するリポジトリを選択してください",
@@ -2737,23 +2783,23 @@
   "c5d4a1b01d27c81d": "画像の添付ファイル、{name}、{size}",
   "baa023ab89b1e31f": "利用できないコンテキスト、{label}",
   "52a44f36200620d5": "このインストールは正しいアーキテクチャを使用しています。",
-  "007ab0ba4a0318eb": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
-  "0fe3e0e043327f70": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
-  "054fe66b7627aa05": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。次回のアプリ更新でネイティブの Apple Silicon ビルドに置き換えられます。",
+  "27de127654dbac1b": "This Mac has Apple Silicon, but S3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "495fe797e6b685da": "This Mac has Apple Silicon, but S3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "3465c0f0152b7aa6": "This Mac has Apple Silicon, but S3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "52f309fc7a21cc9d": "更新 {version} を適用できませんでした。クリックして再試行してください。",
   "8d78d07244f8b4a1": "{version} のダウンロードに失敗しました。クリックして再試行してください。",
   "2dafe72242295047": "利用可能な更新をダウンロードできます",
   "db7b3a938c45e56c": "更新 {version} をダウンロードできます",
   "9a951140b69ba740": "更新をダウンロードしています ({percent}%)",
   "7fdece033260e9fb": "更新をダウンロードしています",
+  "52e1d4a487c0cf4b": "{version} のインストールに失敗しました。クリックして再試行してください。",
   "09ef51903e99e876": "更新をダウンロードしました。クリックすると再起動してインストールします。",
   "d62631cab06d2b80": "更新 {version} をダウンロードしました。クリックすると再起動してインストールします。",
-  "52e1d4a487c0cf4b": "{version} のインストールに失敗しました。クリックして再試行してください。",
   "78a04e0e625c0990": "更新に失敗しました",
   "c24de5eb69373a55": "この {build} ビルドは {track} のリリースを無視します。切り替えを完了するには、設定で更新トラックを確認してください。",
   "b02ae45a6109c93b": "最新の状態です",
-  "edcda9e8ee4ccad8": "更新 {version} をインストールして T3 Code を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。",
-  "02eba0f7cc90f759": "更新をインストールして T3 Code を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。",
+  "ab9af414759b5106": "Install update {version} and restart S3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "2b0401c50afb034b": "Install update and restart S3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "9ed4d8a1531b9631": "このビルドでは自動更新を利用できません。",
   "c8c23435e780a60c": "更新を利用できません",
   "1af5f9767371ffd7": "更新を確認",
@@ -2853,7 +2899,7 @@
   "e171ad5dd254389e": "SSH 環境を準備できませんでした: {message}",
   "e0465384c9425d24": "SSH 環境がペアリング用の資格情報を発行しませんでした。",
   "69c97cece949d88c": "そのホストは別のマシンである {label} に接続されます。代わりに独立した環境として追加してください。",
-  "2e79897eb713ed26": "{label} では T3 Code {serverVersion} が実行されていますが、このデスクトップは {appVersion} のため、サーバーがペアリングを受け付けられませんでした。{label} の T3 サーバーを再起動して {appVersion} を実行してから、再試行してください。",
+  "b7089509cb3378d3": "{label} runs S3 Code {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the T3 server on {label} so it runs {appVersion}, then retry.",
   "e6d4dfcbbe956abf": "この環境を接続するには T3 Connect にサインインしてください。",
   "e28e8b992d54132a": "T3 Connect のセッションを利用できません。",
   "4701a911bb621b61": "デスクトップのプライマリ資格情報を読み込めませんでした: {cause}",
@@ -2951,7 +2997,7 @@
   "8a7ee5752bb91550": "コピーできませんでした。代わりに {command} と入力してください。",
   "7dfdfa116c6a9d86": "トリアージを開始できませんでした",
   "25fe0f5f3ef3bb02": "{description} 代わりに、そのマシンのターミナルで {command} を実行してください。",
-  "d51dbcd93da79694": "T3 Code は新しいスレッドを開けませんでした。",
+  "d1ec67b71c48f7e4": "S3 Code could not open a new thread.",
   "eb9ecb0cb72121a0": "このマシンはプロジェクトなしでスレッドを開始できません。",
   "32e2dbf6abe8c748": "トリアージを開始しています…",
   "ce5c66ae967fd7c8": "スレッドの操作を利用できません",
@@ -3036,6 +3082,8 @@
   "4f14e3fc3a216f44": "実行中のプロセスが停止し、履歴が消去されます。",
   "16ce8443044b45fd": "{count, plural, other {{count} 個のターミナル}}を閉じますか？",
   "a9697e470d40706a": "実行中のプロセスが停止し、履歴が消去されます: {labels}。",
+  "f3c70064a22a0c76": "{terminalLabel} {lineStart} 行目",
+  "8ba6febaabeb6f14": "{terminalLabel} {lineStart}–{lineEnd} 行目",
   "ef4bae5c5f3684f4": "記録された変更前の内容",
   "5e4a0e56a0788d86": "記録された変更後の内容",
   "6d5a8b471a561b9d": "エクスプローラー",
@@ -3079,7 +3127,7 @@
     " に再接続してください。"
   ],
   "247e01cc01583645": "プレビューはデスクトップ専用です",
-  "075aa3cad9e5bf40": "アプリ内プレビューを使うには、デスクトップアプリで T3 Code を開いてください。",
+  "7e8d6f7384e033f9": "Open S3 Code in the desktop app to use the in-app preview.",
   "25b9aae7f44e4030": "{mode, select, system {外観: システム} light {外観: ライト} other {外観: ダーク}}",
   "17f073df6022e405": "マイク {number}",
   "3868d914611023ac": "音声の文字起こしの準備ができていません。",
@@ -3238,15 +3286,15 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "33194f3e1b80f838": [
-    "[他のアプリで T3 Code を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
+  "67371dfc1acffbc8": [
+    "Get one from Use S3 Code in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " を実行して取得します。"
+    " on this machine."
   ],
   "49e3cf16b3ac3e5f": "アクセス",
   "9699d255b374e215": "許可する操作",
@@ -3297,6 +3345,9 @@
   "f2a955905704b91d": "{hours}時間{minutes}分",
   "3609f564a63c8eca": "{minutes}分",
   "9251bb742f60720d": "{hours}時間",
+  "035aab5e99159bd8": "{count, plural, other {… 途中の {hidden} 文字は表示されていません。}} テキストの末尾:",
+  "011b1ef726fa9928": "それぞれの部分をスクロールしてすべて読んでください。",
+  "6c6e16b9488f8b91": "スクロールしてすべて読んでください。",
   "a1e982c6047c0860": "引用された応答に移動: {label}",
   "c156140c3f5ebb75": "返信先の応答に移動: {label}",
   "f8031a49c6e9fe25": "引用されたアシスタントのテキストを表示: {label}",
@@ -3335,9 +3386,6 @@
   "b90e87f4b7125237": "詳細",
   "16dc67f5429d8bae": "バックグラウンドの作業",
   "2188eee8f81b0f51": "サブエージェントを開く",
-  "ec9e0be8ec693302": "すべてのフォルダーを折りたたむ",
-  "b791dd86f7991cc0": "すべてのフォルダーを展開",
-  "55b936e3014e16c8": "差分を開く",
   "28bb7ce40dfd349a": "質問への回答にターミナルの出力は追加できません。",
   "801cb8edea94b8f6": "先に質問に回答するか閉じてから、チャットに追加してください。",
   "aa5507f20d94d5a9": "質問への回答でファイルを送信するには、このサーバーを更新してください",
@@ -3567,12 +3615,12 @@
   "35e0b8f7418b4a86": "クリックでキューに追加、{modifier}+クリックで軌道修正",
   "eed080cf5eb25bfd": "履歴の {tokens} トークンを要約してから送信",
   "e4116d7f64a6f593": "送信前に履歴の {tokens} トークンを圧縮",
-  "d6143c122719b099": "維持",
-  "7335dc479a68818e": "圧縮",
   "b2411ad43ce3b143": "次の送信では {tokens} トークンすべてを維持します。",
   "ab6720311ff3140d": "次の送信では先に {tokens} トークンを圧縮します。",
   "1486a422ba77a084": "クリックすると先に圧縮します",
   "b971f881c5dc4fca": "クリックすると完全な履歴を維持します",
+  "d6143c122719b099": "維持",
+  "7335dc479a68818e": "圧縮",
   "89426e9b039148d7": "音声入力に失敗しました",
   "2220a0fbb5b6fa47": "モデルをダウンロードしています {percent}%",
   "5c05b24be2880672": "録音中",
@@ -3649,10 +3697,10 @@
   "4e0710d19dfc2e7e": "このレポートを T3 チームに送信しますか？",
   "87d0ae0723ba75d1": "この内容だけがこのマシンから送信されます。「送信」を押すまで何も送信されません。",
   "bf19826f81484328": "会話を含める",
-  "260c6b45f52d2f27": "直近 {textTurns} ターンでのあなたのメッセージとエージェントの返信の本文を追加します。",
   "ddb7e6f8ce99e657": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",
   "03c1eb603c112f47": "送信しない",
   "653405e4ed498d9f": "送信",
+  "76cf478e5674fd12": "{count, plural, other {{count} 件一致}}",
   "262955d6eb632f9b": "ゲストリンクをコピーする際にクリップボード API を利用できませんでした。",
   "f1a4f2b04cdbb4ef": "ゲストリンクをクリップボードにコピーできませんでした。",
   "cf3490a604e44d31": "ゲストリンクを作成できませんでした。",
@@ -3799,14 +3847,6 @@
     " アプリが閉じられました"
   ],
   "dff97202cbdaec5b": "アプリを表示",
-  "705cf2b2ee4e0e42": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " アプリがページを離れたため停止しました"
-  ],
   "796b81c4875c4feb": [
     {
       "i": 1,
@@ -3820,6 +3860,14 @@
       "v": "v"
     },
     " サーバーが必要です。使うにはサーバーを更新してください。"
+  ],
+  "705cf2b2ee4e0e42": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " アプリがページを離れたため停止しました"
   ],
   "5ef18e4d39b398bf": [
     {
@@ -3980,11 +4028,11 @@
   "8413f3e7f703f14e": "スレッドの詳細パネルの切り替え",
   "a728e041b203714a": "スレッドの詳細の切り替え ({shortcut})",
   "5417d84fba7b6b84": "スレッドの詳細の切り替え",
-  "586edda3a01b9305": "ターミナルドロワーの切り替え",
   "d395686a462b77d2": "ターミナルドロワーの切り替え ({shortcut})",
+  "586edda3a01b9305": "ターミナルドロワーの切り替え",
   "c2fdb28a7ae3921b": "ターミナルドロワーを利用できません",
-  "8acd97d5e80bddd3": "右パネルの切り替え",
   "fdc7805c136f3f7b": "右パネルの切り替え ({shortcut})",
+  "8acd97d5e80bddd3": "右パネルの切り替え",
   "d47ad54e98d33190": "右パネルを利用できません",
   "7e4b0afa9879fd43": "パネルのサイズを戻す",
   "8381e38420ae57f3": "パネルを最大化",
@@ -4082,11 +4130,11 @@
   "0a390286be34ef82": "保存中",
   "aa48b4d278b7fae5": "入力欄で編集中",
   "49414ffb9aed57ab": "キューから削除",
-  "de5c52c3f47ff209": "T3 Code から送信",
+  "f327a246d46439b2": "Sent by S3 Code",
   "ded43a280aed9f20": "スレッドを開く",
   "7635dd64bbbe10ec": "自動化を開く",
   "6327e4ffa0f2366d": "プルリクエストを利用できません",
-  "90062342f04966ff": "プルリクエストを参照するには、この環境の T3 Code サーバーを更新してください。",
+  "ce4fc80c90b8ef90": "Update this environment's S3 Code server to browse pull requests.",
   "5e7157db126f1641": "Issue を利用できません",
   "42ade0e14ff6af94": "Issue を参照するには、この環境の T3 Code サーバーを更新してください。",
   "6435447ce7656f13": "{label}を表示",
@@ -4123,8 +4171,6 @@
   "ac7416afe98ba5f8": "ターミナルの抜粋、{label}",
   "bf04d61dc50685dc": "{lineStart} 行目",
   "000e3bef072f07c8": "{lineStart}–{lineEnd} 行目",
-  "f3c70064a22a0c76": "{terminalLabel} {lineStart} 行目",
-  "8ba6febaabeb6f14": "{terminalLabel} {lineStart}–{lineEnd} 行目",
   "b3336a0e9a6e3fba": "キャプチャしたターミナルの出力",
   "8d24730972ce4fd3": "ターミナルの抜粋、{label}、期限切れ",
   "dd8f1439c88ef92b": "ターミナルのコンテキストの期限が切れました。メッセージに含めるには {label} を削除して追加し直してください。",
@@ -4268,6 +4314,80 @@
   ],
   "159ddd0d146a0f22": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します。クリックすると停止します。",
   "1cbc8b5db51b4c77": "マージ",
+  "f2e938845cbe26a7": "Entire chat",
+  "be70d4ef68fad2ae": "Before latest turn",
+  "872e51c104787f21": "No skill activity in the latest turn.",
+  "c8b24e2aa07c78b4": "No skill activity in this period.",
+  "da7d2d5def438189": "表示を減らす",
+  "d81b54a0b2059ecd": "Open subagent {title}",
+  "5df6b05e21a331cb": "Skill statistics are unavailable.",
+  "d8482849e37620ed": "Skill statistics period",
+  "21faa607dfbd4677": "Reads in the latest turn",
+  "b818ef003da6f1ae": "Skill",
+  "d34263b6160d1ebb": "Requests",
+  "941e6984974ec658": "Req.",
+  "44875bc1115247fa": "Reads",
+  "2769ade1e5eccf30": "New",
+  "db052da8e75e615a": "First recorded read by this agent in the latest turn",
+  "58a56cb3f0905132": "Show more",
+  "29440ba4aeb5950f": [
+    {
+      "t": "T",
+      "i": 1,
+      "c": "Subagents ·"
+    },
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "37c32179b96b57e7": "Subagents ·",
+  "e71055448093bbd6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "T",
+      "i": 2,
+      "c": "reads"
+    }
+  ],
+  "ae8786196601cbb4": "reads",
+  "4ebad3a0708124a9": "Skills",
+  "1b6126215b289242": "Total recorded reads",
+  "48c9f7a8987e8cc2": "Loading skills…",
+  "524875485063d861": [
+    {
+      "t": "T",
+      "i": 1,
+      "c": "Total"
+    },
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " · main ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    " · subagents",
+    " ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    }
+  ],
+  "7853bd9e23f25bb6": "合計",
+  "ca35af1c9ea6c3ee": "own reads",
+  "d7cfa27458164167": "Main agent",
+  "2b34e30cb912d919": "Reads count observed successful instruction reads, including repeats.",
   "a3d040c4ef4fc6e9": "ペースより速い",
   "b16fdf56b16d99c9": "ペースどおり",
   "90f977e97ae8b6c6": "ペースより遅い",
@@ -4456,11 +4576,11 @@
   "0647cef26e3b1fa5": "スナップショットが大きすぎてコピーできません。",
   "c036ab3d20c54b5b": "あなた",
   "6b2294cfd43aee15": "{name} (ゲスト)",
-  "d1d1fed744318218": "軌道修正 · 読み取り待ち",
-  "75948010e112a8f4": "軌道修正",
   "1ccc41732907ca74": "エージェントがこれを読み取るのを待っています。軌道修正のメッセージは、実行中のコマンドが終わった後、ステップの合間に読み取られます。",
   "ae3f487ebde9db74": "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました",
   "4f2ec8c81b4efb22": "アクティブなターンを軌道修正しました",
+  "d1d1fed744318218": "軌道修正 · 読み取り待ち",
+  "75948010e112a8f4": "軌道修正",
   "d201a2c11fc08817": "ここから編集",
   "5b30ae788fdc4fd0": "送信しています…",
   "b8e1cd0265566143": [
@@ -4567,6 +4687,7 @@
       "c": "」を読み取っています"
     }
   ],
+  "91aadfc843c600de": "Google アカウントを確認",
   "a2aaca7ff8310186": "チャットを開く",
   "a3048aaa541b7744": "アクティビティ",
   "4a3cbccb2beedeb0": "画像",
@@ -4604,8 +4725,9 @@
   "75cdbffdefbbae3a": "超高速モード オン",
   "79c3a186139f8c86": "高速モード オン",
   "a772b49a38a3db40": "何が問題でしたか？",
+  "e2b066e303a2abb8": "The agent reads S3 Code's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "このマシン",
-  "0cb5a221e9e13a4e": "エージェントはここで T3 Code のログとソースを読み取り、修正の適用や投稿の前に確認します。",
+  "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
   "e7588632064e0364": "コピーしました",
   "996f7752fa033da6": [
     "または次を実行: ",
@@ -4619,7 +4741,6 @@
       }
     }
   ],
-  "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
   "2b07985d23563374": "{time} に再開",
   "a4b4e5eb6d313af9": "{time} にリセット済み",
   "c0c3aa756405c1df": "{time} にリセット",
@@ -4644,7 +4765,6 @@
   "7f0f9b1ee42892db": "出力は利用できなくなりました。",
   "e470bb79fa74a6ae": "ツール出力の画像",
   "e8c80b6d40c0944c": "検索結果",
-  "76cf478e5674fd12": "{count, plural, other {{count} 件一致}}",
   "8d1906900b5c95c7": [
     "終了コード ",
     {
@@ -4653,6 +4773,7 @@
       "v": "v"
     }
   ],
+  "55b936e3014e16c8": "差分を開く",
   "83c29850641c8935": "キュー内",
   "8402f099f88fd0e0": "実行中",
   "c5f5b73e92221a6a": "待機中",
@@ -4741,7 +4862,6 @@
   "822ad2526e8f464c": "音声入力を開始",
   "e1b975f7dae41d69": "ワークフローを開始しました: {title}",
   "220a38fc2b0771c5": "{title} フェーズ",
-  "da7d2d5def438189": "表示を減らす",
   "ad6717b82320da35": "スクリプト全体を表示",
   "24eea689f67a94a3": "ワークフローを開始しました",
   "0ba1f43e53ce79b7": "ワークツリーをセットアップしています…",
@@ -4924,6 +5044,8 @@
   "70b12bc1e1a26abb": "圧縮が終わったら、もう一度退避してください。",
   "f6b1ef37f7587664": "退避する前に、ドロップしたファイルをもう一度添付するか削除してください",
   "120167bbfb6d5939": "このプロンプトを退避する前に、ファイルのアップロードが終わるまでお待ちください",
+  "410dded6e21c280d": "退避がいっぱいです",
+  "1af8d12ac21cb183": "退避できるプロンプトは {max} 件までです。空きを作るには、どれかを復元するか削除してください。入力欄はそのままにしてあります。",
   "afdf475db3ca2af7": "このプロンプトを退避できませんでした",
   "3f5c37167aa5034f": "ブラウザーのストレージが書き込みを拒否したため、入力欄はそのままです。サイトのデータを空けて、もう一度お試しください。",
   "41ba6c0b5c5e8b22": "退避したプロンプトは再読み込みすると失われます",
@@ -4935,6 +5057,7 @@
   "13cf3cd978eef92a": "添付ファイルをこのマシンに保持",
   "a4ca7da61227002d": "自動ルーティングを選ぶ前に添付ファイルを削除し、選択したマシンで添付し直してください。",
   "512d8afab852df1a": "マシンを切り替えられませんでした",
+  "ee3ea4351c88e7d7": "このプロジェクトは利用できなくなりました。",
   "32e421d1e2dfdaff": "マシンを確認しています…",
   "0db14066bd4ce117": "自動で分散を利用できません",
   "55b562c00e37321b": "エージェントを強制停止できませんでした",
@@ -5033,7 +5156,7 @@
   "3647d568e852c86d": "モバイルクライアント",
   "943d150a9045394c": "環境から通知を受け取るモバイルデバイスです。",
   "fe4e834cd36123fe": "モバイルクライアントはありません",
-  "3260726e13a6882b": "プッシュ通知とライブアクティビティを受け取るには、スマートフォンに T3 Code をインストールして T3 Connect にサインインしてください。",
+  "0c0212326bbfaa34": "Install S3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "モバイルクライアントを読み込めませんでした",
   "5d138bbbce733537": "T3 Connect の設定",
   "ff2d5256c7b57d7f": "T3 Connect アカウントにはもう登録されていません。",
@@ -5214,21 +5337,21 @@
   "6741a8be3d68b361": "実行ファイルを検証しています",
   "40ca5af73e5b7aab": "インストールを有効化しています",
   "08d8d36fcb9a8e89": "リレークライアントをインストールしますか？",
-  "fe2ff84504c41600": "T3 Code は、T3 Connect 経由で安全にアクセスできるよう、この環境を準備しています。",
-  "afdd35f49f2ab0a7": "この環境を T3 Connect 経由で利用できるようにするには、リレークライアントが必要です。",
+  "ac7ef63a7f1e7909": "S3 Code is preparing this environment for secure access through T3 Connect.",
+  "a9849dabd1c33bfb": "S3 Code needs the relay client to make this environment available through T3 Connect.",
   "2767fee9bffb00ac": "{step} / {total}",
   "752bb0ea8b33e33e": "リレークライアントのインストールの進行状況",
-  "2eadb8e0944eeee6": "リレークライアントのインストール中は T3 Code を開いたままにしてください。",
+  "50ea046bc5be91c5": "Keep S3 Code open while the relay client is installed.",
   "0932e0330e2f409d": "マネージドリレークライアント",
-  "3683040758069062": [
-    "T3 Code はバージョン",
+  "b564a81c20f3d92f": [
+    "S3 Code will download and install version",
     " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " をローカルにダウンロードしてインストールします。"
+    " locally."
   ],
   "f042fc0f38af7e57": "ダウンロードしてインストール",
   "ac6b00c217d156e2": "T3 Chat Pro をリンクすると最大 {pro} 個、Premier では最大 {premier} 個のトンネルを使えます。",
@@ -5262,7 +5385,9 @@
   "ff734d1382e017f3": "SSH の確認プロンプトが失敗しました。",
   "d2e686fdfa6ea0d5": "この SSH の確認プロンプトは期限切れです。もう一度接続してください。",
   "f76ea65218a25f9f": "SSH の確認が必要です",
-  "d783af11f0615e84": [
+  "1b71c5cf2d1dfb50": [
+    "Enter the password or verification code required by",
+    " ",
     {
       "t": "code",
       "i": 1,
@@ -5272,7 +5397,7 @@
         "v": "v"
       }
     },
-    " が要求するパスワードまたは確認コードを入力してください。T3 Code は応答をローカルの SSH プロセスに渡し、このホストで再利用するためにメモリに保持します。ディスクには書き込みません。"
+    ". S3 Code passes your response to the local SSH process and keeps it in memory to reuse for this host. S3 Code does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH キーでパスワードを代用できる場合もありますが、サーバーによっては確認コードが必要です。",
   "7ac4455553fe632a": "続行",
@@ -5340,6 +5465,8 @@
   "ac18a5e35195a258": "Android エミュレーター",
   "94215375ea2558b8": "実行中",
   "f8a65d4d662389b0": "停止",
+  "381ceed77cb8b2b3": "{name} を停止",
+  "5b9fda36b610d25c": "停止",
   "b1687c7b2b91e569": "{name} を開く",
   "4b4ef3f2e2ed2c56": "{name} を起動",
   "08098a6fb84e8a34": "開く",
@@ -5361,6 +5488,7 @@
   ],
   "e902f208c4e6146f": "Android の仮想デバイスが見つかりません。Android Studio の Device Manager で作成してから、更新してください。",
   "d9a71f3db685cb0e": "デバイスを更新",
+  "1d372f6d555dde3c": "すべてのデバイスを停止",
   "4ad8ced64defdf73": "インタラクティブな 3D デバイス。画面をドラッグして操作します。画面の外をドラッグするか 2 本指でスワイプすると回転します。",
   "84e4baf07ad8883d": "この環境を有効にすると、ここまたはリモートのデバイスホストで実行されるシミュレーターやエミュレーターを開けます。",
   "771365c337509a82": "この環境の新しいエージェントセッションが、ローカルとリモートのデバイスを起動して操作できるようにします。必要なツールは自動的にセットアップされます。",
@@ -5526,6 +5654,8 @@
   "1601d7e39a52c48f": "差分の読み込みを再試行",
   "b7b137472adb6989": "差分の部分プレビュー",
   "f0d79aa56f06663f": "このファイルは大きすぎて全体を表示できません。件数にはすべての変更が含まれます。",
+  "ec9e0be8ec693302": "すべてのフォルダーを折りたたむ",
+  "b791dd86f7991cc0": "すべてのフォルダーを展開",
   "7fdde2b893ba1b9d": "削除",
   "e58ce271d835b447": "追加",
   "07b9970b662ab70d": "Mermaid のソースを表示",
@@ -5689,7 +5819,6 @@
   "6ad6c8fbb630657d": "ファイルを利用できません。",
   "9450d1827ef336a1": "別のコピーが進行中です。",
   "8f48999eb6d9e2e3": "{count, plural, other {{formatted} 行}}",
-  "13b14784f8707ddd": "0 バイト",
   "b75105bef8f564a4": "最初の 1,024 列を表示しています。ソースと保存ではすべての列が保持されます。",
   "2a6e1b1f209c3888": "このファイルは空です。",
   "192fc79eb3b5b2cb": "この図にはリソース URL、マークアップ、ノードのメタデータ、またはカスタム構成が含まれています。安全に確認するには Mermaid のソースを表示してください。",
@@ -6041,7 +6170,7 @@
   "2e54b83eebac5a5b": "Poke や Claude などのアプリはクラウドで実行されます。{environment} に到達するには公開アドレスが必要です。",
   "421bf913a992fba0": "T3 Connect は {environment} にそのアドレスを提供します。各アプリには引き続きあなたの承認が必要です。",
   "987158d85ee17ae8": "まず {environment} に接続してください。",
-  "6bf09d4b7e4ba53b": "{environment} の T3 Code を更新",
+  "b5adc233fa4d00f9": "Update S3 Code on {environment}",
   "1f5ca8f60e873093": "このデバイスには {environment} のリレー表示の権限が必要です。",
   "2fa31ba5b0186755": "対処法: {fix}",
   "b3afa6e51eba1738": "{environment} で T3 Connect をオンにする",
@@ -6072,13 +6201,14 @@
   "9ec433045537acfc": "再確認",
   "88f60e3d23ebcdd8": "T3 Connect を確認しています…",
   "5492129175e04f8d": "T3 Connect アカウントのトンネルを使い切りました。",
-  "1505e983a4f9b08d": [
+  "92d725a6161390b3": [
+    "Restart S3 Code on ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " で T3 Code を再起動してください。"
+    "."
   ],
   "82b53d699f86a160": "どのアプリですか？",
   "9df5ffc1581d2291": "その他…",
@@ -6169,7 +6299,7 @@
   "26dca8ee72dc5d74": "設定を読み取れませんでした",
   "52e7a660ce883609": "接続中です",
   "9a50b20569f2c9e7": "保存された設定を読み込めませんでした。",
-  "0d22cd9e3b9d94f0": "T3 Code はこのワークスペースを確認できませんでした。",
+  "defa17916b41bcc7": "S3 Code could not confirm this workspace.",
   "573a9e6b17f4e9e3": "再読み込み",
   "d6c31ff9bb97570e": "スキャンの上限に達しました。一部のプロジェクトや会話が表示されていない可能性があります。",
   "da6f86321113fb7b": "この接続ではプロジェクトやスレッドの履歴をインポートできません。",
@@ -6206,7 +6336,7 @@
   "bd2304f25f6f999e": "{selected, plural, other {{total} 件中 {selected} 件を選択}}",
   "228cd9fd55a55070": "プロジェクトを再確認できませんでした。{error}",
   "1cc599c5f5874014": "スマートフォン",
-  "0f7c08d8284fee68": "iPhone と Android 向けの T3 Code アプリ",
+  "50e5182193f02faa": "S3 Code app for iPhone and Android",
   "431bee88ecc944e4": "T3 Connect を確認",
   "c747696796f64468": "T3 Connect はオンですが、アプリからこのコンピューターに接続できません。",
   "96557a906f6167b9": "サインインしました。アプリから接続できるよう、このコンピューターを共有してください。",
@@ -6221,7 +6351,7 @@
   "a0fd24f965eb070b": "スレッドの履歴をインポートできませんでした。",
   "a506c135c2183ac3": "{count, plural, other {{count} 個のフォルダー}}",
   "efc48b9736a534bc": "たった今",
-  "edf393ff951b533a": "T3 Code へようこそ",
+  "533cd83d1b94d6d9": "Welcome to S3 Code",
   "3cc77f9daa7eeafd": [
     {
       "t": "span",
@@ -6236,15 +6366,15 @@
   ],
   "216ab7514aea1d61": "エージェントなしで開始",
   "501ce2d99da8bfd1": "開始するにはエージェントを 1 つセットアップしてください。",
-  "71f3822326109c8e": [
-    "T3 Code はアプリの改善のために匿名の使用状況データを収集します。オプトアウトの方法は",
+  "0d69b0d128336cfc": [
+    "S3 Code collects anonymous usage data to improve the app. To opt out, see the",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "プライバシーポリシー"
+      "c": "privacy policy"
     },
-    " をご覧ください。"
+    "."
   ],
   "b33f35083757b42c": [
     {
@@ -6282,7 +6412,7 @@
     },
     " の履歴から"
   ],
-  "0070a15f6b693068": "スマートフォンで T3 Code を使う",
+  "df9e51102477461a": "Use S3 Code on your phone",
   "37c66042ce1906da": "スマートフォンでスキャンしてアプリを入手してください。",
   "1b4364ef89b07f35": "T3 Connect を確認できませんでした。",
   "7b10d40dd15938e5": "スマートフォンからこのコンピューターに接続できます。同じアカウントでアプリにサインインしてください。",
@@ -6389,7 +6519,7 @@
   ],
   "ea8745cfdf25286d": "Cookie を消去",
   "2f7b5572591cd41e": "キャッシュを消去",
-  "fbaa47ab5f038cfc": "プレビューは T3 Code デスクトップアプリでのみ利用できます。",
+  "c486c42107af11b7": "Preview is only available in the S3 Code desktop app.",
   "2f12af145a5b64f4": "ブラウザーのプレビューを操作するには、プレビューへのアクセス権を付けてこのクライアントをもう一度ペアリングしてください。",
   "ab063600168940a1": "{url} を履歴から削除",
   "189cb97125af21c1": "詳細を非表示",
@@ -6460,7 +6590,7 @@
   "b18dda39d9585f3e": "選択した要素をキャプチャできませんでした",
   "cd312dae87fc794f": "注釈はスクリーンショットなしで保持されました。",
   "4616fb6552fd8875": "ページが読み込まれませんでした。ページが表示されるまで要素の選択は利用できません",
-  "770d6036de8dbcb7": "このタブは T3 Code デスクトップアプリで開いています。",
+  "77ddf23bea36ee6e": "This tab is open in the S3 Code desktop app.",
   "b252602c8f71d6af": "プレビューをポップアウトできません",
   "0fc0a2ff438851b5": "フローティングのブラウザープレビュー",
   "74892fefe58df8e3": "ポップアウトしたプレビューを閉じる",
@@ -6491,22 +6621,22 @@
   "9e641d0f4dbd3b6f": "このプロンプトを開く",
   "b9b8dae971d448f0": "下書きとして開きます。[送信] を押すまで何も実行されません。",
   "261d264df9bd2938": "このスレッドを開く",
-  "c13814bf1983bede": "実行中のマシンに接続していれば、T3 Code で開きます。",
+  "4432c9949eaaa537": "It opens in S3 Code if you're connected to the machine it runs on.",
   "4ff182cb5d492675": "あなたのスレッドの 1 つを開きます。",
   "a42cfd0085b4e0af": "プルリクエスト {pullRequest}",
   "9574097752bf9d26": "リポジトリ {repository}",
   "7a9583bfc01157d7": "モデル {model}",
-  "fcbeef090e9a49cf": "{count, plural, other {T3 Code は {count} 個の隠し文字を削除しました。送信する前にプロンプトを読んでください。}}",
+  "c614550cfd24d31d": "{count, plural, one {S3 Code removed {count} hidden character. Read the prompt before you send it.} other {S3 Code removed {count} hidden characters. Read the prompt before you send it.}}",
   "e81938ba97414f25": "アプリで開く",
   "fb8165cf69e8b46e": "デスクトップアプリで開く",
   "74da45ffb53c3ab1": "このプロンプトには隠し文字が含まれていました。悪意がある可能性があります",
   "2053d7c11214c657": "ここで続行",
-  "5765f408ae142259": "T3 Code を入手",
+  "6900fba3e651016e": "Get S3 Code",
   "d2e48075c05360e5": "選択を記憶する",
   "32fc7d210cbbc615": "リンクで指定された {provider} はここでセットアップされていないため、デフォルトのモデルを使用します。",
   "9b92881caca4c843": "リンクで指定された {model} はここでは {provider} で提供されていないため、そのプロバイダーのデフォルトのモデルを使用します。",
   "b66409815aa2dce2": "現在、プロジェクトなしでスレッドを開始できるマシンがありません。",
-  "9dc5ed64675c0a3d": "このマシンはリンクからクローンできません。T3 Code を更新するか、コマンドパレットからリポジトリをクローンしてください。",
+  "f81cd4ab7c52910f": "This machine cannot clone from a link. Update S3 Code on it, or clone the repository from the command palette.",
   "0fb02ded4e3a6879": "クローンは開始されましたが、プロジェクトが表示されませんでした。",
   "2f9a4c7f7a26d7bd": "{repository} をクローンしています",
   "db7a9fbe79934739": "クローンが完了したら、もう一度このリンクを開いてください。",
@@ -6633,8 +6763,6 @@
   "1b381201aba745c2": "報告されたチェックはありません",
   "a6d75a4380173c60": "チェックを開く: {summary}",
   "be3d1766bad18693": "チェック: {summary}",
-  "425e4a3d6c5c2867": "{count, plural, other {{count} 件失敗}}",
-  "fd63b391898889f9": "{count, plural, other {{count} 件が操作待ち}}",
   "cb116c139cdace98": "報告されたチェックはありません",
   "60b56e201607c7ec": "チェックの詳細が古くなっています。更新するにはプルリクエストを更新してください。",
   "e74cd4e960cbb5e5": "行が省略されたファイルでは、変更されていない行を表示できません。",
@@ -6650,7 +6778,6 @@
   "2250f241daadd71b": "エージェントに追加",
   "be9b06fae29cc07a": "すべてのコミット",
   "5ef391d5403d7bdd": "{count, plural, other {さらに表示 (残り {count} 件)}}",
-  "ccd5fc4db08374d7": "{count, plural, other {{count} 個のテストファイルを非表示}}",
   "c12871955b159db4": "{app} で確認済み",
   "98b353c208fd7977": "確認済み",
   "d65b870952bbe4f0": "これらの確認済みマークはホストではなく、ここに保存されます",
@@ -6659,7 +6786,6 @@
   "a35be3a33a60ada9": "この差分の一部は表示されませんでした",
   "74c7bae34db3147e": "行コメントは変更全体をもとに作成されます",
   "4050f873dc790f8f": "差分のオプション",
-  "a92edf8d81354772": "テストファイルを表示",
   "48be78e4550011d3": "{term, select, mr {マージリクエストの差分を読み込んでいます...} cr {変更リクエストの差分を読み込んでいます...} other {プルリクエストの差分を読み込んでいます...}}",
   "e76a1455903eef18": "{term, select, mr {このマージリクエストにはファイルの変更がありません。} cr {この変更リクエストにはファイルの変更がありません。} other {このプルリクエストにはファイルの変更がありません。}}",
   "50abbcbc41691cb5": "このコミットにはファイルの変更がありません。",
@@ -6674,8 +6800,8 @@
   "1239149344bb4b2b": "差分が大きすぎて表示できません。",
   "3ab928741d208f41": "読み込んでいます...",
   "3e272ae9c5b76744": "差分を読み込む",
-  "d4ccbc96f4d05950": "変更あり",
   "c12888742e7bd0ce": "確認済みにした後で、このファイルに新しいプッシュがありました。",
+  "d4ccbc96f4d05950": "変更あり",
   "6594b013f63d2a3a": "確認済み",
   "687f81dd084a5ab0": "この差分の残りを読み込めませんでした。",
   "cf44cf4e3479ea7a": "すべてのコミット",
@@ -6872,6 +6998,19 @@
   "36b7fbe31bde05f3": "このリポジトリにはラベルがありません。",
   "2764eab1d2853980": "このリポジトリにはここに表示されている以上のラベルがあります。残りはホストで適用してください。",
   "5e5917c3b907c7d6": "適用済み",
+  "4affc3da49f673c2": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": "がコメントしました"
+    }
+  ],
   "404ee0e0134b60ae": "すべてのホストで「{query}」を検索しています",
   "ca612a0074954046": "確認しています...",
   "8b04f78f836b6c11": "このフィルターに一致する項目はありません",
@@ -6987,8 +7126,8 @@
   "1df18577b47fe833": "一致するアクセス権を持つユーザーはいません。",
   "605ed234cd084078": "アクセス権を持つユーザーを読み取れませんでした。",
   "3e63297ce2f404d6": "依頼済み",
-  "ad822604a0059e71": "説明内で一致",
   "3625557b4fc8ba68": "説明内で一致",
+  "ad822604a0059e71": "説明内で一致",
   "ff1f73cd2455d0f6": "このリポジトリで利用できるマージ方法はありません。",
   "59b38d59700e0a5f": "クローズ",
   "25aa6faba20377ca": "#{number} をクローズ",
@@ -7014,19 +7153,27 @@
     }
   ],
   "ce703d4ba40dc9b4": "スタックをマージしています...",
+  "8a883c4fbc127b68": "スタックの自動マージを有効にしています...",
   "ac7feb9c583b02a0": "スタックをリベースしています...",
   "cb0f63bbb0b68d94": "スタックをマージできませんでした",
+  "5fb2a26ae31e8983": "スタックの自動マージを有効にできませんでした",
   "c8a943fa15a56b2b": "スタックをリベースできませんでした",
   "ec22caeb8b949ed1": "ホストがリベースを拒否しました。リベースは、きれいに適用できない最初のコミットで停止します。",
   "ead3e2bac1a8d231": "スタックのマージリクエストが完了しました",
+  "986d0dcbf4dd0098": "スタックの自動マージを有効にしました",
   "d7079b5ac269c65e": "スタックをリベースしました",
   "5631b32be0ce48d3": "{host} がスタックをマージしたか、マージキューに追加しました。",
+  "f3ed1f63c8a3eef2": "要件が満たされると、{host} が #{number} までのスタックをマージします。",
+  "bd536a0a1754f6cb": "スタックの自動マージをキャンセルできませんでした",
+  "bb90ac3b2f3a72d5": "ホストが自動マージのキャンセルを拒否しました。更新してもう一度お試しください。",
   "2d3b55018a54287e": "ホストでスタックを確認しています…",
   "eea55205e46d2e3d": "スタック {number}、レイヤー {position}/{size}",
   "b6f729119107a145": "{count, plural, other {スタックを '#'{number} まで {base} にマージ ({term, select, mr {マージリクエスト {count} 件} cr {変更リクエスト {count} 件} other {プルリクエスト {count} 件}})}}",
   "d4bfcdc6bb7676a3": "{count, plural, other {{term, select, mr {マージリクエスト {count} 件をマージしますか？} cr {変更リクエスト {count} 件をマージしますか？} other {プルリクエスト {count} 件をマージしますか？}}}}",
+  "9c28753c777c37b7": "{count, plural, other {{term, select, mr {マージリクエスト {count} 件を自動マージしますか？} cr {変更リクエスト {count} 件を自動マージしますか？} other {プルリクエスト {count} 件を自動マージしますか？}}}}",
   "b9f2a24a3757f6c9": "{count, plural, other {{term, select, mr {マージリクエスト {count} 件をリベースしますか？} cr {変更リクエスト {count} 件をリベースしますか？} other {プルリクエスト {count} 件をリベースしますか？}}}}",
   "d1bcf19eb2753fff": "#{number} と、その下の未マージのレイヤーを {method} で {base} にマージします。{host} はマージまたはキューへの追加の前にルールを確認し、マージ後に残りのスタックをリベースします。",
+  "a86b49982e18784d": "#{number} と、その下の未マージのレイヤーがすべて {host} の要件を満たしたら、{method} で {base} にマージします。すぐにマージされる場合があります。",
   "31d2f22f5a282719": "リモートブランチを下から順に {base} にリベースします。これによりブランチの履歴が書き換えられ、チェックが再実行される場合があります。途中のレイヤーで失敗しても、それまでの更新は残ります。",
   "a0adf78733c368ae": "スタックをマージ",
   "140dc384c58b74f3": "スタックをリベース",
@@ -7062,8 +7209,19 @@
     },
     ")"
   ],
+  "b1afda5c964deee4": [
+    "スタックを自動マージ (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "33d18dda74f6d7b3": "スタックの自動マージをキャンセル",
   "30440f98e929440a": "スタックをリベース",
   "13718a03e3144142": "マージするすべてのレイヤーがオープンで、レビューの準備完了である必要があります。",
+  "012c67c7f1a99e33": "スタックを自動マージ",
   "4aafe1baf113088a": "スタックをマージ",
   "0292da19054f2a04": "スタックを読み込んでいます…",
   "583869e6df57abeb": "このプルリクエストはスタックに含まれなくなりました。",
@@ -7149,19 +7307,6 @@
       "c": "がレビューしました"
     }
   ],
-  "4affc3da49f673c2": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": "がコメントしました"
-    }
-  ],
   "04ea50285b00dcdd": "概要",
   "37819cf9b549b56b": "解決済み",
   "068936885f990c0e": "レビューが却下されました",
@@ -7185,7 +7330,7 @@
   "cde5898c2d720e4d": "プルリクエストを検索、または label:bug",
   "0e7bc29c7ba8e55d": "先にプルリクエストを選択してください",
   "e853db3f751bf5e4": "プルリクエストを読み込んでいます…",
-  "ebf96a2bb1345a4b": "プルリクエストを参照するには T3 Code サーバーを更新してください。",
+  "0d14ef55984e2f9a": "Update your S3 Code servers to browse pull requests.",
   "97a0009c0d4302b2": "{error} 最後に読み込んだプルリクエストを表示しています。",
   "2b6aa56786a0a574": "プルリクエストを更新しています",
   "133c6244ed1277f2": "さらに読み込んでいます",
@@ -7288,6 +7433,9 @@
   "9b0647af63a7d8c1": "以前の変更を承認",
   "abe99679224fea5e": "以前の変更に対して変更をリクエスト",
   "6b31ad910278ff72": "以前の変更に対するレビューは却下されました",
+  "425e4a3d6c5c2867": "{count, plural, other {{count} 件失敗}}",
+  "fd63b391898889f9": "{count, plural, other {{count} 件が操作待ち}}",
+  "948185631ef288e6": "{count, plural, other {{count} 件実行中}}",
   "aaf22207b2f18c45": "{workflows, plural, other {{workflows} 個のワークフロー}}と{checks, plural, other {{checks} 件のチェック}}が対応待ち",
   "c51411813ebafcc1": "{count, plural, other {{count} 個のワークフローが承認待ち}}",
   "4946778c8e18a1db": "{count, plural, other {{count} 件のチェックが対応待ち}}",
@@ -7524,6 +7672,7 @@
   "e4e5b75bba51396c": "Bearer トークン（任意）",
   "e62cedcbcdbafc75": "管理キー",
   "f1b3d0634ec035cb": "ラベル (省略可)",
+  "b35256ca61016104": "ソースを追加",
   "52814dd6f7d0a15c": "ハブを追加",
   "27b770d3402abfa2": "詳細設定",
   "584595dfcadab699": "アートワーク",
@@ -7533,6 +7682,7 @@
   "d5dc7576fd468be7": "標準",
   "3141408bf3874e64": "広い",
   "831badd18b64547e": "全幅",
+  "6287212fed0deec6": "チャットに合わせる",
   "a96255594ebf2ce3": "文字",
   "1ee44eb65708a8aa": "バー",
   "7670f789e0d8672a": "アートワークを表示するのは組み込みのテーマだけのため、このテーマではバージョン表示を使用します。",
@@ -7550,12 +7700,11 @@
   "03338c6aec8edacd": "大きな画面でメッセージと入力欄を広げられる幅を設定します。",
   "92785adb251da88c": "チャットの幅をデフォルトにリセット",
   "4d457bcce0c0e272": "チャットの幅",
-  "7d7f65967cc821e3": "HTML プレビューの幅",
+  "81f3a196537bbee0": "標準 (デフォルト)",
   "70ce0af7f78d5957": "チャット内の HTML プレビューをメッセージより広く表示します。メッセージは中央のままです。",
   "f2b119bf02ae2558": "HTML プレビューの幅をデフォルトにリセット",
-  "6287212fed0deec6": "チャットに合わせる",
+  "7d7f65967cc821e3": "HTML プレビューの幅",
   "dc8e85ea0364649c": "チャットに合わせる (デフォルト)",
-  "81f3a196537bbee0": "標準 (デフォルト)",
   "e79e5388f669495f": "入力欄での推論レベルの表示を、名前 (High など) またはバーから選択します。",
   "7f0365c7e4e8bcbf": "推論レベルの表示をデフォルトにリセット",
   "14bf40f765172a50": "推論レベルの表示",
@@ -7720,8 +7869,8 @@
   "e26c3e8a2b76eb7c": "システム設定を開けませんでした。もう一度 [許可] を試してください。",
   "6691de9875a03f07": "フルディスクアクセス",
   "c8c61106697ccef6": "このインポートのために {browser} の Cookie を読み取ります。",
-  "9d7376f252f4b80f": "まだアクセス権が必要です。許可したばかりの場合は、T3 Code を終了して開き直してから、インポートを再試行してください。",
-  "a134bbc40d0bb293": "許可した後もアクセスが反映されない場合は、T3 Code を終了して開き直してから、インポートを再試行してください。",
+  "bca9fa1a18419fd4": "Access is still required. Quit and reopen S3 Code if you just allowed it, then retry the import.",
+  "e15b7aaf18fdb0ad": "If access doesn't update after you allow it, quit and reopen S3 Code, then retry the import.",
   "7f0e44a32856487e": "プロファイルの上限に達しました。インポート先の既存のプロファイルを選択してください。",
   "38419e3442b3a9b1": "インポート元",
   "0b6c47fddd767fe6": "インポート先",
@@ -7757,22 +7906,23 @@
     " が開いているため、まだ Cookie を読み取れません。終了してから続行してください。"
   ],
   "33e46d95a6e43975": "終了しました",
-  "4244ad5e8e097a55": [
-    "T3 Code に ",
+  "ec4c25c68ceb7b43": [
+    "Let S3 Code read ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " の Cookie の読み取りを許可"
+    "’s cookies"
   ],
-  "8f8f31363cbae72f": [
+  "b6ac0350009f091f": [
+    "To import cookies from ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " から Cookie をインポートするには、T3 Code にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポートが終わったら再び取り消せます。"
+    ", S3 Code needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "6418483c2e2b1e27": [
     {
@@ -7826,7 +7976,7 @@
   "744cb5258d91191c": "変更を準備しています…",
   "e880959d9520231a": "変更を確認",
   "5b026d8f9d28659a": "デスクトップに接続しています…",
-  "3e19ea9973d25861": "ショートカットの接続を完了するには T3 Code を再起動してください。",
+  "bacbc17679cee3e0": "Restart S3 Code to finish connecting your shortcut.",
   "170c3990734c67c5": "デスクトップのショートカット設定ファイルを使用します。カスタムの --config や NIRI_CONFIG で場所が変わる場合があります。",
   "419eb8d659fedf57": "デスクトップのショートカット設定ファイルを使用します。Omarchy では、デフォルトのファイルではなく独自のバインディングファイルを使用してください。",
   "351ba3e0af6a05c3": "バックアップ: {path}",
@@ -7836,10 +7986,10 @@
   "256a718904049152": "ショートカット",
   "8e69f303e7e62311": "ショートカットを押してください。Esc でキャンセルします。",
   "8ab8ef3dc5c9ccbe": "保存されるのはこれらの変更だけです。バックアップを残します。",
-  "95e47bf4ef6fd9ca": "T3 Code にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
+  "1920e429221f7a34": "Allow S3 Code to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "トラブルシューティング",
   "b472a7b2482b54bf": "設定ファイル",
-  "09015c1f17899798": "T3 Code は、このファイルがインクルードしているファイルも読み取ります。",
+  "68e67ff9517cc2b5": "S3 Code also reads any files included by this file.",
   "3790c926a39864b6": [
     {
       "i": 1,
@@ -7852,15 +8002,15 @@
   "e1fcc4b74faaae02": "ショートカットを削除…",
   "efa55bbb1d3aa45e": "変更を確認",
   "3e02b74615e20d82": "手動セットアップ",
-  "302d4a8ec8a13479": [
-    "停止するには T3 Code でキャプチャをオフにしてください。キーを解放するには ",
+  "731b12148f12aacf": [
+    "Turn capture off in S3 Code to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
     " ",
-    "からショートカットを削除してください。"
+    "to free up the keys."
   ],
   "4bf700ad94c0c486": "ショートカットを追加しました",
   "bcdea6ebe1a65e63": "接続する ChatGPT アカウント",
@@ -7870,7 +8020,7 @@
   "647aa17e2ff223b1": "接続を削除",
   "37c67881813d8bd2": "ChatGPT で続行",
   "6b9b6ebc5d641bc1": "ChatGPT プランが接続されています",
-  "8eadb8b01f860f30": "T3 Code での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
+  "4c24f50970a6d1a0": "Eligible usage in S3 Code uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "a07fd9e52e88a7b1": [
     {
       "i": 1,
@@ -7888,8 +8038,8 @@
   "d0e747ae0c4f68a5": "t3 をインストールできませんでした",
   "ba3ac338f36cba74": "t3 を削除できませんでした",
   "9c942b53b58119b8": "t3 を PATH に追加できませんでした",
-  "dbd9a279df913da0": "新しいターミナルでは {path} にある別の t3 が先に実行されます。T3 Code の t3 を使うには、それを削除してください。",
-  "20a48e388fd71c1d": "T3 Code の CLI を、どのターミナルからでも `t3` として実行できるようにします。",
+  "42c9ff2b60e0b69f": "Another t3 at {path} runs first in a new terminal. Remove it to use S3 Code's.",
+  "e810f7e225aa2543": "Run S3 Code's CLI as `s3code` from any terminal.",
   "4f6e93011ef2da6f": "{path} にインストールしました。使うには新しいターミナルを開いてください。",
   "371ca438cf467125": "{path} にインストールし、{file} で PATH に追加しました。使うには新しいターミナルを開いてください。",
   "fd3eece9d1a7ea38": "{path} にインストールしましたが、まだ PATH に含まれていません。",
@@ -7991,10 +8141,10 @@
   "fe373cd6662fa8bc": "Codex をインストールしています。",
   "16d39e395a6842ee": "Codex を確認しています。",
   "57946f2e4d6a8bc2": "インストール済みの Codex を使用中 · v{version}。",
-  "9dac6b3f0fb48521": "T3 Code が管理 · v{version}。",
+  "6f7be72c324c9b75": "Managed by S3 Code · v{version}.",
   "7b5c436d5524b6bd": "インストール済みの Codex を使用中。",
-  "bef658b9305f1c7b": "T3 Code が管理しています。",
-  "21812e407893acb8": "T3 Code が Codex をダウンロードして管理します。",
+  "7e8d1edfde45753e": "Managed by S3 Code.",
+  "afd45fcbdfd81d37": "S3 Code downloads and manages Codex for you.",
   "86326fa94616c5dd": "サインインを完了しています...",
   "4b45a10b734ce998": "OpenAI で {email} として続行してください。",
   "2219beb32ce31dfc": "ブラウザーでサインインを完了してください。",
@@ -8014,7 +8164,7 @@
   "ee95b7f361df57dd": "Codex のセットアップ",
   "3bbc7a9e90591aeb": "Codex のセットアップの状態を読み取れませんでした。再接続して、もう一度お試しください。",
   "aafd7696040124b4": "バイナリのパス",
-  "f2313e33cf0bfd4e": "T3 Code が選択しました。",
+  "b95eeba61a21cf39": "Selected by S3 Code.",
   "29684e6bf1c6fde6": "Codex のバイナリのパス",
   "1b74ad96abe073dd": "ランタイムのパスを読み取れませんでした",
   "af0e13ee7adf5b2e": "CODEX_HOME のパス",
@@ -8038,7 +8188,7 @@
   "71adc93e24141120": "確認しています...",
   "adb02e7b08c65a4a": "ChatGPT で続行",
   "ad6392ce4488c5dc": "既存の CLI を使用",
-  "631ca7968ee42f73": "サインイン後に T3 Code に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "8a843e53e2e91fef": "If sign-in doesn't return to S3 Code, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "接続",
   "2c2103f711ffceb5": "ブラウザーでサインインを試す",
   "f2400365e53495c3": "その他の接続方法",
@@ -8155,7 +8305,7 @@
   "5ba55a65d8600504": "WSL バックエンド",
   "37d59ef5d0560c42": "(デフォルト)",
   "6d0078b22dd48e5e": "WSL のみ",
-  "e3729d401c68961e": "WSL バックエンドのみを実行します。変更すると T3 Code が再起動します。",
+  "a41c8402ced481ea": "Run only the WSL backend. S3 Code restarts when this changes.",
   "2436c98b544eff80": "WSL のみを実行",
   "f060774ce36f44fb": "Tailscale Serve を使用して、このバックエンドを MagicDNS の HTTPS URL で公開します。",
   "ec43c3fd73a863f3": "Tailscale HTTPS を有効にする",
@@ -8178,8 +8328,8 @@
   "a0e93cca71d0417e": "承認済みクライアント",
   "03b9501ae07b5cf3": "ネットワークアクセスを有効にしますか？",
   "a09aff32ef3d89c7": "ネットワークアクセスを無効にしますか？",
-  "161e8b5715b55fdc": "他のデバイスからネットワーク経由で T3 Code に接続できるようにします。アクセスを許可するにはデバイスをペアリングしてください。T3 Code が再起動します。",
-  "a3fe8c741fd5c391": "ローカルネットワーク経由で接続しているデバイスは切断されます。T3 Connect や Tailscale HTTPS などの既存のトンネルは引き続き動作します。T3 Code が再起動します。",
+  "60c0edac54e75975": "Let your other devices connect to S3 Code over the network. Pair devices to give them access. S3 Code will restart.",
+  "5be09ffa23a78043": "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. S3 Code will restart.",
   "3e02da0c3a5d5b6c": "再起動して有効にする",
   "b806f0521f52c70a": "再起動して無効にする",
   "4d47ff0966e2b0eb": "WSL をオフにして Windows に戻しますか？",
@@ -8188,12 +8338,12 @@
   "a79a025bcb52c878": "WSL バックエンドを起動",
   "c3e9ab586c5eb33f": "WSL バックエンドのみを実行しますか？",
   "b855028ed4fd179c": "Windows バックエンドを再度有効にしますか？",
-  "7da9fdb497073305": "T3 Code は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再度有効にすると再び利用できるようになります。",
-  "f3f37d95189003c1": "WSL バックエンドが停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再度有効にするまで T3 Code では利用できません。",
-  "f11a22fba7730a97": "T3 Code は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
+  "1f79c3e8caec94ca": "S3 Code will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "e17908e009b9ffe7": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in S3 Code until you re-enable WSL.",
+  "3a8c0c8830510179": "S3 Code will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "caf1378747ed925f": "WSL バックエンドを Windows バックエンドと並行して実行しますか？それとも Windows バックエンドを停止して WSL のみを使用しますか？後で設定から変更できます。",
-  "a4492b563c0e0eb1": "T3 Code が再起動し、WSL バックエンドのみを起動します。この設定をオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
-  "4e7cf721d1c75cb8": "T3 Code が再起動し、WSL と並行して Windows バックエンドを再び起動します。",
+  "91d7b9731b693da7": "S3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "8c670d552131d36d": "S3 Code will restart and bring the Windows backend back up alongside WSL.",
   "d7651a567fdfb121": "WSL のみを使用",
   "fd5f7ffe40bb865a": "両方のバックエンドを実行",
   "62edcaccd5694d78": "Windows に切り替え",
@@ -8223,10 +8373,10 @@
   "5efa21c55ba2ac54": "この接続ではアクセスリンクを作成できますが、承認済みクライアントは表示できません。",
   "40335d08877bc746": "適用しています…",
   "84fc63fcbcce915e": "Tailscale HTTPS を無効にしますか？",
-  "ffc4349140138783": "T3 Code は Tailscale Serve なしでローカルバックエンドを再起動します。",
+  "2f55178c91f89d50": "S3 Code will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "再起動しています…",
   "cd7ad8d91a063d09": "Tailscale HTTPS をセットアップしますか？",
-  "fba4061567111460": "T3 Code は Tailscale Serve を有効にしてローカルバックエンドを再起動し、HTTPS トラフィックをこのバックエンドにプロキシするよう Tailscale に依頼します。",
+  "c2253128d9994e19": "S3 Code will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "HTTPS ポート",
   "7f4f2ba57d3d1c76": "1〜65535 のポートを入力してください。",
   "82af9c66caf2f40c": "HTTPS エンドポイント",
@@ -8258,9 +8408,9 @@
   "4c75e75471826566": "これらのデータベースには、履歴のクリーンアップで解放された領域がまだ残っています。各マシンでコマンドを実行して回収してください。バックグラウンドサービスが再起動します。デスクトップアプリが環境をホストしている場合は、先にアプリを終了してください。",
   "5b5c8fcf447e3aa7": "{environment} の {amount}",
   "449c116994815baf": "{environment} の {amount} を回収中",
-  "9a0d99b375ecd0b0": "そちらの T3 Code は再起動し、約 {minutes} 分で復帰します。",
+  "14f9ec971e975215": "S3 Code there restarts and is back in about {minutes} min.",
   "2f0da3b306994f11": "{environment} の領域を回収できませんでした",
-  "98d92702c1426703": "そちらの T3 Code を再起動します。約 {minutes} 分間オフラインになります。",
+  "95a00aed90b57c84": "Restarts S3 Code there. It will be offline for about {minutes} min.",
   "184b96013883725b": "前回の試行は失敗しました: {reason}",
   "974953ec2f4fd3e4": "回収",
   "32441d85d8403ba4": "コマンドをコピー",
@@ -8278,19 +8428,20 @@
     },
     " を回収しますか？"
   ],
-  "f264722f7ad117ad": [
+  "b40d9906e286ef24": [
+    "S3 Code on ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " の T3 Code は停止してデータベースを再構築し、再び起動します。約 ",
+    " stops, rebuilds its database, and starts again. It will be offline for about ",
     {
       "i": 2,
       "k": "_gt_value_2",
       "v": "v"
     },
-    " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
+    " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "再起動して回収",
   "6b6ac43d7def4a04": "環境を確認しています…",
@@ -8348,7 +8499,6 @@
   "e6886a7f77b73a8e": "{platform} は利用不可",
   "b0b7610d9860d18d": "このマシンでは未設定です。",
   "f5b66c481aa3e4df": "編集",
-  "b35256ca61016104": "ソースを追加",
   "3b20ef0670ae4b0b": "SSH 経由のマシン",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Simlock プール (アルファ版)",
@@ -8653,9 +8803,9 @@
   "1c56df57177fe187": "カスタム検索 URL",
   "3de0a3b88d2561f2": "検索語句が入る位置に %s を使用します。",
   "5f33e5807e2c4463": "%s を含む http または https の URL を入力してください。それまでは DuckDuckGo で検索します。",
-  "84b0f6ddab031f84": "プルリクエストのリンクをクリックすると T3 Code で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
-  "b9335f8e528f91d6": "「プルリクエストを T3 Code で開く」をデフォルトにリセット",
-  "d5a0a7ab5da467aa": "プルリクエストを T3 Code で開く",
+  "833a99658f691de5": "Clicking a pull request link opens it in S3 Code. Turn off to open pull request links like any other link, on your git host.",
+  "f14ed40d5c80afce": "Reset open pull requests in S3 Code to default",
+  "67587a874747dc00": "Open pull requests in S3 Code",
   "55087c889e8a065d": "一部の環境でデバイス設定を保存できませんでした",
   "73e76ba75c8d3096": "{environments} を更新できませんでした。",
   "b16605b8957226ea": "更新",
@@ -8741,9 +8891,13 @@
   "ed83b25c71c98a20": "各プロジェクトに {tracker} の {scope} を1つ以上選択します。その Issue はリポジトリ自身の Issue と並べて表示され、エージェントは別の {scope} を指定されない限り、最初の {scope} に新しい Issue を作成します。",
   "19c2d5e81ff8f89a": "{project} の {tracker} {scope}",
   "68e061510b765772": "未バインド",
+  "99d51127f573296b": "別のアカウント",
+  "8ec2c57414669b79": "2つ目の {tracker} ワークスペースまたはユーザーを接続します。",
+  "99963c0142e17f00": "新しい {tracker} アカウント用です。",
   "a2d95d39d3398bda": "資格情報が拒否されました",
   "9eae463720500113": "サーバーに保存されています。",
   "b6e27ab2537ef874": "作成する",
+  "6d8e4ebc889bace9": "アカウントを追加",
   "13ef526271b0f5d4": "すべての条件をクリア",
   "d1938a629f039515": "条件を削除",
   "84a605b241ce65b7": "グループとその条件を削除",
@@ -8867,7 +9021,7 @@
   "1b298f8bdfbdac33": "keybindings.json を開く",
   "38aae3d3373b7e6e": "キーボードショートカットを変更するには環境に接続してください。",
   "523dd4a75f84834c": "この接続ではキーボードショートカットを表示できますが、変更はできません。",
-  "64b7e0256ef5677d": "T3 Code はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
+  "c97ca66aef4988ed": "S3 Code does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "両方の条件が当てはまる場合は、最後に一致した割り当てが優先されます。",
   "bc73d7a0c9ccc021": "ビジュアル編集を続けるには、上の式を修正してください。",
   "7189314b73d9fe61": "未割り当て",
@@ -8891,6 +9045,10 @@
   "f0e853acd2006d53": "リンクされた環境",
   "ef10c2dff987f3ea": "このサーバーの T3 ホームにある workflows フォルダーのファイルから、複数ステップのワークフローを実行します。コマンドパレットから開けます。オフの間はそのフォルダーの内容は実行されず、実行はオンに戻るまで待機します。",
   "2dadb2359422121c": "ワークフロー",
+  "933dabf0700708af": "各ワークフローが履歴に残すスキップされた実行の数です。古いスキップされた実行は削除されます。何かを行った実行は常に残ります。",
+  "f172d7e5deb24f75": "保持するスキップされた実行をデフォルトに戻す",
+  "ba94015389f327bc": "保持するスキップされた実行",
+  "d52b3d6bf9f2a013": "混在",
   "13e86eb5d8287a71": "Claude または Codex のターンの後、空の入力欄に次のメッセージの予測を表示します。Tab で使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。Codex 0.165 以降が必要です。Claude のスレッドは再起動時に更新されます。",
   "d4b2a2ec812aafb0": "次のプロンプトを提案",
   "298c7150a7621c80": "Simlock デバイスホスト",
@@ -8898,7 +9056,6 @@
   "f9904f78d3003f58": "高速ワークツリーチェックアウト",
   "9c2f647882522302": "選択したマシンでは、エージェントのフィードバックモードが異なります。",
   "31bbf7bf8c0a5279": "エージェントのフィードバック",
-  "d52b3d6bf9f2a013": "混在",
   "ec7623deed751c05": [
     "スレッドをゲストと共有します。ゲストはブラウザーでライブで閲覧し、あなたが承認したメッセージを送信できます。T3 Connect が必要です。サインインして、",
     " ",
@@ -8919,15 +9076,8 @@
     },
     " でリンクしてください。オフの間はリンク経由で新しい処理は開始されませんが、実行中のタスクは完了します。"
   ],
-  "ce6a3933a976ac7e": [
-    "デバイスパネルが、",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "デバイス"
-    },
-    " で追加した自分の",
+  "3281286b6064b718": [
+    "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
       "t": "a",
@@ -8935,7 +9085,14 @@
       "c": "Simlock"
     },
     " ",
-    "プールからシミュレーターとエミュレーターを借りられるようにします。アルファ版のため、変更されたり動作しなくなったりする可能性があります。T3 Code が Simlock をインストールすることはありません。"
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. S3 Code never installs Simlock."
   ],
   "3836976622328d61": "ここのエージェントがリンク先でできること",
   "b20c269e7ad96f42": "エージェントがリンク先で得られるアクセス権は、ここでのモードを超えることはありません。フルアクセス未満の場合、このリンクが開始したスレッドだけを変更でき、そのマシン自体のスレッド、プロジェクト、設定は変更できません。",
@@ -8970,7 +9127,7 @@
   "03860d65c4052ab5": "リンク済みのマシンを確認しています…",
   "4cea6be0fe6be16f": "リンクされた環境を読み込めませんでした",
   "25b74062dc03079e": "リンクされた環境はありません",
-  "6698127fcc912f23": "VPS など T3 Code を実行している別のマシンをリンクすると、ここのエージェントがそこでスレッドを起動して操作できます。",
+  "2cb72e48ab1ca3e2": "Link another machine running S3 Code, such as a VPS, so agents here can launch and drive threads there.",
   "82a0120f80907e97": "{via} は {target} からペアリングコードを取得できませんでした",
   "883abe5832a6732e": "代わりに、そのアドレスとそこで発行したペアリングコードを入力してください。",
   "e1789f863205ad5a": "環境をリンクできませんでした",
@@ -9001,13 +9158,13 @@
   "ebfef435bd266c26": "{environment} の負荷の優先度",
   "a49a651079f9664d": "共有プロジェクトの新しいスレッドは、各マシンの優先度で重み付けしたうえで、CPU とメモリの空きが最も多いマシンで開始されます。",
   "da16b9e4be45ae09": "この設定を変更できませんでした。",
-  "d1781a918f8a11cf": "このコンピューターでエージェントを実行します。オフにすると、T3 Code はリモート環境でのみ使用します。",
+  "acba38592c1a4639": "Run agents on this computer. Turn off to use S3 Code only with remote environments.",
   "e1391d08740f38f0": "オフになっています。エージェントはリモート環境でのみ実行されます。",
   "1bb6eb8f0604ec00": "ローカル環境",
   "06873604593555f2": "ローカル環境をオフにしますか？",
   "4ced358c0a88e181": "ローカル環境をオンにしますか？",
-  "2bb64ad2007e3c6a": "T3 Code はこのコンピューターでサーバーを実行せずに再起動します。ここで実行中のエージェントとターミナルは停止し、他のデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、リモート環境には影響しません。",
-  "06ed78c51947fdb7": "T3 Code が再起動し、このコンピューターで再びサーバーを実行します。",
+  "0dd201949d8e9045": "S3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "731735ac7b1e0cf6": "S3 Code will restart and start running a server on this computer again.",
   "5741e027bc5d5e4c": "再起動してオフにする",
   "e09686bd65886c10": "再起動してオンにする",
   "b8c82ba62b34f0e4": "マイク (優先順)",
@@ -9038,22 +9195,22 @@
   "d797c9687a256a50": "スマートフォンやタブレットからサーバーに接続します。",
   "c21858dee1b62639": "{store} のリンク",
   "cdcdc54a444a3636": "スマートフォンのカメラでスキャンしてください。",
-  "73da41e93823fd71": [
-    "T3 Code で複数の ",
+  "28cae8c1514da808": [
+    "We do not recommend managing multiple ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " アカウントを管理することはお勧めしません。",
+    " accounts in S3 Code.",
     " ",
     {
       "t": "a",
       "i": 2,
-      "c": "詳細"
+      "c": "More info"
     }
   ],
-  "78196d04f05923d0": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。T3 Code を開いている間、このデバイスに適用されます。",
+  "e35613ffc190d429": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while S3 Code is open.",
   "24a0ac9e7e55975c": "通知には、HTTPS で接続した対応ブラウザーかデスクトップアプリが必要です。「サウンドのみ」は引き続き使用できます。",
   "6b0b1dd4d399d3c6": "このブラウザーでは通知を利用できません。「サウンドのみ」は引き続き使用できます。",
   "42983a4d32f489cc": "ブラウザーまたはシステムの設定で通知を許可してから、このオプションをもう一度選択してください。「サウンドのみ」は引き続き使用できます。",
@@ -9200,7 +9357,6 @@
   "b76e857a764ea02a": "{environment} の {path} のグループ化ルール",
   "e6e55f343639ae71": "デフォルト ({mode})",
   "87158e7b8e714bc6": "ここで設定するには、サイドバーからプロジェクトを追加してください。",
-  "ee3ea4351c88e7d7": "このプロジェクトは利用できなくなりました。",
   "062d19d24615e108": "プロジェクト名を空にすることはできません",
   "303af9de2741db90": "プロジェクト名を変更できませんでした",
   "f578154800d7af01": "プロジェクトのアイコンを更新できませんでした",
@@ -9236,6 +9392,28 @@
   "d2ad2df4c015f417": "グループ化ルールは、各チェックアウトがサイドバーのどのプロジェクトグループに入るかを決めます。変更すると、チェックアウトが別のプロジェクトに移動することがあります。",
   "0bdf6ae2117b6c23": "設定が見つかりませんか？上でこのプロジェクトを選択したまま、他の設定ページに移動できます。",
   "3310e10f1efdc9bd": "アイコンを選択",
+  "a9cb97fca6a6576b": "作成コマンド",
+  "90f45a354884ccdd": "削除コマンド",
+  "0cdc8cdbed3e5eae": "ワークツリーレイアウト",
+  "c17b25519e2b194e": "ワークツリーレイアウトのコマンドを読み込めませんでした",
+  "78e308ada516928b": "コマンドを承認できませんでした",
+  "a0c772d32a233da6": "承認を取り消せませんでした",
+  "5ccd5614c65f8d1f": "{kind} コマンドの承認を取り消す",
+  "80c3794a5fa12f3a": "{kind} コマンドを承認",
+  "f206891e124c77b0": [
+    "このプロジェクトの ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3.json"
+    },
+    " は、独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、ここで承認された内容のとおりにのみ実行されます。内容が変わったコマンドは、もう一度承認が必要です。"
+  ],
+  "8e73b883d41d4102": "オフ",
+  "f6a91589456cca50": "承認済み",
+  "c92657bb7f2293ff": "承認が必要",
+  "f1e5c1be1ac92361": "承認",
+  "fcb5f3c4d4753326": "この接続ではコマンドを承認できません。ターミナルを使用できるクライアントを使ってください。",
   "65ccf4f8e049003e": "名前、アイコン、チェックアウト、アクションを管理するプロジェクトを選択してください。",
   "067beea7d8f6e2c9": "すべての環境を表示",
   "1bf6da50131340d4": "アクセントカラーの色相",
@@ -9738,7 +9916,7 @@
   "8fddf21c28c34154": "T3 Connect はオンです。到達可能性はまだ確認されていません。",
   "b2cf3dccd52f02ec": "T3 Connect が同期していません。この環境はエージェントのアクティビティを公開するためだけにリンクされているため、他のデバイスは接続できません。修復するには T3 Connect をオンにしてください。",
   "bf1a82ceb6a864f5": "この環境は T3 Connect から削除されました。再度リンクするには、ホストで `t3 connect link` を実行してください。",
-  "818e1ff39ebdf4a6": "ホストで `t3 connect link` を実行してから、そこで T3 Code を再起動してください。",
+  "26cea8393b1d4437": "Run `t3 connect link` on the host, then restart S3 Code there.",
   "0a3123a6ce981075": "モバイルの通知とライブアクティビティにアクティビティを送信するには、サインインしてください。",
   "c42a0de969f4133f": "T3 Connect を使わずに、モバイルの通知とライブアクティビティにアクティビティを送信します。",
   "5f8ca828eca1ce1a": "エージェントのアクティビティをモバイルクライアントに公開",
@@ -9837,7 +10015,7 @@
   "32a7e5361908f68b": "無効な間隔",
   "6e820a7742353257": "1 分以上の間隔を入力してください。",
   "9e596c405f5cea09": "ここでは「1 回」を利用できません",
-  "e450f26e1af0a074": "この環境では古い T3 Code が動作しています。1 回限りのタスクをスケジュールするには更新するか、別のスケジュールを選んでください。",
+  "934f16684ac69915": "This environment runs an older S3 Code. Update it to schedule a one-time task, or pick another schedule.",
   "71d8554090924454": "チェックアウトのパスが必要です",
   "a34b72de0ff1cbd0": "実行するチェックアウトのパスを入力してください。",
   "99a8c45121157edd": "スケジュールタスクを保存できませんでした",
@@ -9956,14 +10134,14 @@
   "1c9374501ee389d3": "1Password アカウントを追加してから、プロバイダー変数のソースとして選択してください。",
   "382541febe15f472": "アカウントの表示を切り替え",
   "40426afd511710f8": "未対応のプロバイダー ({kind})",
-  "69dc1b9968c66243": [
-    "シークレットプロバイダーを管理するには、",
+  "8d93828576c4a8a2": [
+    "Update S3 Code on ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " の T3 Code を更新してください。"
+    " to manage its secret providers."
   ],
   "13d4f258e93f1dc1": "プロバイダー変数の読み取り元となるシークレットプロバイダーを管理するには、環境に接続してください。",
   "88466f5a03be2419": "環境全体の設定です。変更するには環境を選択してください。",
@@ -10222,9 +10400,9 @@
   "c424bee294b9f778": "この環境は {organization} によって管理されています。一部の設定と機能は組織のポリシーに従います。",
   "82d9538af590f58c": "エージェントの確認、プロジェクトのインポート、スマートフォンのセットアップができます。",
   "6a48fd0a37e725a1": "法的情報",
-  "d6d3ea46ac979e1c": "T3 Code が収集する匿名の使用状況データを含め、データの取り扱いについて。",
+  "fb16400f73436b4b": "How we handle your data, including the anonymous usage data S3 Code collects.",
   "e741b1ab9396053a": "データの取り扱いについて。{telemetryOff}",
-  "0bffbbf4d7f780c0": "T3 Code が使用する依存関係、アセット、オプションのツールに関する通知。",
+  "19d75030234f7c25": "Notices for dependencies, assets, and optional tools used by S3 Code.",
   "e39a57514be028e9": "レビュー",
   "7c0512387c3a42ea": "安定版",
   "3476687eaa175b32": "Nightly",
@@ -10540,7 +10718,7 @@
   "7d2672fd823e0276": "アプリのテキストのキャプチャを許可できませんでした",
   "64f8b9395c4bacc4": "このショートカットを確認できませんでした。",
   "cfdc826f49e69ac9": "ショートカットを押してください。Esc でキャンセルします。",
-  "0bea89b44e5a2d70": "T3 Code はすでにこれを「{command}」に使用しています。",
+  "cff146ee06164a01": "S3 Code already uses this for \"{command}\".",
   "6e9fca2ef0196a5a": "ショートカットを確認しています…",
   "cfa11e4c853c063f": "保存できます。",
   "89c86e42bbf58250": "Ctrl+Shift+2 などのショートカットを試してください。",
@@ -10579,7 +10757,7 @@
   "418560fa0ea3544c": "アクセス",
   "a134b87ef97e5448": "ショートカット",
   "a3f747337cd6b976": "拡張機能をインストール",
-  "54576be78e68ef2e": "T3 Code の GNOME 拡張機能を使うと、他のウィンドウをキャプチャして下書きに取り込めます。インストール後に一度サインアウトしてください。",
+  "94f7ba1a1913a4f6": "The S3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "a64fb25a0dca8b9e": "拡張機能をインストールしました",
   "d7dd0312e81f531b": "作業内容を保存してから、サインアウトしてもう一度サインインしてください。セットアップはこの画面から続けられます。",
   "6224c735e72641ce": "拡張機能を更新",
@@ -10587,13 +10765,13 @@
   "68dc148ee629e72c": "GNOME 拡張機能を許可",
   "e8ce3a0ea5970cbd": "GNOME 拡張機能を開いて拡張機能をオンにしてから、もう一度確認してください。",
   "8e2a1daf5ae4e253": "拡張機能を有効にする",
-  "badde72b8abcf6f1": "ウィンドウのキャプチャを開始するには、T3 Code SnapShots を有効にしてください。",
+  "6fd15c1595771dc8": "Enable S3 Code SnapShots to start capturing windows.",
   "c650f0ca645ce2fd": "キャプチャの準備ができました",
   "180764914db1f449": "次に、ショートカットを選択してください。",
   "1deaba200c76a0f5": "自動キャプチャは利用できません",
   "8545cc747cd78679": "コマンドパレットの「スナップショットを撮る」でウィンドウを選択してください。",
   "c7151ea6cfcea431": "拡張機能をセットアップできませんでした",
-  "ccf65aac5ca40975": "GNOME 拡張機能で T3 Code SnapShots を確認してから、もう一度お試しください。",
+  "eaffb1202e1e9d99": "Check S3 Code SnapShots in GNOME Extensions, then try again.",
   "c8cce66adf416be2": "もう一度試しましょう",
   "5ac7cec1cc3c4589": "スナップショットを確認できませんでした。続行するにはもう一度お試しください。",
   "3317366cc6a44aab": "キャプチャのアクセス権を確認",
@@ -10602,7 +10780,7 @@
   "3286b03339b096fd": "キャプチャヘルパーを再インストールしてから、もう一度確認してください。",
   "99f4c9b7ff5452c5": "キャプチャヘルパーを更新",
   "fad42c95421b9215": "スナップショットを許可",
-  "b3fde588367c4157": "T3 Code のキャプチャヘルパーを使うと、他のアプリをキャプチャして下書きに戻れます。T3 Code に含まれています。",
+  "6a0b01c86ad71605": "S3 Code's capture helper lets you capture other apps and return to your draft. It's included with S3 Code.",
   "5c6afb84c90d6b73": "毎回ウィンドウを選択",
   "7d1dbeff82d6b135": "お使いのデスクトップは自動キャプチャに対応していません。代わりにキャプチャするウィンドウを選択します。",
   "e817b0aa6b6898e7": "初めてキャプチャするときに、デスクトップから権限を求められる場合があります。",
@@ -10633,7 +10811,7 @@
   "065d4e8c98bf7fd1": "ヘルパーを再インストール",
   "96f626130ea0ccc5": "キャプチャに対応が必要です。戻ってアクセス権を確認してください。",
   "435b1ca4e061c17d": "このステップを完了できませんでした。もう一度試すか、「詳細」でヘルプを確認してください。",
-  "cb2d986e3d65b30a": "T3 Code に含まれています。ダウンロードは不要です。",
+  "4387cd1783bba737": "Included with S3 Code. No download needed.",
   "e67452f247cc5272": "拡張機能を無効にする",
   "199401965e68b97b": "キャプチャヘルパーを削除",
   "988358208ad49792": "{count, plural, other {分}}",
@@ -11105,7 +11283,6 @@
   "b0d0aebadc521ed1": "保存されたブラウザーのキャプチャを、この日数が経過したら削除します。古いキャプチャのリンクは開けなくなります。",
   "fe4208562792c313": "古いローテーション済みログを削除",
   "8debac9c8e9cff47": "使われていないローテーション済みのログファイルを、この日数が経過したら削除します。現在のログは保持されます。",
-  "8e73b883d41d4102": "オフ",
   "80d58a3fd4e4212a": "プロジェクト",
   "de770505be25f1ff": "フォルダー",
   "ada7b9a4d96959d2": "スレッド",
@@ -11347,7 +11524,7 @@
   "db0ab251a8700984": "そのテーマファイルは無効です。",
   "a6efeb99b479990a": "ファイルを選択",
   "78b0857ec20b0d8a": "読み込んでいます…",
-  "09b4af0d2181cbbb": "T3 Code または VS Code の .json ファイルをドロップ",
+  "77d26b311e90bc04": "Drop S3 Code or VS Code .json files",
   "d9b33fc9ec6e71e5": "テーマを追加",
   "bd980445dcea2bc1": "またはファイルをインポート",
   "00980f2deaad3a4c": "テーマの JSON",
@@ -11492,7 +11669,7 @@
   "e352bf3e07df7627": "このアプリがダウンロードしたのは {downloaded} で、{version} 以降ではありません。",
   "323a2afc72792c03": "{label} に切り替えますか？",
   "1c266579b2e53889": "ここではこのアプリの更新がオフになっているため、切り替えるには自分で再インストールしてください。",
-  "6e697e075e4a6719": "再起動後に T3 Code が再び開かない場合は、もう一度開いてください。",
+  "b3f7c9c785eede79": "If S3 Code does not reopen after it restarts, open it again.",
   "13ac42dfcb138399": "{label} に切り替え",
   "8260b80501b07b13": [
     {
@@ -11601,6 +11778,7 @@
   "817dbf1c068b62e7": "音声をテキストに変換する場所です。",
   "710d3e4f0243014c": "選択した環境 (利用不可)",
   "61088464d1b7174d": "利用できない環境",
+  "800966eb58181745": "モデルが対応している言語を確認しています…",
   "2b3e8ee4f31d1433": "「自動」では Mac の言語を使用します。言語は初回使用時にダウンロードされます。",
   "71184e5a54a69f1d": "プロバイダーが言語を自動的に検出します。",
   "ffb2653eb2d9fc1a": "{model} が言語を自動的に検出します。",
@@ -11695,7 +11873,7 @@
   "28a4cd11ce51865e": "カスタム API エンドポイント",
   "49c009661b1e91d6": "プロバイダーのステータスを確認しています",
   "9c52dc73cc75980f": "サーバーからインストールと認証の詳細が報告されるのを待っています。",
-  "7b4990ffdca7c727": "このプロバイダーはインストールされていますが、T3 Code の新しいセッションでは無効になっています。",
+  "38823dc44e74dfc0": "This provider is installed but disabled for new sessions in S3 Code.",
   "a887d07963e1f028": "見つかりません",
   "d49898dcd40e6332": "PATH に CLI が見つかりません。",
   "b2768aa900b19198": "未認証 · {method}",
@@ -11748,7 +11926,7 @@
   "63426ea5d50585a6": "この設定を保存するには環境に接続してください。",
   "5aedadfc9fef7d3b": "この上書きをリセットするには、選択したチェックアウトに接続するか、その環境を更新してください。",
   "7d0ff8d36a670261": "これらの上書きをリセットするには環境に接続してください。",
-  "4832594df0aad785": "この環境はこの設定に対応していません。環境の T3 Code を更新してください。",
+  "d098a1f8788575f1": "This environment does not support this setting. Update S3 Code on it.",
   "b39ae97dcb01d891": "バックグラウンドポリシーの詳細",
   "7e3ed96c91b96428": "{title} をデフォルトにリセット",
   "27cc3baf3f6c04b1": "上書きをデフォルトにリセット",
@@ -11836,9 +12014,6 @@
   "6826fa9579c22035": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 T3 Connect トンネル beta share guest",
   "f10c06cba0cdf7fe": "ベータ リンク 別のマシン VPS ピア エージェント そこで作業 委任 beta link machine",
   "bc0b409d89ce086e": "ベータ ワークフロー 永続 実行 自動化 ステップ スケジュール webhook フォルダー beta workflow",
-  "933dabf0700708af": "各ワークフローが履歴に残すスキップされた実行の数です。古いスキップされた実行は削除されます。何かを行った実行は常に残ります。",
-  "f172d7e5deb24f75": "保持するスキップされた実行をデフォルトに戻す",
-  "ba94015389f327bc": "保持するスキップされた実行",
   "4b2669dcdb7d3776": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
   "4a21cf825a2045b0": "ベータ Tab 補完 次のメッセージを予測 Claude Codex ゴーストテキスト autocomplete",
   "fea2dc36585c4a20": "Simlock デバイスホスト (アルファ版)",
@@ -12016,9 +12191,10 @@
   "9c73aa0c2e2b4e7d": "ショートカットを選択",
   "300a948f90c4d75c": "戻る",
   "2a50e229df85d553": "進む",
-  "8aa6404c8018ea67": "T3 Code ホーム",
+  "522abe83eb8ce261": "S3 Code home",
   "8e9626aa27cb188a": "Issue",
   "9d2fc1003e82feb1": "使用量",
+  "2567a0e6544fea57": "Skill analytics",
   "20283eb1dd6119f9": "{count, plural, other {{count} 個の添付ファイル}}",
   "ffedb03b620f97a9": "未送信の下書き",
   "90a349d827d1dcf5": "下書きを破棄",
@@ -12061,8 +12237,8 @@
   "8cf699ae75fd8067": "ピン留め済み",
   "be451f475c514b37": "再開の通知を閉じる",
   "e9ced65134f2f36c": "スレッドを今すぐ再開",
-  "374dac09151d4578": "保留中",
   "a8f30f631e2b010e": "環境との同期を待っています",
+  "374dac09151d4578": "保留中",
   "aca5896600bf173e": "現在、別のブランチをチェックアウトしています。",
   "f665b5be60d8c144": [
     {
@@ -12129,14 +12305,12 @@
   "c1a9fe8e24876f1d": "{count, plural, other {実行中の {count} 個のスレッドは中断されます。}}",
   "ecdf5f108ecc71d0": "{count, plural, other {{count} 件は再起動後に再開できます。}}",
   "0576c87870fb6389": "更新",
-  "948185631ef288e6": "{count, plural, other {{count} 件実行中}}",
   "3d9a2f6b9c114039": "プロバイダー",
   "f4baf8deafbb227d": "スキップ",
   "f938bb483eb3d189": "最後に再起動",
+  "f13e08bd3614112e": "そのマシンで T3 Code を更新してください",
   "9bca02be2b4d612a": "未接続",
   "2dcc418b6a13b83c": "手動での更新が必要",
-  "f13e08bd3614112e": "そのマシンで T3 Code を更新してください",
-  "3c3348c36a2695af": "そのマシンで更新トラックを変更してください",
   "fa8faa732a2688ef": "{channel} チャネル",
   "e65649675cb4cbaa": "オフ",
   "a1e7c08d9ef315c7": "読み込み中",
@@ -12153,6 +12327,7 @@
   "3ac986d604a2ad62": "このアプリは切り替えられません: サーバーが接続されていないため、データベースを確認できません。",
   "3bbb6e9ade0cf7e1": "そこで `{command}` を実行してください",
   "e7194946af611278": "プレビュービルドを実行中",
+  "3c3348c36a2695af": "そのマシンで更新トラックを変更してください",
   "f5eac23351c99297": "その Mac で Mac アプリを切り替えてください",
   "d7444fbde9a80f04": "1 分未満",
   "09c1af20e9323765": "{seconds} 秒後に再起動",
@@ -12184,8 +12359,86 @@
   "82583b5a529f0ee4": "{machine}: {failure}",
   "19a7891b5f5274ae": "{minutes} 分経っても復帰しません",
   "ffaa75d2db1e7cc1": "更新は適用されませんでした",
-  "626bcbe04dc55f93": "T3 Code はまだ {current} です。更新ボタンからもう一度 {version} をインストールしてください。",
+  "7d648ddbc6b6a1d4": "S3 Code is still on {current}. Install {version} again from the update button.",
   "49214c047fbb1606": "プロバイダーの更新が中断されました",
+  "ef5278f9768195da": "All time",
+  "6fa39db96b4825f5": "Skills breakdown table",
+  "3b86f0ca92a3c524": "Removed environment",
+  "db1a9625c3459c25": "Time period",
+  "bb04cb2aa23be136": "Refresh skill analytics",
+  "7c8ec902d2313d40": "Reads by environment",
+  "6b56d9af4024e857": "Connect an environment to see skill statistics.",
+  "a91e659fc03d31f9": "This environment was removed.",
+  "2c79a93130fc6ec0": "Search skills by name or path",
+  "cac6069c3c39bd59": "Search skills…",
+  "65a8e0ac2551a558": "No skills match your search.",
+  "80cc23eddd32122c": "No recorded skill activity in this period.",
+  "7d3d99f5dd9fd366": "From subagents",
+  "a775e91780fd019a": [
+    {
+      "t": "T",
+      "i": 1,
+      "c": "Showing data from"
+    },
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    {
+      "t": "T",
+      "i": 3,
+      "c": "of"
+    },
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    },
+    {
+      "t": "T",
+      "i": 5,
+      "c": "environments."
+    }
+  ],
+  "c07b61bd1d80eb1c": "Showing data from",
+  "f264b8a761262beb": "of",
+  "ff8c64dc18913fc7": "environments.",
+  "8bb50a1915c57eeb": "Recorded skill reads",
+  "d6e3a36e04367edd": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    {
+      "t": "T",
+      "i": 2,
+      "c": "different skills read"
+    }
+  ],
+  "3de0788cb2dda60f": "different skills read",
+  "4f1d462d65b10cb5": "User requests",
+  "7a1c5a905b4b307b": "Chats with reads",
+  "900714d7a682a643": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    {
+      "t": "T",
+      "i": 3,
+      "c": "reads"
+    }
+  ],
+  "c74cddcdadf0acff": "Skills breakdown",
+  "d5b273f9a5ca21c7": "Reads count observed successful instruction reads, including repeats and reads from subagents. Requests count user requests separately.",
+  "53cf9f1c9b026454": "Loading skill analytics…",
   "52adbc863aeb5e59": "コピーできませんでした",
   "0944728904d886d2": "{label} の彩度と明度",
   "dded2cb4e4d26338": "{label} の彩度",
@@ -12305,9 +12558,9 @@
   "d2d071e45a2d6b89": "上限を表示するには環境を選択してください。",
   "c9180daea905a0a6": "使用量を表示するには環境を選択してください。",
   "f0297ec79e896a13": "{environment}: {error}",
+  "61571f4542da9903": "{count, plural, other {{formatted} セッション}}",
   "b01bf98dd90ee819": "API の推定額",
   "bab34b28e9ee8e88": "価格不明の使用量の詳細",
-  "61571f4542da9903": "{count, plural, other {{formatted} セッション}}",
   "2a57181a9d128463": "コストの {share} · {tokens} トークン",
   "d8a6a99fbdda0d3e": "トークンの {share} · {cost}",
   "ae86762909d453d2": "1 時間ごとの処理トークン",
@@ -12350,7 +12603,6 @@
   "b4ae29a86f8a6ade": "トークン",
   "49c4cd88ca4d260a": "この期間にアクティビティはありません。",
   "0a492183a4c7bb3d": "価格不明",
-  "7853bd9e23f25bb6": "合計",
   "873ae13250e5bc5c": "すべての環境",
   "e051bdc6c63a0b4b": "接続されている環境はありません。",
   "b11af3f3da3d494e": "選択した環境のスキャン中は、合計は一部のみです。",
@@ -12479,6 +12731,8 @@
   "b8dcbc93a2ca1861": "この実行には含まれなくなりました。",
   "115c69de3202f664": "開く",
   "a2bbf464a3be4882": "{count, plural, =1 {1 回目の試行} =2 {2 回目の試行} =3 {3 回目の試行} other {{count} 回目の試行}}",
+  "0398ca6c1d24b92d": "待機中、次の番",
+  "0af6d5ffd5166214": "{count, plural, other {待機中、前に {count} 件}}",
   "e39f89c909df4db0": "実行を再開できませんでした",
   "865f034346b82f47": "{title} をキャンセルしますか？エージェントは停止し、この実行は再開できなくなります。",
   "6bc75632fd9c9136": "実行をキャンセルできませんでした",
@@ -12505,11 +12759,17 @@
   "dd7a1e58c2553933": "{duration} 後にスリープ解除",
   "95cc952724dd7310": "まもなくスリープ解除",
   "3cc34921c0128593": "実行中",
-  "e777db2880f53a46": "回答なし",
   "dc90739d391a5e67": "あなたの回答: {choice}",
+  "4e96712d839ccbff": "{who}の回答: {choice}",
+  "e777db2880f53a46": "回答なし",
+  "201490988858b511": "{by} が取り下げ",
   "389f2563b5b763fd": "短いステップ",
+  "99451a5d2d40440f": "{by} が取り下げました。",
+  "3ee30a50b70fffab": "{by} が取り下げました: {reason}",
+  "92e129bf413a1220": "取り下げ済み",
   "a41c8d758121ad81": "スリープ",
   "9db248b770096984": "待機",
+  "49be26a27dcb30e5": "待機",
   "c76124517af28686": "{duration} 実行中",
   "89102905bf09b0e8": "ライブで見る",
   "bdf338cdff4118f0": "トランスクリプト",
@@ -12542,6 +12802,46 @@
   "8bffb377e2a6a7de": "そのバージョンはもう登録されていません",
   "f92d9132f7b85d1a": "ステップを読み込んでいます…",
   "6ebc59f64c761a49": "まだ何もありません。",
+  "19097cfb8f5a79cf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "の回答: ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    }
+  ],
+  "e7bbf693910057bf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "の回答: ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    }
+  ],
   "a759dccd157d7dae": [
     "あなたの回答: ",
     {
@@ -12572,6 +12872,14 @@
       "v": "v"
     }
   ],
+  "3759768c5d342c22": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "に回答"
+  ],
   "c98009be9a273b31": "実行を開く",
   "c8eb9be36d4d51ad": [
     {
@@ -12596,6 +12904,15 @@
   ],
   "02dfe6c63fd0b8a1": "理由を追加",
   "19abd94828a3bdbc": "先にエージェントに質問",
+  "e114d37b32ab0dc7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "には理由が必要です。"
+  ],
+  "46d614fa7b4bf1e5": "ワークフローの実行",
   "a18721fa8f328361": "要対応",
   "bbf24e7920c1e86b": "実行中",
   "8d6e18d2ad832db6": "すべて",
@@ -12610,13 +12927,22 @@
   "b6409289e0c9a4dd": "ワークフロー",
   "035cb02ca1ae4952": "すべてのワークフロー ({count} 件)",
   "8eeb9cb07d7c59e1": "質問の種類",
-  "e4d1316c85ed7066": "この種類の質問はありません。",
   "e2131cbec8accfe3": "すべての種類",
-  "46d614fa7b4bf1e5": "ワークフローの実行",
   "1c635faa2fb45b8b": "まだ実行されていません。",
+  "e4d1316c85ed7066": "この種類の質問はありません。",
   "156ff7b625287a1e": "スキップ済みを非表示",
   "69b985b97ab45e6b": "スキップ済み {count} 件を表示",
   "2400254d362de84d": "ワークフローの実行を読み込んでいます…",
+  "cae5c3205c01d062": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "ワークフローファイルに問題があります。"
+    },
+    " ",
+    "正常に読み込めた最後のバージョンが引き続き実行されます。"
+  ],
+  "ed8ce6ebc73dc12d": "ファイルを開く",
   "145e1f7503ba3b2c": [
     "この環境には、そのリンクの実行はありません。",
     " ",
@@ -12642,16 +12968,6 @@
       "c": "ガイドを読む"
     }
   ],
-  "cae5c3205c01d062": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": "ワークフローファイルに問題があります。"
-    },
-    " ",
-    "正常に読み込めた最後のバージョンが引き続き実行されます。"
-  ],
-  "ed8ce6ebc73dc12d": "ファイルを開く",
   "5d8d278ff828102d": "すべてのワークフロー",
   "3b0f1659172107e4": "すべての種類",
   "39459da07479f482": "エージェント",
@@ -12795,164 +13111,5 @@
   "27d76249d09eb69f": "レビューガイドの準備ができました",
   "faa3bb26abb39c93": "レビューガイドの作成に失敗しました",
   "b7df38b7d8792d78": "ガイドを開く",
-  "9e91e9a77b664e4e": "レビューガイドを開始できませんでした",
-  "99d51127f573296b": "別のアカウント",
-  "8ec2c57414669b79": "2つ目の {tracker} ワークスペースまたはユーザーを接続します。",
-  "99963c0142e17f00": "新しい {tracker} アカウント用です。",
-  "6d8e4ebc889bace9": "アカウントを追加",
-  "8a883c4fbc127b68": "スタックの自動マージを有効にしています...",
-  "5fb2a26ae31e8983": "スタックの自動マージを有効にできませんでした",
-  "986d0dcbf4dd0098": "スタックの自動マージを有効にしました",
-  "f3ed1f63c8a3eef2": "要件が満たされると、{host} が #{number} までのスタックをマージします。",
-  "bd536a0a1754f6cb": "スタックの自動マージをキャンセルできませんでした",
-  "bb90ac3b2f3a72d5": "ホストが自動マージのキャンセルを拒否しました。更新してもう一度お試しください。",
-  "9c28753c777c37b7": "{count, plural, other {{term, select, mr {マージリクエスト {count} 件を自動マージしますか？} cr {変更リクエスト {count} 件を自動マージしますか？} other {プルリクエスト {count} 件を自動マージしますか？}}}}",
-  "a86b49982e18784d": "#{number} と、その下の未マージのレイヤーがすべて {host} の要件を満たしたら、{method} で {base} にマージします。すぐにマージされる場合があります。",
-  "b1afda5c964deee4": [
-    "スタックを自動マージ (",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ")"
-  ],
-  "33d18dda74f6d7b3": "スタックの自動マージをキャンセル",
-  "012c67c7f1a99e33": "スタックを自動マージ",
-  "4a18481bea4b4ad5": "{environmentLabel} に新しいデバイスがサインインしました",
-  "4144ab6aa487528a": "{device} が {product} 経由で接続しました。心当たりがない場合は確認してください。",
-  "a10cfdb27152c757": "{count, plural, other {{count} 台のデバイス}}が {product} 経由で接続しました。心当たりがない場合は確認してください。",
-  "e0856d6a402ad821": "{organization} のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。",
-  "206811f6f441bfc7": "このプロジェクトは独自のコマンドでワークツリーを準備しますが、現在の内容はまだ誰も承認していません。この接続では承認できません。ターミナルを使用できるクライアントから承認してください。",
-  "b8087c9a70c26da9": "ワークツリーレイアウトコマンドを承認できませんでした。",
-  "49eda70cfd56e621": "ワークツリースレッドの開始時と、そのフォルダーの復元時に実行されます",
-  "188ccaa1199f5611": "スレッドのワークツリーが削除されるときに実行されます",
-  "7e8476e7306acabe": "このプロジェクトにワークツリーコマンドの実行を許可しますか？",
-  "8e11914556fd8b13": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " は ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "t3.json"
-    },
-    " にある独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、エージェントのサンドボックスの外で実行されます。コマンドの内容が変わるたびに、もう一度確認されます。"
-  ],
-  "46807acd02a4ff72": "承認して続行",
-  "a9cb97fca6a6576b": "作成コマンド",
-  "90f45a354884ccdd": "削除コマンド",
-  "78e308ada516928b": "コマンドを承認できませんでした",
-  "a0c772d32a233da6": "承認を取り消せませんでした",
-  "0cdc8cdbed3e5eae": "ワークツリーレイアウト",
-  "c17b25519e2b194e": "ワークツリーレイアウトのコマンドを読み込めませんでした",
-  "5ccd5614c65f8d1f": "{kind} コマンドの承認を取り消す",
-  "80c3794a5fa12f3a": "{kind} コマンドを承認",
-  "f206891e124c77b0": [
-    "このプロジェクトの ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3.json"
-    },
-    " は、独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、ここで承認された内容のとおりにのみ実行されます。内容が変わったコマンドは、もう一度承認が必要です。"
-  ],
-  "f6a91589456cca50": "承認済み",
-  "c92657bb7f2293ff": "承認が必要",
-  "f1e5c1be1ac92361": "承認",
-  "fcb5f3c4d4753326": "この接続ではコマンドを承認できません。ターミナルを使用できるクライアントを使ってください。",
-  "7150557773b3818b": "待機中",
-  "efbeb3993ee2c3f5": "{pool} を待機中",
-  "0398ca6c1d24b92d": "待機中、次の番",
-  "0af6d5ffd5166214": "{count, plural, other {待機中、前に {count} 件}}",
-  "49be26a27dcb30e5": "待機",
-  "4e96712d839ccbff": "{who}の回答: {choice}",
-  "19097cfb8f5a79cf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "の回答: ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    }
-  ],
-  "e7bbf693910057bf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "の回答: ",
-    {
-      "t": "span",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "k": "_gt_value_3",
-        "v": "v"
-      }
-    },
-    ": ",
-    {
-      "i": 4,
-      "k": "_gt_value_4",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "に回答"
-  ],
-  "e114d37b32ab0dc7": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "には理由が必要です。"
-  ],
-  "91aadfc843c600de": "Google アカウントを確認",
-  "201490988858b511": "{by} が取り下げ",
-  "99451a5d2d40440f": "{by} が取り下げました。",
-  "3ee30a50b70fffab": "{by} が取り下げました: {reason}",
-  "92e129bf413a1220": "取り下げ済み",
-  "800966eb58181745": "モデルが対応している言語を確認しています…",
-  "410dded6e21c280d": "退避がいっぱいです",
-  "1af8d12ac21cb183": "退避できるプロンプトは {max} 件までです。空きを作るには、どれかを復元するか削除してください。入力欄はそのままにしてあります。",
-  "381ceed77cb8b2b3": "{name} を停止",
-  "5b9fda36b610d25c": "停止",
-  "1d372f6d555dde3c": "すべてのデバイスを停止",
-  "06d3fe3e6b255d15": [
-    "他 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " 件"
-  ],
-  "f1b18820c0ab93ac": [
-    "他 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " 件をリンクされた項目で表示"
-  ]
+  "9e91e9a77b664e4e": "レビューガイドを開始できませんでした"
 }

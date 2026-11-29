@@ -1,3 +1,9 @@
+import * as NodeOS from "node:os";
+import {
+  observedCodexSkillReads,
+  requestedCodexSkills,
+  skillIdentity,
+} from "../../provider/CodexSkillInvocations.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -62,6 +68,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
+  SkillInvocation,
   ChatAttachment,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -170,6 +177,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
+const encodeSkillObservationId = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
@@ -1451,6 +1461,7 @@ interface ActiveCodexTurnContext {
   };
   readonly nativeStartReady?: Deferred.Deferred<void>;
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly skillAncestry?: SkillInvocation["nativeAncestry"];
   readonly projectionAppThread: OrchestrationV2AppThread;
   readonly projectionThreadId: ThreadId;
   readonly projectionRunId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
@@ -2168,6 +2179,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
+        let skillCatalog: ReadonlyArray<CodexSchema.V2SkillsListResponse__SkillMetadata> = [];
+        const refreshSkillCatalog = Effect.fn("CodexAdapterV2.refreshSkillCatalog")(function* () {
+          const result = yield* client.raw
+            .request("skills/list", { cwds: [input.runtimePolicy.cwd ?? process.cwd()] })
+            .pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(CodexSchema.V2SkillsListResponse)),
+              Effect.timeout("5 seconds"),
+              Effect.orElseSucceed(() => null),
+            );
+          if (result !== null) skillCatalog = result.data.flatMap((entry) => entry.skills);
+        });
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -2275,6 +2297,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
             yield* Ref.set(initialized, true);
+            yield* refreshSkillCatalog();
           }),
         );
         // A failed open is discarded, so the next turn spawns the updated binary.
@@ -3506,6 +3529,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   });
             const activeContext: ActiveCodexTurnContext = {
               input: subagent.parentContext.input,
+              skillAncestry: [
+                {
+                  threadId: subagent.parentContext.projectionThreadId,
+                  runId: subagent.parentContext.input.runId,
+                  providerTurnId: subagent.parentContext.providerTurnId,
+                  subagentId: subagent.task.id,
+                },
+                ...(subagent.parentContext.skillAncestry ?? []),
+              ],
               projectionAppThread: subagent.childThread,
               projectionThreadId: subagent.childThreadId,
               projectionRunId: null,
@@ -3553,6 +3585,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
               threadId: subagent.childThreadId,
+              bindingRunId: activeContext.input.runId,
               providerTurn: {
                 id: providerTurnId,
                 providerThreadId: subagent.providerThread.id,
@@ -4098,13 +4131,47 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
-          turnInput: Pick<
+          turnInput:
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
-            "message"
-          >,
         ) {
+          yield* ensureInitialized;
+          yield* refreshSkillCatalog();
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const selectedSkills =
+            turnInput.message.createdBy === "user"
+              ? requestedCodexSkills(codexSkillMentionText(turnInput.message.text), skillCatalog)
+              : [];
+          for (const selected of selectedSkills) {
+            inputItems.push({ type: "skill", name: selected.name, path: selected.path });
+            const skill = skillIdentity(
+              selected,
+              input.runtimePolicy.cwd ?? process.cwd(),
+              NodeOS.homedir(),
+            );
+            yield* emitProviderEvent({
+              type: "skill_invocation.observed",
+              driver: CODEX_PROVIDER,
+              invocation: {
+                id: yield* encodeSkillObservationId([
+                  turnInput.threadId,
+                  turnInput.message.messageId,
+                  "user_requested",
+                  skill.key,
+                ]),
+                threadId: turnInput.threadId,
+                runId: turnInput.runId,
+                providerTurnId: "providerTurnId" in turnInput ? turnInput.providerTurnId : null,
+                messageId: turnInput.message.messageId,
+                turnItemId: null,
+                nativeItemId: null,
+                occurrence: 0,
+                source: "user_requested",
+                skill,
+                observedAt: DateTime.formatIso(yield* DateTime.now),
+              },
+            });
+          }
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: codexSkillMentionText(turnInput.message.text),
             attachments: turnInput.message.attachments,
@@ -6026,6 +6093,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               );
               const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
+              // Native children have no run. Credit the ancestor run that owns this turn.
+              const bindingRunId = context.input.runId;
+              const reads = observedCodexSkillReads(payload.item, skillCatalog, NodeOS.homedir());
+              for (const [occurrence, skill] of reads.entries()) {
+                yield* emitProviderEvent({
+                  type: "skill_invocation.observed",
+                  driver: CODEX_PROVIDER,
+                  invocation: {
+                    id: yield* encodeSkillObservationId([
+                      context.projectionThreadId,
+                      payload.turnId,
+                      payload.item.id,
+                      String(occurrence),
+                    ]),
+                    threadId: context.projectionThreadId,
+                    runId: bindingRunId,
+                    ...(context.skillAncestry === undefined
+                      ? {}
+                      : { nativeAncestry: context.skillAncestry }),
+                    providerTurnId: context.providerTurnId,
+                    messageId: null,
+                    turnItemId: artifacts.turnItem.id,
+                    nativeItemId: payload.item.id,
+                    occurrence,
+                    source: "agent_observed",
+                    skill,
+                    observedAt: DateTime.formatIso(artifacts.turnItem.updatedAt),
+                  },
+                });
+              }
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
