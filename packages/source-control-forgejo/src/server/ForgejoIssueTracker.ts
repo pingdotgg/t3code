@@ -196,13 +196,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         Effect.map((rows) => rows ?? []),
       );
 
-    /** One page of a listing, and whether Forgejo's `Link` header announced another. */
+    /** One page of a listing, and whether another page follows. */
     const readPage = <A>(
       target: Target,
       operation: string,
       path: string,
       page: number,
       schema: Schema.Codec<A, unknown, never, never>,
+      assumeMoreWithoutLink = false,
     ): Effect.Effect<
       { readonly rows: ReadonlyArray<A>; readonly nextCursor: string | null },
       IssueTrackerError
@@ -219,7 +220,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           }
           const rows = decoded.success ?? [];
           const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
-          const more = rows.length > 0 && (links === undefined || /rel="?next"?/i.test(links));
+          const total = /^x-total-count:\s*(\d+)\s*$/im.exec(result.stderr)?.[1];
+          const more =
+            rows.length > 0 &&
+            (links !== undefined
+              ? /rel="?next"?/i.test(links)
+              : assumeMoreWithoutLink ||
+                (total !== undefined
+                  ? page * rows.length < Number(total)
+                  : rows.length >= PAGE_SIZE));
           return Effect.succeed({ rows, nextCursor: more ? String(page + 1) : null });
         }),
       );
@@ -270,7 +279,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     ) {
       const rows: A[] = [];
       for (let page = 1; page <= MAX_PAGES; page++) {
-        const next = yield* readPage(target, operation, path, page, schema);
+        // Forgejo /timeline omits Link and sets X-Total-Count to the page length, not the full list.
+        const next = yield* readPage(target, operation, path, page, schema, true);
         rows.push(...next.rows);
         if (next.nextCursor === null) break;
       }
@@ -636,7 +646,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           [
             readPage(input, "listCandidates", `${repoPath(input.scope)}/labels`, 1, ForgejoLabel),
             orgLabelsPage(input, "listCandidates", 1),
-            readPage(input, "listCandidates", `${repoPath(input.scope)}/assignees`, 1, ForgejoUser),
+            readArray(input, "listCandidates", `${repoPath(input.scope)}/assignees`, ForgejoUser),
           ],
           { concurrency: 2 },
         ).pipe(
@@ -646,12 +656,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               color: label.color ?? null,
               description: label.description ?? null,
             })),
-            assignees: assignees.rows.flatMap((user) => {
+            assignees: assignees.flatMap((user) => {
               const actor = forgejoActor(user);
               return actor === null ? [] : [{ ...actor, id: actor.login }];
             }),
-            truncated:
-              repo.nextCursor !== null || org.nextCursor !== null || assignees.nextCursor !== null,
+            truncated: repo.nextCursor !== null || org.nextCursor !== null,
           })),
         ),
     };
