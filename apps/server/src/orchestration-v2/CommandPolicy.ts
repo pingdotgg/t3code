@@ -270,6 +270,7 @@ export interface CommandPolicyV2Shape {
   readonly decideForkExecution: (
     input: CapabilityCheckInput & {
       readonly sameProvider: boolean;
+      readonly sourceCapabilities?: OrchestrationV2ProviderCapabilities;
       readonly hasStrongNativeSource: boolean;
       readonly hasNativeTurnBoundary: boolean;
       readonly sourceRunStatus: OrchestrationV2Run["status"];
@@ -436,15 +437,18 @@ const ensureContextHandoff: CommandPolicyV2Shape["ensureContextHandoff"] = (inpu
 };
 
 const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input) => {
+  const sourceCapabilities = input.sourceCapabilities ?? input.capabilities;
   // Unsuccessful runs may lack native cursors; fork bounded transcripts to exclude later turns.
   const canForkNatively =
     (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&
     input.sameProvider &&
     input.hasStrongNativeSource &&
     (!input.sourceBusy ||
-      canForkBusySourceNatively(input.capabilities, input.hasNativeTurnBoundary)) &&
+      canForkBusySourceNatively(sourceCapabilities, input.hasNativeTurnBoundary)) &&
     input.capabilities.threads.canForkThread &&
-    (!input.fromSpecificTurn || input.capabilities.threads.canForkFromTurn) &&
+    sourceCapabilities.threads.canForkThread &&
+    (!input.fromSpecificTurn ||
+      (input.capabilities.threads.canForkFromTurn && sourceCapabilities.threads.canForkFromTurn)) &&
     input.capabilities.identity.nativeThreadIds === "strong";
 
   if (canForkNatively) {

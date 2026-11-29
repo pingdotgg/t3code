@@ -112,6 +112,7 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
+  providerInstances?: ServerConfig["settings"]["providerInstances"],
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -131,7 +132,7 @@ const makeServerConfig = (
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
     },
-    settings: {},
+    settings: { providerInstances },
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
     shellResumeCompletionMarker: true,
@@ -241,6 +242,7 @@ export interface FakeThread {
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: OrchestrationV2ThreadShell["runtimeMode"];
   /** The first is the thread's active provider thread. */
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly issues?: OrchestrationV2ThreadShell["issues"];
@@ -329,7 +331,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
-    runtimeMode: "full-access",
+    runtimeMode: thread.runtimeMode ?? "full-access",
     interactionMode: "default",
     branch: "main",
     worktreePath: null,
@@ -625,6 +627,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly providerInstances?: ServerConfig["settings"]["providerInstances"];
   },
 ): Disposable {
   threads = fixtures;
@@ -633,12 +636,15 @@ export function installFakeEnvironment(
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
+      options?.providerInstances,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
   // The app may reuse a live connection from an earlier render.
-  if (previousKeybindings !== baseServerConfig.keybindings) {
-    for (const queue of configSubscribers) {
+  for (const queue of configSubscribers) {
+    if (options?.providers !== undefined || options?.providerInstances !== undefined) {
+      Queue.offerUnsafe(queue, { version: 1, type: "snapshot", config: serverConfig() });
+    } else if (previousKeybindings !== baseServerConfig.keybindings) {
       Queue.offerUnsafe(queue, {
         version: 1,
         type: "keybindingsUpdated",

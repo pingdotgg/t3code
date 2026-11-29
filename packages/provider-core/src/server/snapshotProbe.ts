@@ -112,6 +112,7 @@ export interface ServerProviderPresentation {
   readonly showInteractionModeToggle?: boolean;
   readonly reportsContextWindow?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+  readonly runtimeModesWithoutSlashCommands?: ReadonlyArray<RuntimeMode>;
   readonly supportsConversationRollback?: boolean;
 }
 
@@ -320,6 +321,13 @@ export function buildServerProvider(input: {
     ...(input.presentation.supportedRuntimeModes === undefined
       ? {}
       : { supportedRuntimeModes: [...input.presentation.supportedRuntimeModes] }),
+    ...(input.presentation.runtimeModesWithoutSlashCommands === undefined
+      ? {}
+      : {
+          runtimeModesWithoutSlashCommands: [
+            ...input.presentation.runtimeModesWithoutSlashCommands,
+          ],
+        }),
     enabled: input.enabled,
     installed: input.probe.installed,
     version: input.probe.version,

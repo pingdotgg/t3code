@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { ProviderDriverKind, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
@@ -7,17 +8,12 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 
-function providerSupportsManualCompaction(
-  provider: ProviderInstanceEntry | null | undefined,
-): boolean {
-  return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;
-}
-
 export function hasAvailableCompactionProvider(input: {
   readonly providers: ReadonlyArray<ProviderInstanceEntry>;
   readonly driverKind: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId | null;
   readonly lockedInstanceId: ProviderInstanceId | null;
+  readonly runtimeMode?: RuntimeMode;
 }): boolean {
   const driverProviders = input.providers.filter(
     (provider) => provider.driverKind === input.driverKind,
@@ -32,8 +28,15 @@ export function hasAvailableCompactionProvider(input: {
       )
     : driverProviders;
 
-  return providerSupportsManualCompaction(
-    resolveSelectableProviderInstanceEntry(compatibleProviders, input.instanceId ?? undefined),
+  const provider = resolveSelectableProviderInstanceEntry(
+    compatibleProviders,
+    input.instanceId ?? undefined,
+  );
+  return (
+    provider != null &&
+    resolveProviderSlashCommandsForCwd(provider.snapshot, null, input.runtimeMode).some(
+      (command) => command.name === "compact",
+    )
   );
 }
 

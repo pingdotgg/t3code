@@ -1832,6 +1832,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const manualCompactionProviderAvailable = hasAvailableCompactionProvider({
     providers: providerInstanceEntries,
+    runtimeMode,
     driverKind: selectedProvider,
     instanceId: activeProviderInstanceId,
     lockedInstanceId: lockedProvider

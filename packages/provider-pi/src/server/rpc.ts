@@ -24,6 +24,7 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
   detail: Schema.optional(Schema.String),
+  nativeAutoUnavailable: Schema.optional(Schema.Literal(true)),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -91,6 +92,7 @@ export interface PiRpcSpawnOptions {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string | undefined;
   readonly env: NodeJS.ProcessEnv;
+  readonly probeCodeyNativeAuto?: boolean;
 }
 
 export interface PiRpcConnection {
@@ -297,6 +299,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const transportDown = yield* Deferred.make<never, PiRpcError>();
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
   let nextRequestId = 0;
+  let startupFrame: "none" | "unavailable" | "other" = "none";
 
   const failTransport = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
     const claimed = yield* Deferred.fail(transportDown, error);
@@ -312,6 +315,19 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
+      if (options.probeCodeyNativeAuto && startupFrame !== "other") {
+        if (
+          startupFrame === "none" &&
+          record["type"] === "codey_native_auto_unavailable" &&
+          record["version"] === 1 &&
+          record["reason"] === "seatbelt_unavailable" &&
+          Object.keys(record).length === 3
+        ) {
+          startupFrame = "unavailable";
+          return;
+        }
+        startupFrame = "other";
+      }
       if (record["type"] === "response" && typeof record["id"] === "string") {
         const pending = pendingRequests.get(record["id"]);
         if (pending !== undefined) {
@@ -355,10 +371,12 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
           const { lines, droppedLengths } = frame(chunk);
+          if (droppedLengths.length > 0) startupFrame = "other";
           yield* logDroppedPiRecords(droppedLengths);
           for (const line of lines) {
             const record = parsePiRecord(line);
             if (record === undefined) {
+              if (line.trim().length > 0) startupFrame = "other";
               yield* Effect.logDebug("Dropping non-JSON pi stdout line.", {
                 lineLength: line.length,
               });
@@ -370,10 +388,12 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       ),
     );
     const flushed = frame("\n");
+    if (flushed.droppedLengths.length > 0) startupFrame = "other";
     yield* logDroppedPiRecords(flushed.droppedLengths);
     for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
       if (trailing !== undefined) yield* routeRecord(trailing);
+      else if (line.trim().length > 0) startupFrame = "other";
     }
   }).pipe(
     Effect.matchCauseEffect({
@@ -397,6 +417,12 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
+            ...(options.probeCodeyNativeAuto &&
+            startupFrame === "unavailable" &&
+            Option.isSome(maybeExitCode) &&
+            maybeExitCode.value === 78
+              ? { nativeAutoUnavailable: true }
+              : {}),
             detail: describePiStdoutClosure(
               Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
             ),
@@ -423,7 +449,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   yield* Stream.fromQueue(outgoing).pipe(
     Stream.run(child.stdin),
     Effect.catchCause((cause) =>
-      diagnosingStdoutClose
+      diagnosingStdoutClose || (options.probeCodeyNativeAuto && startupFrame !== "other")
         ? Effect.void
         : failTransport(new PiRpcError({ operation: "write", cause })),
     ),

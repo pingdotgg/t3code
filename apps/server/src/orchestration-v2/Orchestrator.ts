@@ -9111,16 +9111,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-    const capabilities = yield* adapter.getCapabilities().pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorProviderAdapterError({
-            commandId: command.commandId,
-            providerInstanceId: modelSelection.instanceId,
-            cause,
-          }),
-      ),
-    );
+    const capabilitiesForMode = (mode: RuntimeMode) =>
+      adapter.getCapabilities(mode).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
+              commandId: command.commandId,
+              providerInstanceId: modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      );
+    const capabilities = yield* capabilitiesForMode(resolvedRuntimePolicy.runtimeMode);
+    const sameForkProvider =
+      pendingForkTransfer?.sourceProviderInstanceId === modelSelection.instanceId;
+    const sourceMode = sourceProjection?.thread.runtimeMode;
+    const sourceCapabilities =
+      sameForkProvider &&
+      sourceRun !== null &&
+      sourceMode !== undefined &&
+      sourceMode !== resolvedRuntimePolicy.runtimeMode
+        ? yield* capabilitiesForMode(sourceMode)
+        : undefined;
     const sourceRunsAfterFork =
       sourceProjection === null
         ? []
@@ -9136,8 +9148,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               providerInstanceId: modelSelection.instanceId,
               capabilities,
-              sameProvider:
-                pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
+              sameProvider: sameForkProvider,
+              ...(sourceCapabilities === undefined ? {} : { sourceCapabilities }),
               hasStrongNativeSource: sourceProviderThread?.nativeThreadRef?.strength === "strong",
               hasNativeTurnBoundary:
                 sourceProjection?.providerTurns.find((turn) => turn.id === sourceProviderTurnId)
