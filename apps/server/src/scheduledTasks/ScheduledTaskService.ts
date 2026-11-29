@@ -1596,7 +1596,7 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    yield* scheduler.register("scheduled-tasks", runDueTasks(), dueTasks.wait);
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -2870,7 +2870,7 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
-    yield* scheduler.register("webhook-coalescing", dispatchPending());
+    yield* scheduler.register("webhook-coalescing", dispatchPending(), pendingWebhooks.wait);
 
     return ScheduledTaskService.of({
       list,

@@ -842,6 +842,9 @@ it.effect("starts checkpoints on demand and retires and restarts the worker", ()
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       assert.equal(checkpointWorkers.length, before);
+      yield* sql`SELECT 1`;
+      yield* eventLoopTurn;
+      assert.equal(checkpointWorkers.length, before);
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       yield* Effect.gen(function* () {
         yield* sql`PRAGMA journal_mode = WAL`;
@@ -853,8 +856,12 @@ it.effect("starts checkpoints on demand and retires and restarts the worker", ()
         vi.advanceTimersByTime(30_000);
         assert.isAbove(worker.threadId, 0);
         worker.emit("message", { type: "checked", id: null, catchUpArmed: false });
-        vi.advanceTimersByTime(30_000);
+        vi.advanceTimersByTime(20_000);
+        yield* sql`SELECT 3`;
+        vi.advanceTimersByTime(10_000);
         yield* Effect.promise(() => workerExits.get(worker)!);
+        yield* sql.withTransaction(sql`SELECT 4`);
+        assert.equal(checkpointWorkers.length, before + 1);
         yield* sql`CREATE TABLE example(value INTEGER)`;
         yield* eventLoopTurn;
         assert.equal(checkpointWorkers.length, before + 2);

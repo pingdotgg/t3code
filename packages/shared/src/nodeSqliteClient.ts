@@ -206,6 +206,9 @@ const describe = (error) => ({
   errstr: error && error.errstr,
 });
 let db;
+let observer;
+let dataVersion;
+let lastDataVersion;
 try {
   // A read-only open cannot be undone by SQL, unlike PRAGMA query_only.
   const next = new DatabaseSync(workerData.filename, {
@@ -220,6 +223,12 @@ try {
     throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
   }
   db = next;
+  if (!workerData.readOnly) {
+    // Own commits do not change data_version, so observe them from a separate connection, including DDL and PRAGMAs.
+    observer = new DatabaseSync(workerData.filename, { readOnly: true });
+    dataVersion = observer.prepare("PRAGMA data_version");
+    lastDataVersion = dataVersion.get().data_version;
+  }
   parentPort.postMessage({ type: "ready" });
 } catch (error) {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
@@ -247,11 +256,24 @@ const prepare = (sql, cached) => {
   statements.set(sql, statement);
   return statement;
 };
+const mutated = () => {
+  if (dataVersion === undefined) return false;
+  try {
+    const version = dataVersion.get().data_version;
+    const changed = version !== lastDataVersion;
+    lastDataVersion = version;
+    return changed;
+  } catch {
+    // If observation fails, checkpoint conservatively without changing the statement's result.
+    return true;
+  }
+};
 parentPort.on("message", (request) => {
   clearTimeout(shrinkTimer);
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
     try {
+      if (observer !== undefined) observer.close();
       if (db !== undefined) db.close();
     } catch {}
     parentPort.close();
@@ -294,12 +316,12 @@ parentPort.on("message", (request) => {
         bytes += rowBytes;
       }
       if (pendingBatch) Atomics.wait(received, 0, 0);
-      parentPort.postMessage({ id, rows });
+      parentPort.postMessage({ id, rows, mutated: mutated() });
     } else {
       // A discarded result is read as BigInt: see the same line in the in-process client.
       if (!raw) statement.setReadBigInts(true);
       const result = statement.run(...params);
-      parentPort.postMessage({ id, rows: raw ? result : [] });
+      parentPort.postMessage({ id, rows: raw ? result : [], mutated: mutated() });
     }
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
@@ -308,7 +330,7 @@ parentPort.on("message", (request) => {
     } catch {}
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
-    parentPort.postMessage({ id, error: { operation, ...describe(error) } });
+    parentPort.postMessage({ id, error: { operation, ...describe(error) }, mutated: mutated() });
   } finally {
     scheduleShrink();
   }
@@ -335,9 +357,15 @@ type WorkerStartup =
   | ({ readonly type: "unavailable" } & WorkerFailure);
 
 type WorkerReply =
-  | { readonly id: number; readonly rows: ReadonlyArray<any>; readonly more?: boolean }
   | {
       readonly id: number;
+      readonly rows: ReadonlyArray<any>;
+      readonly more?: boolean;
+      readonly mutated?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly mutated?: boolean;
       readonly error: WorkerFailure & { readonly operation: "open" | "prepare" | "execute" };
     };
 
@@ -375,7 +403,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly filename: string;
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
-  readonly onReply?: () => void;
+  readonly onMutation?: () => void;
   readonly onIdle?: () => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
@@ -455,7 +483,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
-      options.onReply?.();
+      if (reply.mutated === true) options.onMutation?.();
       if (pending.size === 0) options.onIdle?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
@@ -1078,7 +1106,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         filename: options.filename,
         role: "writer",
         readOnly: options.readonly ?? false,
-        onReply: () => checkpointAfterWrite?.(),
+        onMutation: () => checkpointAfterWrite?.(),
       })).acquire
     : Effect.succeed(yield* makeConnection);
   // Opening now fails the layer for a file that is not a database, not its first query.
