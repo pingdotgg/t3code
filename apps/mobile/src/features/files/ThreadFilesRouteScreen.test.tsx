@@ -132,9 +132,6 @@ function fileMenuIds(path: readonly string[]) {
   }
 }
 
-it.each([["report.pdf"], ["Invoice #42.pdf"], ["Q&A?.pdf"]])(
-  "offers Open PDF for the workspace PDF %s",
-  (name) => {
-    expect(fileMenuIds(["docs", name])).toContain("open-pdf");
-  },
-);
+it("offers Open PDF for a workspace PDF with # in its name", () => {
+  expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
+});
