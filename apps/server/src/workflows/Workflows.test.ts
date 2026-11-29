@@ -2478,6 +2478,35 @@ it.effect("a daily workflow summary lists weekdays only when restricted", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a daily workflow summary names each weekday once, in order", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definitions = [
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
+    ] as const;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const summaries = Object.fromEntries(
+          snapshot.workflows.map(({ name, triggers }) => [name, triggers]),
+        );
+        // checkTriggers reads these as `[1, 3]` and as no restriction, so the summary does too.
+        assert.deepStrictEqual(summaries, {
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
+        });
+      }),
+      definitions.map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it("a workflow refuses two issue triggers whose labels differ only by repetition", () => {
   assert.throws(
     () =>
