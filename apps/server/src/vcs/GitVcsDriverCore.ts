@@ -6551,7 +6551,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation: "GitVcsDriver.createWorktree.swapRefreshedIndex",
         command: "swap refreshed index",
         cwd: worktreePath,
-        detail: String(cause),
+        detail: "Failed to swap the refreshed worktree index.",
+        cause,
       });
     yield* Effect.gen(function* () {
       yield* Effect.sleep(Duration.millis(delay));
