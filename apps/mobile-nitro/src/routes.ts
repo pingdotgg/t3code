@@ -67,6 +67,10 @@ export type DetailRoutes = {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   };
+  /** apps/mobile's git overview sheet for the thread's checkout. */
+  GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   Issue: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

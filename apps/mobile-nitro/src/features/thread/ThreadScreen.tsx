@@ -49,6 +49,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Composer } from "./Composer.tsx";
+import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
@@ -150,6 +151,7 @@ export function ThreadScreen() {
   }, [threadRef]);
 
   const projection = thread?.projection ?? null;
+  const gitMenu = useThreadGitMenu({ threadRef, projection, navigation });
   const latestRun = projection === null ? null : deriveThreadActivityRun(projection);
   const runtime = projection === null ? null : deriveThreadRuntime(projection);
   const runlessWorkStartedAt = projection === null ? null : deriveRunlessWorkStartedAt(projection);
@@ -271,12 +273,11 @@ export function ThreadScreen() {
         <NavigationBar
           title={{
             text: shell?.title ?? params.title,
-            subtitle: target ? `${params.subtitle} · ${target.label}` : params.subtitle,
+            // A running git action shows here, like apps/mobile's progress toast.
+            subtitle:
+              gitMenu.busy ?? (target ? `${params.subtitle} · ${target.label}` : params.subtitle),
           }}
-          actions={{
-            items: [{ id: "review", title: "Review changes", systemImage: "plusminus" }],
-            onSelect: () => navigation.push("ThreadReview", { environmentId, threadId }),
-          }}
+          menu={gitMenu}
         />
         <List
           dataSource={rows}

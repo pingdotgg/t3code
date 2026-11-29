@@ -60,9 +60,13 @@ export function GroupedRow(props: {
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
+  /** Dims the row and ignores presses. */
+  readonly disabled?: boolean;
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
+  const disabled = props.disabled === true;
+  const tint = disabled ? theme.tertiary : props.tint;
   const content = (
     <View
       layout={{
@@ -80,11 +84,11 @@ export function GroupedRow(props: {
         <Icon
           name={props.icon}
           size={22}
-          color={props.iconColor ?? props.tint ?? theme.foreground}
+          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.foreground)}
         />
       )}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={props.tint ?? theme.foreground} numberOfLines={1}>
+        <Text fontSize={17} color={tint ?? theme.foreground} numberOfLines={1}>
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
@@ -104,7 +108,7 @@ export function GroupedRow(props: {
       ) : null}
     </View>
   );
-  return props.onPress === undefined ? (
+  return props.onPress === undefined || disabled ? (
     content
   ) : (
     <Pressable onPress={props.onPress}>{content}</Pressable>

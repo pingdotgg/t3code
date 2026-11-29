@@ -29,6 +29,9 @@ import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
+import { GitBranchesScreen } from "./features/thread/git/GitBranchesScreen.tsx";
+import { GitCommitScreen } from "./features/thread/git/GitCommitScreen.tsx";
+import { GitOverviewScreen } from "./features/thread/git/GitOverviewScreen.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import {
@@ -116,6 +119,21 @@ function detailScreens() {
         name="ThreadReview"
         component={SideSafeThreadReview}
         options={{ title: "Review" }}
+      />
+      <TabStack.Screen
+        name="GitOverview"
+        component={GitOverviewScreen}
+        options={{ title: "Git" }}
+      />
+      <TabStack.Screen
+        name="GitCommit"
+        component={GitCommitScreen}
+        options={{ title: "Commit changes" }}
+      />
+      <TabStack.Screen
+        name="GitBranches"
+        component={GitBranchesScreen}
+        options={{ title: "Branches & worktrees" }}
       />
       <TabStack.Screen
         name="Issue"
