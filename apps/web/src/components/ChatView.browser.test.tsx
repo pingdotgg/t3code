@@ -1483,7 +1483,7 @@ it("the alternate steer shortcut sends the first queued message from an empty co
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Steer" }).first()).toBeEnabled();
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
 
