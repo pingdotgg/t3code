@@ -279,7 +279,12 @@ export function liveWorkEntryLabel(
   if (toolPresentation) return toolPresentation.displayName;
   const command = entry.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    const program = commandProgramName(
+      command,
+      entry.structuredPayload?.type === "command_execution"
+        ? entry.structuredPayload.shell
+        : undefined,
+    );
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
     }

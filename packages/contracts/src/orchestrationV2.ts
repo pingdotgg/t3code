@@ -2010,6 +2010,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     monitor: Schema.optional(Schema.Boolean),
     /** The provider wakes the agent when this command finishes after its turn. */
     completionWake: Schema.optional(Schema.Literal("always")),
+    /** Set when the tool is known to run `input` in a POSIX shell; unset means unknown. */
+    shell: Schema.optional(Schema.Literal("posix")),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2920,6 +2922,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     monitor: Schema.optional(Schema.Boolean),
     /** The provider wakes the agent when this command finishes after its turn. */
     completionWake: Schema.optional(Schema.Literal("always")),
+    /** Set when the tool is known to run `input` in a POSIX shell; unset means unknown. */
+    shell: Schema.optional(Schema.Literal("posix")),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

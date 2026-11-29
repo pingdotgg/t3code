@@ -626,10 +626,14 @@ function commandAfterHeredocs(
   return command.slice(cursor).trim() || null;
 }
 
-function splitFirstShellCommand(command: string): ShellCommandSplit {
+// `posixScript` is set only for a script handed to a POSIX shell, where a
+// backslash escapes the next character. A bare command may be PowerShell, where
+// `cd C:\repo\ # note` ends in a comment, so there the hash still opens one.
+function splitFirstShellCommand(command: string, posixScript = false): ShellCommandSplit {
   let quote: ShellQuote | null = null;
   let powerShellHereStringQuote: '"' | "'" | null = null;
   let escaping = false;
+  let escapedIndex = -1;
   let inBackticks = false;
   let inComment = false;
   let substitutionDepth = 0;
@@ -659,6 +663,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (escaping) {
       escaping = false;
+      if (posixScript && character !== "\n") escapedIndex = index;
       continue;
     }
     if (character === "\\" && quote !== "'") {
@@ -697,7 +702,9 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (
       character === "#" &&
-      (index === 0 || /\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
+      (index === 0 ||
+        (escapedIndex !== index - 1 &&
+          (/\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))))
     ) {
       inComment = true;
       commentStart = index;
@@ -1221,6 +1228,7 @@ function wrappedShellCommandProgramName(
   separator: string | null,
   segmentsRemaining: number,
   afterOrGuard: boolean,
+  posixScript: boolean,
 ): string | null {
   let index = start;
 
@@ -1293,6 +1301,7 @@ function wrappedShellCommandProgramName(
       "shell",
       segmentsRemaining - 1,
       separator === "||",
+      posixScript,
     );
   }
   return null;
@@ -1304,6 +1313,7 @@ function parseCommandProgramName(
   context: CommandProgramContext,
   segmentsRemaining: number,
   afterOrGuard = false,
+  posixScript = false,
 ): string | null {
   if (depth >= 8 || segmentsRemaining <= 0) return null;
   const commandWithoutComments = commandWithoutLeadingShellComments(command);
@@ -1319,7 +1329,7 @@ function parseCommandProgramName(
   // `&&` and `||` inside a `[[ ... ]]` expression are not top-level command
   // separators. Keep the label conservative instead of scanning the test body.
   if (commandWithoutComments.startsWith("[[")) return null;
-  const commandSplit = splitFirstShellCommand(commandWithoutComments);
+  const commandSplit = splitFirstShellCommand(commandWithoutComments, posixScript);
   if (/^@["'](?:\r?\n)/u.test(commandSplit.firstCommand.trimStart())) {
     return commandSplit.remainingCommand
       ? commandProgramNameInternal(
@@ -1327,6 +1337,8 @@ function parseCommandProgramName(
           depth,
           "shell",
           segmentsRemaining - 1,
+          false,
+          posixScript,
         )
       : null;
   }
@@ -1355,6 +1367,8 @@ function parseCommandProgramName(
           depth,
           context,
           segmentsRemaining - 1,
+          false,
+          posixScript,
         )
       : null;
   }
@@ -1386,6 +1400,8 @@ function parseCommandProgramName(
             depth,
             executionContext,
             segmentsRemaining - 1,
+            false,
+            posixScript,
           )
         : null;
     }
@@ -1405,6 +1421,7 @@ function parseCommandProgramName(
             "shell",
             segmentsRemaining - 1,
             commandSplit.separator === "||",
+            posixScript,
           )
         : null;
     }
@@ -1504,7 +1521,7 @@ function parseCommandProgramName(
       if (scriptIndex !== null) {
         const script = tokens[scriptIndex];
         return script
-          ? commandProgramNameInternal(script, depth + 1, "shell", segmentsRemaining)
+          ? commandProgramNameInternal(script, depth + 1, "shell", segmentsRemaining, false, true)
           : null;
       }
     }
@@ -1558,6 +1575,7 @@ function parseCommandProgramName(
         commandSplit.separator,
         segmentsRemaining,
         afterOrGuard,
+        posixScript,
       );
     }
     if (
@@ -1582,6 +1600,7 @@ function parseCommandProgramName(
         "shell",
         segmentsRemaining - 1,
         tokenProgram !== "false" && commandSplit.separator === "||",
+        posixScript,
       );
     }
     if (
@@ -1596,6 +1615,8 @@ function parseCommandProgramName(
         depth,
         "shell",
         segmentsRemaining - 1,
+        false,
+        posixScript,
       );
     }
     if (
@@ -1618,6 +1639,7 @@ function parseCommandProgramName(
       executionContext,
       segmentsRemaining - 1,
       executionContext === "shell" && commandSplit.separator === "||",
+      posixScript,
     );
   }
   return null;
@@ -1629,18 +1651,33 @@ function commandProgramNameInternal(
   context: CommandProgramContext,
   segmentsRemaining = MAX_COMMAND_SEGMENTS,
   afterOrGuard = false,
+  posixScript = false,
 ): string | null {
   if (segmentsRemaining <= 0) return null;
   const calledProgram = powerShellCallOperatorProgramName(command);
   if (calledProgram !== undefined) return calledProgram;
   return (
-    parseCommandProgramName(command, depth, context, segmentsRemaining, afterOrGuard) ??
-    (context === "shell" ? literalCommandAliasProgramName(command) : null)
+    parseCommandProgramName(
+      command,
+      depth,
+      context,
+      segmentsRemaining,
+      afterOrGuard,
+      posixScript,
+    ) ?? (context === "shell" ? literalCommandAliasProgramName(command) : null)
   );
 }
 
-export function commandProgramName(command: string, depth = 0): string | null {
-  return commandProgramNameInternal(command, depth, "shell", MAX_COMMAND_SEGMENTS);
+/** `shell` is the dialect the tool reported for a bare command; leave it out when unknown. */
+export function commandProgramName(command: string, shell?: "posix"): string | null {
+  return commandProgramNameInternal(
+    command,
+    0,
+    "shell",
+    MAX_COMMAND_SEGMENTS,
+    false,
+    shell === "posix",
+  );
 }
 
 // Escape bytes and other control characters render as invisible gaps; display

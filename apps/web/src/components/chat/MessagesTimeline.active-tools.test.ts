@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { type OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   deriveMessagesTimelineRows,
@@ -97,4 +97,25 @@ describe("liveWorkEntryLabel for a command execution without a command", () => {
       expect(workEntryDisplayLabel(entry, undefined)).toBe(expected);
     },
   );
+
+  it.each([
+    ["posix" as const, "Ran git"],
+    [undefined, "Ran command"],
+  ])("reads a hash after an escaped space by the item's shell: %s", (shell, expected) => {
+    const command = String.raw`cd x\ #tag; git --version`;
+    const entry = {
+      id: "work-escaped-hash",
+      createdAt: "2026-10-12T00:00:00Z",
+      label: "Ran command",
+      tone: "tool" as const,
+      itemType: "command_execution" as const,
+      command,
+      toolLifecycleStatus: "completed" as const,
+      structuredPayload: { type: "command_execution", input: command, shell } as Extract<
+        OrchestrationV2TurnItem,
+        { type: "command_execution" }
+      >,
+    };
+    expect(liveWorkEntryLabel(entry, undefined, false)).toBe(expected);
+  });
 });
