@@ -55,6 +55,7 @@ import {
   PI_PROVIDER,
   type PiAdapterV2Options,
 } from "./adapter.ts";
+import { PI_FAMILY, type PiFamily } from "./family.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
@@ -557,6 +558,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   launchArgs = "",
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  family: PiFamily = "pi",
 ) {
   const spawner =
     forkFake === undefined
@@ -583,8 +585,9 @@ const makeAdapter = Effect.fnUntraced(function* (
     );
   }
   return yield* makePiAdapterV2({
-    instanceId: PI_INSTANCE_ID,
-    settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+    family,
+    instanceId: ProviderInstanceId.make(family),
+    settings: { enabled: true, binaryPath: family, launchArgs, customModels: [] },
     environment: {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
@@ -597,12 +600,13 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
+  family: PiFamily = "pi",
 ) {
-  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
+  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests, family);
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId,
-    modelSelection: modelSelection(model),
+    modelSelection: { instanceId: ProviderInstanceId.make(family), model },
     runtimePolicy,
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
   });
@@ -2478,69 +2482,88 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("forks a resumed session recorded in another cwd into the runtime cwd", () =>
-    Effect.gen(function* () {
-      const host = yield* ProviderHost.ProviderHost;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const fake = yield* makeFakePi;
-      const forkFake = yield* makeFakePi;
-      const forkFile = "/fake/forked-into-worktree.jsonl";
-      const { runtime } = yield* openRuntime(fake, "default", THREAD_ID, SESSION_ID, forkFake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      const dir = yield* fileSystem.makeTempDirectoryScoped();
-      const sessionAt = (sessionCwd: string) =>
-        Effect.gen(function* () {
-          const file = `${dir}/${sessionCwd.length}.jsonl`;
-          yield* fileSystem.writeFileString(
-            file,
-            `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: sessionCwd })}\n{}\n`,
-          );
-          return {
-            ...providerThread,
-            nativeThreadRef: { driver: PI_PROVIDER, nativeId: file, strength: "strong" as const },
-          };
-        });
-      const lastSwitch = () =>
-        fake.allRequests().findLast((request) => request.type === "switch_session")?.sessionPath;
-
-      const sameCwd = yield* sessionAt(host.paths.cwd);
-      yield* runtime.resumeThread({ providerThread: sameCwd });
-      assert.equal(lastSwitch(), sameCwd.nativeThreadRef?.nativeId);
-      assert.isFalse(forkFake.allRequests().some((request) => request.type === "get_state"));
-
-      const otherCwd = yield* sessionAt(`${host.paths.cwd}-original-checkout`);
-      forkFake.queueState({ sessionFile: forkFile });
-      fake.queueState({ sessionFile: FAKE_SESSION_FILE });
-      fake.queueState({ sessionFile: forkFile });
-      const resumed = yield* runtime.resumeThread({ providerThread: otherCwd });
-      const args = forkFake.lastSpawn().args;
-      assert.equal(args[args.indexOf("--fork") + 1], otherCwd.nativeThreadRef?.nativeId);
-      assert.equal(lastSwitch(), forkFile);
-      assert.equal(resumed.nativeThreadRef?.nativeId, forkFile);
-
-      // A cold start may attach only a session recorded in this cwd; others take the fork above.
-      for (const thread of [sameCwd, otherCwd]) {
-        const coldFake = yield* makeFakePi;
-        yield* openRuntime(
-          coldFake,
+  it.effect.each(["pi", "codey"] as const)(
+    "forks a resumed %s session recorded in another cwd into the runtime cwd",
+    (family) =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const fake = yield* makeFakePi;
+        const forkFake = yield* makeFakePi;
+        const forkFile = "/fake/forked-into-worktree.jsonl";
+        const { runtime } = yield* openRuntime(
+          fake,
           "default",
           THREAD_ID,
           SESSION_ID,
+          forkFake,
           undefined,
           undefined,
-          thread.nativeThreadRef?.nativeId,
+          family,
         );
-        const coldArgs = coldFake.lastSpawn().args;
-        assert.equal(
-          coldArgs.includes("--session") ? coldArgs[coldArgs.indexOf("--session") + 1] : undefined,
-          thread === sameCwd ? sameCwd.nativeThreadRef?.nativeId : undefined,
-        );
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: { instanceId: ProviderInstanceId.make(family), model: "default" },
+          runtimePolicy,
+        });
+        const dir = yield* fileSystem.makeTempDirectoryScoped();
+        const sessionAt = (sessionCwd: string) =>
+          Effect.gen(function* () {
+            const file = `${dir}/${sessionCwd.length}.jsonl`;
+            yield* fileSystem.writeFileString(
+              file,
+              `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: sessionCwd })}\n{}\n`,
+            );
+            return {
+              ...providerThread,
+              nativeThreadRef: {
+                driver: PI_FAMILY[family].driver,
+                nativeId: file,
+                strength: "strong" as const,
+              },
+            };
+          });
+        const lastSwitch = () =>
+          fake.allRequests().findLast((request) => request.type === "switch_session")?.sessionPath;
+
+        const sameCwd = yield* sessionAt(host.paths.cwd);
+        yield* runtime.resumeThread({ providerThread: sameCwd });
+        assert.equal(lastSwitch(), sameCwd.nativeThreadRef?.nativeId);
+        assert.isFalse(forkFake.allRequests().some((request) => request.type === "get_state"));
+
+        const otherCwd = yield* sessionAt(`${host.paths.cwd}-original-checkout`);
+        forkFake.queueState({ sessionFile: forkFile });
+        fake.queueState({ sessionFile: FAKE_SESSION_FILE });
+        fake.queueState({ sessionFile: forkFile });
+        const resumed = yield* runtime.resumeThread({ providerThread: otherCwd });
+        const args = forkFake.lastSpawn().args;
+        assert.equal(args[args.indexOf("--fork") + 1], otherCwd.nativeThreadRef?.nativeId);
+        assert.equal(args.includes("--no-mcp"), family === "codey");
+        assert.equal(lastSwitch(), forkFile);
+        assert.equal(resumed.nativeThreadRef?.nativeId, forkFile);
+
+        // A cold start may attach only a session recorded in this cwd; others take the fork above.
+        for (const thread of [sameCwd, otherCwd]) {
+          const coldFake = yield* makeFakePi;
+          yield* openRuntime(
+            coldFake,
+            "default",
+            THREAD_ID,
+            SESSION_ID,
+            undefined,
+            undefined,
+            thread.nativeThreadRef?.nativeId,
+            family,
+          );
+          const coldArgs = coldFake.lastSpawn().args;
+          assert.equal(
+            coldArgs.includes("--session")
+              ? coldArgs[coldArgs.indexOf("--session") + 1]
+              : undefined,
+            thread === sameCwd ? sameCwd.nativeThreadRef?.nativeId : undefined,
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("creates a distinct native session after a failed resume", () =>
