@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { vi } from "vite-plus/test";
 
 import * as NetService from "./Net.ts";
@@ -14,6 +14,10 @@ const closeServer = (server: NodeNet.Server) =>
       server.close();
     } catch {}
   });
+
+const isHostUnavailable = (error: NetService.NetError) =>
+  Predicate.hasProperty(error.cause, "code") &&
+  (error.cause.code === "EADDRNOTAVAIL" || error.cause.code === "EAFNOSUPPORT");
 
 const getPort = (server: NodeNet.Server): number => {
   const address = server.address();
@@ -146,7 +150,11 @@ it.layer(NetService.layer)("NetService", (it) => {
       Effect.gen(function* () {
         const net = yield* NetService.NetService;
         // canListenOnHost treats ::1 bind failures as available, so probe with a real bind.
-        if (Option.isNone(yield* Effect.option(net.reserveLoopbackPort("::1")))) return ctx.skip();
+        const hasIpv6Loopback = yield* net.reserveLoopbackPort("::1").pipe(
+          Effect.as(true),
+          Effect.catchIf(isHostUnavailable, () => Effect.succeed(false)),
+        );
+        if (!hasIpv6Loopback) return ctx.skip();
         const selected = yield* net.findAvailablePort(0, "[::1]");
         assert.equal(yield* net.canListenOnHost(selected, "::1"), true);
       }),
