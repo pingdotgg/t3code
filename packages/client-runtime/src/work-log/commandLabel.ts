@@ -630,6 +630,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
   let quote: ShellQuote | null = null;
   let powerShellHereStringQuote: '"' | "'" | null = null;
   let escaping = false;
+  let lastEscapedCharacterIndex = -1;
   let inBackticks = false;
   let inComment = false;
   let substitutionDepth = 0;
@@ -659,6 +660,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (escaping) {
       escaping = false;
+      if (character !== "\n") lastEscapedCharacterIndex = index;
       continue;
     }
     if (character === "\\" && quote !== "'") {
@@ -697,7 +699,9 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (
       character === "#" &&
-      (index === 0 || /\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
+      (index === 0 ||
+        (lastEscapedCharacterIndex !== index - 1 &&
+          (/\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))))
     ) {
       inComment = true;
       commentStart = index;
@@ -1044,12 +1048,21 @@ function windowsShellPayloadProgramName(
   separator: string | null,
   segmentsRemaining: number,
 ): WindowsShellPayload {
-  const parsePayload = (startIndex: number): string | null => {
-    const firstToken = tokens[startIndex];
+  const parsePayload = (startIndex: number, powerShell = false): string | null => {
+    // PowerShell has no backslash escapes, so `C:\repo\ # note` ends in a comment.
+    // Quoted text is left alone: it can hold a nested shell's own escapes.
+    const payloadTokens = powerShell
+      ? tokens
+          .slice(startIndex)
+          .map((token) =>
+            token.replace(/("[^"]*"|'[^']*')|\\/gu, (match, quoted?: string) => quoted ?? "/"),
+          )
+      : tokens.slice(startIndex);
+    const firstToken = payloadTokens[0];
     if (!firstToken) return null;
     const payload =
-      startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
-        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
+      payloadTokens.length > 1 && !/\s/u.test(firstToken)
+        ? `${firstToken} ${serializeShellTokens(payloadTokens.slice(1))}`
         : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
@@ -1074,7 +1087,7 @@ function windowsShellPayloadProgramName(
     if (parameter === "command") {
       return {
         matched: true,
-        program: parsePayload(index + 1),
+        program: parsePayload(index + 1, true),
       };
     }
     if (parameter === "file") {
