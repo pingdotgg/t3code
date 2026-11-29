@@ -1756,13 +1756,6 @@ function createTerminalSpawnEnv(
         platform === "win32"
           ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === key.toLowerCase())
           : undefined;
-      if (platform === "win32") {
-        for (const candidate of Object.keys(spawnEnv)) {
-          if (candidate !== existingKey && candidate.toLowerCase() === key.toLowerCase()) {
-            delete spawnEnv[candidate];
-          }
-        }
-      }
       spawnEnv[existingKey ?? key] = expandHomeVariable(
         platform === "win32" ? key.toUpperCase() : key,
         value,
