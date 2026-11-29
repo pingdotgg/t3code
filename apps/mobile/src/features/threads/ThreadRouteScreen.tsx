@@ -69,7 +69,6 @@ import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -98,9 +97,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import { threadEnvironment } from "../../state/threads";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
@@ -132,7 +129,12 @@ import {
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { openSettings } from "../settings/settings-navigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
-import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
+import {
+  InspectorContentScope,
+  SideChatPreviewRecovery,
+  ThreadInspectorPreview,
+} from "./thread-inspector-preview";
+import { discardUnusedSideChat } from "./side-chat-deletion";
 import { useStartSideChat } from "./useStartSideChat";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
@@ -381,7 +383,8 @@ function ThreadRouteContent(
 ) {
   const gt = useGT();
   const m = useMessages();
-  const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const { layout, showInspector, hideInspector, toggleAuxiliaryPane } =
+    useAdaptiveWorkspaceLayout();
   const { connectionState } = useRemoteConnectionStatus();
   const { onReconnectEnvironment } = useRemoteConnections();
   const {
@@ -533,23 +536,6 @@ function ThreadRouteContent(
           : chosenInspectorMode;
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
-  const previewThreadEnvironmentId =
-    previewTarget?.type === "thread" ? previewTarget.environmentId : null;
-  const previewThreadId = previewTarget?.type === "thread" ? previewTarget.threadId : null;
-  const shownPreviewThreadRef = useRef<{
-    readonly environmentId: string;
-    readonly threadId: string;
-  } | null>(null);
-  // Not on unmount: a remount, such as on reconnecting, still shows the same side chat.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- deletes, on the server, the unused side chat the inspector stopped showing, as closing its tab does on web
-  useEffect(() => {
-    const previous = shownPreviewThreadRef.current;
-    shownPreviewThreadRef.current =
-      previewThreadEnvironmentId === null || previewThreadId === null
-        ? null
-        : { environmentId: previewThreadEnvironmentId, threadId: previewThreadId };
-    if (previous !== null) discardUnusedSideChat(previous);
-  }, [previewThreadEnvironmentId, previewThreadId]);
   const revealPreview = useEffectEvent(() => showInspector());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the workspace navigator's inspector pane when route params bring a preview target
   useEffect(() => {
@@ -687,11 +673,13 @@ function ThreadRouteContent(
     );
   };
 
-  const handlePreviewHidden = () => {
+  const handlePreviewClosed = () => {
     if (previewTarget?.type !== "thread") return;
-    if (discardUnusedSideChat(previewTarget)) {
-      navigation.setParams({ inspector: undefined });
-    }
+    const ref = scopeThreadRef(
+      EnvironmentId.make(previewTarget.environmentId),
+      ThreadId.make(previewTarget.threadId),
+    );
+    if (discardUnusedSideChat(ref)) navigation.setParams({ inspector: undefined });
   };
   const renderPreviewInspector = () =>
     previewTarget ? (
@@ -699,17 +687,12 @@ function ThreadRouteContent(
         target={previewTarget}
         renderThread={(screen) => <ThreadRouteScreen {...screen} />}
         onClose={toggleAuxiliaryPane}
-        onHidden={handlePreviewHidden}
         sideChats={
           selectedThread !== null
             ? {
                 parent: scopeThreadRef(selectedThread.environmentId, selectedThread.id),
                 onNewSideChat:
                   composer.sideChatUnavailableReason === null ? startEmptySideChat : undefined,
-                onLastSideChatRemoved: () => {
-                  navigation.setParams({ inspector: undefined });
-                  toggleAuxiliaryPane();
-                },
               }
             : undefined
         }
@@ -731,6 +714,7 @@ function ThreadRouteContent(
       ? null
       : {
           active: inspectorMode,
+          onClose: previewTarget?.type === "thread" ? handlePreviewClosed : undefined,
           resetKeys: [routeThreadIdentity, selectedThreadCwd],
           panes: [
             ...(inspectorMode === "preview"
@@ -1095,6 +1079,20 @@ function ThreadRouteContent(
   return (
     <>
       {inspectorHeader}
+      {previewTarget?.type === "thread" &&
+      previewTarget.environmentId === selectedThread.environmentId ? (
+        <SideChatPreviewRecovery
+          key={scopedThreadKey(selectedThread.environmentId, selectedThread.id)}
+          parent={scopeThreadRef(selectedThread.environmentId, selectedThread.id)}
+          threadId={ThreadId.make(previewTarget.threadId)}
+          onRemoved={(next) => {
+            if (next === undefined) hideInspector();
+            navigation.setParams({
+              inspector: next === undefined ? undefined : { ...previewTarget, threadId: next },
+            });
+          }}
+        />
+      ) : null}
       {!props.inspectorPresentation && inspectorContent ? (
         <Inspector
           // A route's own inspector (files) opens once per thread; going back keeps the user's choice.
@@ -1304,41 +1302,8 @@ function LiveThreadHeader(
   );
 }
 
-/** Deletes a side chat that has no message and no draft yet, as closing its tab does on web. */
-function discardUnusedSideChat(target: {
-  readonly environmentId: string;
-  readonly threadId: string;
-}): boolean {
-  const ref = scopeThreadRef(
-    EnvironmentId.make(target.environmentId),
-    ThreadId.make(target.threadId),
-  );
-  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (shell?.lineage.sideChat !== true || shell.latestUserMessageAt !== null) return false;
-  const draft = getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId));
-  if (draft.text.trim().length > 0 || draft.attachments.length > 0) return false;
-  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return false;
-  void runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.delete,
-    { environmentId: ref.environmentId, input: { threadId: ref.threadId, onlyIfUnused: true } },
-    { label: "side chat discard", reportFailure: false },
-  );
-  return true;
-}
-
 /** Reads the pane state itself, so a sidebar toggle doesn't re-render the whole thread screen. */
-function ThreadInspectorPreviewWhileVisible(
-  props: Parameters<typeof ThreadInspectorPreview>[0] & { readonly onHidden?: () => void },
-) {
-  const { onHidden, ...previewProps } = props;
-  const { panes } = useWorkspacePaneState();
-  const wasVisibleRef = useRef(panes.auxiliaryPaneVisible);
-  const notifyHidden = useEffectEvent(() => onHidden?.());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards an unused empty side chat when the inspector closes, without firing when it is parked at the carousel edge
-  useEffect(() => {
-    if (wasVisibleRef.current && !panes.auxiliaryPaneVisible) notifyHidden();
-    wasVisibleRef.current = panes.auxiliaryPaneVisible;
-  }, [panes.auxiliaryPaneVisible]);
-  return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...previewProps} /> : null;
+function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspectorPreview>[0]) {
+  const { inspectorVisible } = useWorkspacePaneState();
+  return inspectorVisible ? <ThreadInspectorPreview {...props} /> : null;
 }

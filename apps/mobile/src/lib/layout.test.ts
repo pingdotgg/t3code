@@ -236,6 +236,18 @@ describe("deriveWorkspacePaneLayout", () => {
 describe("alignListPaneToHinge", () => {
   const layout = deriveLayout({ width: 852, height: 880 });
 
+  it("aligns the list pane to a book-posture seamless fold crease", () => {
+    const foldLayout = deriveLayout({ width: 884, height: 840 });
+    expect(
+      alignListPaneToHinge({
+        layout: foldLayout,
+        hinge: { x: 442, width: 0 },
+        viewportWidth: 884,
+        leadingWidth: 72,
+      }),
+    ).toMatchObject({ listPaneWidth: 370, listPaneGap: 0 });
+  });
+
   it("keeps the default split when either side of the hinge would be too narrow", () => {
     const narrowList = {
       layout,
@@ -274,6 +286,7 @@ describe("foldable inspector carousel", () => {
       hinge: input.hinge ?? null,
       viewportWidth: input.width,
       leadingWidth: rail,
+      contentEndGap: input.contentEndGap,
     });
     const viewportWidth = input.width - rail;
     return {
@@ -547,9 +560,29 @@ describe("foldable inspector carousel", () => {
       });
     });
 
+    it("keeps an off-center hinge outside the conversation at both ends of the carousel", () => {
+      const width = 900;
+      const hinge = { x: 580, width: 24 };
+      const options = { width, hinge, contentEndGap: ANDROID_WORKSPACE_CONTENT_END_GAP };
+      const sidebar = panesFor({ ...options, focus: "sidebar" }).panes;
+      const inspector = panesFor({ ...options, focus: "inspector" }).panes;
+
+      expect(sidebar.carousel).toBe("sidebar");
+      expect(RAIL + sidebar.primarySidebarRevealedWidth).toBe(hinge.x + hinge.width);
+      expect(pageWidth(sidebar) - ANDROID_WORKSPACE_CONTENT_END_GAP).toBe(268);
+      expect(inspector.carousel).toBe("inspector");
+      expect(inspector.auxiliaryPaneGap).toBe(hinge.width);
+      expect(RAIL + WORKSPACE_PEEK_WIDTH + pageWidth(inspector)).toBe(hinge.x);
+      expect(width - inspector.auxiliaryPaneRevealedWidth).toBe(hinge.x + hinge.width);
+    });
+
     it.each([
       { case: "a seamless fold", hinge: { x: 352, width: 0 } },
       { case: "a hinge that would squeeze the page", hinge: { x: 250, width: 20 } },
+      {
+        case: "a hinge that leaves no room for the peek beside the page",
+        hinge: { x: 408, width: 24 },
+      },
       { case: "no hinge", hinge: null },
     ])("splits evenly beside $case", ({ hinge: candidate }) => {
       expect(

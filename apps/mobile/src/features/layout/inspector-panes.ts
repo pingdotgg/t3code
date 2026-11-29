@@ -11,6 +11,8 @@ export interface InspectorPane {
 export interface InspectorContent {
   readonly panes: ReadonlyArray<InspectorPane>;
   readonly active: string;
+  /** Runs when the user dismisses this inspector. */
+  readonly onClose?: () => void;
   /** A failed pane renders again when one of these changes. */
   readonly resetKeys?: ReadonlyArray<unknown>;
 }

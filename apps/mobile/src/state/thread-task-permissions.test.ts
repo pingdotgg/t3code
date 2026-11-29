@@ -210,6 +210,9 @@ vi.mock("./use-composer-drafts", async () => {
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
+    clearComposerDraftPrompt: () => {
+      state.draft = { ...state.draft, text: "" };
+    },
     clearComposerDraft: state.clearDraft,
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
@@ -542,6 +545,26 @@ describe("mobile task permissions", () => {
     expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
     expect(startSideChat).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("consumes bare /side without clearing an image added during side chat creation", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { sideChats: true } },
+    } as ServerConfig;
+    state.draft = { ...state.draft, text: "/side" };
+    const shot = { id: "shot", type: "image", name: "shot.png" } as DraftComposerImageAttachment;
+    const startSideChat = async () => {
+      state.draft = { ...state.draft, attachments: [shot] };
+      return true;
+    };
+
+    await useThreadComposerState({ startSideChat }).onSendMessage();
+
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(state.draft).toMatchObject({ text: "", attachments: [shot] });
+    expect(state.enqueue).not.toHaveBeenCalled();
   });
 
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {

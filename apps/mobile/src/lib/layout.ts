@@ -213,17 +213,17 @@ export function alignListPaneToHinge(input: {
   readonly hinge: VerticalHinge | null;
   readonly viewportWidth: number;
   readonly leadingWidth: number;
+  readonly contentEndGap?: number;
 }): Layout {
   const { layout, hinge } = input;
-  if (!hinge || !layout.usesSplitView) return layout;
-  const listPaneWidth = hinge.x - input.leadingWidth;
-  if (
-    listPaneWidth < SPLIT_SIDEBAR_MIN_WIDTH ||
-    input.viewportWidth - hinge.x - hinge.width < 320
-  ) {
-    return layout;
-  }
-  return { ...layout, listPaneWidth, listPaneGap: hinge.width };
+  if (!layout.usesSplitView || hinge === null) return layout;
+  const split = usableHingeSplit({
+    hinge,
+    viewportWidth: input.viewportWidth - input.leadingWidth,
+    leadingWidth: input.leadingWidth,
+    contentEndGap: input.contentEndGap ?? 0,
+  });
+  return split === null ? layout : { ...layout, listPaneWidth: split.left, listPaneGap: split.gap };
 }
 
 /**
@@ -398,16 +398,18 @@ export function deriveFileInspectorPaneLayout(input: {
   if (!supported) return { supported, width: null, hingeGap: 0 };
   const evenSplit = !nativeWorkspace && viewportWidth < INSPECTOR_EVEN_SPLIT_MAX_WIDTH;
   const pairWidth = evenSplit ? viewportWidth - WORKSPACE_PEEK_WIDTH : viewportWidth;
-  const hingeWidth = evenSplit
-    ? hingeAlignedInspectorWidth({
-        viewportWidth,
-        contentEndGap,
-        hinge: input.hinge ?? null,
-        leadingWidth: input.leadingWidth ?? 0,
-      })
-    : null;
-  if (hingeWidth !== null) {
-    return { supported, width: hingeWidth, hingeGap: input.hinge?.width ?? 0 };
+  const hinge = input.hinge ?? null;
+  const hingeSplit =
+    evenSplit && hinge !== null && hinge.width > 0
+      ? usableHingeSplit({
+          viewportWidth,
+          contentEndGap,
+          hinge,
+          leadingWidth: input.leadingWidth ?? 0,
+        })
+      : null;
+  if (hingeSplit !== null) {
+    return { supported, width: hingeSplit.right, hingeGap: hingeSplit.gap };
   }
   return {
     supported,
@@ -419,23 +421,18 @@ export function deriveFileInspectorPaneLayout(input: {
   };
 }
 
-/**
- * Starts the inspector after a hinge gap, so the page beside the sidebar's peek edge ends at the
- * hinge. A seamless fold (no gap) splits evenly instead.
- */
-function hingeAlignedInspectorWidth(input: {
+/** Both carousel positions need room for the conversation, its inset and the tucked pane's edge. */
+function usableHingeSplit(input: {
   readonly viewportWidth: number;
   readonly contentEndGap: number;
-  readonly hinge: VerticalHinge | null;
+  readonly hinge: VerticalHinge;
   readonly leadingWidth: number;
-}): number | null {
-  const { hinge } = input;
-  if (hinge === null || hinge.width <= 0) return null;
-  const inspectorWidth = input.leadingWidth + input.viewportWidth - hinge.x - hinge.width;
-  const pageWidth = hinge.x - input.leadingWidth - WORKSPACE_PEEK_WIDTH - input.contentEndGap;
-  return inspectorWidth >= AUXILIARY_PANE_MIN_WIDTH && pageWidth >= AUXILIARY_PANE_MIN_WIDTH
-    ? inspectorWidth
-    : null;
+}): { readonly left: number; readonly right: number; readonly gap: number } | null {
+  const { hinge, leadingWidth, viewportWidth, contentEndGap } = input;
+  const left = hinge.x - leadingWidth;
+  const right = viewportWidth - left - hinge.width;
+  const minWidth = AUXILIARY_PANE_MIN_WIDTH + WORKSPACE_PEEK_WIDTH + contentEndGap;
+  return left >= minWidth && right >= minWidth ? { left, right, gap: hinge.width } : null;
 }
 
 function defaultInspectorFraction(viewportWidth: number): number {

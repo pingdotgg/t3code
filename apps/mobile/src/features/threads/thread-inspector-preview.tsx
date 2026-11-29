@@ -7,9 +7,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useSideChats } from "../../state/entities";
 import { LocalPreviewScreen } from "../browser/LocalPreviewRouteScreen";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
+import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import {
   WorkspaceContentWidthContext,
   WorkspaceSettledContentWidthContext,
+  useWorkspaceSettledContentWidth,
 } from "../layout/workspace-content-width";
 import {
   ThreadInspectorNavigationContext,
@@ -25,11 +27,14 @@ import { SideChatListView } from "./SideChatListView";
 import { ThreadPreviewRoute } from "./thread-preview-route";
 
 /** A thread shown beside or over the workspace does not take the workspace's content width. */
-export function InspectorContentScope({ children }: { readonly children: ReactNode }) {
+export function InspectorContentScope(props: {
+  readonly children: ReactNode;
+  readonly settledWidth?: number | null;
+}) {
   return (
     <WorkspaceContentWidthContext value={null}>
-      <WorkspaceSettledContentWidthContext value={null}>
-        {children}
+      <WorkspaceSettledContentWidthContext value={props.settledWidth ?? null}>
+        {props.children}
       </WorkspaceSettledContentWidthContext>
     </WorkspaceContentWidthContext>
   );
@@ -38,7 +43,6 @@ export function InspectorContentScope({ children }: { readonly children: ReactNo
 interface SideChatInspectorConfig {
   readonly parent: ScopedThreadRef;
   readonly onNewSideChat?: () => void;
-  readonly onLastSideChatRemoved: () => void;
 }
 
 interface ThreadInspectorPreviewProps {
@@ -57,6 +61,7 @@ interface ThreadInspectorPreviewProps {
 export function ThreadInspectorPreview(props: ThreadInspectorPreviewProps) {
   const navigation = useNavigation();
   const focused = useIsFocused();
+  const settledWidth = useWorkspaceSettledContentWidth();
   const { target } = props;
   const maximizeDevice = (deviceKey: string | null) => {
     props.onOpen({ ...target, deviceKey: deviceKey ?? undefined });
@@ -89,7 +94,7 @@ export function ThreadInspectorPreview(props: ThreadInspectorPreviewProps) {
   if (!focused) return null;
   return (
     <ThreadInspectorNavigationContext value={props.onOpen}>
-      <InspectorContentScope>
+      <InspectorContentScope settledWidth={settledWidth}>
         {target.type === "localPreview" && target.url ? (
           <LocalPreviewScreen
             key={`${target.environmentId}:${target.url}`}
@@ -146,7 +151,7 @@ function SideChatInspector(props: {
   readonly render: (actions?: SideChatInspectorActions, list?: ReactNode) => ReactNode;
 }) {
   const { config, threadId, onOpen } = props;
-  const { parent, onNewSideChat, onLastSideChatRemoved } = config;
+  const { parent, onNewSideChat } = config;
   const sideChats = useSideChats(parent);
   const activeIndex = sideChats.findIndex((thread) => thread.id === threadId);
   const [listThreadId, setListThreadId] = useState<ThreadId | null>(null);
@@ -156,30 +161,6 @@ function SideChatInspector(props: {
   const openSideChat = (next: ThreadId) => {
     onOpen({ type: "thread", environmentId: parent.environmentId, threadId: next });
   };
-
-  const lastActive = useRef<{
-    readonly id: ThreadId;
-    readonly neighbours: ReadonlyArray<ThreadId | undefined>;
-  } | null>(null);
-  const replaceRemovedSideChat = useEffectEvent((next: ThreadId | undefined) => {
-    if (next === undefined) onLastSideChatRemoved();
-    else openSideChat(next);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the inspector when a previously visible side chat disappears from the server's list
-  useEffect(() => {
-    const previous = lastActive.current;
-    lastActive.current =
-      activeIndex < 0
-        ? null
-        : {
-            id: threadId,
-            neighbours: [sideChats[activeIndex + 1]?.id, sideChats[activeIndex - 1]?.id],
-          };
-    if (activeIndex < 0 && previous?.id === threadId) {
-      const next = previous.neighbours.find((id) => sideChats.some((chat) => chat.id === id));
-      replaceRemovedSideChat(next ?? sideChats[0]?.id);
-    }
-  }, [activeIndex, sideChats, threadId]);
 
   if (activeIndex < 0) return props.render();
   return props.render(
@@ -200,6 +181,40 @@ function SideChatInspector(props: {
       />
     ) : undefined,
   );
+}
+
+export function SideChatPreviewRecovery(props: {
+  readonly parent: ScopedThreadRef;
+  readonly threadId: ThreadId;
+  readonly onRemoved: (next: ThreadId | undefined) => void;
+}) {
+  const { parent, threadId } = props;
+  const { inspectorVisible } = useWorkspacePaneState();
+  const sideChats = useSideChats(parent);
+  const activeIndex = sideChats.findIndex((thread) => thread.id === threadId);
+  const lastActive = useRef<{
+    readonly id: ThreadId;
+    readonly neighbours: ReadonlyArray<ThreadId | undefined>;
+  } | null>(null);
+  const replaceRemovedSideChat = useEffectEvent((next: ThreadId | undefined) =>
+    props.onRemoved(inspectorVisible ? next : undefined),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the parent route when a previously visible side chat disappears from the server's list
+  useEffect(() => {
+    const previous = lastActive.current;
+    lastActive.current =
+      activeIndex < 0
+        ? null
+        : {
+            id: threadId,
+            neighbours: [sideChats[activeIndex + 1]?.id, sideChats[activeIndex - 1]?.id],
+          };
+    if (activeIndex < 0 && previous?.id === threadId) {
+      const next = previous.neighbours.find((id) => sideChats.some((chat) => chat.id === id));
+      replaceRemovedSideChat(next ?? sideChats[0]?.id);
+    }
+  }, [activeIndex, sideChats, threadId]);
+  return null;
 }
 
 /** A linked environment's read-only thread in the inspector; Maximize gives it the whole screen. */

@@ -1972,6 +1972,16 @@ export async function undoComposerDraftMerge(
   );
 }
 
+/** Consumes a submitted command without reconciling its draft's newly added context. */
+export function clearComposerDraftPrompt(draftKey: string): void {
+  updateComposerDrafts((current) => {
+    const draft = current[draftKey];
+    if (draft === undefined) return current;
+    const text = draft.context?.records.map(formatComposerContextReference).join(" ") ?? "";
+    return { ...current, [draftKey]: { ...draft, text } };
+  });
+}
+
 export function clearComposerDraftContent(
   draftKey: string,
   options?: {

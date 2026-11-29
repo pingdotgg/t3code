@@ -27,6 +27,7 @@ const reactTests = [
   "src/lib/filePreview.test.ts",
   "src/features/threads/thread-inspector-navigation.test.tsx",
   "src/features/threads/SideChatListView.test.tsx",
+  "src/features/layout/workspace-inspector-pane.test.tsx",
   "src/features/threads/thread-preview-route.test.tsx",
   "src/features/diffs/nativeReviewDiffSurface.test.tsx",
   "src/features/pull-requests/usePullRequestDiff.test.tsx",

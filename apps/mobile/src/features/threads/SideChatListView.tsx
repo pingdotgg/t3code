@@ -1,5 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -7,22 +12,22 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useQuietThreadShell } from "../../state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
-import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { selectedThreadRowColors } from "./thread-list-v2-row-appearance";
+import { isUnusedSideChat } from "./side-chat-deletion";
 import { resolveThreadListV2Status } from "./threadListV2";
 
 export function SideChatListView(props: {
@@ -32,32 +37,35 @@ export function SideChatListView(props: {
   readonly onSelectSideChat: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { confirmDeleteThread } = useThreadListActions();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
 
-  const deleteSideChat = (id: ThreadId) => {
+  const deleteSideChat = async (id: ThreadId) => {
     const ref = scopeThreadRef(props.environmentId, id);
     if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
     // The side-chat index ignores streaming changes. Check the latest shell before deleting.
     const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
     if (thread === null) return;
-    const draft = getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId));
-    if (
-      thread.latestUserMessageAt === null &&
-      draft.text.trim().length === 0 &&
-      draft.attachments.length === 0
-    ) {
-      void runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.delete,
-        {
-          environmentId: ref.environmentId,
-          input: { threadId: ref.threadId, onlyIfUnused: true },
-        },
-        { label: "side chat delete", reportFailure: false },
-      );
-    } else {
+    if (!isUnusedSideChat(ref, thread.latestUserMessageAt)) {
       confirmDeleteThread(thread);
+      return;
+    }
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.delete,
+      {
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, onlyIfUnused: true },
+      },
+      { label: "side chat delete" },
+    );
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        gt("Could not delete thread"),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt("The thread could not be deleted."),
+      );
     }
   };
 

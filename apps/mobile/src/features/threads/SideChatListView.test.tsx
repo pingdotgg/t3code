@@ -2,6 +2,8 @@ import * as React from "react";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Cause } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { AppBarProps } from "../../components/ui/AppBar.types";
@@ -13,7 +15,10 @@ type Draft = { readonly text: string; readonly attachments: ReadonlyArray<object
 const harness = vi.hoisted(() => ({
   sideChats: [] as SideChatFixture[],
   drafts: new Map<string, Draft>(),
-  deleteThread: vi.fn<(request: unknown) => void>(),
+  queued: {} as Record<string, readonly unknown[]>,
+  inspectorVisible: true,
+  deleteThread: vi.fn(),
+  alert: vi.fn(),
   confirmDeleteThread: vi.fn<(thread: SideChatFixture) => void>(),
 }));
 
@@ -69,6 +74,7 @@ vi.mock("../../components/ui/ScreenHeaderButton", () => ({
   }) => <button aria-label={accessibilityLabel} onClick={onPress} />,
 }));
 vi.mock("../../components/ui/SheetHeader", () => ({}));
+vi.mock("../../components/ui/Dialog", () => ({ alert: harness.alert }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
@@ -102,9 +108,18 @@ vi.mock("../../state/session", () => ({
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
+vi.mock("../layout/adaptive-workspace-context", () => ({
+  useWorkspacePaneState: () => ({ inspectorVisible: harness.inspectorVisible }),
+}));
+vi.mock("../../state/thread-outbox", () => ({
+  threadOutboxManager: { queuedMessagesByThreadKeyAtom: "outbox" },
+}));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: (threadId: string) => harness.sideChats.find((thread) => thread.id === threadId) ?? null,
+    get: (atom: string) =>
+      atom === "outbox"
+        ? harness.queued
+        : (harness.sideChats.find((thread) => thread.id === atom) ?? null),
   },
 }));
 vi.mock("../../state/threads", () => ({
@@ -113,7 +128,8 @@ vi.mock("../../state/threads", () => ({
   },
   threadEnvironment: { delete: "delete" },
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
   runAtomCommand: (_registry: unknown, _command: unknown, request: unknown) =>
     harness.deleteThread(request),
 }));
@@ -127,7 +143,8 @@ vi.mock("../home/useThreadListActions", () => ({
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { ThreadInspectorHeader } from "./thread-inspector-header";
-import { ThreadInspectorPreview } from "./thread-inspector-preview";
+import { discardUnusedSideChat } from "./side-chat-deletion";
+import { SideChatPreviewRecovery, ThreadInspectorPreview } from "./thread-inspector-preview";
 
 const environmentId = EnvironmentId.make("env");
 const parentThreadId = ThreadId.make("parent");
@@ -137,6 +154,7 @@ function sideChat(title: string, latestUserMessageAt: string | null = null) {
     id: ThreadId.make(title),
     environmentId,
     title,
+    lineage: { sideChat: true },
     latestUserMessageAt,
     latestRun: null,
     runtime: null,
@@ -148,7 +166,10 @@ function setup(sideChats: SideChatFixture[], active: SideChatFixture) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.sideChats = sideChats;
   harness.drafts.clear();
-  harness.deleteThread.mockClear();
+  harness.queued = {};
+  harness.inspectorVisible = true;
+  harness.deleteThread.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  harness.alert.mockClear();
   harness.confirmDeleteThread.mockClear();
   let target: ThreadInspectorTarget | null = { type: "thread", environmentId, threadId: active.id };
   let parentId = parentThreadId;
@@ -158,30 +179,40 @@ function setup(sideChats: SideChatFixture[], active: SideChatFixture) {
   const render = () => {
     root.render(
       target && (
-        <ThreadInspectorPreview
-          target={target}
-          onClose={() => {}}
-          onOpen={(next) => {
-            target = next;
-            render();
-          }}
-          sideChats={{
-            parent: { environmentId, threadId: parentId },
-            onNewSideChat: () => {
-              creatingSideChat = true;
-            },
-            onLastSideChatRemoved: () => {
-              target = null;
+        <>
+          <SideChatPreviewRecovery
+            key={parentId}
+            parent={{ environmentId, threadId: parentId }}
+            threadId={ThreadId.make(target.threadId)}
+            onRemoved={(next) => {
+              target =
+                next === undefined ? null : { type: "thread", environmentId, threadId: next };
               render();
-            },
-          }}
-          renderThread={({ route, inspectorPresentation, inspectorList }) => (
-            <>
-              <ThreadInspectorHeader title={route.params.threadId} {...inspectorPresentation} />
-              <main>{inspectorList ?? <span>Conversation: {route.params.threadId}</span>}</main>
-            </>
+            }}
+          />
+          {harness.inspectorVisible && (
+            <ThreadInspectorPreview
+              target={target}
+              onClose={() => {}}
+              onOpen={(next) => {
+                target = next;
+                render();
+              }}
+              sideChats={{
+                parent: { environmentId, threadId: parentId },
+                onNewSideChat: () => {
+                  creatingSideChat = true;
+                },
+              }}
+              renderThread={({ route, inspectorPresentation, inspectorList }) => (
+                <>
+                  <ThreadInspectorHeader title={route.params.threadId} {...inspectorPresentation} />
+                  <main>{inspectorList ?? <span>Conversation: {route.params.threadId}</span>}</main>
+                </>
+              )}
+            />
           )}
-        />
+        </>
       ),
     );
   };
@@ -206,6 +237,10 @@ function setup(sideChats: SideChatFixture[], active: SideChatFixture) {
       harness.sideChats = [...harness.sideChats, created];
       target = { type: "thread", environmentId, threadId: created.id };
       creatingSideChat = false;
+      act(render);
+    },
+    setInspectorVisible(visible: boolean) {
+      harness.inspectorVisible = visible;
       act(render);
     },
     deleteFromServer(...removed: SideChatFixture[]) {
@@ -241,6 +276,7 @@ it("toggles the list and returns to the conversation when selecting either row",
   screen.press("Show side chats");
   screen.press("Switch to side chat Second");
   expect(screen.body).toBe("Conversation: Second");
+  expect(harness.deleteThread).not.toHaveBeenCalled();
 });
 
 it("starts a side chat from the list and opens its conversation", () => {
@@ -298,6 +334,40 @@ it("requests guarded deletion for an empty chat and confirms deletion of a used 
   expect(screen.button("Switch to side chat Empty")?.getAttribute("aria-pressed")).toBe("true");
 });
 
+it("does not discard a side chat whose first message is still in the local outbox", () => {
+  const queued = sideChat("Queued");
+  const empty = sideChat("Empty");
+  using screen = setup([queued, empty], queued);
+  harness.queued[scopedThreadKey(environmentId, queued.id)] = [{ text: "First message" }];
+
+  expect(discardUnusedSideChat({ environmentId, threadId: queued.id })).toBe(false);
+  expect(harness.deleteThread).not.toHaveBeenCalled();
+
+  screen.press("Show side chats");
+  screen.press("Delete side chat Queued");
+  expect(harness.confirmDeleteThread).toHaveBeenCalledWith(queued);
+
+  expect(discardUnusedSideChat({ environmentId, threadId: empty.id })).toBe(true);
+  expect(harness.deleteThread).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: { threadId: empty.id, onlyIfUnused: true },
+  });
+});
+
+it("shows a deletion error and keeps the side chat available when explicit deletion fails", async () => {
+  const empty = sideChat("Empty");
+  using screen = setup([empty], empty);
+  harness.deleteThread.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("Connection lost"))),
+  );
+
+  screen.press("Show side chats");
+  await act(async () => screen.press("Delete side chat Empty"));
+
+  expect(harness.alert).toHaveBeenCalledWith("Could not delete thread", "Connection lost");
+  expect(screen.button("Switch to side chat Empty")).toBeDefined();
+});
+
 it("activates the surviving neighbour when the server removes the active side chat", () => {
   const first = sideChat("First");
   const active = sideChat("Active");
@@ -311,5 +381,17 @@ it("activates the surviving neighbour when the server removes the active side ch
   expect(screen.body).toBe("Conversation: First");
 
   screen.deleteFromServer(first);
+  expect(screen.body).toBeUndefined();
+});
+
+it("clears a removed side chat target while the inspector is closed", () => {
+  const active = sideChat("Active");
+  const survivor = sideChat("Survivor");
+  using screen = setup([active, survivor], active);
+
+  screen.setInspectorVisible(false);
+  screen.deleteFromServer(active);
+  screen.setInspectorVisible(true);
+
   expect(screen.body).toBeUndefined();
 });

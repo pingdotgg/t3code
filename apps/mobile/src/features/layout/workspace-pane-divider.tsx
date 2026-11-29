@@ -59,6 +59,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     failOffsetY: [-24, 24],
     onActivate: (event) => {
       "worklet";
+      if (dragWidth?.get() != null) return;
       dragging.set(true);
       if (dragWidth === undefined || renderedWidth === undefined) {
         scheduleOnRN(startNativeResize);
@@ -70,6 +71,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     },
     onUpdate: (event) => {
       "worklet";
+      if (!dragging.get()) return;
       if (dragWidth === undefined || resize === undefined) {
         scheduleOnRN(resizeNative, event.translationX * resizeDirection);
       } else if (dragWidth.get() !== null) {
@@ -81,6 +83,7 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
     },
     onDeactivate: (event) => {
       "worklet";
+      if (!dragging.get()) return;
       dragging.set(false);
       if (dragWidth === undefined) return;
       const width = dragWidth.get();
@@ -107,45 +110,76 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
   const pillStyle = useAnimatedStyle(() => ({
     width: android ? 3 : dragging.get() ? 2 : HAIRLINE_WIDTH,
   }));
-  const activeStyle = useAnimatedStyle(() => ({ opacity: dragging.get() ? 1 : 0 }));
+  const activeStyle = useAnimatedStyle(() => ({
+    opacity: (dragWidth === undefined ? dragging.get() : dragWidth.get() !== null) ? 1 : 0,
+  }));
+  const translationStyle = useAnimatedStyle(() => {
+    const preview = dragWidth?.get() ?? null;
+    const offset = android ? -ANDROID_WORKSPACE_CONTENT_END_GAP / 2 : 0;
+    return {
+      transform: [
+        {
+          translateX:
+            offset +
+            (preview === null || renderedWidth === undefined
+              ? 0
+              : (preview - renderedWidth.get()) * resizeDirection),
+        },
+      ],
+    };
+  });
 
   return (
-    <GestureDetector gesture={resizeGesture}>
-      <View
-        accessible
-        collapsable={false}
-        className={cn(
-          "relative z-[100] items-center justify-center",
-          android ? "-mx-[24px] h-[56px] w-[48px] self-center" : "-mx-[22px] w-[44px] self-stretch",
-        )}
-        style={android ? styles.androidTarget : undefined}
-        accessibilityActions={[
-          { name: "increment", label: gt("Make pane wider") },
-          { name: "decrement", label: gt("Make pane narrower") },
-        ]}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityRole="adjustable"
-        accessibilityValue={{
-          now: Math.round(currentWidth),
-          text: gt("{width} points wide", { width: Math.round(currentWidth) }),
-        }}
-        onAccessibilityAction={handleAccessibilityAction}
-      >
+    <Animated.View
+      pointerEvents="box-none"
+      className={cn(
+        "relative z-[100] items-center justify-center self-stretch",
+        android ? "-mx-[24px] w-[48px]" : "-mx-[22px] w-[44px]",
+      )}
+      style={translationStyle}
+    >
+      {resize !== undefined ? (
         <Animated.View
           pointerEvents="none"
-          className={cn("overflow-hidden", android ? "h-9 rounded-full" : "h-full")}
-          style={pillStyle}
+          className="absolute inset-y-0 bg-primary"
+          style={[styles.guide, activeStyle]}
+        />
+      ) : null}
+      <GestureDetector gesture={resizeGesture}>
+        <View
+          accessible
+          collapsable={false}
+          className={cn("w-full items-center justify-center", android ? "h-[56px]" : "h-full")}
+          accessibilityActions={[
+            { name: "increment", label: gt("Make pane wider") },
+            { name: "decrement", label: gt("Make pane narrower") },
+          ]}
+          accessibilityLabel={props.accessibilityLabel}
+          accessibilityRole="adjustable"
+          accessibilityValue={{
+            now: Math.round(currentWidth),
+            text: gt("{width} points wide", { width: Math.round(currentWidth) }),
+          }}
+          onAccessibilityAction={handleAccessibilityAction}
         >
-          <View className="absolute inset-0 bg-border opacity-80" />
-          <Animated.View className="absolute inset-0 bg-primary" style={activeStyle} />
-        </Animated.View>
-      </View>
-    </GestureDetector>
+          <Animated.View
+            pointerEvents="none"
+            className={cn("overflow-hidden", android ? "h-9 rounded-full" : "h-full")}
+            style={pillStyle}
+          >
+            <View className="absolute inset-0 bg-border opacity-80" />
+            <Animated.View className="absolute inset-0 bg-primary" style={activeStyle} />
+          </Animated.View>
+        </View>
+      </GestureDetector>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  androidTarget: {
-    transform: [{ translateX: -ANDROID_WORKSPACE_CONTENT_END_GAP / 2 }],
+  guide: {
+    left: "50%",
+    width: HAIRLINE_WIDTH,
+    marginLeft: -HAIRLINE_WIDTH / 2,
   },
 });

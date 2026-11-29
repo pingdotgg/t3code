@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -14,13 +15,12 @@ import { WORKSPACE_PANE_SPRING, WORKSPACE_PANE_TIMING } from "./workspace-pane-a
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
+import { WorkspaceSettledContentWidthContext } from "./workspace-content-width";
 
 /** Pass layout props to avoid an import cycle with AdaptiveWorkspaceLayout. */
 export function WorkspaceInspectorPane(props: {
   readonly renderedInspectorWidth: SharedValue<number>;
-  readonly settledInspectorWidth: SharedValue<number>;
   readonly workspaceWidth: number;
-  readonly inspectorDragWidth: SharedValue<number | null>;
   readonly active?: boolean;
   readonly onClose: () => void;
   readonly onClosed?: () => void;
@@ -29,7 +29,8 @@ export function WorkspaceInspectorPane(props: {
   readonly onResizeEnd: (width: number) => void;
 }) {
   const gt = useGT();
-  const { panes, renderedInspectorWidth, settledInspectorWidth, inspectorDragWidth } = props;
+  const { panes, renderedInspectorWidth } = props;
+  const inspectorDragWidth = useSharedValue<number | null>(null);
   const inspectorWidth = panes.auxiliaryPaneWidth;
   const inspectorSupported = props.content !== undefined && inspectorWidth !== null;
   const inspectorVisible =
@@ -53,28 +54,25 @@ export function WorkspaceInspectorPane(props: {
     );
   }, [inspectorProgress, inspectorVisible]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the live width back to the committed layout in one UI worklet
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the layout to the released width and clears the guide in one UI worklet
   useLayoutEffect(() => {
     const geometryChanged = previousWorkspaceWidth.current !== workspaceWidth;
     previousWorkspaceWidth.current = workspaceWidth;
     scheduleOnUI(() => {
       "worklet";
-      settledInspectorWidth.set(
+      renderedInspectorWidth.set(
         geometryChanged || inspectorDragWidth.get() === targetWidth
           ? targetWidth
           : withSpring(targetWidth, WORKSPACE_PANE_SPRING),
       );
       inspectorDragWidth.set(null);
     });
-  }, [inspectorDragWidth, settledInspectorWidth, targetWidth, workspaceWidth]);
+  }, [inspectorDragWidth, renderedInspectorWidth, targetWidth, workspaceWidth]);
 
   const inspectorStyle = useAnimatedStyle(() => ({
     opacity: inspectorProgress.get(),
     transform: [{ translateX: (1 - inspectorProgress.get()) * 24 }],
     width: renderedInspectorWidth.get(),
-  }));
-  const inspectorContentStyle = useAnimatedStyle(() => ({
-    width: inspectorDragWidth.get() ?? inspectorWidth ?? 0,
   }));
 
   return (
@@ -99,9 +97,11 @@ export function WorkspaceInspectorPane(props: {
           pointerEvents={interactive ? "auto" : "none"}
           style={inspectorStyle}
         >
-          <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes content={props.content} onClose={props.onClose} />
-          </Animated.View>
+          <View className="flex-1" style={{ width: inspectorWidth }}>
+            <WorkspaceSettledContentWidthContext value={inspectorWidth}>
+              <InspectorPanes content={props.content} onClose={props.onClose} />
+            </WorkspaceSettledContentWidthContext>
+          </View>
         </Animated.View>
       ) : null}
     </>

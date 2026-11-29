@@ -200,6 +200,7 @@ import {
   archiveCloudComposerDrafts,
   clearComposerDraftContent,
   clearComposerDraftContentState,
+  clearComposerDraftPrompt,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
   ComposerDraftPersistenceError,
@@ -1094,6 +1095,14 @@ describe("mobile composer drafts", () => {
     expect(clearComposerDraftContentState(restored, draftKey)[draftKey]?.context).toBeUndefined();
     setComposerDraftText(draftKey, "Fix next");
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+
+    setComposerDraftText(draftKey, "/side");
+    setComposerDraftContext(draftKey, { version: 1, records: [record] });
+    clearComposerDraftPrompt(draftKey);
+    expect(getComposerDraftSnapshot(draftKey)).toMatchObject({
+      text: reference,
+      context: { version: 1, records: [record] },
+    });
   });
 
   it("keeps each draft's caret when another composer moves its own caret", () => {

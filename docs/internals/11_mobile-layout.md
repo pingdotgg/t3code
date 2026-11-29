@@ -52,9 +52,10 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
 - iPadOS 18–25 runs the JS columns, and the iOS deployment target is 18. Code that looks
   Android-only in the JS column path is still live on those iPads.
 - The JS workspace remembers the page and inspector's share of their combined width. The
-  carousel's sidebar end uses the list pane's own width. Keep the drag on the UI thread so both
-  visible columns follow the same boundary. Save the fraction when the user releases the divider.
-  A physical hinge gap fixes that boundary.
+  carousel's sidebar end uses the list pane's own width. During a JS divider drag, translate the
+  handle and guide on the UI thread and keep the feeds at their committed widths. Commit both
+  pane widths and save the fraction when the user releases the divider. A physical hinge gap
+  fixes that boundary.
 - Android renders `Home` twice: in the sidebar column and as the root of the content stack. The
   sidebar copy is never the focused route, so hooks that gate on focus (such as Back handling)
   must also accept `usePaneRole() === "sidebar"`.

@@ -94,6 +94,7 @@ import {
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
+  clearComposerDraftPrompt,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
   isFreshSessionPending,
@@ -721,8 +722,13 @@ export function useThreadComposerState(input: {
         );
         startingSideChatRef.current = false;
         if (AsyncResult.isSuccess(started) && started.value) {
-          if (getComposerDraftSnapshot(threadKey).text === draft.text) {
-            clearComposerDraftContent(threadKey);
+          const current = getComposerDraftSnapshot(threadKey);
+          if (current.text === draft.text) {
+            if (current.attachments.length > 0 || (current.context?.records.length ?? 0) > 0) {
+              clearComposerDraftPrompt(threadKey);
+            } else {
+              clearComposerDraftContent(threadKey);
+            }
           }
         } else if (AsyncResult.isFailure(started)) {
           const error = squashAtomCommandFailure(started);
