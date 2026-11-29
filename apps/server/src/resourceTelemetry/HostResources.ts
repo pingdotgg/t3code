@@ -109,6 +109,8 @@ export interface PressureSample {
   readonly ioFull: number | null;
   /** One-minute load average per CPU, where PSI is missing. */
   readonly loadPerCpu: number | null;
+  /** Share of CPU time idle since the previous sample. */
+  readonly cpuIdle: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskTotalBytes: number | null;
 }
@@ -125,6 +127,7 @@ export const CALM: PressureLevels = { memory: "none", cpu: "none", io: "none", d
 const RANK = { none: 0, elevated: 1, severe: 2 } as const;
 // A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO = 0.4;
+const SATURATED_CPU_IDLE = 0.1;
 const GiB = 1024 ** 3;
 
 const worst = (levels: ReadonlyArray<HostPressureLevel>): HostPressureLevel =>
@@ -141,6 +144,19 @@ function grade(
     value >= (RANK[previous] >= RANK[level] ? threshold * EXIT_RATIO : threshold);
   if (holds("severe", severe)) return "severe";
   return holds("elevated", elevated) ? "elevated" : "none";
+}
+
+/** Load counts as CPU overload only while the CPUs are nearly all busy, with the same hysteresis. */
+function loadLevel(
+  previous: HostPressureLevel,
+  loadPerCpu: number,
+  idle: number,
+): HostPressureLevel {
+  const level = grade(previous, loadPerCpu, 1.5, 3);
+  const busy = (at: HostPressureLevel) =>
+    idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
+  if (level === "severe" && busy("severe")) return "severe";
+  return level !== "none" && busy("elevated") ? "elevated" : "none";
 }
 
 function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
@@ -181,8 +197,8 @@ export function nextPressureLevels(
   const cpu =
     sample.cpuSome !== null
       ? grade(previous.cpu, sample.cpuSome, 25, 60)
-      : sample.loadPerCpu !== null
-        ? grade(previous.cpu, sample.loadPerCpu, 1.5, 3)
+      : sample.loadPerCpu !== null && sample.cpuIdle !== null
+        ? loadLevel(previous.cpu, sample.loadPerCpu, sample.cpuIdle)
         : previous.cpu;
   const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
   const disk =
@@ -246,6 +262,9 @@ const make = Effect.fn("makeHostResources")(function* () {
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
+  const lastHostCpu = yield* Ref.make<
+    (ReturnType<typeof readCpu> & { readonly at: number }) | null
+  >(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
@@ -318,6 +337,20 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuSome === null && platform !== "win32"
         ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
         : null;
+    // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
+    // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
+    const hostCpu =
+      loadPerCpu === null ? null : { ...readCpu(), at: yield* Clock.currentTimeMillis };
+    const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
+    const cpuIdle =
+      hostCpu !== null &&
+      lastCpu !== null &&
+      hostCpu.at - lastCpu.at <= CPU_SAMPLE_MAX_AGE_MS &&
+      lastCpu.count === hostCpu.count &&
+      hostCpu.total > lastCpu.total &&
+      hostCpu.idle >= lastCpu.idle
+        ? (hostCpu.idle - lastCpu.idle) / (hostCpu.total - lastCpu.total)
+        : null;
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
@@ -327,6 +360,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
       loadPerCpu,
+      cpuIdle,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
     };
@@ -338,7 +372,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         darwinMemoryLevel === null
           ? counts.memory + 1
           : 0,
-      cpu: cpuSome === null && loadPerCpu === null ? counts.cpu + 1 : 0,
+      cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
       io: sample.ioFull === null ? counts.io + 1 : 0,
       disk: disk === null ? counts.disk + 1 : 0,
     }));
