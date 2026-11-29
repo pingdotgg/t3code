@@ -19,7 +19,6 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -78,6 +77,7 @@ import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
+import * as LazyTextGeneration from "../lazyTextGeneration.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -395,10 +395,13 @@ export const CodexDriver: ProviderDriver<
         Effect.ignoreCause({ log: true }),
       ),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-    const textGeneration = yield* makeCodexTextGeneration(
-      effectiveConfig,
-      processEnv,
-      snapshot.getSnapshot,
+    const textGeneration = yield* LazyTextGeneration.make(
+      Effect.gen(function* () {
+        const { makeCodexTextGeneration } = yield* Effect.promise(
+          () => import("../../textGeneration/CodexTextGeneration.ts"),
+        );
+        return yield* makeCodexTextGeneration(effectiveConfig, processEnv, snapshot.getSnapshot);
+      }),
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

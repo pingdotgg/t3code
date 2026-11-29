@@ -10,7 +10,7 @@ import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationLazy from "../textGeneration/lazy.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
@@ -322,7 +322,7 @@ export const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationServi
     Layer.mergeAll(
       layerThreadManagementProvided,
       ProjectStore.layer,
-      TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+      TextGenerationLazy.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
     ),
   ),
 );

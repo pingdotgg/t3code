@@ -19,7 +19,6 @@ import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
-import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -35,6 +34,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
+import * as LazyTextGeneration from "../lazyTextGeneration.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
@@ -249,11 +249,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return yield* create.pipe(Effect.provideContext(services));
       }),
     });
-    const textGeneration = yield* makeClaudeTextGeneration(
-      effectiveConfig,
-      processEnv,
-      modelCatalog,
-      modelRoutes.route,
+    const textGeneration = yield* LazyTextGeneration.make(
+      Effect.gen(function* () {
+        const { makeClaudeTextGeneration } = yield* Effect.promise(
+          () => import("../../textGeneration/ClaudeTextGeneration.ts"),
+        );
+        return yield* makeClaudeTextGeneration(
+          effectiveConfig,
+          processEnv,
+          modelCatalog,
+          modelRoutes.route,
+        );
+      }),
     );
 
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.

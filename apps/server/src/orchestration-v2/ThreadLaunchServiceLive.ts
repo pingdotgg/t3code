@@ -1,4 +1,16 @@
-import { ThreadLaunchWorkspaceStrategy, ThreadLaunchInitialMessage, ThreadLaunchInput, ThreadLaunchPreparationInput, ThreadLaunchResult, ThreadLaunchError, ThreadLaunchBaseRefError, ThreadLaunchBranchExistsError, ThreadLaunchBranchConflictError, ThreadLaunchNotRepositoryError, ThreadLaunchRepositoryUnusableError, ThreadLaunchService } from "./ThreadLaunchService.ts";
+import {
+  type ThreadLaunchWorkspaceStrategy,
+  type ThreadLaunchInitialMessage,
+  type ThreadLaunchInput,
+  type ThreadLaunchPreparationInput,
+  ThreadLaunchError,
+  ThreadLaunchBaseRefError,
+  ThreadLaunchBranchExistsError,
+  ThreadLaunchBranchConflictError,
+  ThreadLaunchNotRepositoryError,
+  ThreadLaunchRepositoryUnusableError,
+  ThreadLaunchService,
+} from "./ThreadLaunchService.ts";
 import {
   CommandId,
   type GitCommandError,
@@ -47,7 +59,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGeneration from "../textGeneration/TextGenerationDefinition.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -55,23 +67,9 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+
 import * as Orchestrator from "./Orchestrator.ts";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
-import { DispatchModeLimit } from "./DispatchModeLimit.ts";
-import {
-  ThreadLaunchBaseRefError,
-  ThreadLaunchBranchConflictError,
-  ThreadLaunchBranchExistsError,
-  ThreadLaunchError,
-  type ThreadLaunchInitialMessage,
-  type ThreadLaunchInput,
-  ThreadLaunchNotRepositoryError,
-  type ThreadLaunchPreparationInput,
-  ThreadLaunchService,
-  type ThreadLaunchWorkspaceStrategy,
-} from "./ThreadLaunchService.ts";
+
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
@@ -85,24 +83,6 @@ type PreparationInput = Pick<
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 

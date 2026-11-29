@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
@@ -21,6 +20,8 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { TextGeneration } from "./TextGenerationDefinition.ts";
+export { TextGeneration } from "./TextGenerationDefinition.ts";
 
 export type {
   BranchNameGenerationInput,
@@ -36,10 +37,6 @@ export type {
   TranscriptionPostProcessingInput,
   TranscriptionPostProcessingResult,
 } from "@t3tools/provider-core/server/textGeneration";
-
-export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
-  "t3/textGeneration/TextGeneration",
-) {}
 
 type TextGenerationOp =
   | "generateCommitMessage"

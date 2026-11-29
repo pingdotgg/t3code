@@ -1,17 +1,16 @@
+import type { ProviderInstallState } from "@t3tools/contracts";
 import {
   AntigravitySettings,
   ClaudeSettings,
   CodexSettings,
   ProviderDriverKind,
   type ProviderInstallCancelInput,
-  type ProviderInstallState,
   type ProviderInstanceId,
   ProviderSetupError,
   type ProviderSetupInput,
 } from "@t3tools/contracts";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +30,8 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { ProviderInstallation } from "./ProviderInstallationDefinition.ts";
+export { ProviderInstallation } from "./ProviderInstallationDefinition.ts";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -41,24 +42,6 @@ const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
 const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
-
-export class ProviderInstallation extends Context.Service<
-  ProviderInstallation,
-  {
-    readonly start: (
-      input: ProviderSetupInput,
-    ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
-    readonly cancel: (
-      input: ProviderInstallCancelInput,
-    ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
-    readonly subscribe: (
-      input: ProviderSetupInput,
-    ) => Stream.Stream<ProviderInstallState, ProviderSetupError>;
-    readonly remove: (
-      input: ProviderSetupInput,
-    ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
-  }
->()("t3/provider/providerInstallation") {}
 
 type InstallationError =
   | AntigravityInstallation.AntigravityInstallationError

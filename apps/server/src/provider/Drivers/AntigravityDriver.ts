@@ -45,15 +45,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as AcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import {
-  isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
-} from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as LazyTextGeneration from "../lazyTextGeneration.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -1120,7 +1117,12 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+      supportsTextGeneration: Effect.promise(
+        () => import("../../textGeneration/AntigravityTextGeneration.ts"),
+      ).pipe(
+        Effect.flatMap(({ isAntigravityTextGenerationAvailable }) =>
+          isAntigravityTextGenerationAvailable(profileDirectory),
+        ),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -1211,16 +1213,23 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
     });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
-    });
+    const textGeneration = yield* LazyTextGeneration.make(
+      Effect.gen(function* () {
+        const { makeAntigravityTextGeneration } = yield* Effect.promise(
+          () => import("../../textGeneration/AntigravityTextGeneration.ts"),
+        );
+        return yield* makeAntigravityTextGeneration({
+          profileDirectory,
+          defaultModel,
+          withProcess: authFlow.withProcess,
+          makeRuntime: (cwd) =>
+            makeRuntime({
+              cwd,
+              mcpServers: [],
+            }),
+        });
+      }),
+    );
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {

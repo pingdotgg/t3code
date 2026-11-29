@@ -37,7 +37,6 @@ import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { engineTag, text } from "./workflowShared.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
-import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
@@ -1075,9 +1074,17 @@ export const layer = Layer.effectContext(
         Effect.map(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
           (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+            engine.layer(definitions).pipe(
+              Layer.provide(
+                Layer.unwrap(
+                  Effect.map(
+                    Effect.promise(() => import("./WorkflowAgentThreads.ts")),
+                    (threads) => threads.layer,
+                  ),
+                ),
+              ),
+              Layer.provide(forge),
+            ),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

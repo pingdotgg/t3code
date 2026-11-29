@@ -1,6 +1,5 @@
 import {
   type ListTextGeneratorModelsInput,
-  type ListTextGeneratorModelsResult,
   type ProviderInstanceId,
   TextGenerationError,
   type TextGeneratorConfig,
@@ -10,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -27,19 +25,8 @@ import {
   TextGeneratorRequestError,
 } from "./textGeneratorDrivers.ts";
 
-/** Text generators configured in settings: model APIs that generate text but cannot run agents. */
-export class TextGenerators extends Context.Service<
-  TextGenerators,
-  {
-    /** The runner for a text generator id, or undefined when the id names no text generator. */
-    readonly runner: (
-      id: ProviderInstanceId,
-    ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
-    readonly listModels: (
-      input: ListTextGeneratorModelsInput,
-    ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
-  }
->()("t3/textGeneration/TextGenerators") {}
+import { TextGenerators } from "./TextGenerationDefinition.ts";
+export { TextGenerators } from "./TextGenerationDefinition.ts";
 
 interface CachedModels {
   readonly config: TextGeneratorConfig;
