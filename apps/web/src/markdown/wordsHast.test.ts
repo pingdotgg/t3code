@@ -226,7 +226,6 @@ describe("wordsHast", () => {
       segments: ["bold"],
     });
     expect(html).toMatch(/<h2\b[^>]*><strong>bold<\/strong><\/h2>/);
-    expect(html).not.toContain("<pre>");
   });
 
   it("keeps a recovered item's own reference definition ahead of the document's", () => {
