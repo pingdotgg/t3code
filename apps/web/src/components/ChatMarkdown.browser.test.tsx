@@ -827,6 +827,28 @@ describe("ChatMarkdown headings", () => {
     expect(clip.scrollTop).toBe(0);
   });
 
+  it("reveals a footnote reference inside a table from its back-link", async () => {
+    setup();
+    const gap = `\n\n${Array.from({ length: 30 }, () => "Filler.").join("\n\n")}\n\n`;
+    await using screen = await render(
+      <div data-testid="scroller" style={{ height: 300, overflowY: "auto" }}>
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text={`${gap}| Claim |\n| --- |\n| Cited[^1] |${gap}[^1]: Source.`}
+        />
+      </div>,
+    );
+    const scroller = screen.getByTestId("scroller").element();
+    scroller.scrollTop = scroller.scrollHeight;
+    const reference = screen.container.querySelector("sup [id]")!;
+
+    await userEvent.click(screen.getByRole("link", { name: /back to reference/i }));
+
+    const offset = reference.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    expect(offset).toBeGreaterThanOrEqual(-1);
+    expect(offset).toBeLessThan(scroller.clientHeight);
+  });
+
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
     setup();
     const rule = "─".repeat(20);

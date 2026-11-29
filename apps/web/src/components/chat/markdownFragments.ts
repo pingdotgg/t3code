@@ -73,14 +73,17 @@ export function handleMarkdownFragmentClick(
 }
 
 // scrollIntoView also scrolls overflow-hidden ancestors, shifting the panel under its header.
+// Like it, scroll every real scroller outward, so a table viewport with no vertical range
+// still lets the chat scroller reveal the target.
 function scrollToTop(target: HTMLElement) {
+  let scrolled = false;
   for (let node = target.parentElement; node; node = node.parentElement) {
     const { overflowY } = getComputedStyle(node);
     if (overflowY !== "auto" && overflowY !== "scroll") continue;
     node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top;
-    return;
+    scrolled = true;
   }
-  document.scrollingElement?.scrollBy(0, target.getBoundingClientRect().top);
+  if (!scrolled) document.scrollingElement?.scrollBy(0, target.getBoundingClientRect().top);
 }
 
 type HeadingHastNode = {
