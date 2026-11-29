@@ -58,6 +58,7 @@ pub mod lit {
     literal!(AssetWorkspaceResolutionError = "AssetWorkspaceResolutionError");
     literal!(AssetWorkspaceRootNormalizationError = "AssetWorkspaceRootNormalizationError");
     literal!(AssistantMessage = "assistant_message");
+    literal!(Async = "async");
     literal!(At = "at");
     literal!(Attachment = "attachment");
     literal!(AttachmentUploadSigningKeyError = "AttachmentUploadSigningKeyError");
@@ -6417,6 +6418,9 @@ pub struct OrchestrationV2TurnItemAssistantMessage {
     pub r#type: lit::AssistantMessage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<OrchestrationV2TurnItemAssistantMessagePhase>,
+    /// The provider sent this mid-turn, apart from the turn's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<lit::Async>,
     pub message_id: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7932,6 +7936,9 @@ pub struct OrchestrationV2TurnItemJsonAssistantMessage {
     pub r#type: lit::AssistantMessage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<OrchestrationV2TurnItemAssistantMessagePhase>,
+    /// The provider sent this mid-turn, apart from the turn's answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<lit::Async>,
     pub message_id: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

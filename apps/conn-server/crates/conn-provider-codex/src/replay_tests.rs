@@ -1614,7 +1614,6 @@ fn a_command_auto_review_denied_is_declined_with_its_reason() {
 
 /// Upstream `0a0389e517`: an async alert without questions stays apart from the final answer.
 #[test]
-#[ignore = "conn-contract's assistant_message has no `delivery` field yet, so decoding drops it"]
 fn an_async_alert_keeps_its_delivery_marker() {
     let mut mapper = Mapper::new(FixedEnv::default());
     turn_with_command(&mut mapper);
