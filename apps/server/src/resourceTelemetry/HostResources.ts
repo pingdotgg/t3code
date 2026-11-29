@@ -183,11 +183,11 @@ export function nextPressureLevels(
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
     sample.darwinMemoryLevel !== null;
+  // No hysteresis: the memory level also follows the agents slice, so it cannot hold this gate open.
   const hostMemoryCounts =
     sample.agentsMemoryFull === null ||
     sample.memoryAvailableShare === null ||
-    sample.memoryAvailableShare <
-      (previous.memory === "none" ? SHORT_MEMORY_SHARE : SHORT_MEMORY_SHARE / EXIT_RATIO);
+    sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
   const memory = memoryRead
     ? worst([
         hostMemoryCounts

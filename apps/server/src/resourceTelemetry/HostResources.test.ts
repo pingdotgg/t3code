@@ -380,12 +380,6 @@ describe("pressure levels", () => {
       expected: {},
     },
     {
-      name: "stalls on a machine whose free memory is recovering but still low",
-      previous: { memory: "severe" },
-      sample: { ...quiet, memoryFull: 5, memoryAvailableShare: 0.2 },
-      expected: { memory: "severe" },
-    },
-    {
       name: "macOS critical memory pressure",
       previous: {},
       sample: { ...unread, darwinMemoryLevel: 4 },
@@ -471,6 +465,19 @@ describe("pressure levels", () => {
     // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
     const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
+  });
+
+  it("stops blaming memory once the agents recover while a job outside T3 keeps stalling", () => {
+    const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
+    let current = HostResources.nextPressureLevels(levels({}), {
+      ...outside,
+      agentsMemoryFull: 25,
+    });
+    expect(current.memory).toBe("severe");
+    for (let sample = 0; sample < 3; sample++) {
+      current = HostResources.nextPressureLevels(current, outside);
+    }
+    expect(current.memory).toBe("none");
   });
 });
 
