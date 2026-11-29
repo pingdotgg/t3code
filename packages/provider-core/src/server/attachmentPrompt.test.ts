@@ -152,6 +152,35 @@ describe("provider attachment prompts", () => {
       }),
   );
 
+  it.effect("keeps captured-window context that exactly fits the provider input limit", () =>
+    Effect.gen(function* () {
+      const snapShot = ChatImageAttachment.make({
+        ...image,
+        name: "capture.png",
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-08-24T11:00:00.000Z",
+          appName: "Editor",
+          windowTitle: "Demo",
+          accessibleText: "Save button",
+        },
+      });
+      const format = (text: string) =>
+        providerMessageTextWithAttachmentPaths({
+          text,
+          attachments: [snapShot],
+          resolveAttachmentPath: () => "/attachments/image.png",
+        });
+      const overhead = (yield* format("x")).length - 1;
+
+      const text = yield* format("x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - overhead));
+
+      assert.strictEqual(text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+      assert.include(text, "Save button");
+      assert.notInclude(text, "context was truncated");
+    }),
+  );
+
   it.effect("keeps captured-window context within the provider input limit", () =>
     Effect.gen(function* () {
       const attachments = Array.from({ length: 8 }, (_, index) =>
