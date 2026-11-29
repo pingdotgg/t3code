@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeZlib from "node:zlib";
 import { assert, expect, it } from "@effect/vitest";
 import {
@@ -278,7 +279,14 @@ it.effect(
         moveDigest({ ...input, assets: [{ path: "file.bin", data: "YQ==" }] }),
         moveDigest(input),
       );
-    }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(Sqlite.layerMemory)))),
+    }).pipe(
+      Effect.provide(
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(Sqlite.layerMemory),
+        ),
+      ),
+    ),
 );
 
 it("preserves child grouping, archives context dependencies, and detaches a moved child from its source parent", () => {

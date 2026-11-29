@@ -220,7 +220,7 @@ export interface AgentSessionThreadMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;
-  readonly sourcePosition: number;
+  readonly sourcePosition?: number;
 }
 
 export interface AgentSessionThread {

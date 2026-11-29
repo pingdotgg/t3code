@@ -98,7 +98,7 @@ const layerTest = makeTestLayer();
 
 const heldAdmissionLayer = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "admission-hold" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
