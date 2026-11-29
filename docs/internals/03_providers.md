@@ -120,6 +120,12 @@ Prove adapter behavior with replay fixtures recorded from the real provider and 
 real orchestrator, adapter, and projections. Hand-written protocol frames guess at wire behavior; use
 unit tests for pure logic and failure paths a real provider cannot trigger on demand.
 
+To verify native Codey tool discovery and resume in Full access, pass a pinned Codey binary to the watch regression. It uses the real MCP transport with a local model and forge fixture; no provider account or GitHub PR is needed.
+
+```sh
+T3_TEST_NATIVE_CODEY=/path/to/codey vp test run apps/server/src/orchestration-v2/runtimeLayer.test.ts -t 'links and watches through the provider MCP catalog'
+```
+
 Traps that have broken multiple adapters:
 
 - **Lazy config advertisement.** Providers often advertise options only after a session opens or a

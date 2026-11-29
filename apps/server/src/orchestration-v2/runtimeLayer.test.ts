@@ -5,6 +5,7 @@ import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchest
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -41,6 +42,7 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -55,6 +57,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -66,6 +71,11 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -218,24 +228,34 @@ const antigravityProviderInstance = {
   },
 } satisfies ProviderInstance;
 
+const codeyInstanceId = ProviderInstanceId.make("codey");
+const codeyDriver = ProviderDriverKind.make("codey");
+const codeyProviderInstance = {
+  ...providerInstance,
+  instanceId: codeyInstanceId,
+  driverKind: codeyDriver,
+  continuationIdentity: { driverKind: codeyDriver, continuationKey: "codey:test" },
+  displayName: "Codey test",
+  orchestrationAdapter: {
+    ...orchestrationAdapter,
+    instanceId: codeyInstanceId,
+    driver: codeyDriver,
+  },
+} satisfies ProviderInstance;
+
+const testProviderInstances = [
+  providerInstance,
+  alternateProviderInstance,
+  claudeProviderInstance,
+  antigravityProviderInstance,
+  codeyProviderInstance,
+];
 const layerTestProviderInstanceRegistry = Layer.merge(
   ModelManifest.layerTest,
   Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
     getInstance: (instanceId) =>
-      Effect.succeed(
-        [
-          providerInstance,
-          alternateProviderInstance,
-          claudeProviderInstance,
-          antigravityProviderInstance,
-        ].find((instance) => instanceId === instance.instanceId),
-      ),
-    listInstances: Effect.succeed([
-      providerInstance,
-      alternateProviderInstance,
-      claudeProviderInstance,
-      antigravityProviderInstance,
-    ]),
+      Effect.succeed(testProviderInstances.find((instance) => instanceId === instance.instanceId)),
+    listInstances: Effect.succeed(testProviderInstances),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.never,
@@ -4994,7 +5014,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // regression: watched #26248 merged and its agent kept saying it was still watching
-  it.effect("wakes once when a watched pull request merges, naming the merge commit", () =>
+  it.effect("links and watches through the provider MCP catalog, then wakes on merge", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-pull-request-watch-merged");
@@ -5014,66 +5034,170 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         projectId,
         title: "Watch merged",
-        modelSelection,
+        modelSelection: { instanceId: codeyInstanceId, model: "fixture/codey" },
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
         worktreePath: null,
       });
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make("pr-watch-merged-start"),
-        threadId,
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 15,
-        watching: true,
-        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+      // The HTTP client stands in for Codey during its active turn; the watch wakes the idle thread.
+      const liveThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (id) =>
+          orchestrator.getThreadShell(id).pipe(
+            Effect.orDie,
+            Effect.map((shell) => shell && { ...shell, activeRunId: RunId.make("codey-active") }),
+          ),
       });
-      const reactor = yield* PullRequestWatchReactor.make.pipe(
-        Effect.provide(
+      const fixture = watchedPullRequestDetail({
+        projectId,
+        number: 15,
+        at: "2026-10-02T12:00:00.000Z",
+      });
+      const detail = yield* Ref.make(fixture);
+      const forge = Layer.mock(PullRequestService.PullRequestService)({
+        addressedProject: () => Effect.undefined,
+        servesProject: () => Effect.succeed(true),
+        summary: () => Ref.get(detail),
+        detail: () => Ref.get(detail),
+        activity: () =>
+          Effect.succeed({
+            comments: [],
+            commentCount: 0,
+            commentsTruncated: false,
+            reviewThreads: [],
+            commits: [],
+          }),
+      });
+      const registry = McpSessionRegistry.layer.pipe(
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:codey-pr-test")),
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      );
+      const server = McpHttpServer.layerMcpTransport(McpHttpServer.layerPullRequestsToolkit).pipe(
+        Layer.provide(
           Layer.mergeAll(
+            forge,
+            ServerSettings.layerTest(),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
+            Layer.mock(GitManager.GitManager)({}),
             NodeServices.layer,
             NodeCrypto.layer,
-            Layer.mock(PullRequestService.PullRequestService)({
-              detail: () =>
-                Effect.succeed({
-                  ...watchedPullRequestDetail({
-                    projectId,
-                    number: 15,
-                    at: "2026-10-02T12:00:00.000Z",
-                  }),
-                  state: "merged" as const,
-                  mergedAt: "2026-10-02T12:00:00.000Z",
-                  mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
-                  mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
-                }),
-              activity: () =>
-                Effect.succeed({
-                  comments: [],
-                  commentCount: 0,
-                  commentsTruncated: false,
-                  reviewThreads: [],
-                  commits: [],
-                }),
-            }),
           ),
         ),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const { config } = yield* registry.issue({ threadId, providerInstanceId: codeyInstanceId });
+        const binary = yield* Config.option(Config.String("T3_TEST_NATIVE_CODEY"));
+        if (Option.isSome(binary)) {
+          const path = yield* Path.Path;
+          const script = yield* path.fromFileUrl(
+            new URL(
+              "../../../../packages/provider-pi/scripts/codey-pr-mcp.integration.ts",
+              import.meta.url,
+            ),
+          );
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const code = yield* spawner.exitCode(
+            ChildProcess.make(process.execPath, [script, binary.value, fixture.url], {
+              env: {
+                PATH: Option.getOrUndefined(yield* Config.option(Config.String("PATH"))),
+                T3_TEST_MCP_ENDPOINT: config.endpoint,
+                T3_TEST_MCP_AUTH: config.authorizationHeader,
+              },
+              extendEnv: false,
+              stderr: "inherit",
+            }),
+          );
+          assert.equal(code, 0, "Native Codey PR MCP smoke failed");
+          return;
+        }
+        const http = yield* HttpClient.HttpClient;
+        const headers = {
+          authorization: config.authorizationHeader,
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        };
+        const send = (id: number, method: string, params: object, sessionId?: string) =>
+          http.post("/mcp", {
+            headers: {
+              ...headers,
+              ...(sessionId === undefined ? {} : { "mcp-session-id": sessionId }),
+            },
+            body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id, method, params }),
+          });
+        const initialized = yield* send(1, "initialize", {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "t3-pi-mcp", version: "1.0.0" },
+        });
+        const session = initialized.headers["mcp-session-id"];
+        assert.isDefined(session);
+        const listed = yield* send(2, "tools/list", {}, session).pipe(
+          Effect.flatMap((response) => response.json),
+        );
+        const names = (
+          listed as { result: { tools: ReadonlyArray<{ name: string }> } }
+        ).result.tools.map(({ name }) => name);
+        assert.includeMembers(names, ["link_pull_request", "watch_pull_request"]);
+        const call = (id: number, name: string) =>
+          send(id, "tools/call", { name, arguments: { url: fixture.url } }, session).pipe(
+            Effect.flatMap((response) => response.json),
+          );
+        assert.nestedPropertyVal(
+          yield* call(3, "link_pull_request"),
+          "result.structuredContent.alreadyLinked",
+          false,
+        );
+        const linked = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+        assert.lengthOf(linked, 1);
+        assert.equal(linked[0]?.url, fixture.url);
+        assert.isUndefined(linked[0]?.watch);
+        assert.nestedPropertyVal(
+          yield* call(4, "watch_pull_request"),
+          "result.structuredContent.watching",
+          true,
+        );
+      }).pipe(
+        Effect.provide(
+          HttpRouter.serve(server, { disableListenLog: true, disableLogger: true }).pipe(
+            Layer.provideMerge(registry),
+            Layer.provide(liveThreads),
+          ),
+        ),
+      );
+      const watched = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+      assert.lengthOf(watched, 1);
+      assert.equal(watched[0]?.url, fixture.url);
+      assert.isDefined(watched[0]?.watch);
+
+      yield* Ref.set(detail, {
+        ...fixture,
+        state: "merged",
+        mergedAt: fixture.updatedAt,
+        mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
+        mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
+      });
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, forge)),
       );
       yield* reactor.sweep;
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
-
       assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
-      const wakes = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.filter(
-        (message) => message.notification != null,
-      );
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const wakes = projection.messages.filter((message) => message.notification != null);
       assert.deepEqual(
         wakes.map((message) => message.notification?.summary),
         ["#15: merged, stopped watching"],
       );
       assert.include(wakes[0]!.text, "merged into main by juliusmarminge as 3b2f958");
-    }),
+      assert.isTrue(projection.runs.some((run) => run.userMessageId === wakes[0]!.id));
+    }).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
   );
 
   it.effect.each([
