@@ -439,7 +439,6 @@ it.live("leaves a hook's link to an empty folder alone", () =>
         .pipe(Effect.flip);
       assert.include(added.detail, "already holds files");
       assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
-      assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
     }),
   ),
 );
