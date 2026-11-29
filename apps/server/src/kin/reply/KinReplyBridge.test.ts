@@ -1,7 +1,6 @@
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   AuthSessionId,
   EnvironmentId,
