@@ -1,4 +1,6 @@
+import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { redirect, useLocation } from "@tanstack/react-router";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -6,7 +8,7 @@ import "~/index.css";
 
 import { act, render } from "../../test/render";
 import { useCommitOnBlur } from "../hooks/useCommitOnBlur";
-import { AppRouteModal } from "./AppRouteModal";
+import { AppRouteModal, AppRouteModalClose } from "./AppRouteModal";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 
 vi.mock("./chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -77,6 +79,42 @@ describe("AppRouteModal", () => {
 
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     await expect.element(openerButton).toHaveFocus();
+  });
+
+  it("returns focus to the opener on imperative close, but not on pointer close", async () => {
+    const opener = <button type="button">Open usage</button>;
+    const actionsRef = createRef<DialogPrimitive.Root.Actions | null>();
+    await using screen = await render(opener, { router: "/" });
+    const openerButton = screen.getByRole("button", { name: "Open usage" });
+    (openerButton.element() as HTMLElement).focus();
+
+    await screen.rerender(
+      <>
+        {opener}
+        <AppRouteModal label="Usage" actionsRef={actionsRef}>
+          <AppRouteModalClose />
+        </AppRouteModal>
+      </>,
+    );
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+    await act(() => actionsRef.current?.close());
+
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
+    await expect.element(openerButton).toHaveFocus();
+
+    await screen.rerender(
+      <>
+        {opener}
+        <AppRouteModal key="pointer" label="Usage" actionsRef={actionsRef}>
+          <AppRouteModalClose />
+        </AppRouteModal>
+      </>,
+    );
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
+    await expect.element(openerButton).not.toHaveFocus();
   });
 
   it("closes a menu the page left open when a shortcut opens it", async () => {
