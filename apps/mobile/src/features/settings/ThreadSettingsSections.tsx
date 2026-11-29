@@ -87,6 +87,13 @@ export function SettingsLabsRouteScreen() {
           setting="fastWorktreeCheckout"
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
+        <MachineBetaSection
+          title={gt`Suggest next prompt`}
+          icon="text.bubble"
+          capability="promptSuggestions"
+          setting="promptSuggestionsEnabled"
+          description={gt`After a Claude or Codex turn, show a predicted next message in the empty composer. Tap the button next to it to fill it in. Each suggestion is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+        />
         <AgentFeedbackSection />
       </ScrollView>
     </SettingsScreen>
@@ -285,7 +292,8 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
-  | "threadGroupsEnabled";
+  | "threadGroupsEnabled"
+  | "promptSuggestionsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -379,7 +387,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability: "peerLinks" | "fastWorktreeCheckout" | "threadGroups";
+  readonly capability: "peerLinks" | "fastWorktreeCheckout" | "threadGroups" | "promptSuggestions";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
