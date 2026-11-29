@@ -74,7 +74,7 @@ const serverLayer = McpHttpServer.layerMcpTransport(
   Layer.provide(Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null })),
   Layer.provide(Layer.mock(FleetBroker.FleetBroker)({})),
   Layer.provide(
-    Layer.mock(HomeService.HomeService)({ available: true, isHome: () => Effect.succeed(false) }),
+    Layer.mock(HomeService.HomeService)({ available: true, homeOf: () => Effect.succeedNone }),
   ),
   Layer.provide(
     Layer.mock(FleetService.FleetService)({
@@ -291,7 +291,7 @@ it.effect("refuses a non-link client that reaches the handler directly", () => {
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null }),
     Layer.mock(FleetBroker.FleetBroker)({}),
-    Layer.mock(HomeService.HomeService)({ available: true, isHome: () => Effect.succeed(false) }),
+    Layer.mock(HomeService.HomeService)({ available: true, homeOf: () => Effect.succeedNone }),
     Layer.mock(FleetService.FleetService)({
       execute: () => Effect.die("must not run"),
     }),

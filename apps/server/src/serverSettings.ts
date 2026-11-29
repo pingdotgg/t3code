@@ -4,6 +4,7 @@ import {
   ProjectId,
   ProjectScript,
   keepUnknownOverrideKeys,
+  migrateLegacyHomeSettings,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
@@ -492,7 +493,9 @@ function decodeSettingsFile(
   const parsed = decodeSettingsFileJsonExit(raw);
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
+    : decodePersistedServerSettingsExit(
+        managed.withDefaults(readMcpServerSnippets(migrateLegacyHomeSettings(parsed.value))),
+      );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause

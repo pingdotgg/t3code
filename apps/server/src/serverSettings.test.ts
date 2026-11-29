@@ -268,6 +268,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("reads a Home saved before groups as the default Home and saves it as homes", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const watch = { environmentId: "hub", threadId: "home-launched:x", reason: "launched" };
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ home: { threadId: "home:on", watchAll: true, watches: [watch] } }),
+      );
+      const expected = [
+        { id: "home", name: "Home", threadId: "home:on", watchAll: true, watches: [watch] },
+      ];
+      assert.deepEqual<unknown>((yield* service.getSettings).homes, expected);
+
+      yield* service.updateSettings({ enableAgentBrowserAccess: true });
+      const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
+      assert.notProperty(persisted, "home");
+      assert.deepEqual(persisted.homes, expected);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("keeps an override key a newer server saved when a project setting is edited", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

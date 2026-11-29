@@ -93,7 +93,6 @@ const setup = (
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
-          homeRoot: Effect.succeed("/home"),
           isInHomeFolder: (candidate) =>
             Effect.succeed(candidate === "/home" || candidate.startsWith("/home/")),
         }),

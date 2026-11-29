@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_HOME_SETTINGS,
+  DEFAULT_HOME_ID,
   EnvironmentId,
   type FleetInvokeInput,
-  type HomeSettings,
+  type Home,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -28,6 +28,13 @@ import { HomeToolkit } from "./toolkits/home/tools.ts";
 const hub = EnvironmentId.make("hub");
 const studio = EnvironmentId.make("studio");
 const callerId = ThreadId.make("caller");
+const callerHome: Home = {
+  id: DEFAULT_HOME_ID,
+  name: "Home",
+  threadId: callerId,
+  watchAll: false,
+  watches: [],
+};
 const target = ThreadId.make("target");
 const result = { requestIds: [] };
 
@@ -68,7 +75,10 @@ const setup = (
       getThreadShell: () =>
         Effect.succeed({ ...liveCaller, ...caller } as unknown as OrchestrationV2ThreadShell),
     }),
-    Layer.mock(HomeService.HomeService)({ available: true, isHome: () => Effect.succeed(isHome) }),
+    Layer.mock(HomeService.HomeService)({
+      available: true,
+      homeOf: () => Effect.succeed(isHome ? Option.some(callerHome) : Option.none()),
+    }),
     Layer.mock(FleetService.FleetService)({
       execute: (input) => {
         local.push(input);
@@ -126,7 +136,7 @@ it.effect("lets Home read but not change anything outside full-access/default mo
 });
 
 it.effect("lets Home watch and unwatch a thread in another environment with links off", () => {
-  let home: HomeSettings = { ...DEFAULT_HOME_SETTINGS, threadId: callerId };
+  let home: Home = callerHome;
   const { layer } = setup(true, {}, { linkedEnvironments: false });
   const dependencies = Layer.mergeAll(
     layer,
@@ -134,7 +144,7 @@ it.effect("lets Home watch and unwatch a thread in another environment with link
     Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null }),
     Layer.mock(HomeService.HomeService)({
       available: true,
-      isHome: () => Effect.succeed(true),
+      homeOf: () => Effect.succeedSome(home),
       updateWatches: (_homeThreadId, update) => Effect.sync(() => (home = update(home))),
     }),
   );

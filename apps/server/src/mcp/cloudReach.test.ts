@@ -92,7 +92,7 @@ const onBox = (
     }),
     Layer.mock(HomeService.HomeService)({
       available: options.desktop === true,
-      isHome: () => Effect.succeed(false),
+      homeOf: () => Effect.succeedNone,
     }),
     Layer.mock(FleetService.FleetService)({}),
     Layer.mock(FleetBroker.FleetBroker)({

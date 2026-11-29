@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_HOME_ID,
   EnvironmentId,
+  HomeId,
   type HomeWatchEvent,
   ProjectId,
   ProviderInstanceId,
@@ -11,6 +13,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -22,6 +25,14 @@ import * as HomeService from "./HomeService.ts";
 const environmentId = EnvironmentId.make("hub");
 const homeProjectId = ProjectId.make("home-project");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+const target = { homeId: DEFAULT_HOME_ID };
+const enableHome = { homeId: DEFAULT_HOME_ID, modelSelection };
+
+const isHome = (threadId: ThreadId) =>
+  HomeService.HomeService.pipe(
+    Effect.flatMap((home) => home.homeOf(threadId)),
+    Effect.map(Option.isSome),
+  );
 
 const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode: "desktop" }) => {
   // Sends to fail before one succeeds, to model a Home that cannot be woken yet.
@@ -31,6 +42,7 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   // Threads with a running turn, to model a Home that is busy when it is replaced.
   const running = new Set<string>();
+  const projects: Array<{ id: string; name: string; instructions: string | undefined }> = [];
   const shell = (threadId: ThreadId) =>
     ({
       id: threadId,
@@ -49,7 +61,10 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
         ServerSettings.layerTest(),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
-          ensureHomeProject: Effect.succeed({ projectId: homeProjectId, workspaceRoot: "/home" }),
+          ensureHomeProject: (home, instructions) => {
+            projects.push({ id: home.id, name: home.name, instructions });
+            return Effect.succeed({ projectId: homeProjectId, workspaceRoot: `/${home.id}` });
+          },
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           launch: (input) => {
@@ -79,7 +94,7 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
       ),
     ),
   );
-  return { layer, launched, sent, dispatched, sendFailures, running };
+  return { layer, launched, sent, dispatched, sendFailures, running, projects };
 };
 
 const event = (threadId: string, kind: HomeWatchEvent["kind"]): HomeWatchEvent => ({
@@ -93,13 +108,13 @@ it.effect("enables one full-access Home thread and grants only that thread", () 
   const { layer, launched } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const first = yield* home.enable({ modelSelection });
-    const second = yield* home.enable({ modelSelection });
+    const first = yield* home.enable(enableHome);
+    const second = yield* home.enable(enableHome);
     expect(second.threadId).toBe(first.threadId);
     expect(launched).toHaveLength(1);
     expect(launched[0]).toMatchObject({ runtimeMode: "full-access", projectId: homeProjectId });
-    expect(yield* home.isHome(first.threadId)).toBe(true);
-    expect(yield* home.isHome(ThreadId.make("other"))).toBe(false);
+    expect(yield* isHome(first.threadId)).toBe(true);
+    expect(yield* isHome(ThreadId.make("other"))).toBe(false);
   }).pipe(Effect.provide(layer));
 });
 
@@ -107,7 +122,7 @@ it.effect("turning Home off revokes its reach at once", () => {
   const { layer } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId } = yield* home.enable({ modelSelection });
+    const { threadId } = yield* home.enable(enableHome);
     yield* home.updateWatches(threadId, (current) =>
       HomeService.addWatch(current, {
         environmentId,
@@ -115,10 +130,12 @@ it.effect("turning Home off revokes its reach at once", () => {
         reason: "requested",
       }),
     );
-    yield* home.disable;
-    expect(yield* home.isHome(threadId)).toBe(false);
+    yield* home.disable(target);
+    expect(yield* isHome(threadId)).toBe(false);
     const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-    expect(settings.home).toEqual({ threadId: null, watchAll: false, watches: [] });
+    expect(settings.homes).toEqual([
+      { id: "home", name: "Home", threadId: null, watchAll: false, watches: [] },
+    ]);
   }).pipe(Effect.provide(layer));
 });
 
@@ -126,7 +143,7 @@ it.effect("wakes Home only for watched threads and ends watches on settle", () =
   const { layer, sent } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId } = yield* home.enable({ modelSelection });
+    const { threadId } = yield* home.enable(enableHome);
     for (const id of ["watched", "ending"]) {
       yield* home.updateWatches(threadId, (current) =>
         HomeService.addWatch(current, {
@@ -158,7 +175,7 @@ it.effect("keeps a watch that ends in a batch until the batch is delivered", () 
   const { layer, sent, sendFailures } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId } = yield* home.enable({ modelSelection });
+    const { threadId } = yield* home.enable(enableHome);
     yield* home.updateWatches(threadId, (current) =>
       HomeService.addWatch(current, {
         environmentId,
@@ -180,8 +197,8 @@ it.effect("a Home thread that a fresh start replaced cannot change watches", () 
   const { layer } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId: old } = yield* home.enable({ modelSelection });
-    yield* home.startFresh;
+    const { threadId: old } = yield* home.enable(enableHome);
+    yield* home.startFresh(target);
     const error = yield* home
       .updateWatches(old, (current) => ({ ...current, watchAll: true }))
       .pipe(Effect.flip);
@@ -193,14 +210,14 @@ it.effect("turning Home off holds the old Home's queue, then stops its run", () 
   const { layer, dispatched, running } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId: idle } = yield* home.enable({ modelSelection });
-    yield* home.disable;
+    const { threadId: idle } = yield* home.enable(enableHome);
+    yield* home.disable(target);
     expect(dispatched).toMatchObject([{ type: "queue.hold", threadId: idle }]);
 
     dispatched.length = 0;
-    const { threadId: busy } = yield* home.enable({ modelSelection });
+    const { threadId: busy } = yield* home.enable(enableHome);
     running.add(busy);
-    yield* home.disable;
+    yield* home.disable(target);
     expect(dispatched).toMatchObject([
       { type: "queue.hold", threadId: busy },
       { type: "run.interrupt", threadId: busy },
@@ -214,7 +231,7 @@ it.effect("watching everything never wakes Home for its own thread", () => {
   const { layer, sent } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const { threadId } = yield* home.enable({ modelSelection });
+    const { threadId } = yield* home.enable(enableHome);
     yield* home.updateWatches(threadId, (current) => ({ ...current, watchAll: true }));
     yield* home.report({ events: [event(threadId, "completed")] });
     expect(sent).toHaveLength(0);
@@ -227,11 +244,11 @@ it.effect("starting fresh moves the grant to a new thread and settles the old on
   const { layer, dispatched } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
-    const first = yield* home.enable({ modelSelection });
-    const fresh = yield* home.startFresh;
+    const first = yield* home.enable(enableHome);
+    const fresh = yield* home.startFresh(target);
     expect(fresh.threadId).not.toBe(first.threadId);
-    expect(yield* home.isHome(first.threadId)).toBe(false);
-    expect(yield* home.isHome(fresh.threadId)).toBe(true);
+    expect(yield* isHome(first.threadId)).toBe(false);
+    expect(yield* isHome(fresh.threadId)).toBe(true);
     expect(dispatched).toMatchObject([
       { type: "queue.hold", threadId: first.threadId },
       { type: "thread.settle", threadId: first.threadId },
@@ -255,9 +272,9 @@ it.effect("runs Home on a web-mode server started with Home enabled", () => {
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
     expect(home.available).toBe(true);
-    const { threadId } = yield* home.enable({ modelSelection });
+    const { threadId } = yield* home.enable(enableHome);
     expect(launched).toHaveLength(1);
-    expect(yield* home.isHome(threadId)).toBe(true);
+    expect(yield* isHome(threadId)).toBe(true);
   }).pipe(Effect.provide(layer));
 });
 
@@ -266,8 +283,154 @@ it.effect("refuses Home on a web-mode server started without it", () => {
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
     expect(home.available).toBe(false);
-    const error = yield* home.enable({ modelSelection }).pipe(Effect.flip);
+    const error = yield* home.enable(enableHome).pipe(Effect.flip);
     expect(error._tag).toBe("HomeUnavailableError");
     expect(launched).toHaveLength(0);
+  }).pipe(Effect.provide(layer));
+});
+
+const group = (name: string, instructions = "") => ({ name, instructions, modelSelection });
+
+it.effect("wakes each Home only for the chats it watches", () => {
+  const { layer, sent } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    const main = yield* home.enable(enableHome);
+    const work = yield* home.create(group("Automations"));
+    yield* home.watch({ homeId: DEFAULT_HOME_ID, environmentId, threadId: ThreadId.make("a") });
+    yield* home.watch({ homeId: work.homeId, environmentId, threadId: ThreadId.make("b") });
+    yield* home.report({ events: [event("a", "completed"), event("b", "failed")] });
+    expect(sent.map((message) => message.threadId)).toEqual([main.threadId, work.threadId]);
+    expect(sent[0]!.text).toContain("threadId a");
+    expect(sent[0]!.text).not.toContain("threadId b");
+    expect(sent[1]!.text).toContain("threadId b");
+    expect(sent[1]!.text).not.toContain("threadId a");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a Home watching everything is never woken by another Home's thread", () => {
+  const { layer, sent } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    const main = yield* home.enable(enableHome);
+    const work = yield* home.create(group("Automations"));
+    yield* home.updateWatches(work.threadId, (current) => ({ ...current, watchAll: true }));
+    yield* home.report({ events: [event(main.threadId, "completed")] });
+    expect(sent).toHaveLength(0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("turning one Home off leaves the other's grant and watches", () => {
+  const { layer } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    const main = yield* home.enable(enableHome);
+    const work = yield* home.create(group("Automations"));
+    yield* home.watch({ homeId: work.homeId, environmentId, threadId: ThreadId.make("b") });
+    yield* home.disable(target);
+    expect(yield* isHome(main.threadId)).toBe(false);
+    expect(yield* isHome(work.threadId)).toBe(true);
+    const after = yield* home.updateWatches(work.threadId, (current) => current);
+    expect(after.watches.map((watch) => watch.threadId)).toEqual(["b"]);
+    yield* home.disable({ homeId: work.homeId });
+    expect(yield* isHome(work.threadId)).toBe(false);
+    const { homes } = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    // A group turned off is kept, so it can be turned on again.
+    expect(homes.map((entry) => [entry.id, entry.threadId])).toEqual([
+      ["home", null],
+      ["automations", null],
+    ]);
+    const again = yield* home.enable({ homeId: work.homeId, modelSelection });
+    expect(yield* isHome(again.threadId)).toBe(true);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("creating groups names each by a unique slug and seeds its instructions", () => {
+  const { layer, projects, launched } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    const first = yield* home.create(group("Harness changes", "Owns the eval harness."));
+    const second = yield* home.create(group("Harness  Changes!"));
+    const named = yield* home.create(group("Home"));
+    expect([first.homeId, second.homeId, named.homeId]).toEqual([
+      "harness-changes",
+      "harness-changes-2",
+      "home-2",
+    ]);
+    expect(projects[0]).toEqual({
+      id: "harness-changes",
+      name: "Harness changes",
+      instructions: "Owns the eval harness.",
+    });
+    expect(launched[0]).toMatchObject({ title: "Harness changes", runtimeMode: "full-access" });
+    expect(yield* isHome(first.threadId)).toBe(true);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("removing a group revokes it and forgets it, and Home itself cannot be removed", () => {
+  const { layer, dispatched } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    yield* home.enable(enableHome);
+    const work = yield* home.create(group("Automations"));
+    yield* home.remove({ homeId: work.homeId });
+    expect(yield* isHome(work.threadId)).toBe(false);
+    expect(dispatched).toMatchObject([{ type: "queue.hold", threadId: work.threadId }]);
+    const { homes } = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    expect(homes.map((entry) => entry.id)).toEqual(["home"]);
+    const error = yield* home.remove(target).pipe(Effect.flip);
+    expect(error.message).toContain("cannot be removed");
+    const missing = yield* home
+      .enable({ homeId: HomeId.make("automations"), modelSelection })
+      .pipe(Effect.flip);
+    expect(missing.message).toContain("no longer exists");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a Home that was on before groups stays on after the settings migrate", () => {
+  const { layer, launched } = makeHome();
+  const homeThreadId = ThreadId.make("home:before");
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    // What an older settings file reads as, once migrated on read.
+    yield* settings.updateSettings({
+      homes: [
+        {
+          id: DEFAULT_HOME_ID,
+          name: "Home",
+          threadId: homeThreadId,
+          watchAll: false,
+          watches: [{ environmentId, threadId: ThreadId.make("w"), reason: "launched" }],
+        },
+      ],
+    });
+    const home = yield* HomeService.HomeService;
+    expect(yield* isHome(homeThreadId)).toBe(true);
+    expect((yield* home.enable(enableHome)).threadId).toBe(homeThreadId);
+    expect(launched).toHaveLength(0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("a thread a group launches is watched by that group alone", () => {
+  const { layer, sent } = makeHome();
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    yield* home.enable(enableHome);
+    const work = yield* home.create(group("Automations"));
+    // What t3_thread_launch does for the calling Home before it launches.
+    yield* home.updateWatches(work.threadId, (current) =>
+      HomeService.addWatch(current, {
+        environmentId,
+        threadId: ThreadId.make("launched"),
+        reason: "launched",
+      }),
+    );
+    const { homes } = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    expect(homes.map((entry) => [entry.id, entry.watches.length])).toEqual([
+      ["home", 0],
+      ["automations", 1],
+    ]);
+    yield* home.report({ events: [event("launched", "completed")] });
+    expect(sent.map((message) => message.threadId)).toEqual([work.threadId]);
   }).pipe(Effect.provide(layer));
 });

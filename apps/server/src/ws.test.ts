@@ -48,6 +48,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
+  type HomeId,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
@@ -246,6 +247,30 @@ it.effect("resends late editors without rolling back updates already sent", () =
       assert.deepEqual(second.config.availableEditors, ["file-manager"]);
       assert.equal(second.config.shellRevealInFileManagerKind, "file-explorer");
       assert.deepEqual(second.config.settings, { enableProviderUpdateChecks: false } as never);
+    }
+  }),
+);
+
+it.effect("resends the config when a new Home's folder appears, and only then", () =>
+  Effect.gen(function* () {
+    const before = { home: "/t3/home" } as Record<HomeId, string>;
+    const after = { ...before, automations: "/t3/homes/automations" } as Record<HomeId, string>;
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({ homeFolders: before }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.make(before, after, after),
+    ).pipe(Stream.runCollect);
+
+    const snapshots = Array.from(events).filter((event) => event.type === "snapshot");
+    assert.equal(snapshots.length, 1);
+    if (snapshots[0]?.type === "snapshot") {
+      assert.deepEqual(snapshots[0].config.homeFolders, after);
     }
   }),
 );
