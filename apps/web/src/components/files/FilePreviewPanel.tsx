@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, CopyIcon, CheckIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -1331,6 +1332,7 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const gt = useGT();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
@@ -1822,7 +1824,7 @@ function FilePreviewPanelContent({
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-caption text-warning-foreground">
           {gt(
             "{count, plural, one {Preview limited to the first 1 MB of a {formatted} byte file.} other {Preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: file.data.byteLength.toLocaleString() },
+            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
           )}
         </div>
       ) : null}
@@ -1991,6 +1993,7 @@ function FilePreviewPanelContent({
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
+                truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ||

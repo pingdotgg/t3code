@@ -4,6 +4,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { SmartphoneIcon } from "lucide-react";
 
 import { useManagedRelayDevices } from "../../cloud/managedRelayState";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -41,6 +42,7 @@ function MobileClientStatusBadge({
 function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   return (
     <ClerkUserProfileRow icon={<SmartphoneIcon className="size-4" />}>
       <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
@@ -60,7 +62,7 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
           </p>
         </div>
         <p className="shrink-0 text-caption text-dim-foreground">
-          {mobileClientUpdatedAtLabel(device.updatedAt, m)}
+          {mobileClientUpdatedAtLabel(device.updatedAt, locale, m)}
         </p>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
