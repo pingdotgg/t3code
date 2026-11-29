@@ -520,6 +520,15 @@ export const layer = Layer.effect(
     const taskLifecycleLocks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
+    let nextTaskGeneration = 0;
+    const liveTaskGenerations = new Map<ScheduledTaskId, number>();
+    const ensureTaskGeneration = (id: ScheduledTaskId): number => {
+      const current = liveTaskGenerations.get(id);
+      if (current !== undefined) return current;
+      const assigned = ++nextTaskGeneration;
+      liveTaskGenerations.set(id, assigned);
+      return assigned;
+    };
     const taskLifecycleLock = Effect.fn("ScheduledTaskService.taskLifecycleLock")(function* (
       id: ScheduledTaskId,
     ) {
@@ -673,6 +682,7 @@ export const layer = Layer.effect(
     const saveTask = (
       task: ScheduledTask,
       requireExisting: boolean,
+      expectedGeneration: number | null,
       /** The schedule this save read, when it left the schedule unchanged. */
       keptSchedule: ScheduledTask["schedule"] | null,
       /** The thread this save unbinds; any other stored thread is kept. */
@@ -682,8 +692,21 @@ export const layer = Layer.effect(
         readonly secret: string | null;
         readonly secretChanged: boolean;
       },
-    ) =>
-      sql<{ task_id: string }>`
+    ) => {
+      const scheduleJson = JSON.stringify(task.schedule);
+      const workspaceStrategyJson = JSON.stringify(task.workspaceStrategy);
+      const modelSelectionJson = JSON.stringify(task.modelSelection);
+      const keptScheduleJson = keptSchedule === null ? null : JSON.stringify(keptSchedule);
+      return withTaskLifecycleLock(
+        task.id,
+        Effect.gen(function* () {
+          if (
+            requireExisting &&
+            (expectedGeneration === null || liveTaskGenerations.get(task.id) !== expectedGeneration)
+          ) {
+            return yield* taskError("Schedule task not found.", { taskId: task.id });
+          }
+          const rows = yield* sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
           task_id,
           title,
@@ -714,12 +737,12 @@ export const layer = Layer.effect(
           ${task.title},
           ${task.prompt},
           ${task.enabled ? 1 : 0},
-          ${JSON.stringify(task.schedule)},
+          ${scheduleJson},
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
-          ${JSON.stringify(task.workspaceStrategy)},
-          ${JSON.stringify(task.modelSelection)},
+          ${workspaceStrategyJson},
+          ${modelSelectionJson},
           ${task.runtimeMode},
           ${task.interactionMode},
           ${task.createdBy},
@@ -765,7 +788,7 @@ export const layer = Layer.effect(
             WHEN ${keptSchedule === null ? 0 : 1} = 1
               AND scheduled_tasks.schedule_json IN (
                 excluded.schedule_json,
-                ${keptSchedule === null ? null : JSON.stringify(keptSchedule)}
+                ${keptScheduleJson}
               )
               AND scheduled_tasks.enabled = excluded.enabled
             THEN scheduled_tasks.next_run_at
@@ -783,15 +806,19 @@ export const layer = Layer.effect(
           END
         RETURNING task_id
       `.pipe(
-        Effect.mapError((cause) =>
-          taskError("Could not save schedule task.", { taskId: task.id, cause }),
-        ),
-        Effect.flatMap((rows) =>
-          rows.length > 0
-            ? Effect.void
-            : taskError("Schedule task not found.", { taskId: task.id }),
-        ),
+            Effect.mapError((cause) =>
+              taskError("Could not save schedule task.", { taskId: task.id, cause }),
+            ),
+          );
+          if (rows.length === 0) {
+            return yield* taskError("Schedule task not found.", { taskId: task.id });
+          }
+          if (!requireExisting && !liveTaskGenerations.has(task.id)) {
+            liveTaskGenerations.set(task.id, ++nextTaskGeneration);
+          }
+        }),
       );
+    };
 
     const deleteRow = (id: ScheduledTaskId) =>
       sql
@@ -1014,7 +1041,13 @@ export const layer = Layer.effect(
       const startedAtIso = iso(startedAt);
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
-        const active = yield* findTask(task.id);
+        const [active, activeGeneration] = yield* withTaskLifecycleLock(
+          task.id,
+          Effect.gen(function* () {
+            const found = yield* findTask(task.id);
+            return [found, found === null ? null : ensureTaskGeneration(task.id)] as const;
+          }),
+        );
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -1175,7 +1208,11 @@ export const layer = Layer.effect(
                 }
 
                 const currentTask = yield* findTask(active.id);
-                if (currentTask === null || currentTask.createdAt !== active.createdAt) {
+                if (
+                  currentTask === null ||
+                  currentTask.createdAt !== active.createdAt ||
+                  liveTaskGenerations.get(active.id) !== activeGeneration
+                ) {
                   return yield* taskError(
                     "Scheduled task was deleted or replaced before dispatch.",
                     { taskId: active.id },
@@ -1600,7 +1637,13 @@ export const layer = Layer.effect(
       // Look up by the *resolved* id so idempotent creates (commandId replays)
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
-      const existingTask = yield* findTask(id);
+      const [existingTask, existingGeneration] = yield* withTaskLifecycleLock(
+        id,
+        Effect.gen(function* () {
+          const found = yield* findTask(id);
+          return [found, found === null ? null : ensureTaskGeneration(id)] as const;
+        }),
+      );
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1734,6 +1777,7 @@ export const layer = Layer.effect(
       yield* saveTask(
         task,
         input.requireExisting === true || existingTask !== null,
+        existingGeneration,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
@@ -1824,7 +1868,16 @@ export const layer = Layer.effect(
       );
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
-      withTaskLifecycleLock(input.id, deleteRow(input.id)).pipe(
+      withTaskLifecycleLock(
+        input.id,
+        deleteRow(input.id).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              liveTaskGenerations.delete(input.id);
+            }),
+          ),
+        ),
+      ).pipe(
         Effect.andThen(forgetWebhookTask(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
@@ -1852,9 +1905,19 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
-        discard: true,
-      });
+      yield* Effect.forEach(
+        removed,
+        ({ task_id }) =>
+          withTaskLifecycleLock(
+            task_id,
+            Effect.sync(() => {
+              liveTaskGenerations.delete(task_id);
+            }),
+          ).pipe(Effect.andThen(forgetWebhookTask(task_id))),
+        {
+          discard: true,
+        },
+      );
       if (removed.length > 0) yield* notifyChanged;
     });
 
