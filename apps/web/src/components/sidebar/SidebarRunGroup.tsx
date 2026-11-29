@@ -258,6 +258,7 @@ export function SidebarRunGroup(props: {
           selected={routeRole === "driver"}
           last={false}
           onNavigate={closeMobileSidebar}
+          onOpenTerminal={() => actions.perform("open-driver-terminal")}
         />
         <RunRoleRowItem
           groupKey={group.key}
@@ -267,6 +268,7 @@ export function SidebarRunGroup(props: {
           selected={routeRole === "supervisor"}
           last
           onNavigate={closeMobileSidebar}
+          onOpenTerminal={() => actions.perform("open-supervisor-terminal")}
         />
       </ul>
       {actions.dialogs}
@@ -282,10 +284,13 @@ function RunRoleRowItem(props: {
   readonly selected: boolean;
   readonly last: boolean;
   readonly onNavigate: () => void;
+  readonly onOpenTerminal: () => void;
 }) {
   const { row, selected } = props;
   const gt = useGT();
   const roleLabel = useRunRoleLabel(row.role);
+  const openTerminalLabel =
+    row.role === "driver" ? gt("Open driver in terminal") : gt("Open supervisor in terminal");
   const activity = useRunActivityText(row.activity, props.checkedInAt);
   const text: ReactNode = (
     <span className="min-w-0 flex-1 truncate text-sm">
@@ -305,7 +310,9 @@ function RunRoleRowItem(props: {
       ROW_CLASS_NAME,
       "flex h-9 items-center gap-2 ps-8 pe-2.5",
       selected ? SELECTED_ROW_CLASS_NAME : "text-sidebar-foreground",
-      row.threadId === null ? "cursor-default" : !selected && "hover:bg-sidebar-row-hover",
+      row.threadId === null && row.attachCommand === null
+        ? "cursor-default"
+        : !selected && "hover:bg-sidebar-row-hover",
     ),
   };
   return (
@@ -317,7 +324,27 @@ function RunRoleRowItem(props: {
         "after:absolute after:top-1/2 after:left-4.5 after:h-px after:w-2 after:bg-sidebar-border",
       )}
     >
-      {row.threadId === null ? (
+      {row.threadId === null && row.attachCommand !== null ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                {...shared}
+                type="button"
+                aria-label={
+                  activity === null
+                    ? openTerminalLabel
+                    : gt("{role}, {activity}", { role: openTerminalLabel, activity })
+                }
+                onClick={props.onOpenTerminal}
+              />
+            }
+          >
+            {text}
+          </TooltipTrigger>
+          <TooltipPopup>{openTerminalLabel}</TooltipPopup>
+        </Tooltip>
+      ) : row.threadId === null ? (
         <Tooltip>
           <TooltipTrigger
             render={

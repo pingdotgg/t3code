@@ -19,7 +19,12 @@ import { decodeVersionedDpJson, type DpJsonRead, locateDp, runDpJson } from "./d
 
 // The catalog version gate covers this reply because dp omits its JSON envelope.
 const decodeInitiativeShow = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ initiative: Schema.String, closed: Schema.Unknown })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      initiative: Schema.Struct({ slug: Schema.String }),
+      closed: Schema.Boolean,
+    }),
+  ),
 );
 
 const PairStatus = Schema.Struct({
@@ -82,10 +87,10 @@ export const makeInitiativeDrop = Effect.gen(function* () {
           }
           if (show.kind !== "ok") return yield* dpReadError(show);
           const initiative = show.value;
-          if (Option.isNone(initiative) || initiative.value.initiative !== slug) {
+          if (Option.isNone(initiative) || initiative.value.initiative.slug !== slug) {
             return yield* new PluginCardError({ reason: "dp-failed" });
           }
-          if (initiative.value.closed !== null) {
+          if (initiative.value.closed) {
             return yield* new PluginCardError({ reason: "initiative-closed" });
           }
 

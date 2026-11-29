@@ -26,9 +26,11 @@ interface Reply {
   readonly code?: number;
 }
 
-const initiative = (closed: unknown, initiativeSlug = slug): Reply => ({
+const initiative = (closed: boolean, initiativeSlug = slug): Reply => ({
   stdout: JSON.stringify({
-    initiative: initiativeSlug,
+    initiative: { slug: initiativeSlug, title: "Release cleanup", repos: null },
+    parts: null,
+    waves: null,
     closed,
   }),
 });
@@ -95,7 +97,7 @@ it.layer(services)("initiative drop", (it) => {
     () =>
       Effect.gen(function* () {
         const invocations: Array<ProcessRunner.ProcessRunInput> = [];
-        const { drop, calls, home } = yield* setup([initiative(null), closed, noPair], {
+        const { drop, calls, home } = yield* setup([initiative(false), closed, noPair], {
           beforeRun: (request) =>
             Effect.sync(() => invocations.push(request)).pipe(
               Effect.andThen(
@@ -123,7 +125,7 @@ it.layer(services)("initiative drop", (it) => {
 
   it.effect.each(["x", "x".repeat(500)])("accepts a reason of length %s", (reason) =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([initiative(null), closed, pairStatus([])]);
+      const { drop, calls } = yield* setup([initiative(false), closed, pairStatus([])]);
       expect(yield* drop({ slug, reason })).toEqual({ slug, droppedAt, pairOpen: false });
       expect(yield* calls).toBe(
         showCall + `initiative\tclose\trelease-cleanup\t--dropped\t${reason}\n` + pairCall,
@@ -137,7 +139,7 @@ it.layer(services)("initiative drop", (it) => {
     { name: "501 characters", reason: "x".repeat(501) },
   ])("refuses a reason of $name before calling dp", ({ reason }) =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([initiative(null), closed, noPair]);
+      const { drop, calls } = yield* setup([initiative(false), closed, noPair]);
       expect(yield* Effect.flip(drop({ slug, reason }))).toMatchObject({
         reason: "message-refused",
       });
@@ -145,14 +147,9 @@ it.layer(services)("initiative drop", (it) => {
     }),
   );
 
-  it.effect.each([
-    { name: "a close record", marker: { reason: "Superseded" } },
-    { name: "false", marker: false },
-    { name: "zero", marker: 0 },
-    { name: "an empty string", marker: "" },
-  ])("refuses an initiative marked closed by $name and releases the claim", ({ marker }) =>
+  it.effect("refuses an initiative dp reports closed and releases the claim", () =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([initiative(marker), initiative(marker)]);
+      const { drop, calls } = yield* setup([initiative(true), initiative(true)]);
       expect(yield* Effect.flip(drop(input))).toMatchObject({ reason: "initiative-closed" });
       expect(yield* Effect.flip(drop(input))).toMatchObject({ reason: "initiative-closed" });
       expect(yield* calls).toBe(showCall + showCall);
@@ -161,12 +158,7 @@ it.layer(services)("initiative drop", (it) => {
 
   it.effect("checks dp again after a successful drop and refuses a later duplicate", () =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([
-        initiative(null),
-        closed,
-        noPair,
-        initiative({ reason: "Superseded" }),
-      ]);
+      const { drop, calls } = yield* setup([initiative(false), closed, noPair, initiative(true)]);
       expect(yield* drop(input)).toEqual({ slug, droppedAt, pairOpen: false });
       expect(yield* Effect.flip(drop(input))).toMatchObject({ reason: "initiative-closed" });
       expect(yield* calls).toBe(showCall + closeCall + pairCall + showCall);
@@ -195,7 +187,7 @@ it.layer(services)("initiative drop", (it) => {
   it.effect("preserves an unsuccessful show's message and skips the write", () =>
     Effect.gen(function* () {
       const { drop, calls } = yield* setup([
-        { stdout: initiative(null).stdout, stderr: "dp: cannot read initiative\n", code: 1 },
+        { stdout: initiative(false).stdout, stderr: "dp: cannot read initiative\n", code: 1 },
       ]);
       expect(yield* Effect.flip(drop(input))).toMatchObject({
         reason: "dp-failed",
@@ -212,23 +204,27 @@ it.layer(services)("initiative drop", (it) => {
     { name: "an array", stdout: "[]" },
     { name: "a primitive", stdout: '"release-cleanup"' },
     {
-      name: "a nested initiative",
-      stdout: '{"initiative":{"slug":"release-cleanup"},"closed":null}',
+      name: "a bare slug in place of the initiative",
+      stdout: '{"initiative":"release-cleanup","closed":false}',
     },
     {
       name: "a missing closed field",
-      stdout: '{"initiative":"release-cleanup"}',
+      stdout: '{"initiative":{"slug":"release-cleanup"}}',
+    },
+    {
+      name: "a closed field that is not a boolean",
+      stdout: '{"initiative":{"slug":"release-cleanup"},"closed":null}',
     },
     {
       name: "a missing slug",
-      stdout: '{"closed":null}',
+      stdout: '{"initiative":{},"closed":false}',
     },
-    { name: "a different slug", stdout: initiative(null, "other").stdout },
-    { name: "an empty slug", stdout: initiative(null, "").stdout },
-    { name: "a numeric slug", stdout: '{"initiative":1,"closed":null}' },
+    { name: "a different slug", stdout: initiative(false, "other").stdout },
+    { name: "an empty slug", stdout: initiative(false, "").stdout },
+    { name: "a numeric slug", stdout: '{"initiative":{"slug":1},"closed":false}' },
   ])("refuses to close after reading $name from initiative show", ({ stdout }) =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([{ stdout }, initiative(null), closed, noPair]);
+      const { drop, calls } = yield* setup([{ stdout }, initiative(false), closed, noPair]);
       expect(yield* Effect.flip(drop(input))).toMatchObject({ reason: "dp-failed" });
       expect(yield* calls).toBe(showCall);
       expect(yield* drop(input)).toEqual({ slug, droppedAt, pairOpen: false });
@@ -239,13 +235,13 @@ it.layer(services)("initiative drop", (it) => {
   it.effect("maps a close exit 2 with not_found to dp-failed and permits a retry", () =>
     Effect.gen(function* () {
       const { drop, calls } = yield* setup([
-        initiative(null),
+        initiative(false),
         {
           stdout: "",
           stderr: "\nERROR_CODE=usage\ndp: initiative disappeared\nERROR_CODE=not_found\n",
           code: 2,
         },
-        initiative(null),
+        initiative(false),
         closed,
         noPair,
       ]);
@@ -263,7 +259,7 @@ it.layer(services)("initiative drop", (it) => {
     Effect.gen(function* () {
       const atCommand = yield* Deferred.make<void>();
       const finishCommand = yield* Deferred.make<void>();
-      const { drop, calls } = yield* setup([initiative(null), closed, noPair], {
+      const { drop, calls } = yield* setup([initiative(false), closed, noPair], {
         beforeRun: ({ args }) =>
           args[1] === verb
             ? Deferred.succeed(atCommand, undefined).pipe(
@@ -289,7 +285,7 @@ it.layer(services)("initiative drop", (it) => {
       const finishPair = yield* Deferred.make<void>();
       const otherSlug = "other";
       const { drop, calls } = yield* setup(
-        [initiative(null), closed, initiative(null, otherSlug), closed, noPair, noPair],
+        [initiative(false), closed, initiative(false, otherSlug), closed, noPair, noPair],
         {
           beforeRun: ({ args }) =>
             args[0] === "pair" && args[2] === slug
@@ -323,7 +319,7 @@ it.layer(services)("initiative drop", (it) => {
   it.effect("releases the claim when the first drop is interrupted before its write", () =>
     Effect.gen(function* () {
       const atFirstClose = yield* Deferred.make<void>();
-      const { drop, calls } = yield* setup([initiative(null), initiative(null), closed, noPair], {
+      const { drop, calls } = yield* setup([initiative(false), initiative(false), closed, noPair], {
         beforeRun: ({ args }) =>
           args[1] === "close"
             ? Deferred.succeed(atFirstClose, undefined).pipe(
@@ -348,7 +344,7 @@ it.layer(services)("initiative drop", (it) => {
   ])("reports pairOpen $pairOpen for a $state pair", ({ state, pairOpen }) =>
     Effect.gen(function* () {
       const { drop, calls } = yield* setup([
-        initiative(null),
+        initiative(false),
         closed,
         pairStatus([{ initiative: slug, state, admission: "closed" }]),
       ]);
@@ -363,7 +359,7 @@ it.layer(services)("initiative drop", (it) => {
   ])("selects the target pair in state $targetState", ({ targetState, otherState, pairOpen }) =>
     Effect.gen(function* () {
       const { drop, calls } = yield* setup([
-        initiative(null),
+        initiative(false),
         closed,
         pairStatus([
           { initiative: "other", state: otherState },
@@ -398,7 +394,7 @@ it.layer(services)("initiative drop", (it) => {
     { name: "an unrelated record", reply: pairStatus([{ initiative: "other", state: "closed" }]) },
   ])("warns when the post-close pair read returns $name", ({ reply }) =>
     Effect.gen(function* () {
-      const { drop, calls } = yield* setup([initiative(null), closed, reply]);
+      const { drop, calls } = yield* setup([initiative(false), closed, reply]);
       expect(yield* drop(input)).toEqual({ slug, droppedAt, pairOpen: true });
       expect(yield* calls).toBe(showCall + closeCall + pairCall);
     }),

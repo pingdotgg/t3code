@@ -8,6 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  abandonPairCommand,
   dropOutcome,
   dropReasonInput,
   initiativeDropAvailability,
@@ -33,7 +34,16 @@ describe("dropOutcome", () => {
     AsyncResult.fail(new PluginCardError({ reason }));
 
   it.each([
-    ["success", AsyncResult.success({ slug: "alpha" }), { kind: "dropped" }],
+    [
+      "success with the pair closed",
+      AsyncResult.success({ pairOpen: false }),
+      { kind: "dropped", pairOpen: false },
+    ],
+    [
+      "success with the pair still open",
+      AsyncResult.success({ pairOpen: true }),
+      { kind: "dropped", pairOpen: true },
+    ],
     ["initiative-closed", failed("initiative-closed"), { kind: "already-closed" }],
     ["dp-failed", failed("dp-failed"), { kind: "failed", message: "Couldn't record your answer." }],
     [
@@ -55,6 +65,19 @@ describe("dropOutcome", () => {
       expect(dropOutcome(result)).toStrictEqual(expected);
     },
   );
+});
+
+describe("abandonPairCommand", () => {
+  it.each([
+    ["superseded", "dp pair close feedback-nov23 --abandon --reason=superseded"],
+    [
+      "parts shipped in !373; it's done",
+      `dp pair close feedback-nov23 --abandon --reason='parts shipped in !373; it'\\''s done'`,
+    ],
+    ["$(rm -rf ~)", "dp pair close feedback-nov23 --abandon --reason='$(rm -rf ~)'"],
+  ])("quotes the reason %j as one shell word", (reason, expected) => {
+    expect(abandonPairCommand("feedback-nov23", reason)).toBe(expected);
+  });
 });
 
 describe("initiativeDropAvailability", () => {

@@ -23,18 +23,29 @@ export function dropReasonInput(raw: string): {
 }
 
 export type DropOutcome =
-  | { readonly kind: "dropped" }
+  | { readonly kind: "dropped"; readonly pairOpen: boolean }
   | { readonly kind: "already-closed" }
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "unknown" };
 
-export function dropOutcome(result: AtomCommandResult<unknown, unknown>): DropOutcome {
-  if (result._tag === "Success") return { kind: "dropped" };
+export function dropOutcome(
+  result: AtomCommandResult<{ readonly pairOpen: boolean }, unknown>,
+): DropOutcome {
+  if (result._tag === "Success") return { kind: "dropped", pairOpen: result.value.pairOpen };
   if (isAtomCommandInterrupted(result)) return { kind: "unknown" };
   const error = squashAtomCommandFailure(result);
   if (!isPluginCardError(error)) return { kind: "unknown" };
   if (error.reason === "initiative-closed") return { kind: "already-closed" };
   return { kind: "failed", message: error.message };
+}
+
+const SHELL_SAFE = /^[\w@%+=:,./-]+$/;
+const shellQuote = (value: string) =>
+  SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** dp lets only a person at a terminal abandon an unfinished pair, so RuCode can't run this itself. */
+export function abandonPairCommand(slug: string, reason: string): string {
+  return `dp pair close ${shellQuote(slug)} --abandon --reason=${shellQuote(reason)}`;
 }
 
 /** @public */
