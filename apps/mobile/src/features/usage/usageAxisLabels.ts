@@ -16,9 +16,14 @@ export function usageAxisDayLabel(day: string, locale: string): string {
   }).format(Date.UTC(year, month - 1, dayOfMonth));
 }
 
-/** Hour in the UI language, with the zone name on a repeated fall-back hour like the shared one. */
-export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?: string): string {
-  if (locale === DEFAULT_LOCALE) return formatHourShort(hourStart, timeZone);
+/** Hour in the UI language on the phone's clock, with the zone name on a repeated fall-back hour. */
+export function usageAxisHourLabel(
+  hourStart: string,
+  locale: string,
+  is24Hour: boolean,
+  timeZone?: string,
+): string {
+  if (locale === DEFAULT_LOCALE) return formatHourShort(hourStart, timeZone, !is24Hour);
   const instant = new Date(hourStart);
   if (Number.isNaN(instant.getTime())) return hourStart;
   const zone = timeZone === undefined ? {} : { timeZone };
@@ -37,6 +42,7 @@ export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?:
   return new Intl.DateTimeFormat(locale, {
     ...zone,
     hour: "numeric",
+    hourCycle: is24Hour ? "h23" : "h12",
     ...(isRepeatedHour ? { timeZoneName: "short" as const } : {}),
   }).format(instant);
 }

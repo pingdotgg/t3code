@@ -58,6 +58,7 @@ import { ProviderInstanceIcon, providerInstanceNameLabel } from "../../component
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
@@ -1094,11 +1095,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
+  const is24Hour = useSystemUses24HourClock();
   const snoozePresets = resolveThreadListV2SnoozePresets(
     {
       secondary: swipeActions.secondary,
       now: props.snoozePresetMinute || snoozeGateNow,
       presets: props.snoozePresets,
+      is24Hour,
     },
     m,
   );

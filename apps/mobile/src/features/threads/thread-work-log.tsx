@@ -72,6 +72,7 @@ import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
@@ -895,6 +896,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const is24Hour = useSystemUses24HourClock();
   const openLinkedThread = useOpenLinkedThread();
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
@@ -930,6 +932,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           day: "numeric",
           hour: "numeric",
           minute: "2-digit",
+          hourCycle: is24Hour ? "h23" : "h12",
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
@@ -982,6 +985,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 day: "numeric",
                 hour: "numeric",
                 minute: "2-digit",
+                hourCycle: is24Hour ? "h23" : "h12",
               })}
             </Text>
           </View>

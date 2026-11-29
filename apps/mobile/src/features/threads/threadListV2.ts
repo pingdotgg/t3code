@@ -75,11 +75,21 @@ export function resolveThreadListV2SnoozePresets(
     readonly secondary: "snooze" | null;
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly is24Hour: boolean;
   },
   resolve: MessageResolver = m,
 ): ReadonlyArray<SnoozePreset> {
+  const hourCycle = input.is24Hour ? "h23" : "h12";
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
+    ? resolveSnoozePresets(
+        new Date(input.now),
+        {
+          ...presetOptions(input.presets),
+          formatTime: (date) =>
+            date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hourCycle }),
+        },
+        resolve,
+      )
     : [];
 }
 

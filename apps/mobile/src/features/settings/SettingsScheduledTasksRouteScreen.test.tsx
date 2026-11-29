@@ -44,6 +44,7 @@ vi.mock("@expo/ui/community/datetime-picker", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../lib/systemClock", () => ({ useSystemUses24HourClock: () => false }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
