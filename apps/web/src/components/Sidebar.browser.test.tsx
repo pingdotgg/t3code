@@ -851,10 +851,28 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      // A wrapping title reserves both lines, so every card is as tall as its hint says.
+      // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
+      heights: [82, 102, 82, 82, 82],
+      reserved: [82, 82, 82, 82, 82],
+    },
+    {
+      // Same height reserves the second line on every card.
+      name: "title wrapping, same height",
+      layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
       heights: [102, 102, 102, 102, 102],
+    },
+    {
+      // On the top line hover controls narrow the title, so it reserves both lines to not jump.
+      name: "title wrapping on the top line",
+      layout: {
+        top: ["projectIcon", "title:wrap", "time"],
+        middle: [],
+        bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
+        hidden: ["projectName"],
+      },
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // With the time hidden, a status still shows, at the end of the top line.
@@ -1062,8 +1080,10 @@ describe("sidebar thread card layout", () => {
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
       const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
-      expect(Math.round(item.getBoundingClientRect().height), state).toBe(reserved + 4);
-      expect(reserved + 4, state).toBe(heights[index]);
+      expect(Math.round(item.getBoundingClientRect().height), state).toBe(heights[index]);
+      expect(reserved + 4, `${state} reserved`).toBe(
+        ("reserved" in row ? row.reserved : heights)[index],
+      );
       expect(overflowingParts(card), state).toEqual([]);
       if ("top" in layout && layout.top.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
