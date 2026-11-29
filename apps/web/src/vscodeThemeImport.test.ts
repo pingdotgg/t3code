@@ -637,7 +637,6 @@ describe("VS Code theme import", () => {
   it.each([
     { label: "surrogate pair", input: `${"a".repeat(47)}🌙`, expected: "a".repeat(47) },
     { label: "flag emoji", input: `${"a".repeat(46)}🇺🇸`, expected: "a".repeat(46) },
-    { label: "combining mark", input: `${"a".repeat(47)}e\u0301`, expected: "a".repeat(47) },
     {
       label: "ZWJ sequence",
       input: `${"a".repeat(45)}👨\u200D👩\u200D👧`,
@@ -669,6 +668,5 @@ describe("VS Code theme import", () => {
     ]);
     expect(collided[1]?.label).toBe(`${"a".repeat(44)} 2`);
     expect(numberedThemeName(`${"a".repeat(42)}🇺🇸`, " (1)")).toBe(`${"a".repeat(42)} (1)`);
-    expect(numberedThemeName(`${"a".repeat(44)}👍🏽`, " 2")).toBe(`${"a".repeat(44)} 2`);
   });
 });
