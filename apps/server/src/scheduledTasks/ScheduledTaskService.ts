@@ -517,6 +517,25 @@ export const layer = Layer.effect(
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
+    const taskLifecycleLocks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
+      new Map(),
+    );
+    const taskLifecycleLock = Effect.fn("ScheduledTaskService.taskLifecycleLock")(function* (
+      id: ScheduledTaskId,
+    ) {
+      const existing = (yield* Ref.get(taskLifecycleLocks)).get(id);
+      if (existing !== undefined) return existing;
+      const created = yield* Semaphore.make(1);
+      return yield* Ref.modify(taskLifecycleLocks, (locks) => {
+        const raced = locks.get(id);
+        return raced === undefined ? [created, new Map(locks).set(id, created)] : [raced, locks];
+      });
+    });
+    const withTaskLifecycleLock = <A, E, R>(
+      id: ScheduledTaskId,
+      effect: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E, R> =>
+      taskLifecycleLock(id).pipe(Effect.flatMap((lock) => lock.withPermits(1)(effect)));
     // Include creation time so late deliveries cannot decrement a recreated task's count.
     const webhookQueued = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const webhookRateWindows = yield* Ref.make<ReadonlyMap<ScheduledTaskId, RateWindow>>(new Map());
@@ -715,7 +734,10 @@ export const layer = Layer.effect(
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
-           OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
+           OR EXISTS (
+             SELECT 1 FROM scheduled_tasks
+             WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+           )
         ON CONFLICT (task_id)
         DO UPDATE SET
           title = excluded.title,
@@ -1134,26 +1156,35 @@ export const layer = Layer.effect(
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result = yield* Effect.exit(
           Effect.gen(function* () {
-            let dispatchPrompt = prompt;
-            for (const hook of hooks) {
-              if (hook.prepareDispatch === undefined) continue;
-              const prepared = yield* hook.prepareDispatch({
-                task: active,
-                trigger,
-                prompt: dispatchPrompt,
-                targetThreadId: candidateThreadId,
-                projectId: active.projectId,
-              });
-              if (prepared !== undefined && prepared.prompt !== undefined) {
-                dispatchPrompt = prepared.prompt;
-              }
-            }
+            const dispatchPrompt = yield* withTaskLifecycleLock(
+              active.id,
+              Effect.gen(function* () {
+                let nextPrompt = prompt;
+                for (const hook of hooks) {
+                  if (hook.prepareDispatch === undefined) continue;
+                  const prepared = yield* hook.prepareDispatch({
+                    task: active,
+                    trigger,
+                    prompt: nextPrompt,
+                    targetThreadId: candidateThreadId,
+                    projectId: active.projectId,
+                  });
+                  if (prepared !== undefined && prepared.prompt !== undefined) {
+                    nextPrompt = prepared.prompt;
+                  }
+                }
 
-            if ((yield* findTask(active.id)) === null) {
-              return yield* taskError("Scheduled task was deleted before dispatch.", {
-                taskId: active.id,
-              });
-            }
+                const currentTask = yield* findTask(active.id);
+                if (currentTask === null || currentTask.createdAt !== active.createdAt) {
+                  return yield* taskError(
+                    "Scheduled task was deleted or replaced before dispatch.",
+                    { taskId: active.id },
+                  );
+                }
+
+                return nextPrompt;
+              }),
+            );
 
             if (active.threadId === null) {
               return yield* threadLaunch
@@ -1793,7 +1824,7 @@ export const layer = Layer.effect(
       );
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
-      deleteRow(input.id).pipe(
+      withTaskLifecycleLock(input.id, deleteRow(input.id)).pipe(
         Effect.andThen(forgetWebhookTask(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
