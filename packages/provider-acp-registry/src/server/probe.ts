@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -531,6 +532,15 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
+    const commandsRef = yield* Ref.make<AcpRegistryAvailableCommands>(
+      emptyAcpRegistryAvailableCommands(),
+    );
+    const commandsAdvertised = yield* Deferred.make<void>();
+    const configOptionsRef = yield* Ref.make<
+      ReadonlyArray<EffectAcpSchema.SessionConfigOption> | undefined
+    >(undefined);
+    const modelsAdvertised = yield* Deferred.make<void>();
+
     const openSession = Effect.gen(function* () {
       const spawn = yield* isolateDeepSeekProbeHistory(
         input.settings.commandPath,
@@ -583,14 +593,6 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
-      const commandsRef = yield* Ref.make<AcpRegistryAvailableCommands>(
-        emptyAcpRegistryAvailableCommands(),
-      );
-      const commandsAdvertised = yield* Deferred.make<void>();
-      const configOptionsRef = yield* Ref.make<
-        ReadonlyArray<EffectAcpSchema.SessionConfigOption> | undefined
-      >(undefined);
-      const modelsAdvertised = yield* Deferred.make<void>();
       yield* runtime.handleElicitation((request) =>
         Effect.gen(function* () {
           if (
@@ -623,10 +625,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
+          const commands = normalizeAcpRegistryCommands(update.availableCommands);
+          return Ref.set(commandsRef, commands).pipe(
             // Agents can publish an empty list while their commands are still loading.
             Effect.andThen(
-              update.availableCommands.length > 0
+              commands.slashCommands.length > 0 || commands.skills.length > 0
                 ? Deferred.succeed(commandsAdvertised, undefined).pipe(Effect.asVoid)
                 : Effect.void,
             ),
@@ -660,39 +663,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           .deleteSession(started.sessionId)
           .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
       );
-      const hasInitialModels = acpRegistryAdvertisesModelCatalog(
-        started.sessionSetupResult.configOptions,
-        started.sessionSetupResult.models,
-      );
-
-      yield* Effect.all(
-        [
-          hasInitialModels
-            ? Effect.void
-            : Deferred.await(modelsAdvertised).pipe(
-                Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
-              ),
-          Deferred.await(commandsAdvertised).pipe(
-            Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
-
-      // config_option_update replaces the full option set, so an empty notice is authoritative.
-      const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
-        (yield* Ref.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions),
-        (yield* runtime.getModeState) ?? parseSessionModeState(started.sessionSetupResult),
-        started.sessionSetupResult.models,
-      );
-
-      return {
-        resolved,
-        started,
-        commands: yield* Ref.get(commandsRef),
-        liveConfiguration,
-        runtime,
-      };
+      return { started, runtime };
     }).pipe(
       Effect.timeoutOrElse({
         duration: probeTimeoutMs,
@@ -706,27 +677,59 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       }),
     );
     return yield* Effect.gen(function* () {
-      const session = yield* openSession;
+      const setupStartedAt = yield* Clock.monotonicTimeNanos;
+      const { started, runtime } = yield* openSession;
+      const hasInitialModels = acpRegistryAdvertisesModelCatalog(
+        started.sessionSetupResult.configOptions,
+        started.sessionSetupResult.models,
+      );
+
+      const elapsedMs = Duration.toMillis(
+        Duration.nanos((yield* Clock.monotonicTimeNanos) - setupStartedAt),
+      );
+      // Metadata is optional even when setup used nearly all of the probe budget.
+      yield* Effect.all(
+        [
+          hasInitialModels
+            ? Effect.void
+            : Deferred.await(modelsAdvertised).pipe(
+                Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
+              ),
+          Deferred.await(commandsAdvertised).pipe(
+            Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.timeoutOption(Math.max(0, probeTimeoutMs - elapsedMs)));
+
+      // config_option_update replaces the full option set, so an empty notice is authoritative.
+      const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
+        (yield* Ref.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions),
+        (yield* runtime.getModeState) ?? parseSessionModeState(started.sessionSetupResult),
+        started.sessionSetupResult.models,
+      );
+
+      const commands = yield* Ref.get(commandsRef);
       const result: AcpRegistryConfigurationProbeResult = {
         probe: acpRegistryProbeResult(
           input.instanceId,
-          session.started,
-          session.resolved.agent?.icon ?? null,
+          started,
+          resolved.agent?.icon ?? null,
           {
-            command: session.resolved.spawn.command,
-            args: session.resolved.spawn.args,
+            command: resolved.spawn.command,
+            args: resolved.spawn.args,
           },
-          session.liveConfiguration,
+          liveConfiguration,
         ),
-        slashCommands: session.commands.slashCommands,
-        skills: session.commands.skills,
-        modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
+        slashCommands: commands.slashCommands,
+        skills: commands.skills,
+        modelsFromModelSelect: liveConfiguration.modelsFromModelSelect === true,
       };
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
         yield* discoverAcpRegistryModelOptions(
-          session.runtime,
-          session.liveConfiguration.currentModelId,
+          runtime,
+          liveConfiguration.currentModelId,
           result,
           input.modelDiscovery,
         );
