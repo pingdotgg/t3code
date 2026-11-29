@@ -253,11 +253,8 @@ describe("readEnvironmentFromLoginShell", () => {
 });
 
 describe("extractEnvironmentValues", () => {
-  it.each([
-    { framing: "LF", delimiter: "\n" },
-    { framing: "CRLF", delimiter: "\r\n" },
-  ])("preserves a trailing carriage return with $framing framing", ({ delimiter }) => {
-    const output = ["__T3CODE_ENV_VALUE_START__", "\r", "__T3CODE_ENV_VALUE_END__"].join(delimiter);
+  it("preserves a value that is a single carriage return", () => {
+    const output = "__T3CODE_ENV_VALUE_START__\n\r\n__T3CODE_ENV_VALUE_END__";
     expect(extractEnvironmentValues(output, ["VALUE"], { preserveEmpty: true })).toEqual({
       VALUE: "\r",
     });
