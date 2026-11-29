@@ -557,7 +557,7 @@ it.effect.each(["admission", "promotion"] as const)(
       assert.deepStrictEqual(yield* readWake, [{ status: "running", aborted: 0, audience }]);
       assert.isTrue(identity.isLeadThread(threadId));
 
-      const failure = "A message sent just before someone joined went unanswered. Send it again.";
+      const failure = "What was sent just before someone joined went unanswered. Send it again.";
       yield* sql.withTransaction(
         Effect.gen(function* () {
           if (road === "admission") {

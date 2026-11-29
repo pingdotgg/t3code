@@ -276,8 +276,8 @@ const make = Effect.gen(function* () {
 
   /**
    * In the join's transaction (`onPersonJoined`): no turn that may hold the owner's context, or
-   * read the chat before it was shared, continues once someone else can read it. What was asked
-   * there before stays the owner's: unanswered, it expires and the chat hears once who didn't.
+   * read the chat before it was shared, continues once someone else can read it. Unanswered asks
+   * below the new reader's history floor expire and the chat gets one plain line.
    */
   const shareWith = Effect.fn("KinGroups.shareWith")(function* (
     chat: Pick<KinChat, "orgId" | "chatId">,

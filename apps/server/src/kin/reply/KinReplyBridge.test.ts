@@ -1,6 +1,7 @@
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vitest";
 import {
   AuthSessionId,
   EnvironmentId,
@@ -2272,26 +2273,34 @@ it.effect.each([
     access: "member",
     before: "a join already",
     then: "completed",
-    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
+    expected: ["system:What was sent just before someone joined went unanswered. Send it again."],
   },
   {
     access: "member",
     before: "a join already",
     then: "failed",
-    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
+    expected: ["system:What was sent just before someone joined went unanswered. Send it again."],
+  },
+  {
+    access: "member",
+    before: "a join during refusal",
+    then: "completed",
+    expected: [
+      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+    ],
   },
   // The join through Add says it, and the turn it aborted says nothing more.
   {
     access: "member",
     before: "a join through Add",
     then: "completed",
-    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
+    expected: ["system:What was sent just before someone joined went unanswered. Send it again."],
   },
   {
     access: "member",
     before: "a join through Add",
     then: "timed_out",
-    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
+    expected: ["system:What was sent just before someone joined went unanswered. Send it again."],
   },
 ] as const)(
   "an owner-only reply posts where everyone reading is owner-level, never silently held ($access, $before, $then)",
@@ -2304,19 +2313,30 @@ it.effect.each([
         });
       yield* sql`UPDATE kin_people SET access = ${access} WHERE person_id = 'mate'`;
       yield* sql`UPDATE kin_wakeups SET audience = 'owner_only' WHERE wakeup_id = ${wakeupId}`;
-      if (before === "a tool call")
+      if (before === "a tool call" || before === "a join during refusal")
         yield* sql`INSERT INTO kin_lead_tool_calls (org_id, wakeup_id, call_key, request_hash) VALUES (${owner.orgId}, ${wakeupId}, 'item:task-1', 'fixture-hash')`;
       if (before === "a join already")
         yield* sql`UPDATE kin_events SET json = json_set(json, '$._audienceMoved', 1) WHERE wakeup_id = ${wakeupId}`;
-      if (before === "a join through Add") {
+      const join = Effect.gen(function* () {
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at) VALUES ('pat', ${owner.orgId}, 'pat', 'Pat', '1970-01-01T00:00:00.000Z')`;
         yield* Context.get(services, KinGroups).addMember([owner], {
           chatId,
           principal: { _tag: "person", personId: KinPersonId.make("pat") },
         });
-      }
+      }).pipe(Effect.orDie);
       fake.items = [text("a", 1, "Draft INV-2 is ready: ₹40,000 + GST.", runId)];
-      yield* complete;
+      if (before === "a join during refusal") {
+        const didVisibleWork = KinEventQueue.didVisibleWork;
+        // The bridge has read the abort mark and has not yet opened the notice transaction.
+        using _join = vi
+          .spyOn(KinEventQueue, "didVisibleWork")
+          .mockImplementationOnce((wake) => didVisibleWork(wake).pipe(Effect.tap(() => join)));
+        yield* complete;
+        assert.isTrue(_join.mock.calls.length > 0);
+      } else {
+        if (before === "a join through Add") yield* join;
+        yield* complete;
+      }
       assert.deepStrictEqual(
         (yield* posted).map((row) => `${row.authorKind}:${row.body}`),
         [...expected],
@@ -2349,7 +2369,10 @@ it.effect.each([
           requeued
             ? { state: "queued", attempts: 0, wakeupId: null, moved: 1 }
             : {
-                state: before === "a join through Add" ? "expired" : "done",
+                state:
+                  before === "a join through Add" || before === "a join during refusal"
+                    ? "expired"
+                    : "done",
                 attempts: 0,
                 wakeupId,
                 moved: before === "a join already" ? 1 : null,

@@ -1126,6 +1126,7 @@ const make = Effect.gen(function* () {
       );
       yield* sql.withTransaction(
         Effect.gen(function* () {
+          if (yield* aborted(wake).pipe(Effect.provideService(SqlClient.SqlClient, sql))) return;
           yield* endLostToJoin({ ...wake, chatId: wake.lane.chatId }).pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
           );

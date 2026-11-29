@@ -1641,8 +1641,7 @@ it.effect(
       );
       // Leaving lowers the group's floor only to what Tomas, still there, could always read; each
       // join said once that it left a question unanswered.
-      const unanswered =
-        "A message sent just before someone joined went unanswered. Send it again.";
+      const unanswered = "What was sent just before someone joined went unanswered. Send it again.";
       const turn = yield* wake();
       assert.deepStrictEqual(
         (yield* chats.read(turn, { chatId: group.chatId, afterSeq: 0, limit: 100 })).map(
