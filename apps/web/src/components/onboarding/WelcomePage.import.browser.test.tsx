@@ -53,6 +53,7 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  fireTerminalResized: null as (() => void) | null,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
@@ -177,7 +178,10 @@ vi.mock(import("../../state/terminalSessions"), async (original) => {
 });
 vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
   ...(await original()),
-  TerminalViewport: () => <div />,
+  TerminalViewport: ({ onResized }: { onResized?: () => void }) => {
+    state.fireTerminalResized = onResized ?? null;
+    return <div />;
+  },
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -378,6 +382,7 @@ function setup() {
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  state.fireTerminalResized = null;
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
@@ -730,7 +735,12 @@ it("checks an agent again once its install command finishes in the setup termina
   await using _screen = await mountWelcome();
   await vi.waitFor(() => button("Install"));
   await click("Install");
+  await vi.waitFor(() => expect(state.fireTerminalResized).not.toBeNull());
+  expect(state.writeTerminal).not.toHaveBeenCalled();
+  await act(async () => state.fireTerminalResized?.());
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
+  await act(async () => state.fireTerminalResized?.());
+  expect(state.writeTerminal).toHaveBeenCalledOnce();
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
   const recheck = { environmentId: primaryId, input: { instanceId: readyClaude.instanceId } };

@@ -494,6 +494,7 @@ interface TerminalViewportProps {
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
+  onResized?: () => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
@@ -530,6 +531,7 @@ function TerminalSessionViewport({
   runtimeEnv,
   providerInstanceId,
   onSessionExited,
+  onResized,
   onAddTerminalContext,
   autoFocus = false,
   visible,
@@ -659,6 +661,9 @@ function TerminalSessionViewport({
     (listener: (session: TerminalSessionState) => void) =>
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
+  const handleResized = useEffectEvent(() => {
+    onResized?.();
+  });
   // The surface reports a resent grid like any other, so the next report is the retry.
   const resizeRetryGenerationRef = useRef<number | null>(null);
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
@@ -674,6 +679,10 @@ function TerminalSessionViewport({
     if (!retry && result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       resizeRetryGenerationRef.current = generation;
       terminalRef.current?.resendSize();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      handleResized();
     }
   });
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);

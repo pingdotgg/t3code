@@ -88,13 +88,15 @@ export function ProviderInstallTerminal({
   const setupQueueRef = useRef(Promise.resolve());
   const setupGenerationRef = useRef(0);
   const activeSetupGenerationRef = useRef<number | null>(null);
+  const typedGenerationRef = useRef<number | null>(null);
   const [terminalId] = useState(() => `provider-setup-${driver}-${randomUUID()}`);
   const threadRef = scopeThreadRef(environmentId, PROVIDER_SETUP_THREAD_ID);
   const [setupAttempt, setSetupAttempt] = useState(0);
   const [setupState, setSetupState] = useState<
-    "preparing" | "ready" | "openFailed" | "writeFailed"
+    "preparing" | "opened" | "ready" | "openFailed" | "writeFailed"
   >("preparing");
-  const terminalReady = setupState === "ready" || setupState === "writeFailed";
+  const terminalReady =
+    setupState === "opened" || setupState === "ready" || setupState === "writeFailed";
   const commandRunning = useThreadRunningTerminalIds({
     environmentId,
     threadId: PROVIDER_SETUP_THREAD_ID,
@@ -116,9 +118,29 @@ export function ProviderInstallTerminal({
     }
   }, [commandRunning]);
 
+  // Type only once the PTY matches the viewport; resizing after typing makes the shell redraw wrapped lines twice.
+  const handleTerminalResized = useEffectEvent(() => {
+    const generation = activeSetupGenerationRef.current;
+    if (generation === null || typedGenerationRef.current === generation) return;
+    typedGenerationRef.current = generation;
+    setupQueueRef.current = setupQueueRef.current.then(async () => {
+      if (activeSetupGenerationRef.current !== generation) return;
+      if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
+        setSetupState("writeFailed");
+        return;
+      }
+      const wrote = await writeTerminal({
+        environmentId,
+        input: { threadId: PROVIDER_SETUP_THREAD_ID, terminalId, data: command },
+      });
+      if (activeSetupGenerationRef.current !== generation) return;
+      setSetupState(wrote._tag === "Success" ? "ready" : "writeFailed");
+    });
+  });
+
   // StrictMode can finish a cancelled open after replacement setup; it must not close or pre-type into that
   // session.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the setup PTY, types the command into it, and closes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the setup PTY and closes it on cleanup
   useEffect(() => {
     const generation = setupGenerationRef.current + 1;
     setupGenerationRef.current = generation;
@@ -141,23 +163,8 @@ export function ProviderInstallTerminal({
           ...(providerInstanceId ? { providerInstanceId } : {}),
         },
       });
-      if (opened._tag !== "Success") {
-        if (activeSetupGenerationRef.current === generation) setSetupState("openFailed");
-        return;
-      }
-
       if (activeSetupGenerationRef.current !== generation) return;
-      if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
-        setSetupState("writeFailed");
-        return;
-      }
-
-      const wrote = await writeTerminal({
-        environmentId,
-        input: { threadId: PROVIDER_SETUP_THREAD_ID, terminalId, data: command },
-      });
-      if (activeSetupGenerationRef.current !== generation) return;
-      setSetupState(wrote._tag === "Success" ? "ready" : "writeFailed");
+      setSetupState(opened._tag === "Success" ? "opened" : "openFailed");
     });
 
     // Revocation leaves the PTY running; close only while terminal access remains.
@@ -175,15 +182,14 @@ export function ProviderInstallTerminal({
     };
   }, [
     closeTerminal,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new command or Retry restarts the setup session with a fresh shell.
     command,
     cwd,
     environmentId,
     openTerminal,
     providerInstanceId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry bumps setupAttempt to open the terminal again.
     setupAttempt,
     terminalId,
-    writeTerminal,
   ]);
 
   const notice = !canOperateTerminal ? (
@@ -222,6 +228,7 @@ export function ProviderInstallTerminal({
             {...(providerInstanceId ? { providerInstanceId } : {})}
             advancedTypography={advancedTypography}
             onSessionExited={onClose}
+            onResized={handleTerminalResized}
             autoFocus
             visible
             keybindings={keybindings}
