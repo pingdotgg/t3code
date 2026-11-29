@@ -29,6 +29,8 @@ export type VoiceServerTarget = {
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
+  /** App link back to this composer's screen, when it has one. */
+  readonly href?: string;
   readonly readDraftMessage: () => string | null;
   readonly selection: ComposerEditorSelection;
   readonly disabled?: boolean;
@@ -103,6 +105,12 @@ export function useVoiceInputController(input: {
       ),
       label: captured.label,
       handoff,
+      ...(captured.href ? { href: captured.href } : {}),
+      canSend: () => {
+        const latest = latestInput.current;
+        const current = latest.ownerKey === ownerKey ? latest.serverTarget : serverTarget;
+        return handoff !== null && current?.canSendText === true;
+      },
     });
   }, [session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;

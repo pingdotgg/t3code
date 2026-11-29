@@ -67,6 +67,18 @@ describe("voice messages of a thread", () => {
     expect(voiceQueueItems(items, "thread-key", false)).toEqual([]);
   });
 
+  it("keeps a steering recording in the chat while the agent works, since it does not queue", () => {
+    const items = [
+      item({ steers: true }),
+      item({ id: "voice-2", mode: "draft", heldMessage: { ...heldMessage, steers: true } }),
+    ];
+    const queued = [{ ...held, awaitingVoiceId: "voice-2" }];
+    expect(voiceQueueItems(items, "thread-key", true)).toEqual([]);
+    expect(
+      withVoiceMessages(queued, items, thread(true)).map((row) => row.awaitingVoiceId),
+    ).toEqual(["voice-2", "voice-1"]);
+  });
+
   it("keeps a failed recording in the chat, where its retry cannot be missed", () => {
     const items = [item({ phase: "failed" })];
     expect(voiceQueueItems(items, "thread-key", true)).toEqual([]);
@@ -154,20 +166,22 @@ describe("the progress of a recording", () => {
         stage: "uploading",
         fraction: 0.42,
       }),
-    ).toEqual({ fraction: 0.42, detail: "42%" });
+    ).toEqual({ fraction: 0.42, percent: "42%", remaining: null, notice: null });
   });
 
   it("shows the transcription estimate with the time left", () => {
     expect(voiceProgressDisplay(item({}), transcribing(5))).toEqual({
       fraction: 0.634,
-      detail: "63% · 5 s left",
+      percent: "63%",
+      remaining: "5 s left",
+      notice: null,
     });
-    expect(voiceProgressDisplay(item({}), transcribing(130)).detail).toBe("63% · 3 min left");
-    expect(voiceProgressDisplay(item({}), transcribing(0)).detail).toBe("63%");
+    expect(voiceProgressDisplay(item({}), transcribing(130)).remaining).toBe("3 min left");
+    expect(voiceProgressDisplay(item({}), transcribing(0)).remaining).toBeNull();
   });
 
   it("shows no bar for a report of another phase or a settled recording", () => {
-    const none = { fraction: null, detail: null };
+    const none = { fraction: null, percent: null, remaining: null, notice: null };
     expect(voiceProgressDisplay(item({}), null)).toEqual(none);
     expect(voiceProgressDisplay(item({}), { stage: "uploading", fraction: 1 })).toEqual(none);
     expect(voiceProgressDisplay(item({ remoteStatus: "queued" }), transcribing(5))).toEqual(none);
@@ -177,7 +191,9 @@ describe("the progress of a recording", () => {
   it("says why nothing moves while the computer is out of reach", () => {
     expect(voiceProgressDisplay(item({}), { stage: "unreachable" })).toEqual({
       fraction: null,
-      detail: "No connection, trying again",
+      percent: null,
+      remaining: null,
+      notice: "No connection, trying again",
     });
   });
 });

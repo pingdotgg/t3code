@@ -2643,7 +2643,7 @@ function renderFeedEntry(
                 </Text>
               ) : null}
               {entry.pendingMessage?.awaitingVoiceId && !entry.acknowledged ? (
-                <VoiceMessageStatus voiceId={entry.pendingMessage.awaitingVoiceId} />
+                <VoiceMessageStatus offersQueue voiceId={entry.pendingMessage.awaitingVoiceId} />
               ) : (
                 <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
                   {entry.pendingMessage &&

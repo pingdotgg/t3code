@@ -21,11 +21,12 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { openVoiceDestination } from "./voiceDestinationLink";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
 const PILL_HEIGHT = 36;
 const COLLAPSED_WIDTH = 64;
-const EXPANDED_MAX_WIDTH = 280;
+const EXPANDED_MAX_WIDTH = 312;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
 const MORPH_TIMING = {
   duration: 260,
@@ -177,10 +178,15 @@ function EdgeDictationPill(props: {
             </Pressable>
             <Pressable
               accessibilityLabel={isError ? (presentation.statusLabel ?? label) : label}
-              accessibilityHint={gt("Hides dictation controls")}
-              accessibilityRole="button"
+              accessibilityHint={
+                voice.href ? gt("Opens the chat you dictate into") : gt("Hides dictation controls")
+              }
+              accessibilityRole={voice.href ? "link" : "button"}
               className="min-w-0 flex-1 justify-center self-stretch active:opacity-70"
-              onPress={() => setExpanded(false)}
+              onPress={() => {
+                setExpanded(false);
+                if (voice.href) openVoiceDestination(voice.href);
+              }}
             >
               <Text
                 className={cn(
@@ -200,21 +206,48 @@ function EdgeDictationPill(props: {
                   seconds={voice.elapsedSeconds}
                 />
                 <Pressable
-                  accessibilityLabel={gt("Finish dictation")}
+                  accessibilityLabel={
+                    voice.canSend ? gt("Finish dictation into the draft") : gt("Finish dictation")
+                  }
                   accessibilityRole="button"
                   className="size-[30px] items-center justify-center active:opacity-70"
                   onPress={voice.stop}
                 >
-                  <View className="size-[24px] items-center justify-center rounded-full bg-primary">
+                  <View
+                    className={cn(
+                      "size-[24px] items-center justify-center rounded-full",
+                      voice.canSend ? "bg-subtle" : "bg-primary",
+                    )}
+                  >
                     <SymbolView
                       name="checkmark"
                       size={12}
                       weight="semibold"
-                      tintColorClassName="accent-primary-foreground"
+                      tintColorClassName={
+                        voice.canSend ? "accent-icon" : "accent-primary-foreground"
+                      }
                       type="monochrome"
                     />
                   </View>
                 </Pressable>
+                {voice.canSend ? (
+                  <Pressable
+                    accessibilityLabel={gt("Send voice message")}
+                    accessibilityRole="button"
+                    className="size-[30px] items-center justify-center active:opacity-70"
+                    onPress={voice.send}
+                  >
+                    <View className="size-[24px] items-center justify-center rounded-full bg-primary">
+                      <SymbolView
+                        name="arrow.up"
+                        size={12}
+                        weight="semibold"
+                        tintColorClassName="accent-primary-foreground"
+                        type="monochrome"
+                      />
+                    </View>
+                  </Pressable>
+                ) : null}
               </>
             ) : isError ? (
               voice.isAvailable ? (

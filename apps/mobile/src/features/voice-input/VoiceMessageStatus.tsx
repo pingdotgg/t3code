@@ -8,8 +8,18 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import type { VoiceOutboxItem } from "./voiceOutbox";
-import { useVoiceOutboxItems, useVoiceProgress, voiceOutbox } from "./voiceOutboxRuntime";
-import { voiceItemLabel, voiceProgressDisplay } from "./voiceThreadMessages";
+import {
+  setVoiceSteering,
+  useVoiceOutboxItems,
+  useVoiceProgress,
+  voiceOutbox,
+} from "./voiceOutboxRuntime";
+import {
+  canToggleVoiceSteering,
+  voiceItemLabel,
+  voiceItemSteers,
+  voiceProgressDisplay,
+} from "./voiceThreadMessages";
 
 /** Eases to each new report; nothing repaints between polls. */
 function VoiceProgressMeter(props: { readonly fraction: number; readonly compact: boolean }) {
@@ -42,6 +52,9 @@ export function VoiceItemStatus(props: {
   const progress = voiceProgressDisplay(item, useVoiceProgress(item.id), messages);
   const settled = item.phase === "no-speech" || item.phase === "failed";
   const label = voiceItemLabel(item, messages);
+  const spoken = [label, progress.percent, progress.remaining, progress.notice]
+    .filter(Boolean)
+    .join(", ");
   const dismiss = () => {
     if (item.phase !== "uploading") {
       void voiceOutbox.dismiss(item.id);
@@ -62,10 +75,24 @@ export function VoiceItemStatus(props: {
       {settled ? null : progress.fraction === null ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
-        <VoiceProgressMeter compact={compact} fraction={progress.fraction} />
+        <>
+          <VoiceProgressMeter compact={compact} fraction={progress.fraction} />
+          {/* Fixed columns: the numbers change every second, the words around them must not move. */}
+          <Text
+            className={cn(
+              "text-right font-t3-medium tabular-nums text-foreground-secondary",
+              textSize,
+              compact ? "w-9" : "w-11",
+            )}
+            importantForAccessibility="no"
+            numberOfLines={1}
+          >
+            {progress.percent}
+          </Text>
+        </>
       )}
       <Text
-        accessibilityLabel={progress.detail ? `${label}, ${progress.detail}` : undefined}
+        accessibilityLabel={spoken}
         accessibilityLiveRegion="polite"
         className={cn(
           "min-w-0 shrink font-t3-medium",
@@ -74,11 +101,21 @@ export function VoiceItemStatus(props: {
         )}
         numberOfLines={2}
       >
-        {label}
-        {progress.detail ? (
-          <Text className="tabular-nums text-foreground-secondary">{` · ${progress.detail}`}</Text>
-        ) : null}
+        {progress.notice ? `${label} · ${progress.notice}` : label}
       </Text>
+      {progress.fraction === null ? null : (
+        <Text
+          className={cn(
+            "text-right tabular-nums text-foreground-secondary",
+            textSize,
+            compact ? "w-[72px]" : "w-20",
+          )}
+          importantForAccessibility="no"
+          numberOfLines={1}
+        >
+          {progress.remaining ?? ""}
+        </Text>
+      )}
       {item.phase === "failed" ? (
         <Pressable
           accessibilityRole="button"
@@ -111,8 +148,48 @@ export function VoiceItemStatus(props: {
   );
 }
 
-/** Stands in for the "Pending" of a chat row that still waits for its words. */
-export function VoiceMessageStatus(props: { readonly voiceId: string }) {
+/**
+ * Stands in for the "Pending" of a chat row that still waits for its words. A steering one can
+ * still be sent to the queue instead, the way back from the queue's "Send now".
+ */
+export function VoiceMessageStatus(props: {
+  readonly voiceId: string;
+  /** Only the chat offers it; a list row just reports. */
+  readonly offersQueue?: boolean;
+}) {
+  const gt = useGT();
   const item = useVoiceOutboxItems().find((candidate) => candidate.id === props.voiceId);
-  return item ? <VoiceItemStatus compact item={item} /> : null;
+  if (!item) return null;
+  const canQueue =
+    props.offersQueue === true && voiceItemSteers(item) && canToggleVoiceSteering(item, false);
+  if (!canQueue) return <VoiceItemStatus compact item={item} />;
+  return (
+    <View className="min-w-0 shrink gap-1">
+      <VoiceItemStatus compact item={item} />
+      <Pressable
+        accessibilityHint={gt("Undo, keep this voice message in the queue")}
+        accessibilityRole="button"
+        className="min-h-7 flex-row items-center gap-1 self-end px-1 active:opacity-70"
+        hitSlop={8}
+        onPress={() => {
+          setVoiceSteering(item, false).catch((error: unknown) =>
+            Dialog.alert(
+              gt("Could not change this message"),
+              error instanceof Error ? error.message : String(error),
+            ),
+          );
+        }}
+      >
+        <SymbolView
+          name="arrow.uturn.backward"
+          size={11}
+          tintColorClassName="accent-icon-muted"
+          type="monochrome"
+        />
+        <Text className="text-xs font-t3-medium text-foreground-muted">
+          <T>Queue instead</T>
+        </Text>
+      </Pressable>
+    </View>
+  );
 }
