@@ -51,7 +51,9 @@ encoders="$("$ffmpeg_bin" -hide_banner -encoders 2>/dev/null)"
 
 mkdir -p "$home_dir" "$models"
 
-# An NVIDIA GPU with the CUDA toolkit gets a CUDA build (the PC); every other host builds for its CPU.
+# An NVIDIA GPU gets a GPU build: CUDA with the toolkit, else Vulkan, whose build needs only
+# the headers and glslc (the driver brings the Vulkan runtime). Every other host builds for its
+# CPU; that build runs at a lower priority (whisperServer.ts), since it takes every core it gets.
 gpu_flags=()
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   nvcc_bin="$(command -v nvcc || true)"
@@ -59,8 +61,11 @@ if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   if [[ -n "$nvcc_bin" ]]; then
     gpu_flags=(-DGGML_CUDA=ON "-DCMAKE_CUDA_COMPILER=$nvcc_bin")
     WHISPER_BUILD="$WHISPER_BUILD cuda"
+  elif command -v glslc >/dev/null && [[ -f /usr/include/vulkan/vulkan.h ]]; then
+    gpu_flags=(-DGGML_VULKAN=ON)
+    WHISPER_BUILD="$WHISPER_BUILD vulkan"
   else
-    say "found an NVIDIA GPU but no CUDA toolkit (nvcc): building for the CPU; install the toolkit and rerun for the GPU"
+    say "found an NVIDIA GPU but neither the CUDA toolkit (nvcc) nor Vulkan headers and glslc: building for the CPU; run 'sudo apt install libvulkan-dev glslc' and rerun for the GPU"
   fi
 fi
 
@@ -73,7 +78,7 @@ build_whisper() {
   else
     fail "needs cmake (or uv to fetch it)"
   fi
-  say "building whisper.cpp $WHISPER_BUILD (a few minutes, longer with CUDA)"
+  say "building whisper.cpp $WHISPER_BUILD (a few minutes, longer for a GPU)"
   rm -rf "$whisper_dir.tmp"
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$whisper_dir.tmp"
   "${cmake[@]}" -S "$whisper_dir.tmp" -B "$whisper_dir.tmp/build" -DCMAKE_BUILD_TYPE=Release \

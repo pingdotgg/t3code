@@ -1,5 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import { type Config, whisperTool } from "./config.ts";
@@ -27,6 +29,16 @@ const ENCODER_MAX_FRAMES = 1_500;
 /** Far below the 30 s it was trained on, whisper garbles speech instead of just getting faster. */
 const ENCODER_MIN_FRAMES = 1_024;
 const ENCODER_SPARE_FRAMES = 64;
+/** A CPU build takes every core it is given; below normal priority it yields to the sessions. */
+const CPU_BUILD_NICENESS = 10;
+
+/** install.sh records the build in VERSION ("v1.9.6 static cuda"); none or no GPU word is a CPU build. */
+export async function isCpuBuild(whisperCwd: string): Promise<boolean> {
+  const version = await NodeFSP.readFile(NodePath.join(whisperCwd, "VERSION"), "utf8").catch(
+    () => "",
+  );
+  return !/\b(cuda|vulkan)\b/.test(version);
+}
 
 /** What runs under `pid` now, lowercased; empty when nothing does. */
 async function processCommand(pid: number): Promise<string> {
@@ -172,6 +184,15 @@ export class WhisperServer {
       if (this.child === child) this.stop();
     });
     if (child.pid) await NodeFSP.writeFile(this.pidFile, String(child.pid));
+    // Windows hosts keep the priority of their scheduled task (install.ps1).
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- The voice server is a plain Node service without an Effect runtime.
+    if (child.pid && process.platform !== "win32" && (await isCpuBuild(this.config.whisperCwd))) {
+      try {
+        NodeOS.setPriority(child.pid, CPU_BUILD_NICENESS);
+      } catch (error) {
+        this.log(`could not lower whisper-server's priority: ${String(error)}`);
+      }
+    }
     while (Date.now() - startedAt < READY_TIMEOUT_MILLIS) {
       if (exit) throw exit;
       const answered = await fetch(this.baseUrl).then(
