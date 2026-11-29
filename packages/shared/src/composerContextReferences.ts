@@ -485,14 +485,11 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
-const GENERATED_BLOCKS = [
-  [`<${CONTEXT_ENVELOPE_TAG} version="1">`, ENVELOPE_CLOSE],
-  ["<assistant_citations>", "</assistant_citations>"],
-] as const;
+const ENVELOPE_OPEN = `<${CONTEXT_ENVELOPE_TAG} version="1">`;
 
 /**
  * Spans of `projectComposerContextForProvider` output that T3 wrote rather than the user:
- * reference markers, the context envelope and quoted assistant citations.
+ * reference markers and the context envelope.
  */
 export function composerContextProviderGeneratedSpans(
   text: string,
@@ -501,14 +498,12 @@ export function composerContextProviderGeneratedSpans(
     start: match.index,
     end: match.index + match[0].length,
   }));
-  for (const [open, close] of GENERATED_BLOCKS) {
-    for (let start = text.indexOf(open); start !== -1;) {
-      const closeAt = text.indexOf(close, start + open.length);
-      if (closeAt === -1) break;
-      const end = closeAt + close.length;
-      spans.push({ start, end });
-      start = text.indexOf(open, end);
-    }
+  for (let start = text.indexOf(ENVELOPE_OPEN); start !== -1;) {
+    const closeAt = text.indexOf(ENVELOPE_CLOSE, start + ENVELOPE_OPEN.length);
+    if (closeAt === -1) break;
+    const end = closeAt + ENVELOPE_CLOSE.length;
+    spans.push({ start, end });
+    start = text.indexOf(ENVELOPE_OPEN, end);
   }
   return spans;
 }
