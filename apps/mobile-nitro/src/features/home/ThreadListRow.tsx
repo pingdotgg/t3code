@@ -49,7 +49,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, copyText, pickDate } from "../../ui/uikit.ts";
+import { alert, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
@@ -346,17 +346,10 @@ export function ThreadListRow(props: {
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
-      case "snooze:custom": {
-        const now = new Date();
-        return pickDate({
-          title: "Snooze until",
-          confirmText: "Snooze",
-          initial: new Date(now.getTime() + 3_600_000),
-          minimum: now,
-        }).then((snoozedUntil) =>
+      case "snooze:custom":
+        return Actions.chooseCustomSnooze().then((snoozedUntil) =>
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
         );
-      }
     }
     const selection = resolveThreadListV2SnoozeMenuSelection({
       event: id,

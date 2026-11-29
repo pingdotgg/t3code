@@ -8,7 +8,7 @@ import {
   createThreadMovePlanner,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -23,7 +23,7 @@ import {
 } from "../../state/threadList.ts";
 import { beginPendingThreadOrder, getPendingThreadOrder } from "../../state/threadOrder.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
-import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
+import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 
 // apps/mobile's useThreadListActions, as plain functions: Nitro's list rows call them from
@@ -278,6 +278,56 @@ export async function settleThread(input: Thread) {
 
 export function unsettleThread(thread: Thread) {
   return executeAction("unsettle", liveThread(thread));
+}
+
+const SNOOZE_UNITS = [
+  { unit: "minutes", title: "Minutes" },
+  { unit: "hours", title: "Hours" },
+  { unit: "days", title: "Days" },
+] as const;
+
+/**
+ * apps/mobile's CustomSnoozeSheet: a date and time, or a duration from now. Resolves the wake
+ * time, or undefined when cancelled.
+ */
+export async function chooseCustomSnooze(): Promise<string | undefined> {
+  const mode = await chooseOption("Custom snooze", [
+    { title: "Date and time", selected: false },
+    { title: "Duration", selected: false },
+  ]);
+  if (mode === 0) {
+    const now = new Date();
+    return pickDate({
+      title: "Snooze until",
+      confirmText: "Snooze",
+      initial: new Date(now.getTime() + 3_600_000),
+      minimum: now,
+    });
+  }
+  if (mode !== 1) return undefined;
+  const unit =
+    SNOOZE_UNITS[
+      await chooseOption(
+        "Snooze for",
+        SNOOZE_UNITS.map(({ title }) => ({ title, selected: false })),
+      )
+    ];
+  if (unit === undefined) return undefined;
+  const amount = await prompt({
+    title: `Snooze for how many ${unit.title.toLowerCase()}?`,
+    initialValue: "2",
+    confirmText: "Snooze",
+  });
+  if (amount === undefined) return undefined;
+  const snoozedUntil = resolveCustomSnooze(
+    { mode: "duration", amount: amount.trim(), unit: unit.unit },
+    new Date(),
+  );
+  if (snoozedUntil === null) {
+    alert("Could not snooze thread", "Enter a positive duration.");
+    return undefined;
+  }
+  return snoozedUntil;
 }
 
 const snoozesInFlight = new Set<string>();
