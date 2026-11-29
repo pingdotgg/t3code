@@ -2490,4 +2490,33 @@ describe("locating a device id across hosts", () => {
         }),
       ),
   );
+
+  it.effect("releaseThread still releases reachable hosts when an SSH host is reconnecting", () =>
+    Effect.gen(function* () {
+      let sshConnected = true;
+      const localHost = listingHost(thisMachine, ["Pixel_10"]);
+      const baseSshHost = listingHost(macMini, ["MAC-UDID"]);
+      const sshHost: DeviceHost.DeviceHost["Service"] = {
+        ...baseSshHost,
+        current: Effect.suspend(() => (sshConnected ? baseSshHost.current : Effect.succeed(null))),
+      };
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          [thisMachine.id, localHost],
+          [macMini.id, sshHost],
+        ]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      yield* open(service, "mac-mini", "MAC-UDID", threadId);
+      yield* open(service, LOCAL_DEVICE_HOST_ID, "Pixel_10", threadId);
+
+      sshConnected = false;
+      const error = yield* service.releaseThread(threadId).pipe(Effect.flip);
+
+      expect(error._tag).toBe("DeviceHostUnavailableError");
+      expect(yield* service.sessionsForThread(threadId)).toEqual([
+        expect.objectContaining({ hostId: "mac-mini", deviceId: DeviceId.make("MAC-UDID") }),
+      ]);
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
 });
