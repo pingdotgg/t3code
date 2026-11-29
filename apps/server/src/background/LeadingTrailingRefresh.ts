@@ -37,27 +37,24 @@ export const make = Effect.fn("LeadingTrailingRefresh.make")(function* <K, A, E>
     );
 
   // Admission and worker startup are atomic with respect to caller cancellation.
-  const enqueue = Effect.fn("LeadingTrailingRefresh.enqueue")(
-    function* (key: K) {
-      const requested = yield* Deferred.make<A, E>();
-      const trailing = yield* Ref.modify(
-        queued,
-        (state): readonly [Completion | undefined, Map<K, Completion | null>] => {
-          if (!state.has(key)) return [undefined, new Map(state).set(key, null)];
-          const next = state.get(key) ?? requested;
-          return [next, new Map(state).set(key, next)];
-        },
-      );
-      if (trailing !== undefined) return trailing;
-      yield* run(key, requested).pipe(
-        Effect.withSpan("LeadingTrailingRefresh.run"),
-        Effect.interruptible,
-        Effect.forkIn(scope),
-      );
-      return requested;
-    },
-    Effect.uninterruptible,
-  );
+  const enqueue = Effect.fn("LeadingTrailingRefresh.enqueue")(function* (key: K) {
+    const requested = yield* Deferred.make<A, E>();
+    const trailing = yield* Ref.modify(
+      queued,
+      (state): readonly [Completion | undefined, Map<K, Completion | null>] => {
+        if (!state.has(key)) return [undefined, new Map(state).set(key, null)];
+        const next = state.get(key) ?? requested;
+        return [next, new Map(state).set(key, next)];
+      },
+    );
+    if (trailing !== undefined) return trailing;
+    yield* run(key, requested).pipe(
+      Effect.withSpan("LeadingTrailingRefresh.run"),
+      Effect.interruptible,
+      Effect.forkIn(scope),
+    );
+    return requested;
+  }, Effect.uninterruptible);
 
   return {
     enqueue,
