@@ -118,6 +118,25 @@ export async function promptSecrets(input: {
   return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
 }
 
+/**
+ * One secure field for a token or password, like apps/mobile's SecretTextInput; resolves the
+ * entered text, or undefined when cancelled. Never log the result.
+ */
+export async function promptSecret(input: {
+  readonly title: string;
+  readonly message?: string;
+  readonly placeholder: string;
+  readonly confirmText: string;
+}): Promise<string | undefined> {
+  const values = await promptSecrets({
+    title: input.title,
+    message: input.message ?? "",
+    fields: [{ label: input.placeholder, placeholder: input.placeholder, secure: true }],
+    confirmText: input.confirmText,
+  });
+  return values?.[0];
+}
+
 /** A date and time picker sheet; resolves the chosen ISO time, or undefined when cancelled. */
 export function pickDate(input: {
   readonly title: string;
