@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
@@ -109,7 +110,9 @@ function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+  const expanded = expandedThread === threadKey;
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
@@ -136,9 +139,16 @@ function ThreadDetailsPrRows({
         .filter((link) => threadPullRequestKeyOf(link) !== currentKey)
     : [];
 
+  // Open, the row stays where it was pressed, above the rows it revealed, so it folds them
+  // without a scroll past the list.
   return (
     <>
       {currentRow}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={restCount}
+        onToggle={() => setExpandedThread(expanded ? null : threadKey)}
+      />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
@@ -155,11 +165,6 @@ function ThreadDetailsPrRows({
           ))}
         </div>
       ) : null}
-      <ThreadDetailsMoreButton
-        expanded={expanded}
-        remaining={restCount}
-        onToggle={() => setExpanded(!expanded)}
-      />
     </>
   );
 }

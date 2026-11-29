@@ -56,6 +56,9 @@ const unitHeight = (unit: HTMLElement) => {
 const sameSlots = (a: Slots, b: Slots) =>
   THREAD_DETAILS_CUT_ORDER.every((unit) => a[unit] === b[unit]);
 
+// Lists a "Show N more" row opened. Cutting their section would hide the row that folds them.
+const OPEN_LIST_SELECTOR = "[data-thread-details-pr-list], [data-thread-details-issue-list]";
+
 export function ThreadDetailsCard({
   threadRef,
   anchor,
@@ -91,7 +94,13 @@ export function ThreadDetailsCard({
   const cardWidth = preferredPlacement?.width;
   const { environmentId, threadId } = threadRef;
   const fitKey = `${environmentId}:${threadId}:${cardWidth ?? "popup"}`;
-  const [fit, setFit] = useState({ key: fitKey, full: 0, slots: {} as Slots, reveal: 0 });
+  const [fit, setFit] = useState({
+    key: fitKey,
+    full: 0,
+    slots: {} as Slots,
+    reveal: 0,
+    keep: THREAD_DETAILS_CUT_ORDER.length as number,
+  });
   // Last measured height of each section, kept while the section is cut and has no box.
   const slotCache = useRef<{ key: string; slots: Slots }>({ key: fitKey, slots: {} });
   const neededCut =
@@ -146,9 +155,12 @@ export function ThreadDetailsCard({
       const cached = slotCache.current.key === fitKey ? slotCache.current.slots : {};
       const slots: Slots = {};
       const hidden = new Set<ThreadDetailsCutUnit>();
+      let keep: number = THREAD_DETAILS_CUT_ORDER.length;
       for (const unit of element.querySelectorAll<HTMLElement>("[data-thread-details-unit]")) {
         const name = unit.dataset.threadDetailsUnit;
         if (!isCutUnit(name)) continue;
+        if (unit.querySelector(OPEN_LIST_SELECTOR))
+          keep = Math.min(keep, THREAD_DETAILS_CUT_ORDER.indexOf(name));
         if (unit.hidden) hidden.add(name);
         else slots[name] = (slots[name] ?? 0) + unitHeight(unit);
       }
@@ -173,9 +185,10 @@ export function ThreadDetailsCard({
         current.key === fitKey &&
         current.full === full &&
         current.reveal === reveal &&
+        current.keep === keep &&
         sameSlots(current.slots, slots)
           ? current
-          : { key: fitKey, full, slots, reveal },
+          : { key: fitKey, full, slots, reveal, keep },
       );
       // Only the laid-out DOM knows the full card height, and the canvas keeps preview
       // frames clear of it, so it is reported from this measure effect.

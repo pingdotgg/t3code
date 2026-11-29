@@ -1,4 +1,4 @@
-import { StrictMode, createRef } from "react";
+import { StrictMode, createRef, useState } from "react";
 import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -294,6 +294,60 @@ it("cuts whole sections when squeezed and shows them again from the reveal row",
   );
   await expect.element(lineage).not.toBeInTheDocument();
   await expect.element(more).toHaveFocus();
+});
+
+it("keeps an opened pull request list and its Show less row when the list squeezes the card", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  function PullRequests({ hidden }: { hidden: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <div data-thread-details-unit="pullRequests" hidden={hidden}>
+        <ThreadDetailsControl onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show 29 more"}
+        </ThreadDetailsControl>
+        {open ? <div data-thread-details-pr-list style={{ height: 900 }} /> : null}
+      </div>
+    );
+  }
+  await using _screen = await render(
+    <StrictMode>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          measureDetailsCard: () => {},
+          detailsCardTopInset: 0,
+          preferredDetailsCard: placement,
+          detailsCardPlacement: placement,
+        }}
+      >
+        <ThreadDetailsCard threadRef={threadB} anchor={fixture.anchor} handle={fixture.handle}>
+          {({ cut, reveal }) => (
+            <section>
+              <p style={{ height: 100 }}>Details for thread-b</p>
+              <PullRequests hidden={cut.has("pullRequests")} />
+              <div data-thread-details-unit="cards" hidden={cut.has("cards")}>
+                <p style={{ height: 100 }}>Lineage</p>
+              </div>
+              {reveal}
+            </section>
+          )}
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </StrictMode>,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Show all details" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Show 29 more" }).click();
+
+  // The list does not fit, so the other sections go; the list and the row that folds it stay.
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect.element(page.getByText("Lineage")).not.toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Show all details" })).toBeInTheDocument();
 });
 
 it("measures a squeezed card as tall as the full one when each cut card leaves a stack gap", async () => {

@@ -28,6 +28,7 @@ export type ThreadDetailsCutUnit = (typeof THREAD_DETAILS_CUT_ORDER)[number];
 /**
  * How many sections of THREAD_DETAILS_CUT_ORDER to drop so the rest and the reveal row fit.
  * Every height is the section's full one, cut or not, so the answer never feeds back into its input.
+ * Sections from `keep` on stay, however tall: the user opened a list there and its toggle is inside.
  */
 export function resolveThreadDetailsCut(
   height: number,
@@ -35,12 +36,13 @@ export function resolveThreadDetailsCut(
     readonly full: number;
     readonly slots: Partial<Record<ThreadDetailsCutUnit, number>>;
     readonly reveal: number;
+    readonly keep?: number;
   },
 ) {
   if (content.full <= height) return 0;
   let total = content.full + content.reveal;
   for (const [index, unit] of THREAD_DETAILS_CUT_ORDER.entries()) {
-    if (total <= height) return index;
+    if (total <= height || index === content.keep) return index;
     total -= content.slots[unit] ?? 0;
   }
   return THREAD_DETAILS_CUT_ORDER.length;
