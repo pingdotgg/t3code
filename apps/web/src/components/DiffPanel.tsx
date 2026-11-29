@@ -708,10 +708,12 @@ export default function DiffPanel({
     selectedBaseRef && selectedBaseRef === choice.remote?.name
       ? selectedBaseRef
       : (choice.local?.name ?? choice.remote?.name ?? choice.id);
-  const showAutomaticBaseRef = baseRefQuery.trim().length === 0;
-  const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoices.map(valueForBaseRefChoice)];
+  const baseRefChoiceByItem = new Map(
+    baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
+  );
+  const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
   const filteredBaseRefItems = [
-    ...(showAutomaticBaseRef ? [AUTOMATIC_BASE_REF] : []),
+    ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
   ];
   const {
@@ -1383,8 +1385,8 @@ export default function DiffPanel({
                   <T>No matching refs.</T>
                 </ComboboxEmpty>
                 <ComboboxList className="min-w-0 overflow-x-hidden" scrollAreaClassName="max-h-64">
-                  {(item: string, index: number) => {
-                    if (item === AUTOMATIC_BASE_REF)
+                  {(item: string) => {
+                    if (item === AUTOMATIC_BASE_REF) {
                       return (
                         <ComboboxItem
                           key={AUTOMATIC_BASE_REF}
@@ -1396,7 +1398,8 @@ export default function DiffPanel({
                           </span>
                         </ComboboxItem>
                       );
-                    const choice = matchingBaseRefChoices[showAutomaticBaseRef ? index - 1 : index];
+                    }
+                    const choice = baseRefChoiceByItem.get(item);
                     if (!choice) return null;
                     const hasBoth = choice.local !== null && choice.remote !== null;
                     const useRemote = choice.remote?.name === item;
