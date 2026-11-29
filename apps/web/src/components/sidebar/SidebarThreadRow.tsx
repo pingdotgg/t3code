@@ -724,9 +724,11 @@ export function sidebarCardLineClassName(
     );
   }
   return cn(
-    // A kept line holds its height with nothing on it.
+    // A kept line holds its height with nothing on it. A folder row's height follows its lines,
+    // so its line holds the text's own line height (15.96px), not a rounded 16px.
     SIDEBAR_CARD_META_LINE_CLASS_NAME,
-    "min-h-4 overflow-hidden",
+    inFolder ? "min-h-lh" : "min-h-4",
+    "overflow-hidden",
     titleLine === "bottom" &&
       !inFolder &&
       (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
