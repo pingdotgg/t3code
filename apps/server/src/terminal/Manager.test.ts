@@ -40,6 +40,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -3280,6 +3281,109 @@ it.layer(
       }
     }),
   );
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stops the shell when a disconnected client retries closing its terminal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-interrupted-close-" });
+        const adapter = yield* PtyAdapter.PtyAdapter.pipe(Effect.provide(NodePtyAdapter.layer));
+        const spawned = yield* Deferred.make<PtyAdapter.PtyProcess>();
+        let detached = false;
+        const manager = yield* TerminalManager.makeWithOptions({
+          logsDir: cwd,
+          shellResolver: () => "/bin/sh",
+          env: { PATH: "/usr/bin:/bin", T3CODE_TERMINAL_SHELL: "/bin/sh" },
+          ptyAdapter: {
+            spawn: (input) =>
+              adapter.spawn(input).pipe(
+                Effect.tap((shell) => Deferred.succeed(spawned, shell)),
+                Effect.map(
+                  // Observe listener removal while forwarding operations to the real PTY.
+                  (shell): PtyAdapter.PtyProcess => ({
+                    pid: shell.pid,
+                    resize: (cols, rows) => shell.resize(cols, rows),
+                    write: (data) => shell.write(data),
+                    kill: (signal) => shell.kill(signal),
+                    onExit: (listener) => shell.onExit(listener),
+                    onData: (listener) => {
+                      const stop = shell.onData(listener);
+                      return () => {
+                        stop();
+                        detached = true;
+                      };
+                    },
+                  }),
+                ),
+              ),
+          },
+        });
+        const input = openInput({ cwd });
+        yield* manager.open(input);
+        const shell = yield* Deferred.await(spawned);
+        const outcome = yield* Deferred.make<"exited" | "still accepting commands">();
+        let exited = false;
+        const stopExit = shell.onExit(() => {
+          exited = true;
+          Deferred.doneUnsafe(outcome, Effect.succeed("exited"));
+        });
+        yield* Effect.addFinalizer(() =>
+          // @effect-diagnostics-next-line effectTryWithoutCatch:off - The shell can exit before emergency cleanup signals it.
+          Effect.try(() => {
+            stopExit();
+            if (!exited) shell.kill("SIGKILL");
+          }).pipe(Effect.ignore),
+        );
+
+        const ready = yield* Deferred.make<void>();
+        let output = "";
+        const stopData = shell.onData((data) => {
+          output += data;
+          if (output.includes("close-retry-ready")) Deferred.doneUnsafe(ready, Effect.void);
+          if (output.includes("close-retry-survivor")) {
+            Deferred.doneUnsafe(outcome, Effect.succeed("still accepting commands"));
+          }
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(stopData));
+        yield* Effect.sync(() => shell.write("printf '%s%s\\n' 'close-retry-' 'ready'\r"));
+        yield* Deferred.await(ready);
+        expect(exited).toBe(false);
+
+        // Deliver the disconnect at an Effect scheduler yield just after detaching the PTY.
+        // @effect-diagnostics-next-line abortControllerInEffect:off - The test cancels the close independently of its own fiber.
+        const disconnect = new AbortController();
+        const scheduler = new Scheduler.MixedScheduler("async", (resume) => {
+          queueMicrotask(() => {
+            disconnect.abort(detached);
+            resume();
+          });
+          return () => {};
+        });
+        /* oxlint-disable t3code/no-manual-effect-runtime-in-tests -- The close runs under a scheduler controlled by the disconnect fixture. */
+        // @effect-diagnostics-next-line runEffectInsideEffect:off - The test cancels this close at the scheduler yield.
+        const close = Effect.runFork(manager.close(input), {
+          signal: disconnect.signal,
+          scheduler: {
+            executionMode: scheduler.executionMode,
+            makeDispatcher: () => scheduler.makeDispatcher(),
+            shouldYield: () => detached && !disconnect.signal.aborted,
+          },
+        });
+        /* oxlint-enable t3code/no-manual-effect-runtime-in-tests */
+        expect(Exit.hasInterrupts(yield* Fiber.await(close))).toBe(true);
+        expect(disconnect.signal.reason).toBe(true);
+        yield* manager.close(input);
+
+        if (!exited) {
+          // @effect-diagnostics-next-line effectTryWithoutCatch:off - A write racing with PTY exit may fail, and the exit listener reports the outcome.
+          yield* Effect.try(() => shell.write("printf '%s%s\\n' 'close-retry-' 'survivor'\r")).pipe(
+            Effect.ignore,
+          );
+        }
+        expect(yield* Deferred.await(outcome)).toBe("exited");
+      }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
