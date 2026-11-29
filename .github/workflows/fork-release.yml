@@ -129,7 +129,9 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
-        run: node -e 'require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env)'
+          DISTRIBUTION: ${{ steps.plan.outputs.distribution }}
+        run: |
+          node -e 'require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env, { distribution: process.env.DISTRIBUTION })'
 
   build_bundle:
     name: Build fork JavaScript bundle

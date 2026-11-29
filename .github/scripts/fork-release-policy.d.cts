@@ -34,4 +34,7 @@ export function planForkRelease(options: {
   readonly now?: number;
 }): Promise<ForkReleasePlan>;
 
-export function assertForkReleaseSigningConfiguration(env: Environment): void;
+export function assertForkReleaseSigningConfiguration(
+  env: Environment,
+  options?: { readonly distribution?: string },
+): void;

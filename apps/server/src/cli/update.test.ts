@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { cliArchiveFileName, type CliArchivePlatformKey } from "@t3tools/shared/cliRelease";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -52,27 +53,56 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
 
 afterEach(() => vi.restoreAllMocks());
 
-it.effect("authenticates each release page until the requested channel is found", () =>
-  Effect.gen(function* () {
-    const pages: string[] = [];
-    const httpClient = HttpClient.make((request) => {
-      const url = new URL(request.url);
-      assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/YmSaki/t3codeJP/releases");
-      assert.equal(request.headers.accept, "application/vnd.github+json");
-      assert.equal(request.headers.authorization, "Bearer gh-token");
-      const page = url.searchParams.get("page") ?? "";
-      pages.push(page);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
-    });
-    const version = yield* resolveNewestVersion("stable").pipe(
-      Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-    assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1", "2"]);
-  }),
+it.effect.each([
+  { platform: "darwin", arch: "arm64", expected: "1.2.3" },
+  { platform: "linux", arch: "x64", expected: "1.2.4" },
+  { platform: "win32", arch: "arm64", expected: "1.2.4" },
+] as const)(
+  "authenticates each release page until $platform-$arch finds its archive",
+  ({ platform, arch, expected }) =>
+    Effect.gen(function* () {
+      const pages: string[] = [];
+      const assets = (version: string, keys: ReadonlyArray<CliArchivePlatformKey>) =>
+        keys.map((key) => ({ name: cliArchiveFileName(version, key) }));
+      const httpClient = HttpClient.make((request) => {
+        const url = new URL(request.url);
+        assert.equal(url.origin, "https://api.github.com");
+        assert.equal(url.pathname, "/repos/YmSaki/t3codeJP/releases");
+        assert.equal(request.headers.accept, "application/vnd.github+json");
+        assert.equal(request.headers.authorization, "Bearer gh-token");
+        const page = url.searchParams.get("page") ?? "";
+        pages.push(page);
+        const releases =
+          page === "1"
+            ? [{ tag_name: "v1.2.4-preview.20260101.1" }]
+            : [
+                // A Windows-only release: Windows and the Linux archives it embeds for WSL.
+                {
+                  tag_name: "v1.2.4",
+                  assets: assets("1.2.4", ["win32-x64", "win32-arm64", "linux-x64", "linux-arm64"]),
+                },
+                {
+                  tag_name: "v1.2.3",
+                  assets: assets("1.2.3", [
+                    "darwin-arm64",
+                    "win32-x64",
+                    "win32-arm64",
+                    "linux-x64",
+                    "linux-arm64",
+                  ]),
+                },
+              ];
+        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
+      });
+      const version = yield* resolveNewestVersion("stable").pipe(
+        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(HostProcess.Architecture, arch),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      assert.equal(version, expected);
+      assert.deepStrictEqual(pages, ["1", "2"]);
+    }),
 );
 
 it.effect("reads the newest version from the update feed file a mirror publishes", () =>

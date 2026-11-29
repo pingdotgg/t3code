@@ -352,6 +352,29 @@ test("the production signing gate rejects incomplete Apple and Azure configurati
       message: new RegExp(`^.+: ${key}\\.$`),
     });
   }
+
+  // A Windows-only release signs no macOS app, so it needs only the Azure credentials.
+  const azure = Object.fromEntries(
+    Object.entries(config).filter(([key]) => key.startsWith("AZURE_")),
+  );
+  const windows = { distribution: "windows" };
+  assert.doesNotThrow(() =>
+    assertForkReleaseSigningConfiguration(
+      { ...azure, T3CODE_CLERK_PUBLISHABLE_KEY: "fork-publishable-key" },
+      windows,
+    ),
+  );
+  assert.throws(() => assertForkReleaseSigningConfiguration({}, windows), {
+    message: `Missing fork release signing configuration: ${Object.keys(azure).join(", ")}.`,
+  });
+  assert.throws(() => assertForkReleaseSigningConfiguration(azure, { distribution: "all" }), {
+    message:
+      /: CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_TEAM_ID\.$/,
+  });
+  assert.doesNotThrow(() => assertForkReleaseSigningConfiguration(config, { distribution: "all" }));
+  assert.throws(() => assertForkReleaseSigningConfiguration(config, { distribution: "" }), {
+    message: "Invalid release distribution.",
+  });
 });
 
 test("rejects foreign repositories before inspecting release history", async () => {

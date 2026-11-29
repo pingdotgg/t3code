@@ -1,6 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - Drives the real shell installer against a local GitHub fixture.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
+import {
+  cliArchiveFileName,
+  cliArchiveTarCommand,
+  type CliArchivePlatformKey,
+} from "@t3tools/shared/cliRelease";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -12,6 +16,33 @@ import { describe, expect, it } from "vite-plus/test";
 /** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
+
+const allArchiveKeys = [
+  "darwin-arm64",
+  "linux-arm64",
+  "linux-x64",
+  "win32-arm64",
+  "win32-x64",
+] as const satisfies ReadonlyArray<CliArchivePlatformKey>;
+
+/** A release as the GitHub Releases API lists it, with names nested in its author and uploaders. */
+const githubRelease = (
+  version: string,
+  archives: ReadonlyArray<CliArchivePlatformKey>,
+  overrides: Record<string, unknown> = {},
+) => ({
+  url: `https://api.github.com/repos/YmSaki/t3codeJP/releases/${version}`,
+  tag_name: `v${version}`,
+  name: `T3CodeJP v${version}`,
+  draft: false,
+  prerelease: false,
+  author: { login: "github-actions[bot]", name: `t3-${version}-darwin-arm64.tar.gz` },
+  assets: ["SHA256SUMS", ...archives.map((key) => cliArchiveFileName(version, key))].map(
+    (name) => ({ name, uploader: { login: "github-actions[bot]" }, state: "uploaded" }),
+  ),
+  body: "Release notes",
+  ...overrides,
+});
 
 const nightlies = Array.from({ length: 100 }, (_, index) => ({
   tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
@@ -113,8 +144,8 @@ describe.skipIf(!["linux", "win32"].includes(HostProcess.Platform.defaultValue()
                       : nightlies,
                   "2": [
                     { tag_name: `v${version.replace("1.2.4", "1.2.5")}`, draft: true },
-                    { tag_name: `v${version}`, draft: false, prerelease: channel !== "stable" },
-                    { tag_name: "v1.2.3" },
+                    githubRelease(version, allArchiveKeys, { prerelease: channel !== "stable" }),
+                    githubRelease("1.2.3", allArchiveKeys),
                   ],
                 }[url.searchParams.get("page") ?? ""]
               : undefined;
@@ -175,6 +206,133 @@ describe.skipIf(!["linux", "win32"].includes(HostProcess.Platform.defaultValue()
           "/repos/YmSaki/t3codeJP/releases?per_page=100&page=1",
           "/repos/YmSaki/t3codeJP/releases?per_page=100&page=2",
         ]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+  },
+);
+
+// A Windows-only release ships Windows and the Linux archives Windows embeds for WSL, no macOS one.
+describe.skipIf(!["linux", "win32"].includes(HostProcess.Platform.defaultValue()))(
+  "installer release for this platform",
+  () => {
+    const windowsOnly = ["win32-x64", "win32-arm64", "linux-x64", "linux-arm64"] as const;
+    const cases =
+      HostProcess.Platform.defaultValue() === "win32"
+        ? [
+            {
+              host: `win32-${HostProcess.Architecture.defaultValue()}`,
+              version: undefined,
+              expected: "1.0.1",
+            },
+          ]
+        : [
+            { host: "darwin-arm64", version: undefined, expected: "1.0.0" },
+            { host: "linux-x64", version: undefined, expected: "1.0.1" },
+            { host: "darwin-arm64", version: "1.0.1", expected: undefined },
+          ];
+    it.each(cases)("on $host with version $version installs $expected", async (fixture) => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-platform-"));
+      const requests: string[] = [];
+      const server = NodeHttp.createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://fixture");
+        requests.push(url.pathname + url.search);
+        if (url.pathname === "/repos/YmSaki/t3codeJP/releases") {
+          const page =
+            url.searchParams.get("page") === "1"
+              ? [
+                  // A newest release without any CLI archive is skipped on every platform.
+                  githubRelease("1.0.2", []),
+                  githubRelease("1.0.1", windowsOnly),
+                  githubRelease("1.0.0", allArchiveKeys),
+                ]
+              : [];
+          return response.end(JSON.stringify(page, null, 2));
+        }
+        if (url.pathname === "/v1.0.1/SHA256SUMS") {
+          return response.end(
+            windowsOnly
+              .map((key) => `${"0".repeat(64)}  ${cliArchiveFileName("1.0.1", key)}\n`)
+              .join(""),
+          );
+        }
+        response.writeHead(404).end();
+      });
+      try {
+        if (fixture.expected !== undefined) {
+          // An existing completed install isolates release resolution from archive downloads.
+          const target = NodePath.join(root, "home/runtime/versions", fixture.expected);
+          await NodeFSP.mkdir(target, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(target, ".install-complete"),
+            `${fixture.expected}\n`,
+          );
+        }
+        // install.sh detects the OS through uname; install.ps1 always runs on this Windows host.
+        const tools = NodePath.join(root, "tools");
+        await NodeFSP.mkdir(tools);
+        const [os, machine] =
+          fixture.host === "darwin-arm64" ? ["Darwin", "arm64"] : ["Linux", "x86_64"];
+        await NodeFSP.writeFile(
+          NodePath.join(tools, "uname"),
+          `#!/bin/sh\ncase "$1" in -s) echo ${os} ;; -m) echo ${machine} ;; esac\n`,
+          { mode: 0o755 },
+        );
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        const origin = `http://127.0.0.1:${address.port}`;
+        const script =
+          HostProcess.Platform.defaultValue() === "win32" ? "install.ps1" : "install.sh";
+        const source = await NodeFSP.readFile(
+          NodePath.resolve(import.meta.dirname, script),
+          "utf8",
+        );
+        const installer = NodePath.join(root, script);
+        await NodeFSP.writeFile(
+          installer,
+          source.replace(/https:\/\/(api\.)?github\.com/g, origin),
+        );
+        const [command, args] =
+          script === "install.sh"
+            ? ["sh", [installer]]
+            : ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer]];
+        // Not spawnSync: the fixture server answers on this process's event loop.
+        const { code, output } = await new Promise<{ code: number | null; output: string }>(
+          (resolve, reject) => {
+            const child = NodeChildProcess.spawn(command, args, {
+              env: {
+                ...process.env,
+                ...(script === "install.sh" ? { PATH: `${tools}:${process.env.PATH ?? ""}` } : {}),
+                T3CODE_CHANNEL: "stable",
+                T3CODE_VERSION: fixture.version ?? "",
+                T3CODE_HOME: NodePath.join(root, "home"),
+                T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                T3CODE_RELEASE_BASE_URL: origin,
+              },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code, output }));
+          },
+        );
+        if (fixture.expected === undefined) {
+          expect(code, output).not.toBe(0);
+          expect(output).toContain(
+            `t3 ${fixture.version} has no release archive for ${fixture.host}`,
+          );
+          expect(requests).toEqual([`/v${fixture.version}/SHA256SUMS`]);
+        } else {
+          expect(code, output).toBe(0);
+          expect(output).toContain(`Installed T3CodeJP ${fixture.expected}`);
+          expect(requests).toEqual(["/repos/YmSaki/t3codeJP/releases?per_page=100&page=1"]);
+        }
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));

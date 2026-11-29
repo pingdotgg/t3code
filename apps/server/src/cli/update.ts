@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  cliArchivePlatformKey,
   cliReleaseChannelOf,
   releaseAssetUrl,
   updateFeedFileName,
@@ -65,7 +66,12 @@ const UPDATE_FEED_TIMEOUT = Duration.seconds(30);
 export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
   channel: CliReleaseChannel,
 ) {
-  const version = yield* findNewestCliReleaseVersion(channel).pipe(
+  // Unsupported hosts stay unfiltered; the archive install then rejects them by name.
+  const target = cliArchivePlatformKey(
+    yield* HostProcess.Platform,
+    yield* HostProcess.Architecture,
+  );
+  const version = yield* findNewestCliReleaseVersion(channel, target).pipe(
     Effect.mapError(({ reason }) => new CliUpdateError({ reason })),
   );
   if (version === undefined) {

@@ -6,21 +6,26 @@ const INITIAL_STABLE_VERSION = "1.0.0";
 const MINIMUM_NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 const CORE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
 const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
-const REQUIRED_SIGNING_CONFIGURATION = [
-  "CSC_LINK",
-  "CSC_KEY_PASSWORD",
-  "APPLE_API_KEY",
-  "APPLE_API_KEY_ID",
-  "APPLE_API_ISSUER",
-  "APPLE_TEAM_ID",
-  "AZURE_TENANT_ID",
-  "AZURE_CLIENT_ID",
-  "AZURE_CLIENT_SECRET",
-  "AZURE_TRUSTED_SIGNING_ENDPOINT",
-  "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
-  "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
-  "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
-];
+// Keyed by desktop target platform; a distribution needs only the credentials of what it signs.
+const REQUIRED_SIGNING_CONFIGURATION = {
+  mac: [
+    "CSC_LINK",
+    "CSC_KEY_PASSWORD",
+    "APPLE_API_KEY",
+    "APPLE_API_KEY_ID",
+    "APPLE_API_ISSUER",
+    "APPLE_TEAM_ID",
+  ],
+  win: [
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_TRUSTED_SIGNING_ENDPOINT",
+    "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
+    "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
+    "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
+  ],
+};
 const RELEASES_QUERY = `
   query ($owner: String!, $repo: String!, $cursor: String) {
     repository(owner: $owner, name: $repo) {
@@ -44,9 +49,16 @@ function releaseChannel(eventName, dispatchChannel) {
   throw new Error("Unsupported fork release event or channel.");
 }
 
-function assertForkReleaseSigningConfiguration(env) {
-  const missing = REQUIRED_SIGNING_CONFIGURATION.filter((name) => !env[name]?.trim());
+function assertForkReleaseSigningConfiguration(env, { distribution = "all" } = {}) {
+  const platforms = new Set(
+    forkReleaseTargets(distribution).desktop.map(({ platform }) => platform),
+  );
+  const missing = Object.entries(REQUIRED_SIGNING_CONFIGURATION)
+    .filter(([platform]) => platforms.has(platform))
+    .flatMap(([, names]) => names)
+    .filter((name) => !env[name]?.trim());
   if (
+    platforms.has("mac") &&
     (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || env.CLERK_PASSKEY_RP_DOMAINS?.trim()) &&
     !env.MACOS_PROVISIONING_PROFILE?.trim()
   ) {
