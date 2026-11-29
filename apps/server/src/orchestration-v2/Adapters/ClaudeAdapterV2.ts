@@ -778,6 +778,12 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 export type ClaudeAgentSdkQueryOpenInput = {
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+  /** Optional cacheable text, ahead of the first message of a new native session. */
+  readonly leadingCacheBlock?: {
+    readonly type: "text";
+    readonly text: string;
+    readonly cache_control: { readonly type: "ephemeral"; readonly ttl?: "5m" | "1h" };
+  };
 } & (
   | {
       readonly refresh?: never;
@@ -1755,7 +1761,31 @@ export const layerQueryRunner: Layer.Layer<
         protocolLogger === undefined ? Effect.void : protocolLogger(event);
       // A failed open shuts down its queue before retrying, so the old CLI cannot take the prompt.
       const promptQueue = yield* Queue.unbounded<SDKUserMessage>();
+      // Only accepted offers enter the queue. Keep the block out of T3's logged offer and projection.
+      let firstBlock =
+        input.refresh || input.options.resume !== undefined ? undefined : input.leadingCacheBlock;
       const prompt = Stream.fromQueue(promptQueue).pipe(
+        Stream.map((offered): SDKUserMessage => {
+          const block = firstBlock;
+          if (block === undefined) return offered;
+          const { content } = offered.message;
+          // A /goal must stay an opening string; the block, the session's only rules, waits.
+          if (typeof content === "string" && parseGoalCommand({ text: content }) !== null)
+            return offered;
+          firstBlock = undefined;
+          return {
+            ...offered,
+            message: {
+              ...offered.message,
+              content: [
+                block,
+                ...(typeof content === "string"
+                  ? [{ type: "text" as const, text: content }]
+                  : content),
+              ],
+            },
+          };
+        }),
         Stream.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause) ? Stream.empty : Stream.failCause(cause),
         ),

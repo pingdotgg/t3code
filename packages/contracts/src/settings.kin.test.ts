@@ -16,6 +16,16 @@ it("an explicit false stays off", () => {
   expect(decodeServerSettings(saved).kinSessionCarry).toBe(false);
 });
 
+it("defaults Claude instructions to the first block and round-trips explicit placement", () => {
+  expect(decodeServerSettings({}).kinInstructionPlacement).toBe("first_block");
+  for (const kinInstructionPlacement of ["first_block", "system"] as const) {
+    const patch = decodeServerSettingsPatch({ kinInstructionPlacement });
+    expect(patch).toEqual({ kinInstructionPlacement });
+    const saved = encodeServerSettings(decodeServerSettings(patch));
+    expect(decodeServerSettings(saved).kinInstructionPlacement).toBe(kinInstructionPlacement);
+  }
+});
+
 it("defaults upkeep off and accepts bounded compaction patches", () => {
   expect(decodeServerSettings({})).toMatchObject({
     kinSessionUpkeep: false,

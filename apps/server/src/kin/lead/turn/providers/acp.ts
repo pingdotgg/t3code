@@ -58,7 +58,7 @@ const shaped = (runtime: Runtime, plan: KinSessionPlan, antigravity: boolean): R
           ),
         ),
       );
-  const instructions = plan.instructions;
+  const instructions = plan.instructions?.text;
   const promptInstructions =
     instructions === undefined
       ? undefined
@@ -140,7 +140,7 @@ const install = <E, R>(base: Layer.Layer<never, E, R>) =>
             const runtime = yield* make({
               ...input,
               ...(isAntigravity && plan.instructions !== undefined
-                ? { sessionSystemPromptAppend: plan.instructions }
+                ? { sessionSystemPromptAppend: plan.instructions.text }
                 : {}),
               processEnvironment: {
                 ...input.processEnvironment,
