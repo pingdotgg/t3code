@@ -21,6 +21,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { KeyValues, layerKeyValues } from "./stepServices.ts";
 
 const sender = { answeredBy: "t3 CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
 
@@ -915,6 +916,37 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
   ),
 );
 
+it.effect("runsWhere keyPrefix matches keys whose next character is the highest code point", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const start = (runId: string, idempotencyKey: string) =>
+        store.runStarted({
+          runId,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey,
+          input: {},
+        });
+      const maxScalar = String.fromCodePoint(0x10ffff);
+      yield* start("a", "case/abc");
+      yield* start("b", `case/${maxScalar}tail`);
+      yield* start("c", "case0");
+      yield* start("max-hit", `${maxScalar}x`);
+      yield* start("bmp-hit", `a\uD7FF${maxScalar}`);
+      yield* start("bmp-next", "a\uE000");
+
+      const ids = (keyPrefix: string) =>
+        Effect.map(store.runsWhere({ keyPrefix }), (rows) => rows.map((row) => row.run_id));
+
+      assert.deepStrictEqual(yield* ids("case/"), ["b", "a"]);
+      assert.deepStrictEqual(yield* ids(maxScalar), ["max-hit"]);
+      assert.deepStrictEqual(yield* ids("a\uD7FF"), ["bmp-hit"]);
+    }),
+  ),
+);
+
 it.effect("a run waiting on you is listed however many runs started after it", () =>
   withStore(
     Effect.gen(function* () {
@@ -1236,5 +1268,23 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* leave("z", "lock"), ["a/lock"]);
     }),
+  ),
+);
+
+it.effect("store key prefixes match keys whose next character is the highest code point", () =>
+  withStore(
+    Effect.gen(function* () {
+      const keyValues = yield* KeyValues;
+      const maxScalar = String.fromCodePoint(0x10ffff);
+      for (const key of ["case/abc", `case/${maxScalar}tail`, "case0", `${maxScalar}x`]) {
+        yield* keyValues.set(key, "1");
+      }
+      const keys = (prefix: string) =>
+        Effect.map(keyValues.list(prefix), (rows) => rows.map((row) => row.key));
+
+      assert.deepStrictEqual(yield* keys("case/"), ["case/abc", `case/${maxScalar}tail`]);
+      assert.deepStrictEqual(yield* keys(maxScalar), [`${maxScalar}x`]);
+      assert.include(yield* keys(""), `${maxScalar}x`);
+    }).pipe(Effect.provide(layerKeyValues)),
   ),
 );

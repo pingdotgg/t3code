@@ -10,12 +10,17 @@ describe("isJsonToolText", () => {
     ['[{"threadId":"thread-1"}]', true],
     ['{\n\n  "status": "completed"\n}', true],
     ['{\n  "count": 1\n}\n\n{\n  "count": 2\n}', true],
+    ['{"id":1}\n{"id":2}', true],
+    ['{"id":1}\n{"id":-9007199254740993}', true],
     ["false", true],
     ["null", true],
     ["42", true],
     ['"completed"', true],
     ['{"partial":', false],
     ['{"count":1}\n\nFinished.', false],
+    ['{"count":1}\nFinished.', false],
+    ['{"id":1}\n{"id":', false],
+    ["1\n2\n3", false],
     ["No output.", false],
     ["", false],
   ] as const)("classifies %j as JSON: %s", (text, expected) => {
@@ -65,10 +70,23 @@ describe("tool image output parsing", () => {
         expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
-      for (const structuredContent of [null, {}, [], ""]) {
-        const item = toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] });
-        expect(turnItemOutputText(item)).toBe("Sunny");
+      for (const structuredContent of [null, {}, [], "", undefined]) {
+        expect(turnItemOutputText(toolItem({ structuredContent, content }))).toBe(
+          shape === "image-only" ? null : shape === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
+        );
+        expect(
+          turnItemOutputText(
+            toolItem({ structuredContent, content: [{ type: "text", text: "   " }] }),
+          ),
+        ).toBeNull();
       }
+      const unrecognized = {
+        structuredContent: null,
+        content: [{ type: "audio", data: "abc" }],
+      };
+      expect(turnItemOutputText(toolItem(unrecognized))).toBe(
+        JSON.stringify(unrecognized, null, 2),
+      );
       expect(
         turnItemOutputText(
           toolItem({
@@ -132,6 +150,19 @@ describe("tool text output formatting", () => {
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
       JSON.stringify(JSON.parse(text), null, 2),
+    );
+  });
+});
+
+describe("ACP tool call content output", () => {
+  it("shows the text of ACP content entries, not their JSON", () => {
+    // ACP agents report a tool's result as content entries; the adapter stores them when no rawOutput is sent.
+    const output = [
+      { type: "content", content: { type: "text", text: "Cloud config is up to date." } },
+      { type: "content", content: { type: "text", text: "2 profiles loaded." } },
+    ];
+    expect(turnItemOutputText(toolItem(output))).toBe(
+      "Cloud config is up to date.\n2 profiles loaded.",
     );
   });
 });
