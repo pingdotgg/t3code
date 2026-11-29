@@ -194,8 +194,9 @@ function buildMessageSearch(
 }
 
 // A thread shows a link as its text, so in-thread find cannot reach a match
-// in the address; messages are matched as they read.
-const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^)\s]*\)/g;
+// in the address; messages are matched as they read. A label may hold balanced
+// brackets and an address balanced or backslash-escaped parentheses, as CommonMark allows.
+const MARKDOWN_LINK = /!?\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;

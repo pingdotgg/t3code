@@ -13,6 +13,7 @@ import {
   orderRefNamesByGroup,
   resolveBranchTriggerLabel,
   sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
 } from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
@@ -75,7 +76,16 @@ export function WorktreeBaseBranchPicker({
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = orderRefNamesByGroup(branches.refs);
-  const groupLabels = groupLabelsForPickerItems(items, (name) =>
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredItems = items.filter((itemValue) =>
+    shouldIncludeBranchPickerItem({
+      itemValue,
+      normalizedQuery,
+      createBranchItemValue: null,
+      checkoutPullRequestItemValue: null,
+    }),
+  );
+  const groupLabels = groupLabelsForPickerItems(filteredItems, (name) =>
     branchByName.get(name)?.isRemote ? "Remote" : "Local",
   );
   const hasNextPage = branches.data?.nextCursor != null;
@@ -104,7 +114,7 @@ export function WorktreeBaseBranchPicker({
   return (
     <BranchPicker
       items={items}
-      filteredItems={items}
+      filteredItems={filteredItems}
       value={value || null}
       query={query}
       onQueryChange={setQuery}

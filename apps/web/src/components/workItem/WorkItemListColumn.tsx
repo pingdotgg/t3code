@@ -9,6 +9,9 @@ import { SettingsPaneHeader, SettingsTabNotch } from "../settings/SettingsTabNot
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
+const FIND_BLOCKER_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
+
 /**
  * A list page's column, shared by Pull requests and Issues: the notch tab with the page's name,
  * the pinned search and list controls, and the scrolling list under them.
@@ -61,6 +64,7 @@ export function WorkItemListColumn({
       if (!focusedRef.current || event.defaultPrevented) return;
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
       if (event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
       event.preventDefault();
       const input = searchRef.current?.querySelector("input");
       input?.focus();

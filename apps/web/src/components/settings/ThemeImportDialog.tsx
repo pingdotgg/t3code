@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { FileUpIcon, FileXIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
@@ -19,6 +18,7 @@ import {
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "../../vscodeThemeImport";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -201,8 +201,8 @@ const isInstalledTheme = (theme: ThemeDefinition) => isThemeIdTaken(theme.id);
 function versionedCopy(theme: ThemeDefinition, preferredName?: string | null): ThemeDefinition {
   // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
   if (preferredName) {
-    const name = preferredName.slice(0, splitsSurrogatePair(preferredName, 48) ? 47 : 48).trimEnd();
-    if (name.toLowerCase() !== theme.label.toLowerCase()) {
+    const name = truncateThemeName(preferredName).trimEnd();
+    if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
       const candidate = renameTheme(theme, name);
       if (!isThemeIdTaken(candidate.id)) return candidate;
     }

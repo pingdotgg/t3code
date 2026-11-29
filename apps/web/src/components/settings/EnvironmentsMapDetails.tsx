@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button, ContentButton, InlineButton } from "../ui/button";
 import { CardSection } from "../ui/card-section";
@@ -255,6 +256,7 @@ function LinkButton({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const attention = linkNeedsAttention(edge.health);
   return (
     <li>
@@ -281,7 +283,10 @@ function LinkButton({
           {attention
             ? healthLabel(edge.health, gt)
             : gt("Expires {date}", {
-                date: formatAccessTimestamp(DateTime.formatIso(edge.link.expiresAt)),
+                date: formatAccessTimestamp(
+                  DateTime.formatIso(edge.link.expiresAt),
+                  timestampFormat,
+                ),
                 $context: "the date a link between two machines stops working",
               })}
         </span>
@@ -760,12 +765,14 @@ function LinkDetails({
   const gt = useGT();
   const m = useMessages();
   const { link, health } = edge;
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const canUnlink = useAtomValue(
     peerLinkEnvironment.unlink.permissionAtom(edge.sourceEnvironmentId),
   );
   const { busy, forget } = useForgetPeerLink(edge.sourceEnvironmentId, link);
   const access = accessConfig[link.access];
-  const when = (value: DateTime.Utc) => formatAccessTimestamp(DateTime.formatIso(value));
+  const when = (value: DateTime.Utc) =>
+    formatAccessTimestamp(DateTime.formatIso(value), timestampFormat);
   const term = "text-muted-foreground";
   return (
     <div>

@@ -127,8 +127,18 @@ const APPEARANCE_CHOICE_ARIA_LABELS: Readonly<Record<AppearanceChoice, string>> 
   dark: msg("Use dark mode"),
 };
 
-function ThemeVariantTooltip({ label, children }: { label: string; children: ReactElement }) {
-  return <SharedTooltipTrigger render={children} label={label} />;
+function ThemeVariantTooltip({
+  label,
+  children,
+  holdPositionOnExit = false,
+}: {
+  label: string;
+  children: ReactElement;
+  holdPositionOnExit?: boolean;
+}) {
+  return (
+    <SharedTooltipTrigger render={children} label={label} holdPositionOnExit={holdPositionOnExit} />
+  );
 }
 
 /** Secondary card actions for themes the user owns, behind one ellipsis button. */
@@ -401,6 +411,7 @@ function ThemeLibraryCard({
                             return (
                               <ThemeVariantTooltip
                                 key={option.label}
+                                holdPositionOnExit
                                 label={
                                   mode === "light"
                                     ? gt("Use {label} for light mode", { label: option.label })
