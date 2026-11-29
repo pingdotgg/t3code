@@ -174,9 +174,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
     const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
-    return rest === undefined
-      ? undefined
-      : DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), Duration.fromInputUnsafe(rest));
+    if (rest === undefined) return undefined;
+    const due = DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), rest);
+    return Number.isNaN(DateTime.toDateUtc(due).getTime()) ? undefined : due;
   };
   const toRun = (row: WorkflowStore.RunSummaryRow): WorkflowStore.WorkflowRun => {
     const resumes = resumesAt(row);
@@ -400,6 +400,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     ),
   );
+  const unrepresentableSchedules = new Set<string>();
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
@@ -434,9 +435,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           }
         }
         const next = nextScheduledRunAt(trigger.schedule, now);
-        if (next !== null) {
-          yield* store.triggerSet(id, DateTime.formatIso(DateTime.toUtc(next)));
+        if (next === null) continue;
+        const nextAt = DateTime.toDateUtc(next);
+        if (Number.isNaN(nextAt.getTime())) {
+          if (!unrepresentableSchedules.has(id)) {
+            unrepresentableSchedules.add(id);
+            yield* Effect.logWarning("A scheduled workflow's next run time is out of range", {
+              trigger: id,
+            });
+          }
+          continue;
         }
+        yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
@@ -910,9 +920,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (trigger.schedule.type === "interval") {
       return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
     }
-    const days = trigger.schedule.weekdays;
+    // Read as the schedule does: repeats once, in order, and all seven are every day.
+    const days = [...new Set(trigger.schedule.weekdays)].toSorted();
     return `daily at ${trigger.schedule.timeOfDay}${
-      days === undefined ? "" : ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+      days.length > 0 && days.length < 7
+        ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+        : ""
     }`;
   };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
@@ -1353,7 +1366,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const skipped = yield* store.runsWherePage({ ...where, skippedTopLevel: true });
       const rows = [...normal.rows, ...skipped.rows];
       return {
-        runs: rows.toSorted((a, b) => b.started_at.localeCompare(a.started_at)).map(toRun),
+        // The two reads are separate, so a run that turned skipped between them can be in both.
+        runs: [...new Map(rows.map((row) => [row.run_id, row])).values()]
+          .toSorted((a, b) => b.started_at.localeCompare(a.started_at))
+          .map(toRun),
         truncated: normal.truncated,
         skippedTruncated: skipped.truncated,
       };
