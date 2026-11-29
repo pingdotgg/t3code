@@ -411,7 +411,9 @@ it.effect("a cut file shows exactly the characters it says, margin included in t
     const edge = yield* (yield* KinTurnContent).prepare({ text: "Rows", attachments: [notes] });
     assert.include(edge.text, `cut at ${marker.length + 1 + line.length} characters`);
     assert.isTrue(
-      edge.text.endsWith(`${FILE_LINE}(${marker.slice(1)}\n${FILE_LINE}${line}\n[End of "Lines.txt"]`),
+      edge.text.endsWith(
+        `${FILE_LINE}(${marker.slice(1)}\n${FILE_LINE}${line}\n[End of "Lines.txt"]`,
+      ),
     );
   }).pipe(Effect.provide(layer("kin-turn-content-margin-cut-"))),
 );
@@ -507,65 +509,67 @@ it.effect(
     }).pipe(Effect.provide(layer("kin-turn-content-photo-"))),
 );
 
-it.effect(
-  "bad files never reach providers or prevent showing readable neighbors",
-  () =>
-    Effect.gen(function* () {
-      const corrupt: ChatAttachment = {
-        type: "image",
-        id: "kin-chat-corrupt-jpg",
-        name: "Corrupt.jpg",
-        mimeType: "image/jpeg",
-        sizeBytes: 3,
-      };
-      const png = yield* Effect.promise(() => createCanvas(30, 20).encode("png"));
-      const good = {
-        ...corrupt,
-        id: "kin-chat-good",
-        name: "Good.png",
-        mimeType: "image/png",
-        sizeBytes: png.byteLength,
-      };
-      const intact = file("kin-chat-intact-pdf", "Intact.pdf", "application/pdf");
-      const billLine = "Tidewater Freight invoice total: 24.00 USD";
-      const dir = yield* stored([
-        [corrupt, "bad"],
-        [good, png],
-        [intact, pdf([[[{ x: 72, text: billLine }]]])],
-      ]);
-      const content = yield* KinTurnContent;
-      const single = yield* content.prepare({ text: "Bills", attachments: [corrupt] });
-      assert.deepStrictEqual(single, {
-        text: 'Bills\n\n[Attached image "Corrupt.jpg" is unavailable.]',
-        attachments: [],
-      });
-      const fs = yield* FileSystem.FileSystem;
-      const broken = file("kin-chat-broken-pdf", "Broken.pdf", "application/pdf");
-      yield* fs.makeDirectory(resolveAttachmentPath({ attachmentsDir: dir, attachment: broken })!);
-      const failed = yield* content.prepare({ text: "Bills", attachments: [good, broken] });
-      assert.match(
-        failed.text,
-        /^Bills\n\n\[The attached image "Good\.png" is a copy of file kin-chat-good, [^\n]+\]/,
-      );
-      assert.deepStrictEqual(
-        failed.attachments.map(({ name, mimeType }) => [name, mimeType]),
-        [["Good.png", "image/jpeg"]],
-      );
-      const bills = yield* content.prepare({
-        text: "Read bills",
-        attachments: [broken, intact],
-        billPhotos: true,
-      });
-      assert.deepStrictEqual(bills.attachments.filter(({ type }) => type === "file"), []);
-      assert.include(bills.text, `[Kin couldn't read the PDF "Broken.pdf".]`);
-      assert.isTrue(
-        bills.text
-          .split("\n")
-          .some(
-            (line) => line.startsWith(FILE_LINE) && line.slice(FILE_LINE.length).trimStart() === billLine,
-          ),
-      );
-    }).pipe(Effect.provide(layer("kin-turn-content-unshowable-"))),
+it.effect("bad files never reach providers or prevent showing readable neighbors", () =>
+  Effect.gen(function* () {
+    const corrupt: ChatAttachment = {
+      type: "image",
+      id: "kin-chat-corrupt-jpg",
+      name: "Corrupt.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 3,
+    };
+    const png = yield* Effect.promise(() => createCanvas(30, 20).encode("png"));
+    const good = {
+      ...corrupt,
+      id: "kin-chat-good",
+      name: "Good.png",
+      mimeType: "image/png",
+      sizeBytes: png.byteLength,
+    };
+    const intact = file("kin-chat-intact-pdf", "Intact.pdf", "application/pdf");
+    const billLine = "Tidewater Freight invoice total: 24.00 USD";
+    const dir = yield* stored([
+      [corrupt, "bad"],
+      [good, png],
+      [intact, pdf([[[{ x: 72, text: billLine }]]])],
+    ]);
+    const content = yield* KinTurnContent;
+    const single = yield* content.prepare({ text: "Bills", attachments: [corrupt] });
+    assert.deepStrictEqual(single, {
+      text: 'Bills\n\n[Attached image "Corrupt.jpg" is unavailable.]',
+      attachments: [],
+    });
+    const fs = yield* FileSystem.FileSystem;
+    const broken = file("kin-chat-broken-pdf", "Broken.pdf", "application/pdf");
+    yield* fs.makeDirectory(resolveAttachmentPath({ attachmentsDir: dir, attachment: broken })!);
+    const failed = yield* content.prepare({ text: "Bills", attachments: [good, broken] });
+    assert.match(
+      failed.text,
+      /^Bills\n\n\[The attached image "Good\.png" is a copy of file kin-chat-good, [^\n]+\]/,
+    );
+    assert.deepStrictEqual(
+      failed.attachments.map(({ name, mimeType }) => [name, mimeType]),
+      [["Good.png", "image/jpeg"]],
+    );
+    const bills = yield* content.prepare({
+      text: "Read bills",
+      attachments: [broken, intact],
+      billPhotos: true,
+    });
+    assert.deepStrictEqual(
+      bills.attachments.filter(({ type }) => type === "file"),
+      [],
+    );
+    assert.include(bills.text, `[Kin couldn't read the PDF "Broken.pdf".]`);
+    assert.isTrue(
+      bills.text
+        .split("\n")
+        .some(
+          (line) =>
+            line.startsWith(FILE_LINE) && line.slice(FILE_LINE.length).trimStart() === billLine,
+        ),
+    );
+  }).pipe(Effect.provide(layer("kin-turn-content-unshowable-"))),
 );
 
 it.effect("a stored PDF that Kin deletes takes the page images a turn drew of it along", () =>
