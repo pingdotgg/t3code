@@ -20,7 +20,7 @@ import {
   type SubagentRequestAwareness,
   projectRunAttentionAwareness,
   projectThreadAwarenessV2,
-  runAttentionClearedThreadIds,
+  runAttentionClearedSlugs,
   subagentAwaitsUser,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
@@ -444,6 +444,7 @@ export const make = Effect.gen(function* () {
     ThreadId,
     { readonly state: AgentAwarenessState; readonly projectId: ProjectId | null }
   >();
+  const alertedThreadBySlug = new Map<string, ThreadId>();
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -590,15 +591,20 @@ export const make = Effect.gen(function* () {
       });
     });
 
+    // A run alert outranks the thread's own state until the run stops needing attention.
     const runActivity = pendingRunStates.get(threadId);
     if (runActivity !== undefined) {
-      yield* publishState({ ...runActivity, reason: "run-attention" }).pipe(withRelayClientTracing);
-      if (pendingRunStates.get(threadId) === runActivity) pendingRunStates.delete(threadId);
+      const runIdentity = agentAwarenessPublishIdentity(runActivity.state);
+      if ((yield* Ref.get(publishedStateByThreadRef)).get(threadId) !== runIdentity) {
+        yield* publishState({ ...runActivity, reason: "run-attention" }).pipe(
+          withRelayClientTracing,
+        );
+        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+          new Map(publishedStates).set(threadId, runIdentity),
+        );
+      }
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);
-      yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-        new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(runActivity.state)),
-      );
       return;
     }
 
@@ -1018,7 +1024,7 @@ export const make = Effect.gen(function* () {
             const nextRuns = live.runs ?? [];
             const previousSlugs = new Set(previousRuns.map((run) => run.slug));
             const attentionEvents = runAttentionTransitions(previousRuns, nextRuns, live.asOf);
-            const clearedThreadIds = runAttentionClearedThreadIds(previousRuns, nextRuns);
+            const clearedSlugs = runAttentionClearedSlugs(previousRuns, nextRuns);
             previousRuns = nextRuns;
 
             for (const attention of attentionEvents) {
@@ -1050,11 +1056,20 @@ export const make = Effect.gen(function* () {
                   run.slug,
               });
               if (state === null) continue;
+              const staleThreadId = alertedThreadBySlug.get(attention.slug);
+              if (staleThreadId !== undefined && staleThreadId !== threadId) {
+                pendingRunStates.delete(staleThreadId);
+                yield* enqueueThreadPublish(staleThreadId);
+              }
+              alertedThreadBySlug.set(attention.slug, threadId);
               pendingRunStates.set(threadId, { state, projectId });
               yield* enqueueThreadPublish(threadId);
             }
 
-            for (const threadId of clearedThreadIds) {
+            for (const slug of clearedSlugs) {
+              const threadId = alertedThreadBySlug.get(slug);
+              if (threadId === undefined) continue;
+              alertedThreadBySlug.delete(slug);
               pendingRunStates.delete(threadId);
               yield* enqueueThreadPublish(threadId);
             }

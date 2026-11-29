@@ -15,7 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   projectRunAttentionAwareness,
   projectThreadAwarenessV2,
-  runAttentionClearedThreadIds,
+  runAttentionClearedSlugs,
 } from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
@@ -160,52 +160,46 @@ describe("projectRunAttentionAwareness", () => {
   });
 });
 
-describe("runAttentionClearedThreadIds", () => {
+describe("runAttentionClearedSlugs", () => {
   const needy = { ...run, needsPersonCount: 1 };
   const degraded = { ...run, state: "degraded" } as const;
+  const closed = { ...needy, state: "closed" } as const;
+  const SLUG = run.slug;
 
   it.each([
-    ["person count reaches zero", [needy], [run], [SUPERVISOR]],
-    ["person count falls below zero", [needy], [{ ...run, needsPersonCount: -1 }], [SUPERVISOR]],
+    ["person count reaches zero", [needy], [run], [SLUG]],
+    ["person count falls below zero", [needy], [{ ...run, needsPersonCount: -1 }], [SLUG]],
     ["person count decreases but stays positive", [{ ...run, needsPersonCount: 2 }], [needy], []],
     ["person count reaches zero while degraded", [needy], [degraded], []],
     ["degradation clears while a person is still needed", [degraded], [needy], []],
-    ["degradation clears", [degraded], [run], [SUPERVISOR]],
-    ["both conditions clear", [{ ...degraded, needsPersonCount: 1 }], [run], [SUPERVISOR]],
+    ["degradation clears", [degraded], [run], [SLUG]],
+    ["both conditions clear", [{ ...degraded, needsPersonCount: 1 }], [run], [SLUG]],
     ["already clear", [run], [run], []],
     ["negative previous count", [{ ...run, needsPersonCount: -1 }], [run], []],
     ["no snapshots contain runs", [], [], []],
     ["run first appears", [], [run], []],
-    ["run disappears", [needy], [], []],
-    ["run is replaced by a different slug", [needy], [{ ...run, slug: "other-run" }], []],
+    ["run closes while a person is still counted", [needy], [closed], [SLUG]],
+    ["run closes while degraded", [degraded], [{ ...degraded, state: "closed" }], [SLUG]],
+    ["run was already closed", [closed], [run], []],
+    ["run disappears", [needy], [], [SLUG]],
+    ["run that was fine disappears", [run], [], []],
+    ["run is replaced by a different slug", [needy], [{ ...run, slug: "other-run" }], [SLUG]],
     [
-      "current supervisor changed",
+      "current role threads change or go missing",
       [{ ...needy, roles: { ...run.roles, supervisor: role("supervisor", OLD_SUPERVISOR) } }],
-      [run],
-      [SUPERVISOR],
-    ],
-    [
-      "current supervisor missing",
-      [needy],
-      [{ ...run, roles: { ...run.roles, supervisor: role("supervisor", null) } }],
-      [DRIVER],
-    ],
-    [
-      "both current role threads missing",
-      [needy],
       [{ ...run, roles: { supervisor: role("supervisor", null), driver: role("driver", null) } }],
-      [],
+      [SLUG],
     ],
     [
       "snapshot reordered",
       [needy, { ...run, slug: "other-run" }],
       [{ ...run, slug: "other-run", needsPersonCount: 1 }, run],
-      [SUPERVISOR],
+      [SLUG],
     ],
   ] satisfies ReadonlyArray<
-    readonly [string, ReadonlyArray<PluginRun>, ReadonlyArray<PluginRun>, ReadonlyArray<ThreadId>]
+    readonly [string, ReadonlyArray<PluginRun>, ReadonlyArray<PluginRun>, ReadonlyArray<string>]
   >)("resolves clears by slug when %s", (_name, previous, next, expected) => {
-    expect(runAttentionClearedThreadIds(previous, next)).toEqual(expected);
+    expect(runAttentionClearedSlugs(previous, next)).toEqual(expected);
   });
 });
 

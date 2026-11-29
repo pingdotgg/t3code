@@ -621,6 +621,51 @@ describe("run agent activity", () => {
     }),
   );
 
+  it.effect("keeps the run alert over the supervisor's own state until the run closes", () =>
+    Effect.gen(function* () {
+      const { relay, pushSnapshot, publications } = yield* makeRunRelay();
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1 }]));
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.drain;
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase, state?.headline]),
+        [[THREAD_ID, "waiting_for_input", "Run needs you"]],
+      );
+      yield* pushSnapshot(liveState([{ ...activeRun, needsPersonCount: 1, state: "closed" }]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase]).at(-1),
+        [THREAD_ID, "running"],
+      );
+    }),
+  );
+
+  it.effect("clears the thread the run alerted on after the supervisor relaunches", () =>
+    Effect.gen(function* () {
+      const relaunched = ThreadId.make("relaunched-supervisor");
+      const { pushSnapshot, publications, shellReads } = yield* makeRunRelay({
+        readShell: (id) => Effect.succeed(shell({ id })),
+      });
+      const needy = { ...activeRun, needsPersonCount: 1 };
+      const relaunchedRun = {
+        ...needy,
+        roles: { ...needy.roles, supervisor: runRole("supervisor", relaunched) },
+      };
+      yield* pushSnapshot(liveState([activeRun]));
+      yield* pushSnapshot(liveState([needy]));
+      yield* pushSnapshot(liveState([relaunchedRun]));
+      yield* pushSnapshot(liveState([{ ...relaunchedRun, needsPersonCount: 0 }]));
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.threadId, state?.phase]),
+        [
+          [THREAD_ID, "waiting_for_input"],
+          [THREAD_ID, "running"],
+        ],
+      );
+      assert.notInclude(shellReads.slice(1), relaunched);
+    }),
+  );
+
   it.effect("publishes distinct runs transitioning in the same snapshot", () =>
     Effect.gen(function* () {
       const { pushSnapshot, publications } = yield* makeRunRelay();
