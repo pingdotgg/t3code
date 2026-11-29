@@ -4582,9 +4582,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each(["before", "during"] as const)(
-    "surfaces a user MCP server that fails to start %s the turn, with a sign-in when it needs one",
-    (timing) =>
+  it.effect.each([
+    { timing: "before", thread: "main" },
+    { timing: "during", thread: "main" },
+    { timing: "before", thread: "subagent" },
+  ])(
+    "shows MCP startup failures only in the main Codex thread ($timing turn start, $thread)",
+    ({ timing, thread }) =>
       Effect.gen(function* () {
         const nativeThreadId = "mcp-startup-failed-thread";
         const nativeTurnId = "mcp-startup-failed-turn";
@@ -4664,25 +4668,43 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("mcp-startup-failed-attempt"),
-            text: "use example_mcp",
-          }),
-        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-startup-failed-attempt"),
+          text: "use example_mcp",
+        });
+        const parentThreadId = ThreadId.make("parent");
+        yield* harness.runtime.startTurn({
+          ...turn,
+          appThread:
+            thread === "main"
+              ? turn.appThread
+              : {
+                  ...turn.appThread,
+                  lineage: {
+                    relationshipToParent: "subagent",
+                    parentThreadId,
+                    rootThreadId: parentThreadId,
+                  },
+                },
+        });
         yield* harness.firstTerminal;
         const notices = harness.events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
             ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
             : [],
         );
-        assert.deepEqual(notices, [
-          ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
-        ]);
+        assert.deepEqual(
+          notices,
+          thread === "main"
+            ? [
+                ["MCP server example_mcp failed to start", null],
+                ["MCP server login_mcp failed to start", "login_mcp"],
+              ]
+            : [],
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

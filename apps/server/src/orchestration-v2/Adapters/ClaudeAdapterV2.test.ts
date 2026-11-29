@@ -7950,7 +7950,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("asks to sign in to a configured MCP server, but not to a claude.ai connector", () =>
+  it.effect.each(["main", "subagent"])("offers MCP sign-in only in main threads (%s)", (thread) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
@@ -7963,16 +7963,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
         },
       });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("mcp-sign-in"),
-          text: "Plan the sprint",
-          attachments: [],
-        }),
-      );
+      const turn = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("mcp-sign-in"),
+        text: "Plan the sprint",
+        attachments: [],
+      });
+      const parentThreadId = ThreadId.make("parent");
+      yield* harness.runtime.startTurn({
+        ...turn,
+        appThread:
+          thread === "main"
+            ? turn.appThread
+            : {
+                ...turn.appThread,
+                lineage: {
+                  relationshipToParent: "subagent",
+                  parentThreadId,
+                  rootThreadId: parentThreadId,
+                },
+              },
+      });
       // Remote servers are still connecting at init; whether they need a sign-in settles later.
       yield* harness.offerAndWait(
         claudeSdkFrame({
@@ -7999,7 +8012,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ? [event.turnItem.mcpSignIn.server]
           : [],
       );
-      assert.deepEqual(signIns, ["linear"]);
+      assert.deepEqual(signIns, thread === "main" ? ["linear"] : []);
     }).pipe(
       Effect.scoped,
       Effect.provide(

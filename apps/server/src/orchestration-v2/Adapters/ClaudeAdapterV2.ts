@@ -9515,7 +9515,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           liveQuery: ClaudeLiveQueryContext,
           context: ActiveClaudeTurnContext,
         ) {
-          if (!liveQuery.checkMcpSignIns) return;
+          if (!liveQuery.checkMcpSignIns || isDelegatedAppThread(context.input.appThread)) return;
           const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
             Effect.timeoutOrElse({
               duration: "2 seconds",
