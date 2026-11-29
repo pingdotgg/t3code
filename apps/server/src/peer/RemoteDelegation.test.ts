@@ -56,6 +56,8 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadGroupService from "../orchestration-v2/ThreadGroupService.ts";
+import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -699,9 +701,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
       }),
     ),
     Layer.provide(
-      Layer.merge(
+      Layer.mergeAll(
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ThreadSearch.ThreadSearch)({}),
+        Layer.mock(ThreadGroupService.ThreadGroupService)({}),
+        Layer.mock(ToolSearch.ToolSearch)({}),
       ),
     ),
     Layer.provide(
