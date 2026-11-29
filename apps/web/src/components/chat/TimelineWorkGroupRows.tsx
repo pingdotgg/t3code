@@ -640,7 +640,7 @@ export function LiveWorkEntryTimelineRow({
       type="button"
       className={cn(
         "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
+        thoughtLine ? "flex-col items-start stock-dark:gap-1.5" : "min-h-6 items-center",
       )}
       aria-label={
         failed
