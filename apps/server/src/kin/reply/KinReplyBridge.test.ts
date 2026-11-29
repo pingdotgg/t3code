@@ -2249,7 +2249,7 @@ it.effect.each([
     before: "a tool call",
     then: "completed",
     expected: [
-      "system:Ada didn't finish its reply: someone joined while it was working. What it had already done stays; ask again for the answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
     ],
   },
   {
@@ -2257,7 +2257,7 @@ it.effect.each([
     before: "a tool call",
     then: "failed",
     expected: [
-      "system:Ada didn't finish its reply: someone joined while it was working. What it had already done stays; ask again for the answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
     ],
   },
   {
@@ -2265,33 +2265,33 @@ it.effect.each([
     before: "a tool call",
     then: "restart",
     expected: [
-      "system:Ada didn't finish its reply: someone joined while it was working. What it had already done stays; ask again for the answer.",
+      "system:A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
     ],
   },
   {
     access: "member",
     before: "a join already",
     then: "completed",
-    expected: ["system:Ada didn't reply: someone joined before it answered. Send it again."],
+    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
   },
   {
     access: "member",
     before: "a join already",
     then: "failed",
-    expected: ["system:Ada didn't reply: someone joined before it answered. Send it again."],
+    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
   },
   // The join through Add says it, and the turn it aborted says nothing more.
   {
     access: "member",
     before: "a join through Add",
     then: "completed",
-    expected: ["system:Ada didn't reply: someone joined before it answered. Send it again."],
+    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
   },
   {
     access: "member",
     before: "a join through Add",
     then: "timed_out",
-    expected: ["system:Ada didn't reply: someone joined before it answered. Send it again."],
+    expected: ["system:A message sent just before someone joined went unanswered. Send it again."],
   },
 ] as const)(
   "an owner-only reply posts where everyone reading is owner-level, never silently held ($access, $before, $then)",
