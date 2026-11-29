@@ -2270,6 +2270,11 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      // Without native resume, a usage-limit continuation sends its stored prompt instead.
+      const usageLimitResume =
+        run.usageLimitContinuationOfRunId !== undefined &&
+        attempt.reason !== "steering_restart" &&
+        session.resumeTurn !== undefined;
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -2734,7 +2739,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume: (manualResume || usageLimitResume) && unsentResumeMessage === undefined,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&
