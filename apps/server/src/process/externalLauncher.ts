@@ -216,8 +216,11 @@ function resolvePowerShellPath(env: NodeJS.ProcessEnv = {}): string {
   return `${resolveWindowsRoot(env)}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 }
 
-// Keep the default mount usable when WSL omits Windows directories from PATH.
-const WSL_DEFAULT_POWERSHELL_PATH = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+function resolveWslPowerShellPath(): string {
+  return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+}
+
+// WSL automount roots vary; resolve PowerShell via PATH to match launchEditor's availability check.
 const WSL_POWERSHELL_COMMAND = "powershell.exe";
 
 function shouldUseWindowsHostFromWsl(
@@ -446,7 +449,7 @@ function buildBrowserLaunch(
   }
 
   if (shouldUseWindowsHostFromWsl(platform, env)) {
-    return resolveWindowsBrowserLaunch(target, WSL_DEFAULT_POWERSHELL_PATH, true);
+    return resolveWindowsBrowserLaunch(target, resolveWslPowerShellPath(), true);
   }
 
   return {
@@ -935,7 +938,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   return yield* spawnBrowser(launch).pipe(
     Effect.catchTags({
       ExternalLauncherBrowserSpawnError: (error) =>
-        launch.command === WSL_DEFAULT_POWERSHELL_PATH &&
+        launch.command === resolveWslPowerShellPath() &&
         PlatformError.isPlatformError(error.cause) &&
         error.cause.reason._tag === "NotFound" &&
         error.cause.reason.method === "spawn"
