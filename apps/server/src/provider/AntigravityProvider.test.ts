@@ -794,6 +794,35 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("does not replace a known version with an unknown handshake version", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted({
+        ...started,
+        initializeResult: {
+          ...initializeResult,
+          agentInfo: { ...initializeResult.agentInfo, version: "1.5.13" },
+        },
+      });
+      yield* harness.provider.onSessionStarted({
+        ...started,
+        initializeResult: {
+          ...initializeResult,
+          agentInfo: { ...initializeResult.agentInfo, version: "unknown" },
+        },
+      });
+      yield* Ref.set(
+        harness.probe,
+        Effect.succeed({
+          ...initializeResult,
+          agentInfo: { ...initializeResult.agentInfo, version: "unknown" },
+        }),
+      );
+      expect((yield* harness.provider.snapshot.refresh).version).toBe("1.5.13");
+    }),
+  );
+
   it.effect("keeps the version advisory when a session start republishes the snapshot", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

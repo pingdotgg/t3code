@@ -437,6 +437,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
+    const reportedVersion = started.initializeResult.agentInfo?.version;
+    // "unknown" is a placeholder; storing it would make the advisory compare it as a version.
+    const handshakeVersion = reportedVersion === "unknown" ? undefined : reportedVersion;
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
       if (
         state.authRevision !== before.authRevision &&
@@ -454,7 +457,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           ...draft,
           installed: true,
           status: "ready",
-          version: started.initializeResult.agentInfo?.version || draft.version,
+          version: handshakeVersion || draft.version,
           auth: {
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
