@@ -632,14 +632,9 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
-    if (
-      odf &&
-      node.name === "frame" &&
-      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
-      children(node).some((child) => child.name === "image")
-    ) {
-      // An image frame's SVG title and description are its alternative text. They stand in only
-      // for themselves, so a text box in the frame and text inside the image still read as text.
+    if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
+      // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
+      // alternative text. They stand in only for themselves, so text in the object still reads as text.
       const labels = children(node).filter(
         (child) => child.name === "title" || child.name === "desc",
       );
@@ -2049,7 +2044,12 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let midLine = false;
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
-  let endsWithWord = false;
+  let endsAtDescriptionBoundary = false;
+  // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
+  const descriptionBoundaryEnd =
+    extension === ".epub"
+      ? /[\p{L}\p{M}\p{N}_]$/u
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…]['"]?$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
@@ -2149,7 +2149,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       // Pending cell whitespace has already used its share of the output budget.
       if (
         (isImageDescription || afterImageDescription) &&
-        endsWithWord &&
+        endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space) &&
         /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
       )
@@ -2181,7 +2181,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsWithWord = /[\p{L}\p{M}\p{N}_]$/u.test(value.slice(Math.max(0, end - 2), end));
+          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
+            value.slice(Math.max(0, end - 3), end),
+          );
           afterImageDescription = isImageDescription;
         }
       }
