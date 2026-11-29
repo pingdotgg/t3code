@@ -90,9 +90,11 @@ function ActivityRow(props: {
     ? null
     : call
       ? callText
-      : fetchedItem
-        ? formatItemFullDetail(row, fetchedItem)
-        : (activity.getFullDetail() ?? activity.detail);
+      : shownItem.type === "reasoning"
+        ? shownItem.text
+        : fetchedItem
+          ? formatItemFullDetail(row, fetchedItem)
+          : (activity.getFullDetail() ?? activity.detail);
   const output = !open
     ? null
     : !activity.fetchesDetail
