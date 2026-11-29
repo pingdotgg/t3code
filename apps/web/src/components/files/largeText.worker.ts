@@ -1,4 +1,4 @@
-import { csvPreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -50,7 +50,9 @@ async function read(start: number, end: number) {
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(await new Blob(parts).arrayBuffer());
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 }).decode(
+    await new Blob(parts).arrayBuffer(),
+  );
 }
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
@@ -63,6 +65,7 @@ async function page(index: number) {
         maxColumns: LARGE_TEXT_MAX_COLUMNS,
         maxCellLength: 1024 * 1024,
         detectCsv: false,
+        stripBom: false,
       }).rows
     : text
         .replace(/\r?\n$|\r$/, "")
@@ -103,23 +106,22 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
+      const detector = createCsvPreviewDetector({ stripBom: false });
+      const decoder = new TextDecoder();
       let length = 0;
-      let quoted = false;
-      let breaks = 0;
-      let previous = 0;
-      while (length <= 1024 * 1024 && breaks < 2) {
+      let detected: "," | ";" | undefined;
+      while (length <= 1024 * 1024 && detected === undefined) {
         const next = await reader.read();
-        if (next.done) break;
+        if (next.done) {
+          detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
+          break;
+        }
         parts.push(next.value);
         length += next.value.length;
-        for (const byte of next.value) {
-          if (byte === 34) quoted = !quoted;
-          else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) breaks++;
-          previous = byte;
-        }
+        detected = detector.push(decoder.decode(next.value, { stream: true }));
       }
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
-      delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix));
+      delimiter = detected ?? detector.finish(false);
     }
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
