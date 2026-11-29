@@ -461,6 +461,11 @@ describe("question answer paths", () => {
       "Shipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.",
     ],
     [
+      "text box shapes after blank source lines",
+      String.raw`{\rtf1 A{\shp{\*${"\r\n".repeat(40)}\shpinst{\shptxt Visible}}}B}`,
+      "AVisibleB",
+    ],
+    [
       "table cells with several paragraphs",
       String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
       "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
@@ -2370,6 +2375,14 @@ describe("question answer paths", () => {
               '<office:document><table:table table:name="Cargo"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/><table:table-cell office:value="27"><text:p/></table:table-cell></table:table-row></table:table></office:document>',
           },
           expected: ["## Sheet: Cargo", "Violet\t19\t27"],
+        },
+        {
+          ext: "ods",
+          parts: {
+            "content.xml":
+              '<office:document><table:table table:name="   "><table:table-row><table:table-cell><text:p>North</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table></office:document>',
+          },
+          expected: ["## Sheet: Untitled\nNorth", "## Sheet: Second\nSouth"],
         },
         {
           ext: "ods",

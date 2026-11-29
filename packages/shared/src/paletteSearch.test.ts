@@ -291,6 +291,10 @@ describe("queries that fold to empty words", () => {
     expect(rankTitles("´´´", [thread("Fix sidebar lag")])).toEqual([]);
     expect(scoreSearchTerms("# fix", ["Fix sidebar"])).toBeNull();
     expect(findSearchTokenRanges("Fix sidebar", "´´´")).toEqual([]);
+    expect(findSearchTokenRanges("run ´´´ now", "run ´´´ now")).toEqual([
+      { start: 0, end: 3 },
+      { start: 8, end: 11 },
+    ]);
     expect(scoreMessageMatch("Fix sidebar", "´´´")).toBeNull();
   });
 });
@@ -758,6 +762,16 @@ describe("findSearchTokenRanges", () => {
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);
+  });
+
+  it("keeps the quotes of a quoted word inside a longer query", () => {
+    expect(findSearchTokenRanges("npm is not the command: run 'npm' now", "run 'npm' now")).toEqual(
+      [
+        { start: 24, end: 27 },
+        { start: 28, end: 33 },
+        { start: 34, end: 37 },
+      ],
+    );
   });
 
   it("highlights a dotted capital I as the message matches it", () => {

@@ -9803,6 +9803,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     it.effect.each([
       { location: "root", conflict: false, encoding: "utf8" },
       { location: "nested", conflict: false, encoding: "utf8" },
+      // A project folder that is a symlink to a repository subdirectory.
+      ...(symlinksSupported ? [{ location: "symlinked", conflict: false, encoding: "utf8" }] : []),
       { location: "worktree", conflict: false, encoding: "utf8" },
       { location: "root", conflict: true, encoding: "utf8" },
       { location: "nested", conflict: true, encoding: "utf8" },
@@ -9860,8 +9862,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
           assert.equal(merge.exitCode, conflict ? 1 : 0);
           yield* writeTextFile(cwd, "unrelated.txt", "unrelated\n");
-          const commitCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
+          let commitCwd =
+            location === "nested" || location === "symlinked" ? path.join(cwd, "nested") : cwd;
           yield* fs.makeDirectory(commitCwd, { recursive: true });
+          if (location === "symlinked") {
+            const alias = path.join(yield* makeTmpDir(), "alias");
+            yield* fs.symlink(commitCwd, alias);
+            commitCwd = alias;
+          }
           const gitDir = yield* git(cwd, ["rev-parse", "--absolute-git-dir"]);
           const names = ["index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD"];
           const before = names.map((name) => NodeFS.readFileSync(path.join(gitDir, name)));
