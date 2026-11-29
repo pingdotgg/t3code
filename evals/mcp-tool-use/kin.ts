@@ -183,8 +183,13 @@ import {
   TURN_DIVIDER,
   promptHeaderPlace,
   promptSectionPlace,
+  renderSessionChanges,
   renderSessionDelta,
   workForText,
+  changeNoteLine,
+  KEEP_WARM_PROMPT,
+  summaryNote,
+  type ChangeNote,
 } from "../../apps/server/src/kin/lead/LeadPrompt.ts";
 import {
   CHECK_IN_PULSE_RULE,
@@ -1036,8 +1041,66 @@ const triggerHeader = (prompt: string, world?: McpToolUseCase["setup"]["world"])
   });
 };
 
+/** Each `{{<name>:<json>}}` in `text`, its JSON read to its closing brace, replaced by `render`. */
+const fillJson = (text: string, name: string, render: (input: never) => string) => {
+  const open = `{{${name}:`;
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(open); at !== -1; at = text.indexOf(open, from)) {
+    const start = at + open.length;
+    let depth = 0;
+    let end = start;
+    for (let quoted = false; end < text.length; end++) {
+      const char = text[end];
+      if (quoted) {
+        if (char === "\\") end++;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === "{" || char === "[") depth++;
+      else if ((char === "}" || char === "]") && --depth === 0) break;
+    }
+    if (text.slice(end + 1, end + 3) !== "}}") throw new Error(`Malformed ${open}…}}.`);
+    out += text.slice(from, at) + render(JSON.parse(text.slice(start, end + 1)) as never);
+    from = end + 3;
+  }
+  return out + text.slice(from);
+};
+
+type CaseChangeNote = ChangeNote extends infer Note
+  ? Note extends ChangeNote
+    ? Omit<Note, "at"> & { readonly at: string }
+    : never
+  : never;
+/**
+ * `{{SESSION_CHANGES:{"now", "zone", "notes"}}}` is Kin's changes list for the notes, each
+ * `changeNoteLine`'s input with `at` as an ISO time; `{{SUMMARY_NOTE:{"summary", "at", "now",
+ * "zone"}}}` opens a session restarted from a compaction's summary.
+ */
+const fillNotes = (text: string) =>
+  fillJson(
+    fillJson(
+      text,
+      "SESSION_CHANGES",
+      (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) =>
+        renderSessionChanges(
+          input.notes.map((note) =>
+            changeNoteLine(
+              { ...note, at: Date.parse(note.at) },
+              Date.parse(input.now),
+              input.zone,
+            ),
+          ),
+          [],
+        ) ?? "",
+    ),
+    "SUMMARY_NOTE",
+    (input: { summary: string; at: string; now: string; zone: string }) =>
+      summaryNote(input.summary, Date.parse(input.at), Date.parse(input.now), input.zone),
+  );
+
 export const fillKinRules = (prompt: string, world?: McpToolUseCase["setup"]["world"]) =>
-  fillCharacters(fillCardTaps(fillGitHubTrigger(prompt, world)))
+  fillCharacters(fillCardTaps(fillGitHubTrigger(fillNotes(prompt), world)))
+    .replaceAll("{{KEEP_WARM}}", KEEP_WARM_PROMPT)
     .replaceAll("{{UNDO_RULE}}", UNDO_RULE)
     .replaceAll("{{WORK_RULE}}", WORK_RULE)
     .replaceAll("{{MONEY_RULE}}", MONEY_RULE)
