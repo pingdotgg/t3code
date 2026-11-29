@@ -259,12 +259,57 @@ function shellCommandArgumentIndex(
 
 const COMMAND_WRAPPER_OPTIONS_WITH_VALUE: Record<CommandWrapper, ReadonlySet<string>> = {
   env: new Set(["-C", "--chdir", "-S", "--split-string", "-u", "--unset"]),
-  sudo: new Set(["-C", "--close-from", "-D", "--chdir", "-g", "--group", "-u", "--user"]),
+  sudo: new Set([
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-g",
+    "--group",
+    "-h",
+    "--host",
+    "-p",
+    "--prompt",
+    "-R",
+    "--chroot",
+    "-r",
+    "--role",
+    "-T",
+    "--command-timeout",
+    "-t",
+    "--type",
+    "-u",
+    "--user",
+  ]),
 };
 
 const COMMAND_WRAPPER_FLAGS: Record<CommandWrapper, ReadonlySet<string>> = {
   env: new Set(["-", "-0", "--null", "-i", "--ignore-environment", "--debug", "-v"]),
-  sudo: new Set(["-A", "--askpass", "-b", "--background", "-E", "-H", "-i", "-n", "-S"]),
+  sudo: new Set([
+    "-A",
+    "--askpass",
+    "-B",
+    "--bell",
+    "-b",
+    "--background",
+    "-E",
+    "-H",
+    "--set-home",
+    "-i",
+    "--login",
+    "-k",
+    "--reset-timestamp",
+    "-N",
+    "--no-update",
+    "-n",
+    "--non-interactive",
+    "-P",
+    "--preserve-groups",
+    "-S",
+    "--stdin",
+    "-s",
+    "--shell",
+  ]),
 };
 
 const ANSI_C_ESCAPES: Record<string, string> = {
@@ -1361,6 +1406,13 @@ function parseCommandProgramName(
           executionContext,
           segmentsRemaining,
         );
+      }
+      if (
+        wrapper === "sudo" &&
+        (token === "--preserve-env" || token.startsWith("--preserve-env="))
+      ) {
+        index += 1;
+        continue;
       }
       if (COMMAND_WRAPPER_OPTIONS_WITH_VALUE[wrapper].has(token)) {
         if (tokens[index + 1] === undefined) return null;
