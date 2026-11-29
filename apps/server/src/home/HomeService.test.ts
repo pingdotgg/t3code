@@ -23,7 +23,7 @@ const environmentId = EnvironmentId.make("hub");
 const homeProjectId = ProjectId.make("home-project");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
 
-const makeHome = () => {
+const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode: "desktop" }) => {
   // Sends to fail before one succeeds, to model a Home that cannot be woken yet.
   const sendFailures = { remaining: 0 };
   const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -45,9 +45,7 @@ const makeHome = () => {
     Layer.provideMerge(
       Layer.mergeAll(
         NodeCrypto.layer,
-        Layer.succeed(ServerConfig.ServerConfig, {
-          mode: "desktop",
-        } as ServerConfig.ServerConfig["Service"]),
+        Layer.succeed(ServerConfig.ServerConfig, config as ServerConfig.ServerConfig["Service"]),
         ServerSettings.layerTest(),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
@@ -250,4 +248,26 @@ it("keeps the launched reason when a thread is watched again", () => {
   expect(HomeService.addWatch(launched, { environmentId, threadId, reason: "requested" })).toBe(
     launched,
   );
+});
+
+it.effect("runs Home on a web-mode server started with Home enabled", () => {
+  const { layer, launched } = makeHome({ mode: "web", homeEnabled: true });
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    expect(home.available).toBe(true);
+    const { threadId } = yield* home.enable({ modelSelection });
+    expect(launched).toHaveLength(1);
+    expect(yield* home.isHome(threadId)).toBe(true);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("refuses Home on a web-mode server started without it", () => {
+  const { layer, launched } = makeHome({ mode: "web" });
+  return Effect.gen(function* () {
+    const home = yield* HomeService.HomeService;
+    expect(home.available).toBe(false);
+    const error = yield* home.enable({ modelSelection }).pipe(Effect.flip);
+    expect(error._tag).toBe("HomeUnavailableError");
+    expect(launched).toHaveLength(0);
+  }).pipe(Effect.provide(layer));
 });

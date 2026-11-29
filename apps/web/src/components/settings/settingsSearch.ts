@@ -68,6 +68,7 @@ export interface SettingsSearchItem {
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
+  readonly homeOnly?: boolean;
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
@@ -97,6 +98,7 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
+  readonly hasHomeEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
 }
 
@@ -1099,8 +1101,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Home",
     to: "/settings/home",
     searchTerms: ["agent all projects machines fleet questions approvals instructions agents.md"],
-    desktopOnly: true,
-    localEnvironmentOnly: true,
+    homeOnly: true,
   },
   {
     id: "keybindings",
@@ -1750,6 +1751,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
+      (!item.homeOnly || availability.hasHomeEnvironment === true) &&
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&

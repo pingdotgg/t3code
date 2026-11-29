@@ -1,19 +1,26 @@
-import { CLOUD_FORKS_ENVIRONMENT_ID, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CLOUD_FORKS_ENVIRONMENT_ID,
+  FleetInvokeInput,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as FleetBroker from "../../../home/FleetBroker.ts";
+import * as FleetService from "../../../home/FleetServiceTag.ts";
 import * as HomeService from "../../../home/HomeService.ts";
 import * as WorktreeForks from "../../../home/WorktreeForks.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  CHANGES_STATE,
   callerHasFleetReach,
   callerIsHome,
   readHomeChangeCaller,
   runAsHome,
   viaFleet,
 } from "../../homeRouting.ts";
-import { type Caller, readCaller, unavailable } from "../../threadAccess.ts";
+import { assertFullAccess, type Caller, readCaller, unavailable } from "../../threadAccess.ts";
 import { HomeToolkit } from "./tools.ts";
 
 /**
@@ -41,7 +48,43 @@ const callingThread = Effect.fn("HomeToolkit.callingThread")(function* <E, R>(
   return scope.thread.threadId;
 });
 
+const decodeInvoke = Schema.decodeUnknownEffect(FleetInvokeInput);
+
+const denied = (message: string) =>
+  new OrchestratorMcpFailure({ code: "capability_denied", message });
+
 export const layer = McpToolAccess.toLayer(HomeToolkit, {
+  // The calling server's Home already passed its own checks; this side checks only the link.
+  t3_fleet_invoke: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* readCaller();
+        const client = context.scope.client;
+        if (client?.linked !== true || client.access !== "full-access")
+          return yield* denied("Only another environment's full-access link can run Home's calls.");
+        const invoke = yield* decodeInvoke(input).pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "This is not a Home call this version can run.",
+              }),
+          ),
+        );
+        const { request } = invoke;
+        if (CHANGES_STATE[request.op])
+          yield* assertFullAccess(context, "Home makes changes only in full-access/default mode.");
+        if (request.op.startsWith("forks."))
+          return yield* denied("Fork jobs are not offered over a link.");
+        if (request.op === "requests.respond" && request.input.decision !== undefined)
+          return yield* denied(
+            "Approvals cannot be answered over a link. Answer it in the thread on its own machine.",
+          );
+        return { result: yield* (yield* FleetService.FleetService).execute(invoke) };
+      }),
+    { linkedCallers: "allowed" },
+  ),
+
   t3_environment_list: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const { scope } = yield* readCaller();

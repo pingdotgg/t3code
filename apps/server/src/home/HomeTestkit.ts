@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as FleetBroker from "./FleetBroker.ts";
 import * as FleetService from "./FleetService.ts";
 import * as HomeService from "./HomeService.ts";
@@ -17,4 +19,10 @@ export const notHomeLayer = Layer.mergeAll(
     reach: Effect.succeed({ hostConnected: false, environments: [] }),
   }),
   Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null }),
+);
+
+/** A server with Linked environments off, for building the real FleetBroker. */
+export const noPeerLinksLayer = Layer.mergeAll(
+  Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(false) }),
+  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
 );

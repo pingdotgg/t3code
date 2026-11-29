@@ -27,7 +27,7 @@ import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { primaryServerConfigAtom } from "../state/server";
+import { homeWorkspaceRootsAtom } from "../state/home";
 import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -84,7 +84,6 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         ? drafts.getDraftThread(target.threadRef)
         : drafts.getDraftSession(target.draftId)
       : null;
-    const primaryConfig = appAtomRegistry.get(primaryServerConfigAtom);
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
@@ -93,10 +92,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
-        {
-          primaryEnvironmentId: primaryConfig?.environment.environmentId ?? null,
-          homeWorkspaceRoot: primaryConfig?.homeWorkspaceRoot ?? null,
-        },
+        appAtomRegistry.get(homeWorkspaceRootsAtom),
         selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread,

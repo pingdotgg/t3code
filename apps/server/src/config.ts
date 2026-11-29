@@ -114,6 +114,8 @@ export class ServerConfig extends Context.Service<
     readonly tailscaleServePort: number;
     /** False on a host that only provisions cloud environments: it refuses to start agent turns. */
     readonly localAgentRuns: boolean;
+    /** Offers Home without the desktop app (`T3CODE_HOME_ENABLED`); it reaches other machines over peer links. */
+    readonly homeEnabled?: boolean | undefined;
   }
 >()("t3/config/ServerConfig") {
   static readonly layerTest = (

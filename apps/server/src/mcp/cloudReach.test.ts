@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { noPeerLinksLayer } from "../home/HomeTestkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -262,7 +263,7 @@ it.effect("waits out the pause a fork batch causes and asks the host again", () 
     layer,
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(WorktreeForks.WorktreeForks)({ enabled: false, bunShim: null }),
-    FleetBroker.layer.pipe(Layer.provide(NodeCrypto.layer)),
+    FleetBroker.layer.pipe(Layer.provide(Layer.merge(NodeCrypto.layer, noPeerLinksLayer))),
   );
   return Effect.gen(function* () {
     const broker = yield* FleetBroker.FleetBroker;

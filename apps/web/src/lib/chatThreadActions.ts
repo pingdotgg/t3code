@@ -1,5 +1,4 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
@@ -8,6 +7,7 @@ import {
   type ScopedProjectRef,
   isHomeThreadId,
 } from "@t3tools/contracts";
+import { isHomeFolderProject, type HomeWorkspaceRoots } from "./homeFolder";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<
@@ -84,21 +84,9 @@ export function defaultNewThreadProjectRef(
     readonly id: ProjectId;
     readonly workspaceRoot: string;
   }>,
-  home: {
-    readonly primaryEnvironmentId: EnvironmentId | null;
-    readonly homeWorkspaceRoot: string | null;
-  },
+  homeWorkspaceRoots: HomeWorkspaceRoots,
 ): ScopedProjectRef | null {
-  const homeRoot =
-    home.homeWorkspaceRoot === null
-      ? ""
-      : normalizeProjectPathForComparison(home.homeWorkspaceRoot);
-  const project = projects.find(
-    (candidate) =>
-      homeRoot.length === 0 ||
-      candidate.environmentId !== home.primaryEnvironmentId ||
-      normalizeProjectPathForComparison(candidate.workspaceRoot) !== homeRoot,
-  );
+  const project = projects.find((candidate) => !isHomeFolderProject(candidate, homeWorkspaceRoots));
   return project ? scopeProjectRef(project.environmentId, project.id) : null;
 }
 

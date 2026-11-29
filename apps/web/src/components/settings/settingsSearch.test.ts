@@ -268,6 +268,23 @@ describe("searchSettings", () => {
     );
   });
 
+  it("finds Home only where an environment offers it", () => {
+    const availability = {
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    const ids = (hasHomeEnvironment: boolean) =>
+      filterAvailableSettingsSearchItems({ ...availability, hasHomeEnvironment }).map(
+        (item) => item.id,
+      );
+    expect(ids(false)).not.toContain("home");
+    expect(ids(true)).toContain("home");
+  });
+
   it("finds the Welcome page only where a primary computer can open it", () => {
     const availability = {
       hasCloudPublicConfig: true,

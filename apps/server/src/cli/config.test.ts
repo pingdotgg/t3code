@@ -403,6 +403,28 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  it.effect("offers Home without the desktop app only when T3CODE_HOME_ENABLED is true", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-home-enabled-" })),
+      );
+      const flags = { ...minimalWebFlags(baseDir) };
+      const resolveWith = (env: Record<string, string>) =>
+        resolveServerConfig(flags, Option.none()).pipe(
+          Effect.provide(
+            Layer.mergeAll(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), NetService.layer),
+          ),
+        );
+
+      expect((yield* resolveWith({})).homeEnabled).toBe(false);
+      expect((yield* resolveWith({ T3CODE_HOME_ENABLED: "true" })).homeEnabled).toBe(true);
+      // T3CODE_HOME is the data directory path, and says nothing about Home.
+      const withHomeDirectory = yield* resolveWith({ T3CODE_HOME: baseDir });
+      expect(withHomeDirectory.homeEnabled).toBe(false);
+      expect(withHomeDirectory.baseDir).toBe(baseDir);
+    }),
+  );
+
   it.effect("does not expose an invalid reusable auth token", () =>
     Effect.gen(function* () {
       const secret = "short-secret";
@@ -518,6 +540,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
         localAgentRuns: true,
+        homeEnabled: false,
       });
     }),
   );
@@ -598,6 +621,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
         localAgentRuns: true,
+        homeEnabled: false,
       });
     }),
   );
@@ -836,6 +860,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
         localAgentRuns: true,
+        homeEnabled: false,
       });
     }),
   );
