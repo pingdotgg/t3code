@@ -46,6 +46,16 @@ const OPEN_RETRY: Duration = Duration::from_secs(1);
 pub(crate) enum UiRequest {
     /// Make tab `0`'s browser and its Chromium page, even while hidden.
     Materialize(BrowserTabId),
+    /// Navigate tab `tab` to `url` (e.g. an adopted desktop tab opened by `panel_open(url)`).
+    Navigate { tab: BrowserTabId, url: String },
+    /// An agent operation acted on `tab`; refresh UI state (e.g. declarative URL bar/tab strip)
+    /// and `PageFacts` from the live view.
+    SyncTab {
+        tab: BrowserTabId,
+        navigated_url: Option<String>,
+    },
+    /// An agent changed `tab`'s `prefers-color-scheme` emulation.
+    SetColorScheme { tab: BrowserTabId, scheme: String },
 }
 
 /// What the host reads from a tab's page.
@@ -697,6 +707,19 @@ async fn drive_tab(
                     })
             };
             if let Some(orphan) = orphan {
+                if let PreviewNavStatus::Loading(ref loading) = orphan.nav_status
+                    && !loading.url.is_empty()
+                    && loading.url != "about:blank"
+                {
+                    let handle = executor.handles.get_or_create(executor.tab);
+                    let current = handle.facts().url;
+                    if current.is_empty() || current == "about:blank" {
+                        let _ = executor.ui.send(UiRequest::Navigate {
+                            tab: executor.tab,
+                            url: loading.url.clone(),
+                        });
+                    }
+                }
                 *locked(&state.snapshot) = Some(orphan);
                 continue;
             }
@@ -869,7 +892,7 @@ impl DesktopTabExecutor for HostExecutor {
                     error: None,
                 });
             }
-            let (handle, control) = Self::page(handles, ui, tab).await?;
+            let (handle, control) = Self::page(handles, ui.clone(), tab).await?;
             // Keeps the page focused for the agent while the app's window is not.
             if !handle.focus_emulated.swap(true, Ordering::AcqRel) {
                 let _ = CefCdp(control.cdp())
@@ -879,9 +902,65 @@ impl DesktopTabExecutor for HostExecutor {
                     )
                     .await;
             }
-            Ok(runner.respond(request).await)
+            let op = request.operation;
+            let requested_url = match op {
+                PreviewAutomationOperation::Navigate | PreviewAutomationOperation::Open => {
+                    request_navigation_url(&request.input)
+                }
+                _ => None,
+            };
+            let requested_scheme = (op == PreviewAutomationOperation::SetColorScheme)
+                .then(|| {
+                    request
+                        .input
+                        .get("colorScheme")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .flatten();
+            let response = runner.respond(request).await;
+            if response.ok {
+                if op == PreviewAutomationOperation::SetColorScheme {
+                    if let Some(scheme) = requested_scheme {
+                        let _ = ui.send(UiRequest::SetColorScheme { tab, scheme });
+                    }
+                } else if matches!(
+                    op,
+                    PreviewAutomationOperation::Navigate
+                        | PreviewAutomationOperation::Open
+                        | PreviewAutomationOperation::Click
+                        | PreviewAutomationOperation::Press
+                        | PreviewAutomationOperation::Resize
+                ) {
+                    let navigated_url = response
+                        .result
+                        .as_ref()
+                        .and_then(|opt| opt.as_ref())
+                        .and_then(|val| val.get("url").and_then(Value::as_str))
+                        .filter(|u| !u.is_empty() && *u != "about:blank")
+                        .map(str::to_owned)
+                        .or(requested_url);
+                    let _ = ui.send(UiRequest::SyncTab { tab, navigated_url });
+                }
+            }
+            Ok(response)
         })
     }
+}
+
+/// The address an agent `navigate` or `open` request targeted.
+fn request_navigation_url(input: &Value) -> Option<String> {
+    input
+        .get("url")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let target = input.get("target")?;
+            (target.get("kind").and_then(Value::as_str) == Some("url"))
+                .then(|| target.get("url").and_then(Value::as_str))
+                .flatten()
+        })
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -126,6 +126,10 @@ impl OwnerState {
         true
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors PanelInbound::BrowserState fields directly"
+    )]
     fn adopt_or_update_surface(
         &mut self,
         surface_id: &str,
@@ -134,6 +138,7 @@ impl OwnerState {
         loading: bool,
         can_go_back: bool,
         can_go_forward: bool,
+        appearance: Option<ColorScheme>,
     ) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.surface_id == surface_id) {
             if tab.url != url {
@@ -144,6 +149,9 @@ impl OwnerState {
             tab.loading = loading;
             tab.can_go_back = can_go_back;
             tab.can_go_forward = can_go_forward;
+            if let Some(scheme) = appearance {
+                tab.appearance = scheme;
+            }
             return;
         }
         let mut tab = TabState::new(surface_id.to_owned());
@@ -153,6 +161,9 @@ impl OwnerState {
         tab.loading = loading;
         tab.can_go_back = can_go_back;
         tab.can_go_forward = can_go_forward;
+        if let Some(scheme) = appearance {
+            tab.appearance = scheme;
+        }
         if let Some(seq) = parse_surface_seq(surface_id) {
             self.next_tab_seq = self.next_tab_seq.max(seq.saturating_add(1));
         }
@@ -206,6 +217,7 @@ impl BrowserPanelApp {
                 loading,
                 can_go_back,
                 can_go_forward,
+                appearance,
             } => {
                 let target_owner = owner_key_from_surface(&surface_id)
                     .map(str::to_owned)
@@ -221,6 +233,7 @@ impl BrowserPanelApp {
                     loading,
                     can_go_back,
                     can_go_forward,
+                    appearance,
                 );
                 if target_owner == self.active_owner {
                     vec![PanelOutbound::Render {
@@ -868,6 +881,7 @@ mod tests {
             loading: false,
             can_go_back: true,
             can_go_forward: false,
+            appearance: Some(ColorScheme::Dark),
         });
         assert_eq!(out.len(), 1, "BrowserState emits updated Render");
         let out = app.handle(PanelInbound::UiEvent {

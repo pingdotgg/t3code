@@ -1493,3 +1493,173 @@ fn agent_panels_call_tool_validates_and_routes_to_target_panel(cx: &mut TestAppC
         });
     }
 }
+
+#[gpui_kit::test]
+fn declarative_browser_routes_panel_open_and_preview_host_without_hidden_browser(
+    cx: &mut TestAppContext,
+) {
+    use conn_panel_proto::PanelInbound;
+    use conn_state::{PanelSurface, RightPanelTab};
+
+    let _decl_guard = crate::panels::set_test_declarative_browser_enabled(Some(true));
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // DeclarativeBrowserPanel starts unmounted and no hidden BrowserPanel exists.
+    cx.read(|cx| {
+        let right = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            right.declarative_browser_for_test().is_none(),
+            "declarative browser starts unmounted before panel_open"
+        );
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "no hidden BrowserPanel exists initially"
+        );
+    });
+
+    // Agent calls panel_open(panel: "browser"): lazily mounts DeclarativeBrowserPanel, wires
+    // preview_handles, and NEVER creates a hidden BrowserPanel.
+    let mut answer = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "decl-browser-open-1",
+                    "threadId": "thread-selected",
+                    "panel": "browser",
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let resp = answer
+        .try_recv()
+        .expect("panel_open(browser) answered")
+        .panel;
+    assert!(resp.ok, "panel_open(browser) failed: {:?}", resp.error);
+
+    let (tab_id, decl_entity, right_panel) = cx.read(|cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.layout().right_panel_open,
+            "panel_open(browser) opens the right panel"
+        );
+        assert_eq!(
+            app_ref.layout().right_panel_tab,
+            RightPanelTab::Browser,
+            "panel_open(browser) selects Browser tab"
+        );
+        let tab_id = match app_ref.right_panel_tabs().active() {
+            Some(PanelSurface::Browser(id)) => *id,
+            other => panic!("expected active Browser surface, got {other:?}"),
+        };
+        let right_entity = app_ref.right_panel_for_test().clone();
+        let right = right_entity.read(cx);
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "declarative browser mode must never instantiate hidden BrowserPanel"
+        );
+        let decl = right
+            .declarative_browser_for_test()
+            .expect("panel_open(browser) must lazily mount DeclarativeBrowserPanel");
+        assert!(
+            decl.read(cx).has_preview_handles_for_test(),
+            "DeclarativeBrowserPanel must receive preview_handles"
+        );
+        assert_eq!(
+            decl.read(cx).bound_surface_for_test(tab_id).as_deref(),
+            Some("thread:thread-selected:tab-1"),
+            "active BrowserTabId must bind to thread's declarative surface"
+        );
+        (tab_id, decl, right_entity)
+    });
+
+    // Attach an inbound observer to verify PanelInbound::BrowserState syncs to conn-browser-panel.
+    let (inbound_tx, mut inbound_rx) = tokio::sync::mpsc::unbounded_channel::<PanelInbound>();
+    cx.update(|cx| {
+        decl_entity.update(cx, |decl, _| {
+            decl.set_inbound_observer_for_test(inbound_tx);
+        });
+    });
+
+    // Simulate inbound preview_host Materialize + Navigate ("https://www.bol.com/").
+    cx.update_window(window, |_, window, cx| {
+        right_panel.update(cx, |panel, cx| {
+            panel.host_preview_tab(
+                tab_id,
+                Some("thread:thread-selected".to_owned()),
+                window,
+                cx,
+            );
+            panel.navigate_preview_tab(
+                tab_id,
+                Some("thread:thread-selected".to_owned()),
+                "https://www.bol.com/".to_owned(),
+                window,
+                cx,
+            );
+        });
+    })
+    .expect("window update for preview_host navigate");
+    render_frames(cx, window);
+
+    // Verify:
+    // 1. Still zero hidden BrowserPanels (no fallback).
+    // 2. Active surface's BrowserHandle PageFacts updated to bol.com.
+    // 3. RightPanel top tab strip title & address match bol.com.
+    // 4. PanelInbound::BrowserState emitted with https://www.bol.com/.
+    cx.read(|cx| {
+        let right = right_panel.read(cx);
+        assert_eq!(
+            right.browser_count_for_test(),
+            0,
+            "preview_host materialize/navigate must not fall back to hidden BrowserPanel"
+        );
+        assert_eq!(
+            right.browser_tab_title(tab_id, cx),
+            "www.bol.com",
+            "top right-panel tab strip title must reflect declarative browser's active page"
+        );
+        assert_eq!(
+            right.browser_address(tab_id, cx).as_deref(),
+            Some("https://www.bol.com/"),
+            "RightPanel browser_address must reflect declarative browser's navigated URL"
+        );
+        let handle = decl_entity
+            .read(cx)
+            .surface_host_handle_for_test("thread:thread-selected:tab-1")
+            .expect("active surface must hold preview_host BrowserHandle");
+        assert_eq!(
+            handle.facts().url,
+            "https://www.bol.com/",
+            "preview_host BrowserHandle PageFacts must reflect navigated URL"
+        );
+    });
+
+    let mut saw_bol_state = false;
+    while let Ok(msg) = inbound_rx.try_recv() {
+        if let PanelInbound::BrowserState {
+            surface_id, url, ..
+        } = msg
+            && surface_id == "thread:thread-selected:tab-1"
+            && url == "https://www.bol.com/"
+        {
+            saw_bol_state = true;
+        }
+    }
+    assert!(
+        saw_bol_state,
+        "agent navigation must emit PanelInbound::BrowserState to keep declarative child in sync"
+    );
+}

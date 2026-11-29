@@ -291,15 +291,26 @@ impl ConnApp {
             // A named tab is one of this thread's desktop tabs (the server checked it is hosted):
             // show that one instead of the tab the Browser panel showed last.
             AgentPanelKind::Browser => {
-                if let Some(record) = request.tab_id
-                    && let Ok(Err(error)) = this.update(cx, |app, cx| {
+                let mut chosen_tab = None;
+                if let Some(record) = request.tab_id {
+                    match this.update(cx, |app, cx| {
                         app.show_agent_browser_tab(&owner.environment, &record, cx)
-                    })
-                {
-                    resp.ok = false;
-                    resp.error = Some(error);
+                    }) {
+                        Ok(Ok(id)) => chosen_tab = Some(id),
+                        Ok(Err(error)) => {
+                            resp.ok = false;
+                            resp.error = Some(error);
+                        }
+                        Err(_) => {}
+                    }
                 }
-                None
+                if resp.ok && crate::panels::declarative_browser_enabled() {
+                    Some(crate::panels::AgentPanelAction::OpenDeclarativeBrowser {
+                        tab_id: chosen_tab,
+                    })
+                } else {
+                    None
+                }
             }
             AgentPanelKind::Diff
             | AgentPanelKind::Files

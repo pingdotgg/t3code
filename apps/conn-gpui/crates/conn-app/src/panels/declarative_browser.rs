@@ -24,20 +24,21 @@ use conn_panel_proto::{
     decode_line, encode_line,
 };
 use conn_process::OwnedChild;
+use conn_state::BrowserTabId;
 use conn_theme::Tokens;
 use conn_ui::RT;
 use conn_ui::theme::MONO_FONT;
 use conn_web::{
     BrowserView, CursorKind, EditCommand, KeyEvent as WebKeyEvent, KeyEventKind,
-    Modifiers as WebModifiers, MouseButton as WebMouseButton, Rect as WebRect, WebRuntime,
-    WebRuntimeState,
+    Modifiers as WebModifiers, MouseButton as WebMouseButton, NewTabRequest, Rect as WebRect,
+    WebRuntime, WebRuntimeState,
 };
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Corners, CursorStyle, Entity, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, KeyUpEvent, Modifiers as GpuiModifiers, MouseButton, MouseDownEvent,
+    AnyElement, Context, Corners, CursorStyle, Entity, EventEmitter, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, KeyUpEvent, Modifiers as GpuiModifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
     ScrollEvent, SharedString, Styled, Subscription, Task, Window, canvas, div, px,
 };
@@ -51,6 +52,7 @@ use super::chrome::{self, ConnTooltipExt as _};
 use super::color::to_hsla;
 use super::header::superhero_icon;
 use crate::a11y::ConnA11yExt as _;
+use crate::preview_host::{BrowserHandle, Handles, PageFacts};
 use crate::runtime_warmup;
 
 const ENV_ENABLE: &str = "CONN_DECLARATIVE_BROWSER";
@@ -58,10 +60,77 @@ const ENV_BIN: &str = "CONN_DECLARATIVE_BROWSER_BIN";
 const BINARY_NAME: &str = "conn-browser-panel";
 const SCROLL_LINE_PX: f32 = 40.0;
 const DEFAULT_OWNER_KEY: &str = "default";
+const DEFAULT_HIDDEN_BOUNDS: WebRect = WebRect {
+    x: 0.0,
+    y: 0.0,
+    width: 900.0,
+    height: 700.0,
+};
+
+/// Events emitted by [`DeclarativeBrowserPanel`] so `RightPanel` and `ConnApp` keep the tab strip,
+/// saved thread layout, and `preview_host` status reports in sync.
+#[derive(Clone, Debug)]
+pub(crate) enum DeclarativeBrowserEvent {
+    TitleChanged,
+    AddressChanged,
+    NavChanged,
+    OpenTab(NewTabRequest),
+}
+
+impl EventEmitter<DeclarativeBrowserEvent> for DeclarativeBrowserPanel {}
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_ENABLED_OVERRIDE: RefCell<Option<bool>> = const { RefCell::new(None) };
+    static TEST_BINARY_OVERRIDE: RefCell<Option<Option<PathBuf>>> = const { RefCell::new(None) };
+}
+
+/// Thread-local override for [`is_enabled`] in tests so parallel tests never race on process env.
+#[cfg(test)]
+pub(crate) struct TestDeclarativeBrowserGuard {
+    previous_enabled: Option<bool>,
+    previous_binary: Option<Option<PathBuf>>,
+}
+
+#[cfg(test)]
+impl Drop for TestDeclarativeBrowserGuard {
+    fn drop(&mut self) {
+        let previous_enabled = self.previous_enabled.take();
+        let previous_binary = self.previous_binary.take();
+        TEST_ENABLED_OVERRIDE.with(|slot| *slot.borrow_mut() = previous_enabled);
+        TEST_BINARY_OVERRIDE.with(|slot| *slot.borrow_mut() = previous_binary);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_enabled(enabled: Option<bool>) -> TestDeclarativeBrowserGuard {
+    let previous_enabled = TEST_ENABLED_OVERRIDE.with(|slot| {
+        let prev = *slot.borrow();
+        *slot.borrow_mut() = enabled;
+        prev
+    });
+    // Avoid spawning an external `conn-browser-panel` child on the Tokio runtime inside
+    // deterministic GPUI `TestAppContext` tests (which forbid off-thread scheduler wakes).
+    let previous_binary = TEST_BINARY_OVERRIDE.with(|slot| {
+        let prev = slot.borrow().clone();
+        if enabled == Some(true) {
+            *slot.borrow_mut() = Some(Some(PathBuf::from("/nonexistent/conn-browser-panel-test")));
+        }
+        prev
+    });
+    TestDeclarativeBrowserGuard {
+        previous_enabled,
+        previous_binary,
+    }
+}
 
 /// Returns `true` when the opt-in declarative browser panel spike is enabled via environment.
 #[must_use]
 pub(crate) fn is_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(overridden) = TEST_ENABLED_OVERRIDE.with(|slot| *slot.borrow()) {
+        return overridden;
+    }
     is_enabled_from_values(
         std::env::var_os(ENV_ENABLE).as_deref(),
         std::env::var_os(ENV_BIN).as_deref(),
@@ -87,6 +156,10 @@ fn is_enabled_from_values(flag: Option<&std::ffi::OsStr>, bin: Option<&std::ffi:
 ///    `current_exe()`, `current_dir()`, or the compile-time workspace root.
 #[must_use]
 pub(crate) fn resolve_binary_path() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(overridden) = TEST_BINARY_OVERRIDE.with(|slot| slot.borrow().clone()) {
+        return overridden;
+    }
     if let Some(explicit) = std::env::var_os(ENV_BIN).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(explicit));
     }
@@ -201,9 +274,14 @@ struct BrowserSurface {
     annotator_id: String,
     snapshot: SurfaceSnapshot,
     last_reported: Option<SurfaceSnapshot>,
+    last_reported_scheme: Option<ColorScheme>,
+    reported_tab_title: String,
+    reported_tab_url: String,
     scheme: ColorScheme,
     pending_navigate: Option<String>,
     view: Rc<RefCell<Option<BrowserView>>>,
+    host_handle: Rc<RefCell<Option<Arc<BrowserHandle>>>>,
+    view_while_hidden: Rc<Cell<bool>>,
     hit_tester: Rc<RefCell<Option<Arc<dyn SurfaceHitTester>>>>,
     rendered_frame: Option<(u64, Arc<RenderImage>)>,
     focus_handle: FocusHandle,
@@ -213,6 +291,7 @@ struct BrowserSurface {
     applied_size: Rc<Cell<Option<(i32, i32, u32)>>>,
     applied_hidden: Rc<Cell<Option<bool>>>,
     wake_task: Option<Task<()>>,
+    open_tab_task: Option<Task<()>>,
     _focus_subs: Vec<Subscription>,
 }
 
@@ -243,9 +322,14 @@ impl BrowserSurface {
             annotator_id,
             snapshot: SurfaceSnapshot::default(),
             last_reported: None,
+            last_reported_scheme: None,
+            reported_tab_title: conn_state::browser_tab_title("", ""),
+            reported_tab_url: String::new(),
             scheme: ColorScheme::System,
             pending_navigate: None,
             view,
+            host_handle: Rc::new(RefCell::new(None)),
+            view_while_hidden: Rc::new(Cell::new(false)),
             hit_tester: Rc::new(RefCell::new(None)),
             rendered_frame: None,
             focus_handle,
@@ -255,6 +339,7 @@ impl BrowserSurface {
             applied_size: Rc::new(Cell::new(None)),
             applied_hidden: Rc::new(Cell::new(None)),
             wake_task: None,
+            open_tab_task: None,
             _focus_subs: vec![focus_sub, blur_sub],
         }
     }
@@ -305,9 +390,124 @@ impl BrowserSurface {
             can_go_back: view.can_go_back(),
             can_go_forward: view.can_go_forward(),
         };
-        let changed = self.last_reported.as_ref() != Some(&next);
+        let changed = self.last_reported.as_ref() != Some(&next)
+            || self.last_reported_scheme != Some(self.scheme);
         self.snapshot = next;
         changed
+    }
+
+    fn page_facts(&self) -> PageFacts {
+        let guard = self.view.borrow();
+        let Some(view) = guard.as_ref() else {
+            let blank = is_blank_page(&self.snapshot.url);
+            return PageFacts {
+                url: if blank {
+                    String::new()
+                } else {
+                    self.snapshot.url.clone()
+                },
+                title: self.snapshot.title.clone(),
+                loading: self.snapshot.loading && !blank,
+                can_go_back: self.snapshot.can_go_back,
+                can_go_forward: self.snapshot.can_go_forward,
+                load_error: None,
+            };
+        };
+        let view_url = view.url();
+        let url = if view_url.is_empty() {
+            self.snapshot.url.clone()
+        } else {
+            view_url
+        };
+        let blank = is_blank_page(&url);
+        PageFacts {
+            loading: view.is_loading() && !blank,
+            title: view.title(),
+            url: if blank { String::new() } else { url },
+            can_go_back: view.can_go_back(),
+            can_go_forward: view.can_go_forward(),
+            load_error: view
+                .load_error()
+                .map(|error| (i64::from(error.code), error.text)),
+        }
+    }
+
+    fn tab_title(&self) -> String {
+        let guard = self.view.borrow();
+        match guard.as_ref() {
+            Some(view) => {
+                let url = view.url();
+                let url = if url.is_empty() {
+                    self.snapshot.url.as_str()
+                } else {
+                    url.as_str()
+                };
+                conn_state::browser_tab_title(&view.title(), url)
+            }
+            None => conn_state::browser_tab_title(&self.snapshot.title, &self.snapshot.url),
+        }
+    }
+
+    fn page_url(&self) -> String {
+        self.view
+            .borrow()
+            .as_ref()
+            .map(BrowserView::url)
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| {
+                if is_blank_page(&self.snapshot.url) {
+                    String::new()
+                } else {
+                    self.snapshot.url.clone()
+                }
+            })
+    }
+
+    fn set_host_handle(&mut self, handle: Option<Arc<BrowserHandle>>) {
+        let prev = self.host_handle.borrow().clone();
+        let same = match (&prev, &handle) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            if let Some(h) = &handle {
+                let control = self.view.borrow().as_ref().and_then(BrowserView::control);
+                if control.is_some() && h.control().is_none() {
+                    h.set_control(control);
+                }
+                h.set_facts(self.page_facts());
+            }
+            return;
+        }
+        if let Some(old) = prev {
+            old.set_control(None);
+        }
+        if let Some(new_handle) = &handle {
+            let control = self.view.borrow().as_ref().and_then(BrowserView::control);
+            new_handle.set_control(control);
+            new_handle.set_facts(self.page_facts());
+        }
+        *self.host_handle.borrow_mut() = handle;
+    }
+
+    fn sync_facts_and_emit(&mut self, cx: &mut Context<'_, DeclarativeBrowserPanel>) {
+        let title = self.tab_title();
+        if title != self.reported_tab_title {
+            self.reported_tab_title = title;
+            cx.emit(DeclarativeBrowserEvent::TitleChanged);
+        }
+        let url = self.page_url();
+        if url != self.reported_tab_url {
+            self.reported_tab_url = url;
+            cx.emit(DeclarativeBrowserEvent::AddressChanged);
+        }
+        let facts = self.page_facts();
+        if let Some(handle) = self.host_handle.borrow().as_ref()
+            && handle.set_facts(facts)
+        {
+            cx.emit(DeclarativeBrowserEvent::NavChanged);
+        }
     }
 
     fn inbound_state(&self) -> PanelInbound {
@@ -318,6 +518,7 @@ impl BrowserSurface {
             loading: self.snapshot.loading,
             can_go_back: self.snapshot.can_go_back,
             can_go_forward: self.snapshot.can_go_forward,
+            appearance: Some(self.scheme),
         }
     }
 
@@ -345,12 +546,16 @@ impl BrowserSurface {
     }
 
     fn release(&mut self, cx: &mut gpui_kit::App) {
+        if let Some(handle) = self.host_handle.borrow().as_ref() {
+            handle.set_control(None);
+        }
         self.hit_tester.borrow_mut().take();
         annotator_surfaces::remove(&self.annotator_id);
         if let Some((_, image)) = self.rendered_frame.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
         self.wake_task = None;
+        self.open_tab_task = None;
         let view = self.view.borrow_mut().take();
         if let Some(view) = view {
             view.close();
@@ -360,6 +565,9 @@ impl BrowserSurface {
 
 impl Drop for BrowserSurface {
     fn drop(&mut self) {
+        if let Some(handle) = self.host_handle.borrow().as_ref() {
+            handle.set_control(None);
+        }
         self.hit_tester.borrow_mut().take();
         annotator_surfaces::remove(&self.annotator_id);
     }
@@ -414,6 +622,15 @@ pub(crate) struct DeclarativeBrowserPanel {
     surfaces: HashMap<String, BrowserSurface>,
     active_surface_id: Option<String>,
     pending_initial_url: Option<String>,
+    preview_handles: Option<Arc<Handles>>,
+    direct_host_handle: Option<Arc<BrowserHandle>>,
+    tab_surfaces: HashMap<BrowserTabId, String>,
+    tab_owners: HashMap<BrowserTabId, String>,
+    active_tab_id: Option<BrowserTabId>,
+    pending_tab_urls: HashMap<BrowserTabId, String>,
+    pending_surface_urls: HashMap<String, String>,
+    #[cfg(test)]
+    inbound_observer: Option<UnboundedSender<PanelInbound>>,
     _mtime_watcher: Option<Task<()>>,
 }
 
@@ -422,6 +639,7 @@ impl fmt::Debug for DeclarativeBrowserPanel {
         f.debug_struct("DeclarativeBrowserPanel")
             .field("owner_key", &self.owner_key)
             .field("active_surface_id", &self.active_surface_id)
+            .field("active_tab_id", &self.active_tab_id)
             .field("restart_count", &self.restart_count)
             .field("surfaces", &self.surfaces.len())
             .finish_non_exhaustive()
@@ -462,6 +680,15 @@ impl DeclarativeBrowserPanel {
             surfaces: HashMap::new(),
             active_surface_id: None,
             pending_initial_url: None,
+            preview_handles: None,
+            direct_host_handle: None,
+            tab_surfaces: HashMap::new(),
+            tab_owners: HashMap::new(),
+            active_tab_id: None,
+            pending_tab_urls: HashMap::new(),
+            pending_surface_urls: HashMap::new(),
+            #[cfg(test)]
+            inbound_observer: None,
             _mtime_watcher: watcher,
         };
         panel.spawn_child(cx);
@@ -471,9 +698,498 @@ impl DeclarativeBrowserPanel {
     fn release(&mut self, cx: &mut gpui_kit::App) {
         self._mtime_watcher = None;
         self.child = None;
+        self.tab_surfaces.clear();
+        self.tab_owners.clear();
+        self.active_tab_id = None;
         for (_, mut surface) in self.surfaces.drain() {
             surface.release(cx);
         }
+    }
+
+    fn send_to_child(&self, msg: PanelInbound) {
+        #[cfg(test)]
+        if let Some(observer) = &self.inbound_observer {
+            let _ = observer.send(msg.clone());
+        }
+        if let Some(child) = &self.child {
+            child.send(msg);
+        }
+    }
+
+    pub(crate) fn set_preview_handles(
+        &mut self,
+        handles: Arc<Handles>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.preview_handles = Some(Arc::clone(&handles));
+        for (&tab_id, surface_id) in &self.tab_surfaces {
+            let handle = handles.get_or_create(tab_id);
+            if let Some(surface) = self.surfaces.get_mut(surface_id) {
+                surface.set_host_handle(Some(handle));
+                surface.sync_facts_and_emit(cx);
+            }
+        }
+        if let Some(active_tab) = self.active_tab_id
+            && !self.tab_surfaces.contains_key(&active_tab)
+            && let Some(surface_id) = self.active_surface_id.clone()
+        {
+            self.reconcile_surface_handle(&surface_id, cx);
+        }
+    }
+
+    /// Shares a direct [`BrowserHandle`] with the active declarative surface (matching
+    /// `BrowserPanel::set_host_handle`).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "direct single-handle API matching BrowserPanel::set_host_handle"
+        )
+    )]
+    pub(crate) fn set_host_handle(
+        &mut self,
+        handle: Arc<BrowserHandle>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.direct_host_handle = Some(Arc::clone(&handle));
+        if let Some(surface_id) = self.active_surface_id.clone()
+            && let Some(surface) = self.surfaces.get_mut(&surface_id)
+        {
+            surface.set_host_handle(Some(handle));
+            surface.sync_facts_and_emit(cx);
+        }
+    }
+
+    fn allocate_surface_id_for_owner(&self, owner_key: &str) -> String {
+        let normalized = normalize_owner_key(owner_key);
+        let mut seq = 1_u64;
+        loop {
+            let candidate = format!("{normalized}:tab-{seq}");
+            let taken = self.tab_surfaces.values().any(|sid| sid == &candidate);
+            if !taken {
+                return candidate;
+            }
+            seq = seq.saturating_add(1);
+        }
+    }
+
+    fn handle_for_tab(&self, tab_id: BrowserTabId) -> Option<Arc<BrowserHandle>> {
+        self.preview_handles
+            .as_ref()
+            .map(|handles| handles.get_or_create(tab_id))
+            .or_else(|| self.direct_host_handle.clone())
+    }
+
+    /// Binds a `RightPanel` [`BrowserTabId`] to a declarative `surface_id`, ensuring its
+    /// `BrowserSurface` (when `window` is provided) and `preview_host` [`BrowserHandle`] are wired.
+    pub(crate) fn bind_tab(
+        &mut self,
+        tab_id: BrowserTabId,
+        owner_key: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<'_, Self>,
+    ) -> String {
+        let normalized_owner = normalize_owner_key(owner_key);
+        let surface_id = if let Some(existing) = self.tab_surfaces.get(&tab_id) {
+            existing.clone()
+        } else if normalized_owner == self.owner_key
+            && let Some(active_sid) = self.active_surface_id.as_ref()
+            && surface_belongs_to_owner(active_sid, &normalized_owner)
+            && !self.tab_surfaces.values().any(|sid| sid == active_sid)
+        {
+            active_sid.clone()
+        } else {
+            self.allocate_surface_id_for_owner(&normalized_owner)
+        };
+        self.tab_surfaces.insert(tab_id, surface_id.clone());
+        self.tab_owners.insert(tab_id, normalized_owner);
+
+        if let Some(window) = window
+            && !self.surfaces.contains_key(&surface_id)
+        {
+            let mut surface = BrowserSurface::new(surface_id.clone(), window, cx);
+            if let Some(url) = self
+                .pending_tab_urls
+                .remove(&tab_id)
+                .or_else(|| self.pending_surface_urls.remove(&surface_id))
+            {
+                surface.snapshot.url = url.clone();
+                surface.snapshot.loading = !is_blank_page(&url);
+                surface.pending_navigate = Some(url);
+            }
+            self.surfaces.insert(surface_id.clone(), surface);
+        }
+
+        if let Some(handle) = self.handle_for_tab(tab_id)
+            && let Some(surface) = self.surfaces.get_mut(&surface_id)
+        {
+            surface.set_host_handle(Some(handle));
+            surface.sync_facts_and_emit(cx);
+        }
+
+        surface_id
+    }
+
+    pub(crate) fn queue_tab_url(&mut self, tab_id: BrowserTabId, url: String) {
+        if let Some(surface_id) = self.tab_surfaces.get(&tab_id)
+            && let Some(surface) = self.surfaces.get_mut(surface_id)
+            && surface.view.borrow().is_none()
+            && surface.pending_navigate.is_none()
+            && is_blank_page(&surface.snapshot.url)
+        {
+            surface.snapshot.url = url.clone();
+            surface.snapshot.loading = !is_blank_page(&url);
+            surface.pending_navigate = Some(url);
+            return;
+        }
+        self.pending_tab_urls.insert(tab_id, url);
+    }
+
+    pub(crate) fn select_tab(
+        &mut self,
+        tab_id: BrowserTabId,
+        owner_key: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.active_tab_id = Some(tab_id);
+        let surface_id = self.bind_tab(tab_id, owner_key, window, cx);
+        let normalized_owner = normalize_owner_key(owner_key);
+        if normalized_owner == self.owner_key
+            && self.active_surface_id.as_deref() != Some(surface_id.as_str())
+        {
+            self.active_surface_id = Some(surface_id.clone());
+            self.sync_surface_visibility();
+            if self.surfaces.contains_key(&surface_id) {
+                self.send_surface_state(&surface_id);
+            }
+            self.send_to_child(PanelInbound::UiEvent {
+                id: format!("tab.select:{surface_id}"),
+                kind: UiEventKind::Click,
+            });
+        }
+        cx.notify();
+    }
+
+    /// Materializes the CEF [`BrowserView`] for `tab_id` (even while hidden) so `preview_host`
+    /// agents can drive it live via [`BrowserHandle`].
+    pub(crate) fn materialize_tab(
+        &mut self,
+        tab_id: BrowserTabId,
+        owner_key: &str,
+        bounds: Option<WebRect>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let surface_id = self.bind_tab(tab_id, owner_key, Some(window), cx);
+        let handle = self.handle_for_tab(tab_id);
+        let pending_url = self.pending_tab_urls.remove(&tab_id);
+        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+            surface.view_while_hidden.set(true);
+            if surface.last_bounds.get().is_none() {
+                surface
+                    .last_bounds
+                    .set(bounds.or(Some(DEFAULT_HIDDEN_BOUNDS)));
+            }
+            if let Some(pending_url) = pending_url {
+                surface.snapshot.url = pending_url.clone();
+                surface.snapshot.loading = !is_blank_page(&pending_url);
+                surface.pending_navigate = Some(pending_url);
+            }
+            if let Some(handle) = handle {
+                surface.set_host_handle(Some(handle));
+            }
+            surface.sync_facts_and_emit(cx);
+        }
+        self.ensure_runtime_for_surface(&surface_id, cx);
+        cx.notify();
+    }
+
+    /// Navigates `tab_id` (or the active surface) and syncs `PageFacts`, `RightPanel` title/URL,
+    /// and `PanelInbound::BrowserState` to `conn-browser-panel`.
+    pub(crate) fn navigate_tab(
+        &mut self,
+        tab_id: Option<BrowserTabId>,
+        owner_key: &str,
+        url: String,
+        window: Option<&mut Window>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let surface_id = match tab_id {
+            Some(id) => Some(self.bind_tab(id, owner_key, window, cx)),
+            None => self.active_surface_id.clone(),
+        };
+        let Some(surface_id) = surface_id else {
+            self.navigate(url, cx);
+            return;
+        };
+        if self.surfaces.contains_key(&surface_id) {
+            let mut needs_runtime = false;
+            if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+                surface.snapshot.url = url.clone();
+                surface.snapshot.loading = !is_blank_page(&url);
+                if let Some(view) = surface.view.borrow().as_ref() {
+                    view.load_url(&url);
+                    if self.visible.get() && self.active_surface_id.as_deref() == Some(&surface_id)
+                    {
+                        surface.set_hidden(false);
+                    }
+                } else {
+                    surface.pending_navigate = Some(url);
+                    needs_runtime = true;
+                }
+                surface.sync_facts_and_emit(cx);
+            }
+            if needs_runtime {
+                self.ensure_runtime_for_surface(&surface_id, cx);
+            }
+            self.send_surface_state(&surface_id);
+        } else {
+            if let Some(id) = tab_id {
+                self.pending_tab_urls.insert(id, url.clone());
+            }
+            self.pending_surface_urls
+                .insert(surface_id.clone(), url.clone());
+            if let Some(id) = tab_id
+                && let Some(handle) = self.handle_for_tab(id)
+            {
+                let blank = is_blank_page(&url);
+                if handle.set_facts(PageFacts {
+                    url: if blank { String::new() } else { url.clone() },
+                    loading: !blank,
+                    ..PageFacts::default()
+                }) {
+                    cx.emit(DeclarativeBrowserEvent::NavChanged);
+                }
+            }
+            cx.emit(DeclarativeBrowserEvent::TitleChanged);
+            cx.emit(DeclarativeBrowserEvent::AddressChanged);
+            if self.child.is_some() {
+                self.send_to_child(PanelInbound::BrowserState {
+                    surface_id,
+                    url,
+                    title: String::new(),
+                    loading: true,
+                    can_go_back: false,
+                    can_go_forward: false,
+                    appearance: None,
+                });
+            } else {
+                self.pending_initial_url = Some(url);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Syncs the surface bound to `tab_id` after an inbound `preview_host` agent operation
+    /// (`navigate`, `open`, `click`, `press`, `resize`), updating `PageFacts`, `RightPanel`, and
+    /// `conn-browser-panel`.
+    pub(crate) fn handle_agent_sync_tab(
+        &mut self,
+        tab_id: BrowserTabId,
+        navigated_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(surface_id) = self
+            .tab_surfaces
+            .get(&tab_id)
+            .cloned()
+            .or_else(|| self.active_surface_id.clone())
+        else {
+            if let Some(url) = navigated_url {
+                self.navigate(url, cx);
+            }
+            return;
+        };
+        let mut should_send = false;
+        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+            if surface.sync_from_view() {
+                should_send = true;
+            }
+            if let Some(url) = navigated_url
+                && (surface.view.borrow().is_none() || is_blank_page(&surface.snapshot.url))
+                && surface.snapshot.url != url
+            {
+                surface.snapshot.url = url;
+                should_send = true;
+            }
+            surface.sync_facts_and_emit(cx);
+        }
+        if should_send {
+            self.send_surface_state(&surface_id);
+        }
+        cx.notify();
+    }
+
+    /// Syncs an inbound `preview_host` `setColorScheme` command onto `tab_id`'s surface and
+    /// updates `conn-browser-panel` via `PanelInbound::BrowserState`.
+    pub(crate) fn handle_agent_color_scheme(
+        &mut self,
+        tab_id: BrowserTabId,
+        scheme_str: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let scheme = parse_color_scheme(scheme_str);
+        let Some(surface_id) = self
+            .tab_surfaces
+            .get(&tab_id)
+            .cloned()
+            .or_else(|| self.active_surface_id.clone())
+        else {
+            return;
+        };
+        if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+            surface.scheme = scheme;
+            surface.apply_scheme();
+            surface.sync_facts_and_emit(cx);
+            self.send_surface_state(&surface_id);
+            cx.notify();
+        }
+    }
+
+    /// Releases the declarative surface bound to a closed `RightPanel` browser tab.
+    pub(crate) fn close_tab(&mut self, tab_id: BrowserTabId, cx: &mut Context<'_, Self>) {
+        self.pending_tab_urls.remove(&tab_id);
+        self.tab_owners.remove(&tab_id);
+        if self.active_tab_id == Some(tab_id) {
+            self.active_tab_id = None;
+        }
+        let Some(surface_id) = self.tab_surfaces.remove(&tab_id) else {
+            return;
+        };
+        let still_bound = self.tab_surfaces.values().any(|sid| sid == &surface_id);
+        if !still_bound {
+            if let Some(mut surface) = self.surfaces.remove(&surface_id) {
+                surface.release(cx);
+            }
+            if self.active_surface_id.as_deref() == Some(surface_id.as_str()) {
+                self.active_surface_id = None;
+            }
+            self.send_to_child(PanelInbound::UiEvent {
+                id: format!("tab.close:{surface_id}"),
+                kind: UiEventKind::Click,
+            });
+        }
+        cx.notify();
+    }
+
+    fn surface_for_tab(&self, tab_id: BrowserTabId) -> Option<&BrowserSurface> {
+        self.tab_surfaces
+            .get(&tab_id)
+            .and_then(|sid| self.surfaces.get(sid))
+            .or_else(|| {
+                (self.active_tab_id == Some(tab_id))
+                    .then(|| {
+                        self.active_surface_id
+                            .as_deref()
+                            .and_then(|sid| self.surfaces.get(sid))
+                    })
+                    .flatten()
+            })
+    }
+
+    /// The tab strip title for `tab_id`, if this panel holds state for it.
+    pub(crate) fn tab_title(&self, tab_id: BrowserTabId) -> Option<String> {
+        if let Some(surface) = self.surface_for_tab(tab_id) {
+            return Some(surface.tab_title());
+        }
+        self.pending_tab_urls
+            .get(&tab_id)
+            .map(|url| conn_state::browser_tab_title("", url))
+    }
+
+    /// The current URL for `tab_id`, if this panel holds state for it.
+    pub(crate) fn tab_url(&self, tab_id: BrowserTabId) -> Option<String> {
+        if let Some(surface) = self.surface_for_tab(tab_id) {
+            return Some(surface.page_url());
+        }
+        self.pending_tab_urls.get(&tab_id).cloned()
+    }
+
+    fn reconcile_surface_handle(&mut self, surface_id: &str, cx: &mut Context<'_, Self>) {
+        if let Some((&tab_id, _)) = self
+            .tab_surfaces
+            .iter()
+            .find(|(_, sid)| sid.as_str() == surface_id)
+        {
+            if let Some(handle) = self.handle_for_tab(tab_id)
+                && let Some(surface) = self.surfaces.get_mut(surface_id)
+            {
+                surface.set_host_handle(Some(handle));
+                surface.sync_facts_and_emit(cx);
+            }
+            return;
+        }
+
+        if let Some(active_tab) = self.active_tab_id
+            && surface_belongs_to_owner(surface_id, &self.owner_key)
+        {
+            let owner_tab_count = self
+                .tab_owners
+                .values()
+                .filter(|owner| owner.as_str() == self.owner_key.as_str())
+                .count();
+            let active_unbound = !self.tab_surfaces.contains_key(&active_tab);
+            let can_follow = active_unbound
+                || (self.tab_owners.get(&active_tab).map(String::as_str)
+                    == Some(self.owner_key.as_str())
+                    && owner_tab_count <= 1);
+            if can_follow {
+                if let Some(old_surface_id) =
+                    self.tab_surfaces.insert(active_tab, surface_id.to_owned())
+                    && old_surface_id != surface_id
+                    && let Some(old_surface) = self.surfaces.get_mut(&old_surface_id)
+                {
+                    old_surface.set_host_handle(None);
+                }
+                self.tab_owners.insert(active_tab, self.owner_key.clone());
+                if let Some(handle) = self.handle_for_tab(active_tab)
+                    && let Some(surface) = self.surfaces.get_mut(surface_id)
+                {
+                    surface.set_host_handle(Some(handle));
+                    surface.sync_facts_and_emit(cx);
+                }
+                return;
+            }
+        }
+
+        if let Some(direct) = self.direct_host_handle.clone()
+            && let Some(surface) = self.surfaces.get_mut(surface_id)
+            && surface.host_handle.borrow().is_none()
+        {
+            surface.set_host_handle(Some(direct));
+            surface.sync_facts_and_emit(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_inbound_observer_for_test(&mut self, tx: UnboundedSender<PanelInbound>) {
+        self.inbound_observer = Some(tx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bound_surface_for_test(&self, tab_id: BrowserTabId) -> Option<String> {
+        self.tab_surfaces.get(&tab_id).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn surface_host_handle_for_test(
+        &self,
+        surface_id: &str,
+    ) -> Option<Arc<BrowserHandle>> {
+        self.surfaces
+            .get(surface_id)
+            .and_then(|s| s.host_handle.borrow().clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn surface_scheme_for_test(&self, surface_id: &str) -> Option<ColorScheme> {
+        self.surfaces.get(surface_id).map(|s| s.scheme)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_preview_handles_for_test(&self) -> bool {
+        self.preview_handles.is_some()
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
@@ -514,20 +1230,18 @@ impl DeclarativeBrowserPanel {
         self.thread_id = thread_id;
         self.project_id = project_id;
         self.workspace_root = workspace_root;
-        if let Some(child) = &self.child {
-            child.send(PanelInbound::ContextChanged {
-                owner_key: self.owner_key.clone(),
-                thread_id: self.thread_id.clone(),
-                project_id: self.project_id.clone(),
-                workspace_root: self.workspace_root.clone(),
-            });
-        }
+        self.send_to_child(PanelInbound::ContextChanged {
+            owner_key: self.owner_key.clone(),
+            thread_id: self.thread_id.clone(),
+            project_id: self.project_id.clone(),
+            workspace_root: self.workspace_root.clone(),
+        });
         cx.notify();
     }
 
     pub(crate) fn navigate(&mut self, url: String, cx: &mut Context<'_, Self>) {
-        if let Some(child) = &self.child {
-            child.send(PanelInbound::UiEvent {
+        if self.child.is_some() {
+            self.send_to_child(PanelInbound::UiEvent {
                 id: "url.submit".to_owned(),
                 kind: UiEventKind::Submit { value: url },
             });
@@ -685,12 +1399,17 @@ impl DeclarativeBrowserPanel {
         };
 
         // Handshake: send Init + current BrowserState of every surviving CEF surface.
-        session.send(PanelInbound::Init {
+        let init_msg = PanelInbound::Init {
             owner_key: self.owner_key.clone(),
             thread_id: self.thread_id.clone(),
             project_id: self.project_id.clone(),
             workspace_root: self.workspace_root.clone(),
-        });
+        };
+        #[cfg(test)]
+        if let Some(observer) = &self.inbound_observer {
+            let _ = observer.send(init_msg.clone());
+        }
+        session.send(init_msg);
 
         let mut surface_ids: Vec<String> = self.surfaces.keys().cloned().collect();
         surface_ids.sort();
@@ -699,15 +1418,39 @@ impl DeclarativeBrowserPanel {
                 let _ = surface.sync_from_view();
                 let state_msg = surface.inbound_state();
                 surface.last_reported = Some(surface.snapshot.clone());
+                surface.last_reported_scheme = Some(surface.scheme);
+                #[cfg(test)]
+                if let Some(observer) = &self.inbound_observer {
+                    let _ = observer.send(state_msg.clone());
+                }
                 session.send(state_msg);
             }
         }
 
+        if let Some(active_id) = &self.active_surface_id
+            && surface_belongs_to_owner(active_id, &self.owner_key)
+        {
+            let select_msg = PanelInbound::UiEvent {
+                id: format!("tab.select:{active_id}"),
+                kind: UiEventKind::Click,
+            };
+            #[cfg(test)]
+            if let Some(observer) = &self.inbound_observer {
+                let _ = observer.send(select_msg.clone());
+            }
+            session.send(select_msg);
+        }
+
         if let Some(url) = self.pending_initial_url.take() {
-            session.send(PanelInbound::UiEvent {
+            let submit_msg = PanelInbound::UiEvent {
                 id: "url.submit".to_owned(),
                 kind: UiEventKind::Submit { value: url },
-            });
+            };
+            #[cfg(test)]
+            if let Some(observer) = &self.inbound_observer {
+                let _ = observer.send(submit_msg.clone());
+            }
+            session.send(submit_msg);
         }
 
         self.child_error = None;
@@ -746,7 +1489,7 @@ impl DeclarativeBrowserPanel {
             BrowserCmd::Navigate { url } => {
                 if let Some(surface) = self.surfaces.get_mut(surface_id) {
                     surface.snapshot.url = url.clone();
-                    surface.snapshot.loading = url != "about:blank";
+                    surface.snapshot.loading = !is_blank_page(&url);
                     if let Some(view) = surface.view.borrow().as_ref() {
                         view.load_url(&url);
                         if self.visible.get() {
@@ -756,10 +1499,14 @@ impl DeclarativeBrowserPanel {
                         surface.pending_navigate = Some(url);
                         self.ensure_runtime_for_surface(surface_id, cx);
                     }
+                    if let Some(surface) = self.surfaces.get_mut(surface_id) {
+                        surface.sync_facts_and_emit(cx);
+                    }
                     self.send_surface_state(surface_id);
                 } else {
                     // Surface will be created when BrowserSlot renders; remember the target URL.
                     self.pending_initial_url = None;
+                    self.pending_surface_urls.insert(surface_id.to_owned(), url);
                     self.active_surface_id = Some(surface_id.to_owned());
                     self.ensure_runtime_for_surface(surface_id, cx);
                 }
@@ -818,9 +1565,7 @@ impl DeclarativeBrowserPanel {
     }
 
     fn send_ui_event(&self, id: String, kind: UiEventKind) {
-        if let Some(child) = &self.child {
-            child.send(PanelInbound::UiEvent { id, kind });
-        }
+        self.send_to_child(PanelInbound::UiEvent { id, kind });
     }
 
     fn send_surface_state(&mut self, surface_id: &str) {
@@ -829,9 +1574,8 @@ impl DeclarativeBrowserPanel {
         };
         let msg = surface.inbound_state();
         surface.last_reported = Some(surface.snapshot.clone());
-        if let Some(child) = &self.child {
-            child.send(msg);
-        }
+        surface.last_reported_scheme = Some(surface.scheme);
+        self.send_to_child(msg);
     }
 
     fn sync_surface_visibility(&self) {
@@ -917,8 +1661,20 @@ impl DeclarativeBrowserPanel {
                     }
                     if finished.is_some() {
                         panel.polling_runtime = false;
-                        if ready && let Some(surface_id) = panel.active_surface_id.clone() {
-                            panel.maybe_create_view_deferred(&surface_id, cx);
+                        if ready {
+                            let mut targets: Vec<String> = panel
+                                .surfaces
+                                .iter()
+                                .filter(|(id, surface)| {
+                                    panel.active_surface_id.as_deref() == Some(id.as_str())
+                                        || surface.view_while_hidden.get()
+                                })
+                                .map(|(id, _)| id.clone())
+                                .collect();
+                            targets.sort();
+                            for surface_id in targets {
+                                panel.maybe_create_view_deferred(&surface_id, cx);
+                            }
                         }
                     }
                 });
@@ -951,6 +1707,8 @@ impl DeclarativeBrowserPanel {
             .unwrap_or_else(|| surface.snapshot.url.clone());
         let initial_scheme = surface.scheme;
         let view_slot = surface.view.clone();
+        let host_handle_slot = surface.host_handle.clone();
+        let view_while_hidden = surface.view_while_hidden.clone();
         let hit_tester_slot = surface.hit_tester.clone();
         let creating_flag = surface.creating_view.clone();
         let last_bounds = surface.last_bounds.clone();
@@ -962,18 +1720,35 @@ impl DeclarativeBrowserPanel {
 
         cx.defer(move |cx| {
             creating_flag.set(false);
-            if view_slot.borrow().is_some() || entity.upgrade().is_none() || !visible.get() {
+            let wanted = visible.get() || view_while_hidden.get();
+            if view_slot.borrow().is_some() || entity.upgrade().is_none() || !wanted {
                 return;
             }
             let rect = last_bounds.get().unwrap_or(bounds);
             let scale = last_scale.get().max(1.0);
             match BrowserView::create(rect, scale, &initial_url) {
                 Ok(browser_view) => {
+                    if let Some(handle) = host_handle_slot.borrow().as_ref() {
+                        handle.set_control(browser_view.control());
+                    }
                     let (wake_tx, mut wake_rx) = tokio::sync::mpsc::channel::<()>(1);
-                    let wake_cb = move || {
-                        let _ = wake_tx.try_send(());
-                    };
-                    browser_view.on_frame(wake_cb);
+                    let wake_frame = wake_tx.clone();
+                    browser_view.on_frame(move || {
+                        let _ = wake_frame.try_send(());
+                    });
+                    let wake_start = wake_tx.clone();
+                    browser_view.on_load_start(move |_url| {
+                        let _ = wake_start.try_send(());
+                    });
+                    let wake_end = wake_tx;
+                    browser_view.on_load_end(move |_url, _status| {
+                        let _ = wake_end.try_send(());
+                    });
+                    let (open_tab_tx, mut open_tab_rx) =
+                        tokio::sync::mpsc::unbounded_channel::<NewTabRequest>();
+                    browser_view.on_open_tab(move |request| {
+                        let _ = open_tab_tx.send(request);
+                    });
 
                     if initial_scheme != ColorScheme::System {
                         apply_color_scheme(&browser_view, initial_scheme);
@@ -996,6 +1771,10 @@ impl DeclarativeBrowserPanel {
                                             .surfaces
                                             .get_mut(&surface_key)
                                             .is_some_and(BrowserSurface::sync_from_view);
+                                        if let Some(surface) = panel.surfaces.get_mut(&surface_key)
+                                        {
+                                            surface.sync_facts_and_emit(cx);
+                                        }
                                         if changed {
                                             panel.send_surface_state(&surface_key);
                                         }
@@ -1006,14 +1785,42 @@ impl DeclarativeBrowserPanel {
                                     }
                                 }
                             });
+                            let open_tab_task = cx.spawn(async move |this, cx| {
+                                while let Some(request) = open_tab_rx.recv().await {
+                                    let alive = this.update(cx, |_, cx| {
+                                        cx.emit(DeclarativeBrowserEvent::OpenTab(request));
+                                    });
+                                    if alive.is_err() {
+                                        break;
+                                    }
+                                }
+                            });
+                            let mut changed_on_create = false;
                             if let Some(surface) = panel.surfaces.get_mut(&surface_id_owned) {
                                 surface.wake_task = Some(wake_task);
+                                surface.open_tab_task = Some(open_tab_task);
+                                if let Some(handle) = surface.host_handle.borrow().as_ref()
+                                    && handle.control().is_none()
+                                {
+                                    handle.set_control(
+                                        surface
+                                            .view
+                                            .borrow()
+                                            .as_ref()
+                                            .and_then(BrowserView::control),
+                                    );
+                                }
                                 if let Some(pending) = surface.pending_navigate.take()
                                     && pending != initial_url
                                     && let Some(view) = surface.view.borrow().as_ref()
                                 {
                                     view.load_url(&pending);
                                 }
+                                changed_on_create = surface.sync_from_view();
+                                surface.sync_facts_and_emit(cx);
+                            }
+                            if changed_on_create {
+                                panel.send_surface_state(&surface_id_owned);
                             }
                             cx.notify();
                         });
@@ -1120,12 +1927,21 @@ impl DeclarativeBrowserPanel {
         cx: &mut Context<'_, Self>,
     ) {
         if !self.surfaces.contains_key(surface_id) {
-            let surface = BrowserSurface::new(surface_id.to_owned(), window, cx);
+            let mut surface = BrowserSurface::new(surface_id.to_owned(), window, cx);
+            if let Some(pending_url) = self.pending_surface_urls.remove(surface_id) {
+                surface.snapshot.url = pending_url.clone();
+                surface.snapshot.loading = !is_blank_page(&pending_url);
+                surface.pending_navigate = Some(pending_url);
+            }
             self.surfaces.insert(surface_id.to_owned(), surface);
         }
+        self.reconcile_surface_handle(surface_id, cx);
         if self.active_surface_id.as_deref() != Some(surface_id) {
             self.active_surface_id = Some(surface_id.to_owned());
             self.sync_surface_visibility();
+            if let Some(surface) = self.surfaces.get_mut(surface_id) {
+                surface.sync_facts_and_emit(cx);
+            }
         }
     }
 
@@ -1988,6 +2804,34 @@ fn start_mtime_watcher(cx: &mut Context<'_, DeclarativeBrowserPanel>) -> Option<
     }))
 }
 
+fn is_blank_page(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank")
+}
+
+fn normalize_owner_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        DEFAULT_OWNER_KEY.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn surface_belongs_to_owner(surface_id: &str, owner_key: &str) -> bool {
+    surface_id
+        .rsplit_once(":tab-")
+        .is_some_and(|(owner, _)| owner == owner_key)
+}
+
+fn parse_color_scheme(scheme: &str) -> ColorScheme {
+    match scheme.trim().to_ascii_lowercase().as_str() {
+        "light" => ColorScheme::Light,
+        "dark" => ColorScheme::Dark,
+        _ => ColorScheme::System,
+    }
+}
+
 fn apply_color_scheme(view: &BrowserView, scheme: ColorScheme) {
     let Some(cdp) = view.cdp() else {
         return;
@@ -2363,5 +3207,277 @@ mod tests {
                 "live browser surface must survive child restart"
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn preview_handles_agent_navigate_color_scheme_and_restart_stay_in_sync(
+        cx: &mut TestAppContext,
+    ) {
+        let tokens = conn_theme::Tokens::derive(
+            &conn_theme::theme_by_id("dark-ocean")
+                .unwrap_or_else(|| panic!("dark-ocean built-in theme missing")),
+        );
+        let (window, panel) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_kit_theme(&tokens, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        gpui_kit::size(px(800.0), px(600.0)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_window, cx| {
+                    cx.new(|cx| {
+                        DeclarativeBrowserPanel::new_with_binary(
+                            tokens.clone(),
+                            Some(PathBuf::from("/nonexistent/conn-browser-panel-test")),
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap_or_else(|err| panic!("failed opening test window: {err}"))
+        });
+
+        let events: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+        let events_sub = events.clone();
+        let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<PanelInbound>();
+        let handles = Arc::new(Handles::default());
+        let tab_id: BrowserTabId = 42;
+        let expected_handle = handles.get_or_create(tab_id);
+
+        cx.update_window(window, |_, window, cx| {
+            cx.subscribe(&panel, move |_, event: &DeclarativeBrowserEvent, _| {
+                let tag = match event {
+                    DeclarativeBrowserEvent::TitleChanged => "title",
+                    DeclarativeBrowserEvent::AddressChanged => "address",
+                    DeclarativeBrowserEvent::NavChanged => "nav",
+                    DeclarativeBrowserEvent::OpenTab(_) => "open_tab",
+                };
+                events_sub.borrow_mut().push(tag);
+            })
+            .detach();
+            panel.update(cx, |p, cx| {
+                p.set_inbound_observer_for_test(inbound_tx);
+                p.set_preview_handles(Arc::clone(&handles), cx);
+                p.set_context(
+                    "thread:t1".to_owned(),
+                    Some("t1".to_owned()),
+                    None,
+                    None,
+                    cx,
+                );
+                p.select_tab(tab_id, "thread:t1", Some(window), cx);
+            });
+        })
+        .unwrap_or_else(|err| panic!("setup update_window failed: {err}"));
+
+        // Surface should be bound to tab_id with the exact preview_host BrowserHandle.
+        cx.read(|cx| {
+            let p = panel.read(cx);
+            assert_eq!(
+                p.bound_surface_for_test(tab_id).as_deref(),
+                Some("thread:t1:tab-1"),
+                "tab_id must bind to owner's first declarative surface"
+            );
+            let attached = p
+                .surface_host_handle_for_test("thread:t1:tab-1")
+                .unwrap_or_else(|| panic!("surface must have a host_handle"));
+            assert!(
+                Arc::ptr_eq(&attached, &expected_handle),
+                "surface must hold the exact preview_host BrowserHandle for tab_id"
+            );
+        });
+
+        // Drain setup messages before testing agent navigate + appearance updates.
+        while inbound_rx.try_recv().is_ok() {}
+        events.borrow_mut().clear();
+
+        // Simulate inbound agent navigate (e.g. panel_open(url) / preview_navigate).
+        cx.update_window(window, |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                p.navigate_tab(
+                    Some(tab_id),
+                    "thread:t1",
+                    "https://www.bol.com/".to_owned(),
+                    Some(window),
+                    cx,
+                );
+            });
+        })
+        .unwrap_or_else(|err| panic!("navigate_tab failed: {err}"));
+
+        // Verify PageFacts, RightPanel tab title/URL, events, and PanelInbound::BrowserState.
+        let facts = expected_handle.facts();
+        assert_eq!(
+            facts.url, "https://www.bol.com/",
+            "BrowserHandle PageFacts must reflect agent navigation URL"
+        );
+        assert!(
+            facts.loading,
+            "PageFacts must reflect loading after navigate"
+        );
+        cx.read(|cx| {
+            let p = panel.read(cx);
+            assert_eq!(
+                p.tab_url(tab_id).as_deref(),
+                Some("https://www.bol.com/"),
+                "tab_url must reflect active navigated URL"
+            );
+            assert_eq!(
+                p.tab_title(tab_id).as_deref(),
+                Some("www.bol.com"),
+                "tab_title must derive host label for top RightPanel tab strip"
+            );
+        });
+        assert!(
+            events.borrow().contains(&"title")
+                && events.borrow().contains(&"address")
+                && events.borrow().contains(&"nav"),
+            "agent navigation must emit TitleChanged, AddressChanged, and NavChanged: {:?}",
+            *events.borrow()
+        );
+        let mut saw_nav_state = false;
+        while let Ok(msg) = inbound_rx.try_recv() {
+            if let PanelInbound::BrowserState {
+                surface_id,
+                url,
+                loading,
+                ..
+            } = msg
+                && surface_id == "thread:t1:tab-1"
+                && url == "https://www.bol.com/"
+                && loading
+            {
+                saw_nav_state = true;
+            }
+        }
+        assert!(
+            saw_nav_state,
+            "agent navigation must emit PanelInbound::BrowserState to keep declarative URL bar in sync"
+        );
+
+        // Simulate inbound agent set_appearance("dark") -> updates scheme + emits BrowserState.
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.handle_agent_color_scheme(tab_id, "dark", cx);
+            });
+        });
+        let mut saw_dark_state = false;
+        while let Ok(msg) = inbound_rx.try_recv() {
+            if let PanelInbound::BrowserState {
+                surface_id,
+                appearance,
+                ..
+            } = msg
+                && surface_id == "thread:t1:tab-1"
+                && appearance == Some(ColorScheme::Dark)
+            {
+                saw_dark_state = true;
+            }
+        }
+        assert!(
+            saw_dark_state,
+            "agent setColorScheme must emit PanelInbound::BrowserState with appearance=Dark"
+        );
+
+        // Restarting the child process must preserve the surface, host_handle, binding, and scheme.
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| p.restart_child(cx));
+        });
+        cx.read(|cx| {
+            let p = panel.read(cx);
+            assert_eq!(p.restart_count, 1, "restart_count bumped");
+            assert_eq!(
+                p.bound_surface_for_test(tab_id).as_deref(),
+                Some("thread:t1:tab-1"),
+                "tab_id binding must survive child restart"
+            );
+            let surviving_handle = p
+                .surface_host_handle_for_test("thread:t1:tab-1")
+                .unwrap_or_else(|| panic!("host_handle must survive child restart"));
+            assert!(
+                Arc::ptr_eq(&surviving_handle, &expected_handle),
+                "the exact preview_host BrowserHandle must survive child restart"
+            );
+            assert_eq!(
+                p.surface_scheme_for_test("thread:t1:tab-1"),
+                Some(ColorScheme::Dark),
+                "color scheme must survive child restart"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn direct_set_host_handle_wires_active_surface_and_updates_facts(cx: &mut TestAppContext) {
+        let tokens = conn_theme::Tokens::derive(
+            &conn_theme::theme_by_id("dark-ocean")
+                .unwrap_or_else(|| panic!("dark-ocean built-in theme missing")),
+        );
+        let (window, panel) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_kit_theme(&tokens, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        gpui_kit::size(px(800.0), px(600.0)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_window, cx| {
+                    cx.new(|cx| {
+                        DeclarativeBrowserPanel::new_with_binary(
+                            tokens.clone(),
+                            Some(PathBuf::from("/nonexistent/conn-browser-panel-test")),
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap_or_else(|err| panic!("failed opening test window: {err}"))
+        });
+
+        let handle = Arc::new(BrowserHandle::default());
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.set_host_handle(Arc::clone(&handle), cx);
+                p.handle_child_outbound(
+                    PanelOutbound::Render {
+                        tree: UiNode::BrowserSlot {
+                            surface_id: "default:tab-1".into(),
+                        },
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.update_window(window, |_, w, cx| w.render_frame(cx))
+            .unwrap_or_else(|err| panic!("render frame failed: {err}"));
+
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.handle_browser_command(
+                    "default:tab-1",
+                    BrowserCmd::Navigate {
+                        url: "https://conn.dev/docs".into(),
+                    },
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            handle.facts().url,
+            "https://conn.dev/docs",
+            "direct host_handle must receive PageFacts on BrowserCmd::Navigate"
+        );
     }
 }

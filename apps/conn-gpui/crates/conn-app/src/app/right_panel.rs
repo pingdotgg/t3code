@@ -319,13 +319,13 @@ impl ConnApp {
         environment: &str,
         record: &str,
         cx: &mut Context<'_, Self>,
-    ) -> Result<(), String> {
+    ) -> Result<conn_state::BrowserTabId, String> {
         let id = self
             .preview_host
             .browser_tab_of(environment, record)
             .ok_or_else(|| format!("Conn has no browser tab {record} for this thread."))?;
         self.select_right_panel_surface(PanelSurface::Browser(id), cx);
-        Ok(())
+        Ok(id)
     }
 
     /// Whose panel an agent's request for `thread` from `origin` reaches. The primary's needs
