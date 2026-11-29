@@ -2368,7 +2368,6 @@ describe("question answer paths", () => {
         {
           ext: "odp",
           parts: {
-            // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
             "content.xml":
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:ooo="http://openoffice.org/2010/draw" xmlns:foreign="urn:example"><office:body><office:presentation><draw:page>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
