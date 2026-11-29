@@ -15,6 +15,7 @@ use gpui_kit::{
     Window, WindowControlArea, deferred, div, px,
 };
 
+use super::addons::{DEFAULT_ADDON_ICON, PanelAddon};
 use super::color::to_hsla;
 use crate::a11y::ConnA11yExt as _;
 use crate::panels::chrome::{ConnTooltipExt as _, FloatingSurfaceExt as _};
@@ -69,7 +70,7 @@ pub(crate) use conn_ui::icons::superhero_icon;
 
 /// Human-readable label for a right-panel tab (Conn's `surfaceTitle` / menu labels).
 #[must_use]
-pub(crate) fn panel_tab_label(tab: RightPanelTab) -> &'static str {
+pub(crate) fn panel_tab_label<'a>(tab: &'a RightPanelTab, addons: &'a [PanelAddon]) -> &'a str {
     match tab {
         RightPanelTab::Files => "Files",
         RightPanelTab::Diff => "Diff",
@@ -84,16 +85,20 @@ pub(crate) fn panel_tab_label(tab: RightPanelTab) -> &'static str {
         RightPanelTab::LinkedItems => "Linked items",
         RightPanelTab::Device => "Device",
         RightPanelTab::File => "File",
+        RightPanelTab::Addon(id) => addons
+            .iter()
+            .find(|addon| addon.manifest.id == *id)
+            .map_or(id.as_str(), |addon| addon.manifest.name.as_str()),
     }
 }
 
 /// The tab title of an open surface: a file's base name, else the surface label.
 #[must_use]
-pub(crate) fn surface_label(surface: &PanelSurface) -> String {
+pub(crate) fn surface_label(surface: &PanelSurface, addons: &[PanelAddon]) -> String {
     match surface {
-        PanelSurface::Kind(tab) => panel_tab_label(*tab).to_owned(),
+        PanelSurface::Kind(tab) => panel_tab_label(tab, addons).to_owned(),
         PanelSurface::File(path) => PanelSurface::file_title(path).to_owned(),
-        PanelSurface::Browser(_) => panel_tab_label(RightPanelTab::Browser).to_owned(),
+        PanelSurface::Browser(_) => panel_tab_label(&RightPanelTab::Browser, addons).to_owned(),
     }
 }
 
@@ -103,17 +108,22 @@ pub(crate) fn surface_label(surface: &PanelSurface) -> String {
 pub(crate) fn surface_ax_slug(surface: &PanelSurface, label: &str) -> String {
     match surface {
         PanelSurface::Browser(id) => format!("browser.{id}"),
+        PanelSurface::Kind(RightPanelTab::Addon(id)) => format!("addon.{id}"),
         _ => label.to_ascii_lowercase().replace(' ', "-"),
     }
 }
 
 /// The tab icon of an open surface: a file's Pierre type icon, else the surface icon.
 #[must_use]
-pub(crate) fn surface_icon_path(surface: &PanelSurface, appearance: Appearance) -> &'static str {
+pub(crate) fn surface_icon_path(
+    surface: &PanelSurface,
+    addons: &[PanelAddon],
+    appearance: Appearance,
+) -> &'static str {
     match surface {
-        PanelSurface::Kind(tab) => panel_tab_icon_path(*tab),
+        PanelSurface::Kind(tab) => panel_tab_icon_path(tab, addons),
         PanelSurface::File(path) => crate::file_icons::file_icon(path, appearance).asset,
-        PanelSurface::Browser(_) => panel_tab_icon_path(RightPanelTab::Browser),
+        PanelSurface::Browser(_) => panel_tab_icon_path(&RightPanelTab::Browser, addons),
     }
 }
 
@@ -130,7 +140,7 @@ fn surface_icon(asset: &'static str, color: Hsla) -> gpui_kit::AnyElement {
 /// (`Globe` browser (globe with grid), `Webhook`, `Database`, `ListTodo` checklist, `TerminalSquare`, `Files`,
 /// `FileDiff`, pull request, link, `Smartphone`), and the MCP brand mark.
 #[must_use]
-pub(crate) fn panel_tab_icon_path(tab: RightPanelTab) -> &'static str {
+pub(crate) fn panel_tab_icon_path(tab: &RightPanelTab, addons: &[PanelAddon]) -> &'static str {
     match tab {
         RightPanelTab::Files => "superhero/files.svg",
         RightPanelTab::Diff => "superhero/file-diff.svg",
@@ -144,14 +154,18 @@ pub(crate) fn panel_tab_icon_path(tab: RightPanelTab) -> &'static str {
         RightPanelTab::LinkedItems => "superhero/link.svg",
         RightPanelTab::Device => "superhero/phone.svg",
         RightPanelTab::File => "superhero/file.svg",
+        RightPanelTab::Addon(id) => addons
+            .iter()
+            .find(|addon| addon.manifest.id == *id)
+            .map_or(DEFAULT_ADDON_ICON, PanelAddon::icon_path),
     }
 }
 
 /// One row of the surface list: the `+` menu and the empty-panel launcher draw the same rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PanelMenuItem {
     pub(crate) tab: RightPanelTab,
-    pub(crate) label: &'static str,
+    pub(crate) label: String,
     pub(crate) icon: &'static str,
     pub(crate) shortcut: &'static str,
     /// Offered as enabled; the rest show dimmed, as in Conn.
@@ -159,32 +173,59 @@ pub(crate) struct PanelMenuItem {
 }
 
 impl PanelMenuItem {
-    /// The AX identifier suffix: `Pull request` -> `pull-request`.
+    /// The AX identifier suffix: `Pull request` -> `pull-request`, add-ons -> `addon.<id>`.
     fn slug(&self) -> String {
-        self.label.to_ascii_lowercase().replace(' ', "-")
+        match &self.tab {
+            RightPanelTab::Addon(id) => format!("addon.{id}"),
+            _ => self.label.to_ascii_lowercase().replace(' ', "-"),
+        }
     }
 }
 
-/// The surface list in Conn's order (`RightPanelTab::MENU_ORDER`), the single source for the `+`
-/// menu and the launcher.
+/// The surface list in Conn's order (`RightPanelTab::MENU_ORDER`), followed by discovered
+/// add-on panels, the single source for the `+` menu and the launcher.
 #[must_use]
 pub(crate) fn panel_menu_items(
     available_tabs: &[RightPanelTab],
+    addons: &[PanelAddon],
     has_project: bool,
 ) -> Vec<PanelMenuItem> {
-    RightPanelTab::MENU_ORDER
+    let mut items: Vec<PanelMenuItem> = RightPanelTab::MENU_ORDER
         .into_iter()
-        .filter(|tab| super::is_tab_enabled(*tab))
+        .filter(super::is_tab_enabled)
         // A thread without a project leaves Files, MCP and API out of the list.
         .filter(|tab| has_project || !tab.needs_project())
-        .map(|tab| PanelMenuItem {
-            tab,
-            label: panel_tab_label(tab),
-            icon: panel_tab_icon_path(tab),
-            shortcut: tab.menu_shortcut(),
-            available: available_tabs.contains(&tab),
+        .map(|tab| {
+            let label = panel_tab_label(&tab, addons).to_owned();
+            let icon = panel_tab_icon_path(&tab, addons);
+            let shortcut = tab.menu_shortcut();
+            let available = available_tabs.contains(&tab);
+            PanelMenuItem {
+                tab,
+                label,
+                icon,
+                shortcut,
+                available,
+            }
         })
-        .collect()
+        .collect();
+
+    for addon in addons {
+        if !has_project && addon.manifest.needs_project {
+            continue;
+        }
+        let tab = RightPanelTab::Addon(addon.manifest.id.clone());
+        let available = available_tabs.contains(&tab);
+        items.push(PanelMenuItem {
+            tab,
+            label: addon.manifest.name.clone(),
+            icon: addon.icon_path(),
+            shortcut: "",
+            available,
+        });
+    }
+
+    items
 }
 
 /// State passed to [`render_panel_header`].
@@ -203,6 +244,8 @@ pub(crate) struct PanelHeaderProps<'a> {
     pub(crate) add_menu_open: bool,
     /// Surfaces the add menu offers as enabled; the rest show dimmed, as in Conn.
     pub(crate) available_tabs: &'a [RightPanelTab],
+    /// Discovered web-panel add-ons offered in the add menu and used for add-on tab labels/icons.
+    pub(crate) addons: &'a [PanelAddon],
     /// The thread has a project. Without one the add menu and launcher leave out the surfaces
     /// that need one (Files, MCP, API) instead of dimming them.
     pub(crate) has_project: bool,
@@ -252,8 +295,11 @@ pub(crate) fn render_panel_header(
                 .browser_titles
                 .iter()
                 .find(|(tab_id, _)| tab_id == id)
-                .map_or_else(|| surface_label(tab), |(_, title)| title.clone()),
-            _ => surface_label(tab),
+                .map_or_else(
+                    || surface_label(tab, props.addons),
+                    |(_, title)| title.clone(),
+                ),
+            _ => surface_label(tab, props.addons),
         };
         // The AX id stays `terminal`; only the title names the machine.
         let ax_slug = surface_ax_slug(tab, &base_label);
@@ -263,7 +309,7 @@ pub(crate) fn render_panel_header(
             }
             _ => base_label,
         };
-        let icon_path = surface_icon_path(tab, props.tokens.appearance);
+        let icon_path = surface_icon_path(tab, props.addons, props.tokens.appearance);
         let group = SharedString::from(format!("right-panel-tab-group-{idx}"));
         let on_select = callbacks.on_select_tab.clone();
         let on_close_middle = callbacks.on_close_tab.clone();
@@ -392,6 +438,7 @@ pub(crate) fn render_panel_header(
         add_anchor = add_anchor.child(render_add_panel_menu(
             props.tokens,
             props.available_tabs,
+            props.addons,
             props.has_project,
             callbacks.on_add_tab,
         ));
@@ -545,6 +592,7 @@ pub(crate) use conn_ui::chrome::dropdown_glass_shadow;
 pub(crate) fn render_add_panel_menu(
     tokens: &Tokens,
     available_tabs: &[RightPanelTab],
+    addons: &[PanelAddon],
     has_project: bool,
     on_add_tab: Rc<dyn Fn(RightPanelTab, &mut Window, &mut App)>,
 ) -> impl IntoElement {
@@ -573,7 +621,8 @@ pub(crate) fn render_add_panel_menu(
         .shadow(vec![shadow])
         .floating_surface();
 
-    for item in panel_menu_items(available_tabs, has_project) {
+    for item in panel_menu_items(available_tabs, addons, has_project) {
+        let slug = item.slug();
         let PanelMenuItem {
             tab,
             label,
@@ -589,8 +638,8 @@ pub(crate) fn render_add_panel_menu(
             .group(group.clone())
             .a11y(
                 gpui_kit::Role::MenuItem,
-                format!("panel.add-menu.{}", item.slug()),
-                label,
+                format!("panel.add-menu.{slug}"),
+                label.clone(),
             )
             .w_full()
             .min_h(px(MENU_ROW_HEIGHT_PX))
@@ -623,7 +672,7 @@ pub(crate) fn render_add_panel_menu(
                 .hover(move |s| highlight.hover_style(s))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
-                    on_add(tab, window, cx);
+                    on_add(tab.clone(), window, cx);
                 })
         } else {
             row.opacity(MENU_DISABLED_OPACITY)
@@ -650,6 +699,7 @@ pub(crate) fn render_add_panel_menu(
 pub(crate) fn render_panel_launcher(
     tokens: &Tokens,
     available_tabs: &[RightPanelTab],
+    addons: &[PanelAddon],
     has_project: bool,
     on_add_tab: Rc<dyn Fn(RightPanelTab, &mut Window, &mut App)>,
 ) -> impl IntoElement {
@@ -659,15 +709,14 @@ pub(crate) fn render_panel_launcher(
     let hover_bg = to_hsla(tokens.shell_highlight);
 
     let mut rows = div().flex().flex_col().gap(px(2.0));
-    for item in panel_menu_items(available_tabs, has_project) {
+    for item in panel_menu_items(available_tabs, addons, has_project) {
+        let slug = item.slug();
         let on_add = on_add_tab.clone();
         let tab = item.tab;
+        let label = item.label;
         let mut row = h_flex()
-            .id(SharedString::from(format!(
-                "right-panel-launcher-{}",
-                item.slug()
-            )))
-            .a11y_button(format!("panel.launcher.{}", item.slug()), item.label)
+            .id(SharedString::from(format!("right-panel-launcher-{slug}")))
+            .a11y_button(format!("panel.launcher.{slug}"), label.clone())
             .w_full()
             .h(px(LAUNCHER_ROW_HEIGHT_PX))
             .px(px(10.0))
@@ -678,7 +727,7 @@ pub(crate) fn render_panel_launcher(
             .line_height(px(TAB_LINE_HEIGHT_PX))
             .text_color(fg)
             .child(superhero_icon(item.icon, HEADER_ICON_PX, fg))
-            .child(div().flex_1().min_w_0().truncate().child(item.label))
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .child(
                 div()
                     .flex_shrink_0()
@@ -692,7 +741,7 @@ pub(crate) fn render_panel_launcher(
                 .hover(move |s| s.bg(hover_bg))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
-                    on_add(tab, window, cx);
+                    on_add(tab.clone(), window, cx);
                 })
         } else {
             // `opacity-50`.
@@ -731,14 +780,34 @@ pub(crate) fn render_panel_launcher(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::panels::addons::PanelAddonManifest;
     use gpui_kit::AssetSource as _;
+
+    fn sample_addon(id: &str, name: &str, icon: Option<&str>, needs_project: bool) -> PanelAddon {
+        PanelAddon {
+            manifest: PanelAddonManifest {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                icon: icon.map(str::to_owned),
+                needs_project,
+                entry: "dist/index.html".to_owned(),
+                dev_url: None,
+                capabilities: Vec::new(),
+                tools: Vec::new(),
+            },
+            root_dir: PathBuf::from("/tmp/panel-addon"),
+            entry_rel_path: "dist/index.html".to_owned(),
+        }
+    }
 
     #[test]
     fn add_menu_matches_conn_order_and_shortcuts() {
         let rows: Vec<(&str, &str)> = RightPanelTab::MENU_ORDER
             .iter()
-            .map(|t| (panel_tab_label(*t), t.menu_shortcut()))
+            .map(|t| (panel_tab_label(t, &[]), t.menu_shortcut()))
             .collect();
         assert_eq!(
             rows,
@@ -764,17 +833,17 @@ mod tests {
 
     #[test]
     fn menu_and_launcher_share_one_item_list() {
-        let items = panel_menu_items(&[RightPanelTab::Browser, RightPanelTab::Tasks], true);
-        let order: Vec<RightPanelTab> = items.iter().map(|item| item.tab).collect();
+        let items = panel_menu_items(&[RightPanelTab::Browser, RightPanelTab::Tasks], &[], true);
+        let order: Vec<RightPanelTab> = items.iter().map(|item| item.tab.clone()).collect();
         let expected: Vec<RightPanelTab> = RightPanelTab::MENU_ORDER
             .into_iter()
-            .filter(|tab| crate::panels::is_tab_enabled(*tab))
+            .filter(crate::panels::is_tab_enabled)
             .collect();
         assert_eq!(order, expected);
         let available: Vec<&str> = items
             .iter()
             .filter(|item| item.available)
-            .map(|item| item.label)
+            .map(|item| item.label.as_str())
             .collect();
         assert_eq!(available, ["Browser", "Tasks"]);
         let pull_request = items
@@ -782,15 +851,18 @@ mod tests {
             .find(|item| item.tab == RightPanelTab::PullRequest)
             .expect("pull request item");
         assert_eq!(pull_request.slug(), "pull-request");
-        assert_eq!(items[0].icon, panel_tab_icon_path(RightPanelTab::Browser));
+        assert_eq!(
+            items[0].icon,
+            panel_tab_icon_path(&RightPanelTab::Browser, &[])
+        );
     }
 
     #[test]
     fn menu_leaves_out_files_mcp_and_api_without_a_project() {
         let all = RightPanelTab::MENU_ORDER;
-        let labels = |has_project| -> Vec<&'static str> {
-            panel_menu_items(&all, has_project)
-                .iter()
+        let labels = |has_project| -> Vec<String> {
+            panel_menu_items(&all, &[], has_project)
+                .into_iter()
                 .map(|item| item.label)
                 .collect()
         };
@@ -804,12 +876,54 @@ mod tests {
             "API",
         ];
         for label in project_gated {
-            assert!(with.contains(&label), "{label}");
-            assert!(!without.contains(&label), "{label}");
+            assert!(with.iter().any(|l| l == label), "{label}");
+            assert!(!without.iter().any(|l| l == label), "{label}");
         }
         #[cfg(feature = "panel-database")]
-        assert!(without.contains(&"Database"));
+        assert!(without.iter().any(|l| l == "Database"));
         assert_eq!(without.len(), with.len() - project_gated.len());
+    }
+
+    #[test]
+    fn menu_includes_addons_and_filters_needs_project_addons() {
+        let addons = vec![
+            sample_addon("api-addon", "API Client", Some("plug"), false),
+            sample_addon("repo-tools", "Repo Tools", Some("code"), true),
+        ];
+        let mut available: Vec<RightPanelTab> = RightPanelTab::MENU_ORDER.into_iter().collect();
+        available.push(RightPanelTab::Addon("api-addon".to_owned()));
+        available.push(RightPanelTab::Addon("repo-tools".to_owned()));
+
+        let with_project = panel_menu_items(&available, &addons, true);
+        let api_row = with_project
+            .iter()
+            .find(|item| item.tab == RightPanelTab::Addon("api-addon".to_owned()))
+            .expect("api-addon should appear when project is open");
+        assert_eq!(api_row.label, "API Client");
+        assert_eq!(api_row.icon, "superhero/plug.svg");
+        assert_eq!(api_row.slug(), "addon.api-addon");
+        assert!(api_row.available);
+
+        let repo_row = with_project
+            .iter()
+            .find(|item| item.tab == RightPanelTab::Addon("repo-tools".to_owned()))
+            .expect("repo-tools should appear when project is open");
+        assert_eq!(repo_row.label, "Repo Tools");
+        assert_eq!(repo_row.icon, "superhero/code.svg");
+
+        let without_project = panel_menu_items(&available, &addons, false);
+        assert!(
+            without_project
+                .iter()
+                .any(|item| item.tab == RightPanelTab::Addon("api-addon".to_owned())),
+            "needsProject=false add-on stays offered without a project"
+        );
+        assert!(
+            !without_project
+                .iter()
+                .any(|item| item.tab == RightPanelTab::Addon("repo-tools".to_owned())),
+            "needsProject=true add-on is hidden without a project"
+        );
     }
 
     #[test]
@@ -817,7 +931,7 @@ mod tests {
         let assets = crate::superhero::AppAssets;
         let mut paths: Vec<&str> = RightPanelTab::MENU_ORDER
             .iter()
-            .map(|t| panel_tab_icon_path(*t))
+            .map(|t| panel_tab_icon_path(t, &[]))
             .collect();
         paths.extend([
             "superhero/chevron-right.svg",

@@ -243,7 +243,6 @@ impl IsolatedSurface {
 
     /// Creates an offscreen CEF surface that loads `page_url` directly (no [`LocalPage`] server,
     /// flush square corners) for web-hosted right panels.
-    #[cfg(feature = "panel-api")]
     pub(crate) fn new_url(
         page_url: String,
         ax_id: impl Into<SharedString>,
@@ -296,7 +295,6 @@ impl IsolatedSurface {
     }
 
     /// Publishes this surface's live CEF viewport to Annotator under `(id, label)` while visible.
-    #[cfg(feature = "panel-api")]
     pub(crate) fn set_annotator_surface(
         &mut self,
         id: impl Into<String>,
@@ -309,6 +307,12 @@ impl IsolatedSurface {
             annotator_surfaces::remove(prev_id);
         }
         self.annotator_surface = Some((next_id, label.into()));
+    }
+
+    /// Returns a clone of the live CEF CDP handle once the offscreen view has been created.
+    #[must_use]
+    pub(crate) fn cdp(&self) -> Option<conn_web::CdpHandle> {
+        self.view.borrow().as_ref().and_then(BrowserView::cdp)
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {

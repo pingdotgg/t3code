@@ -1,12 +1,18 @@
+import { newRowId } from "@/lib/utils";
 import { useApiPanelStore } from "@/store/apiStore";
 import type {
   ApiHeader,
+  ApiHeaderInput,
   ApiRequestDraft,
   ApiRequestPayload,
+  ApiRequestToolArgs,
+  ApiRequestToolResult,
   ApiResponsePayload,
+  BodyMode,
   ConnPanelBridgeConfig,
   ConnPanelContext,
   ConnPanelTheme,
+  KeyValueRow,
 } from "@/types";
 
 export function applyTheme(theme: ConnPanelTheme): void {
@@ -51,6 +57,9 @@ export function bootstrapConnPanel(): void {
     },
     setBridge(bridge: ConnPanelBridgeConfig) {
       useApiPanelStore.getState().setBridge(bridge);
+    },
+    handleToolCall(tool: string, args: unknown) {
+      return handleToolCall(tool, args);
     },
   };
   window.__connPanel = api;
@@ -207,4 +216,111 @@ export async function sendApiRequest(
     const durationMs = Math.round((performance.now() - started) * 10) / 10;
     return { response: failedResponse(payload.url, error, durationMs), via: "fetch" };
   }
+}
+
+function isBodyMode(value: unknown): value is BodyMode {
+  return value === "none" || value === "json" || value === "raw" || value === "form";
+}
+
+function normalizeToolHeaders(headers: ApiHeaderInput | undefined): KeyValueRow[] | undefined {
+  if (headers === undefined) return undefined;
+  if (Array.isArray(headers)) {
+    return headers
+      .filter((row): row is { name: string; value: string; enabled?: boolean } =>
+        Boolean(row && typeof row.name === "string"),
+      )
+      .map((row) => ({
+        id: newRowId(),
+        name: row.name,
+        value: typeof row.value === "string" ? row.value : String(row.value ?? ""),
+        enabled: row.enabled !== false,
+      }));
+  }
+  if (headers && typeof headers === "object") {
+    return Object.entries(headers).map(([name, value]) => ({
+      id: newRowId(),
+      name,
+      value: typeof value === "string" ? value : String(value ?? ""),
+      enabled: true,
+    }));
+  }
+  return undefined;
+}
+
+export async function handleToolCall(
+  tool: string,
+  rawArgs: unknown,
+): Promise<ApiRequestToolResult> {
+  if (tool !== "api_request") {
+    throw new Error(`Unknown tool: ${tool}`);
+  }
+  if (!rawArgs || typeof rawArgs !== "object") {
+    throw new Error("api_request requires an arguments object");
+  }
+  const args = rawArgs as Partial<ApiRequestToolArgs>;
+  const url = typeof args.url === "string" ? args.url.trim() : "";
+  if (!url) {
+    throw new Error("api_request requires a non-empty url");
+  }
+
+  const method =
+    typeof args.method === "string" && args.method.trim() !== ""
+      ? args.method.trim().toUpperCase()
+      : "GET";
+  const headers = normalizeToolHeaders(args.headers);
+
+  let body: string;
+  let bodyMode: BodyMode;
+  if (args.body === undefined || args.body === null) {
+    body = "";
+    bodyMode = isBodyMode(args.bodyMode) ? args.bodyMode : "none";
+  } else if (typeof args.body === "string") {
+    body = args.body;
+    bodyMode = isBodyMode(args.bodyMode) ? args.bodyMode : body !== "" ? "json" : "none";
+  } else {
+    body = JSON.stringify(args.body, null, 2);
+    bodyMode = isBodyMode(args.bodyMode) ? args.bodyMode : "json";
+  }
+
+  const store = useApiPanelStore.getState();
+  const { tabId, draft } = store.applyAgentRequest({
+    method,
+    url,
+    headers,
+    bodyMode,
+    body,
+  });
+
+  if (args.send === false) {
+    return {
+      populated: true,
+      url: draft.url,
+      method: draft.method,
+    };
+  }
+
+  const prev = useApiPanelStore.getState().results[tabId];
+  useApiPanelStore.getState().setResult(tabId, {
+    response: prev?.response ?? null,
+    sending: true,
+    via: prev?.via ?? null,
+  });
+
+  const outcome = await sendApiRequest(draft);
+  useApiPanelStore.getState().setResult(tabId, {
+    response: outcome.response,
+    sending: false,
+    via: outcome.via,
+  });
+
+  return {
+    status: outcome.response.status,
+    statusText: outcome.response.statusText,
+    url: outcome.response.url,
+    headers: outcome.response.headers,
+    body: outcome.response.body,
+    durationMs: outcome.response.durationMs,
+    size: outcome.response.size,
+    error: outcome.response.error,
+  };
 }

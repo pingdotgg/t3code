@@ -1,6 +1,7 @@
 //! Right-panel surfaces for `conn-app`: Conn tab header, Files explorer + source preview,
 //! Diff viewer, local PTY Terminal, and Browser surface.
 
+pub(crate) mod addons;
 mod address;
 pub(crate) mod annotations;
 pub(crate) mod annotator_surfaces;
@@ -112,14 +113,13 @@ mod tasks;
 pub(crate) use conn_panel_terminal as terminal;
 pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
-#[cfg(feature = "panel-api")]
 mod web_bridge;
-#[cfg(feature = "panel-api")]
 mod web_panel;
 #[cfg(feature = "zed-files")]
 pub(crate) use conn_panel_files::zed_preview;
 pub(crate) use conn_panel_terminal::target as terminal_target;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -159,7 +159,7 @@ use crate::a11y::ConnA11yExt as _;
 
 /// Whether a right-panel surface is compiled into this build.
 #[must_use]
-pub(crate) const fn is_tab_enabled(tab: RightPanelTab) -> bool {
+pub(crate) const fn is_tab_enabled(tab: &RightPanelTab) -> bool {
     #[cfg(not(feature = "panel-api"))]
     if matches!(tab, RightPanelTab::Api) {
         return false;
@@ -293,6 +293,10 @@ pub struct RightPanel {
     api: Option<Entity<ApiPanel>>,
     #[cfg(feature = "panel-api")]
     web_api: Option<Entity<web_panel::WebPanelHost>>,
+    /// Discovered web-panel add-ons (`~/.conn/panels/*/conn-panel.json`).
+    addons: Arc<[addons::PanelAddon]>,
+    /// Lazily mounted [`WebPanelHost`] entities keyed by add-on id.
+    addon_hosts: HashMap<String, Entity<web_panel::WebPanelHost>>,
     #[cfg(feature = "panel-database")]
     database: Option<Entity<DatabasePanel>>,
     #[cfg(feature = "panel-mcp")]
@@ -436,6 +440,8 @@ impl RightPanel {
             api: None,
             #[cfg(feature = "panel-api")]
             web_api: None,
+            addons: Arc::from(addons::scan_default_addons()),
+            addon_hosts: HashMap::new(),
             #[cfg(feature = "panel-database")]
             database: None,
             #[cfg(feature = "panel-mcp")]
@@ -912,8 +918,22 @@ impl RightPanel {
         api
     }
 
-    #[cfg(feature = "panel-api")]
-    fn web_api_context(&self) -> web_panel::WebPanelContext {
+    /// Returns the shared list of discovered web-panel add-ons.
+    pub(crate) fn addons_arc(&self) -> Arc<[addons::PanelAddon]> {
+        Arc::clone(&self.addons)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_addons_for_test(&mut self, addons: Arc<[addons::PanelAddon]>) {
+        self.addons = addons;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn addon_mounted_for_test(&self, id: &str) -> bool {
+        self.addon_hosts.contains_key(id)
+    }
+
+    fn web_panel_context(&self) -> web_panel::WebPanelContext {
         let owner_key = self
             .owner
             .as_ref()
@@ -929,11 +949,16 @@ impl RightPanel {
         }
     }
 
-    #[cfg(feature = "panel-api")]
-    fn sync_web_api_context(&self, cx: &mut Context<'_, Self>) {
+    fn sync_web_panel_contexts(&self, cx: &mut Context<'_, Self>) {
+        let context = self.web_panel_context();
+        #[cfg(feature = "panel-api")]
         if let Some(web_api) = &self.web_api {
-            let context = self.web_api_context();
-            web_api.update(cx, |host, cx| host.set_context(context, cx));
+            let ctx_copy = context.clone();
+            web_api.update(cx, |host, cx| host.set_context(ctx_copy, cx));
+        }
+        for host in self.addon_hosts.values() {
+            let ctx_copy = context.clone();
+            host.update(cx, |host, cx| host.set_context(ctx_copy, cx));
         }
     }
 
@@ -949,12 +974,56 @@ impl RightPanel {
             return web_api.clone();
         }
         let tokens = self.tokens.clone();
-        let context = self.web_api_context();
-        let host = cx.new(|cx| web_panel::WebPanelHost::new(url, tokens, context, window, cx));
+        let context = self.web_panel_context();
+        let config = web_panel::WebPanelConfig::for_web_api(url.to_owned());
+        let host = cx.new(|cx| web_panel::WebPanelHost::new(config, tokens, context, window, cx));
         let visible = self.surface_visible && self.tab == RightPanelTab::Api;
         host.update(cx, |panel, cx| panel.set_visible(visible, cx));
         self.web_api = Some(host.clone());
         host
+    }
+
+    /// Lazily mounts a [`web_panel::WebPanelHost`] for discovered add-on `id` on first activation.
+    fn ensure_addon_host(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Entity<web_panel::WebPanelHost>> {
+        if let Some(host) = self.addon_hosts.get(id) {
+            return Some(host.clone());
+        }
+        let addon = self.addons.iter().find(|a| a.manifest.id == id)?.clone();
+        let tokens = self.tokens.clone();
+        let context = self.web_panel_context();
+        let config = web_panel::WebPanelConfig::for_addon(&addon);
+        let host = cx.new(|cx| web_panel::WebPanelHost::new(config, tokens, context, window, cx));
+        let visible = self.surface_visible
+            && matches!(&self.tab, RightPanelTab::Addon(active_id) if active_id == id);
+        host.update(cx, |panel, cx| panel.set_visible(visible, cx));
+        self.addon_hosts.insert(id.to_owned(), host.clone());
+        Some(host)
+    }
+
+    /// Invokes a live tool handler on add-on `addon_id`, mounting its web panel host on demand.
+    #[expect(
+        dead_code,
+        reason = "wired by Phase B MCP tool dispatch in conn-server"
+    )]
+    pub(crate) fn invoke_addon_tool(
+        &mut self,
+        addon_id: &str,
+        tool: &str,
+        args: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>> {
+        let Some(host) = self.ensure_addon_host(addon_id, window, cx) else {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(Err(format!("Add-on panel '{addon_id}' is not installed.")));
+            return rx;
+        };
+        host.update(cx, |panel, cx| panel.invoke_tool(tool, args, cx))
     }
 
     /// Mounts the Database panel on first use with the latest theme tokens, owner, linked
@@ -1219,12 +1288,9 @@ impl RightPanel {
         if let Some(database) = &self.database {
             database.update(cx, |p, _| p.set_owner(owner));
         }
-        #[cfg(feature = "panel-api")]
-        self.sync_web_api_context(cx);
-        #[cfg(not(any(feature = "panel-database", feature = "panel-api")))]
-        let _ = (owner, cx);
-        #[cfg(all(not(feature = "panel-database"), feature = "panel-api"))]
+        #[cfg(not(feature = "panel-database"))]
         let _ = owner;
+        self.sync_web_panel_contexts(cx);
     }
 
     /// The shown thread's linked environment (`None`: the primary), before its project is set,
@@ -1387,6 +1453,9 @@ impl RightPanel {
         if let Some(web_api) = &self.web_api {
             web_api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
+        for host in self.addon_hosts.values() {
+            host.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
@@ -1493,8 +1562,7 @@ impl RightPanel {
         }
         let root = self.workspace_root.clone();
         for_each_thread_panel(self, root, thread_id, thread_shell, cx);
-        #[cfg(feature = "panel-api")]
-        self.sync_web_api_context(cx);
+        self.sync_web_panel_contexts(cx);
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.deliver_pending(cx));
@@ -1624,6 +1692,11 @@ impl RightPanel {
         if let Some(web_api) = &self.web_api {
             web_api.update(cx, |p, cx| p.set_visible(show_api, cx));
         }
+        for (id, host) in &self.addon_hosts {
+            let show = self.surface_visible
+                && matches!(&self.tab, RightPanelTab::Addon(active_id) if active_id == id);
+            host.update(cx, |p, cx| p.set_visible(show, cx));
+        }
         // Diff, Pull request and Linked items load only while shown, as in Conn. Before, every
         // thread switch fired their git, GitHub and three full `getThreadProjection` calls
         // whether or not the right panel was open, competing with the thread snapshot.
@@ -1653,7 +1726,7 @@ impl RightPanel {
             self.set_surface(&surface, cx);
             return;
         }
-        self.tabs.activate(PanelSurface::Kind(tab));
+        self.tabs.activate(PanelSurface::Kind(tab.clone()));
         self.add_menu_open = false;
         if self.tab == RightPanelTab::File || tab == RightPanelTab::Files {
             self.files.update(cx, |p, cx| p.show_tree(cx));
@@ -1662,9 +1735,10 @@ impl RightPanel {
             cx.notify();
             return;
         }
+        let is_terminal = tab == RightPanelTab::Terminal;
         self.tab = tab;
         self.sync_surface_visibility(cx);
-        if tab == RightPanelTab::Terminal {
+        if is_terminal {
             self.terminal.update(cx, |p, cx| p.ensure_started(cx));
         }
         cx.notify();
@@ -1752,7 +1826,7 @@ impl RightPanel {
     /// Shows `surface`.
     pub fn set_surface(&mut self, surface: &PanelSurface, cx: &mut Context<'_, Self>) {
         match surface {
-            PanelSurface::Kind(tab) => self.set_tab(*tab, cx),
+            PanelSurface::Kind(tab) => self.set_tab(tab.clone(), cx),
             PanelSurface::File(path) => self.set_file(path.clone(), cx),
             PanelSurface::Browser(id) => self.set_browser(*id, cx),
         }
@@ -1779,7 +1853,7 @@ impl RightPanel {
         match (&self.tab, &self.file, self.active_browser) {
             (RightPanelTab::File, Some(path), _) => PanelSurface::File(path.clone()),
             (RightPanelTab::Browser, _, Some(id)) => PanelSurface::Browser(id),
-            (tab, _, _) => PanelSurface::Kind(*tab),
+            (tab, _, _) => PanelSurface::Kind(tab.clone()),
         }
     }
 
@@ -1823,7 +1897,7 @@ impl RightPanel {
     /// Returns the currently active right-panel tab.
     #[must_use]
     pub fn tab(&self) -> RightPanelTab {
-        self.tab
+        self.tab.clone()
     }
 
     /// Returns the list of currently open right-panel tabs.
@@ -1897,6 +1971,11 @@ impl RightPanel {
         let active = self.displayed_surface(self.surface(), self.tabs.tabs(), cx);
         let browser_titles = self.browser_titles(self.tabs.browser_ids(), cx);
         let terminal_machine = self.terminal_machine(cx);
+        let mut available_tabs: Vec<RightPanelTab> =
+            RightPanelTab::MENU_ORDER.into_iter().collect();
+        for addon in self.addons.iter() {
+            available_tabs.push(RightPanelTab::Addon(addon.manifest.id.clone()));
+        }
         render_panel_header(
             PanelHeaderProps {
                 open_tabs: self.tabs.tabs(),
@@ -1906,7 +1985,8 @@ impl RightPanel {
                 owns_window_leading_edge: false,
                 panel_open: true,
                 add_menu_open: self.add_menu_open,
-                available_tabs: &RightPanelTab::MENU_ORDER,
+                available_tabs: &available_tabs,
+                addons: &self.addons,
                 has_project: true,
                 terminal_machine: terminal_machine.as_deref(),
                 tokens: &self.tokens,
@@ -1927,7 +2007,7 @@ impl Render for RightPanel {
 
         let card_bg = to_hsla(self.tokens.shell_card);
         let divider = to_hsla(self.tokens.shell_divider);
-        let body: AnyElement = match self.tab {
+        let body: AnyElement = match &self.tab {
             RightPanelTab::Files | RightPanelTab::File => self.files.clone().into_any_element(),
             RightPanelTab::Diff => self.ensure_diff(cx).into_any_element(),
             RightPanelTab::Terminal => self.terminal.clone().into_any_element(),
@@ -1975,12 +2055,26 @@ impl Render for RightPanel {
             RightPanelTab::PullRequest => self.pull_request.clone().into_any_element(),
             RightPanelTab::LinkedItems => self.linked_items.clone().into_any_element(),
             RightPanelTab::Device => self.ensure_device(window, cx).into_any_element(),
+            RightPanelTab::Addon(id) => {
+                let id = id.clone();
+                match self.ensure_addon_host(&id, window, cx) {
+                    Some(host) => host.into_any_element(),
+                    None => chrome::empty_state(
+                        &self.tokens,
+                        format!("Add-on panel \"{id}\" is not installed."),
+                    )
+                    .into_any_element(),
+                }
+            }
         };
 
-        let surface_label = header::panel_tab_label(self.tab);
+        let surface_label = header::panel_tab_label(&self.tab, &self.addons).to_owned();
         let surface_ax_id = gpui_kit::SharedString::from(format!(
             "panel.surface.{}",
-            surface_label.to_ascii_lowercase().replace(' ', "-")
+            match &self.tab {
+                RightPanelTab::Addon(id) => format!("addon.{id}"),
+                _ => surface_label.to_ascii_lowercase().replace(' ', "-"),
+            }
         ));
         let wrapped_body = div()
             .id(gpui_kit::SharedString::from(format!(

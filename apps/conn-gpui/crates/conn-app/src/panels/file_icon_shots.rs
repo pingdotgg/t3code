@@ -135,6 +135,7 @@ fn header(tokens: &Tokens) -> gpui_kit::AnyElement {
             panel_open: true,
             add_menu_open: false,
             available_tabs: &[],
+            addons: &[],
             has_project: true,
             terminal_machine: None,
             tokens,

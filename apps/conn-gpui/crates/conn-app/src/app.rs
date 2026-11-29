@@ -350,6 +350,8 @@ pub(crate) struct ConnApp {
     /// Right panel tabs the user has open, in order, and the active one (Conn's
     /// `rightPanelStore`). Any number of browser tabs; one of every other kind.
     right_panel_tabs: RightPanelTabs,
+    /// Discovered web-panel add-ons shared with `right_panel`.
+    panel_addons: std::sync::Arc<[crate::panels::addons::PanelAddon]>,
     /// The other threads' right panels; `right_panel_tabs` and `layout.right_panel_open` hold
     /// the shown thread's (`rightPanelStore.byThreadKey`).
     thread_panels: ThreadPanels,
@@ -729,6 +731,7 @@ impl ConnApp {
             panel.set_embedded(true, cx);
             panel
         });
+        let panel_addons = right_panel.read(cx).addons_arc();
         cx.subscribe_in(
             &right_panel,
             window,
@@ -745,7 +748,7 @@ impl ConnApp {
                     app.select_right_panel_surface(PanelSurface::File(path.clone()), cx);
                 }
                 crate::panels::RightPanelEvent::OpenTab(tab) => {
-                    app.select_right_panel_tab(*tab, cx);
+                    app.select_right_panel_tab(tab.clone(), cx);
                 }
                 crate::panels::RightPanelEvent::InsertMention(mention) => {
                     app.chat
@@ -856,6 +859,7 @@ impl ConnApp {
             responding_approvals: HashSet::new(),
             // No tab until one is picked: opening the panel shows the surface launcher.
             right_panel_tabs: RightPanelTabs::default(),
+            panel_addons,
             thread_panels: ThreadPanels::default(),
             panel_saves: thread_panels::PanelSaves::new(thread_panels::thread_panels_file_path()),
             preview_host: crate::preview_host::PreviewHost::new(

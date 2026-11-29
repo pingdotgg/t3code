@@ -24,6 +24,19 @@ impl ConnApp {
         &self.right_panel
     }
 
+    pub(crate) fn set_panel_addons_for_test(
+        &mut self,
+        addons: Vec<crate::panels::addons::PanelAddon>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> =
+            std::sync::Arc::from(addons);
+        self.panel_addons = std::sync::Arc::clone(&shared);
+        self.right_panel
+            .update(cx, |panel, _| panel.set_addons_for_test(shared));
+        cx.notify();
+    }
+
     /// One batch of server events, applied as the connection's batch loop applies it.
     pub(crate) fn apply_batch_for_test(
         &mut self,
