@@ -618,6 +618,41 @@ const make = Effect.gen(function* () {
         }
       }
 
+      if (
+        discovery._tag === "Failure" &&
+        continuing === undefined &&
+        defaultProject !== undefined
+      ) {
+        // Without the account list nothing says which projects to browse. Say so on each tracker
+        // that could have accounts, rather than answering as if none were connected.
+        const message = "Could not load connected issue tracker accounts. Refresh to try again.";
+        for (const api of registry.standalone) {
+          const trackerHost = api.standalone.host.toLowerCase();
+          if (host !== undefined && host !== trackerHost) continue;
+          directTrackers.set(trackerHost, {
+            tracker: api.kind,
+            host: api.standalone.host,
+            capabilities: api.capabilities,
+            scopeNoun: api.standalone.scopeNoun,
+            availableScopes: [],
+            seenScopeKeys: new Set(),
+            activeScopeCount: 0,
+            configured: false,
+            detail: message,
+          });
+          // A tracker still read through bindings shows as readable, so its detail is hidden.
+          if (projectSupported.some((project) => project.host.toLowerCase() === trackerHost)) {
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: api.standalone.displayName,
+              message,
+              tracker: api.kind,
+              host: api.standalone.host,
+            });
+          }
+        }
+      }
+
       const connectedAccounts = [
         ...(connectionList?.trackers ?? []),
         ...(connectionList?.accounts ?? []),

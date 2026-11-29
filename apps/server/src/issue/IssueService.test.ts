@@ -6,6 +6,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import {
   IssueTrackerAccountId,
   type IssueTrackerConnection,
+  IssueTrackerConnectionError,
   type IssueTrackerConnectionList,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
@@ -166,7 +167,7 @@ function makeService(input: {
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
   /** Connected standalone accounts, read on every listing; absent leaves discovery out. */
-  readonly connections?: () => IssueTrackerConnectionList;
+  readonly connections?: () => IssueTrackerConnectionList | IssueTrackerConnectionError;
 }) {
   const connections = input.connections;
   return IssueService.IssueService.pipe(
@@ -203,7 +204,16 @@ function makeService(input: {
             connections === undefined
               ? Layer.empty
               : Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({
-                  listCached: () => Effect.sync(connections),
+                  listCached: () =>
+                    Effect.suspend(
+                      (): Effect.Effect<
+                        IssueTrackerConnectionList,
+                        IssueTrackerConnectionError
+                      > => {
+                        const answer = connections();
+                        return "_tag" in answer ? Effect.fail(answer) : Effect.succeed(answer);
+                      },
+                    ),
                 }),
           ),
         ),
@@ -1138,6 +1148,43 @@ describe("IssueService browsing connected accounts", () => {
       listed.length = 0;
       yield* service.list({ state: "open", scopes: ["eng"] });
       expect(listed.sort()).toEqual(["linear.app first ENG", "linear.app second ENG"]);
+    }),
+  );
+
+  it.effect("says the account list failed instead of answering an empty listing", () =>
+    Effect.gen(function* () {
+      const failure = new IssueTrackerConnectionError({
+        tracker: LINEAR,
+        reason: "failed",
+        detail: "The saved accounts could not be read.",
+      });
+      const message = "Could not load connected issue tracker accounts. Refresh to try again.";
+      const linear = fakeStandaloneTracker();
+      const unbound = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        connections: () => failure,
+      });
+      const first = yield* unbound.list({ state: "open" });
+      expect(first.trackers).toEqual([
+        expect.objectContaining({ host: "linear.app", configured: false, detail: message }),
+      ]);
+      expect(first.errors).toEqual([]);
+
+      // A tracker still read through a binding looks readable, so the failure is its error.
+      const bound = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+        connections: () => failure,
+      });
+      const withBinding = yield* bound.list({ state: "open" });
+      expect(withBinding.trackers).toEqual([
+        expect.objectContaining({ host: "linear.app", configured: true }),
+      ]);
+      expect(withBinding.errors).toEqual([
+        expect.objectContaining({ tracker: LINEAR, host: "linear.app", message }),
+      ]);
     }),
   );
 
