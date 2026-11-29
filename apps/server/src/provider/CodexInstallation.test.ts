@@ -14,6 +14,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -37,7 +38,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     downloadStatus?: number;
     baseDir?: string;
-    local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
+    local?: { version: string; appServerFails?: boolean; versionFails?: boolean; name?: string };
     platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     runtimeRenameFailures?: number;
@@ -49,7 +50,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
-  const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".exe" : ""}`;
+  const localBinaryPath = `${localDirectory}/${input.local?.name ?? `codex${input.platform === "win32" ? ".exe" : ""}`}`;
   const probeLog = `${baseDir}/local-probes.txt`;
   // A restarted harness on the same baseDir keeps the existing binary, and with it its fingerprint.
   if (input.local && !(yield* fs.exists(localBinaryPath))) {
@@ -571,6 +572,79 @@ it.effect.each(["cached update", "reverify"] as const)(
       expect(yield* fs.readFileString(`${managed}/active.json`)).toBe(pointer);
       expect((yield* h.installation.resolve()).version).toBe(installedVersion);
       expect(h.downloads()).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each(["codex.cmd", "codex.BAT"])(
+  "keeps the managed native build on Windows when %s is the supported Codex on PATH",
+  (shim) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-shim-test-" });
+      const managed = `${baseDir}/tools/codex/0.156.0`;
+      const target = "aarch64-pc-windows-msvc";
+      yield* fs.makeDirectory(`${managed}/bin`, { recursive: true });
+      yield* fs.makeDirectory(`${managed}/codex-path`, { recursive: true });
+      for (const name of ["bin/codex.exe", "bin/codex-code-mode-host.exe", "codex-path/rg.exe"]) {
+        yield* fs.writeFileString(`${managed}/${name}`, "fixture executable");
+      }
+      yield* fs.writeFileString(
+        `${managed}/codex-package.json`,
+        JSON.stringify({
+          layoutVersion: 1,
+          version: "0.156.0",
+          target,
+          entrypoint: "bin/codex.exe",
+        }),
+      );
+      yield* fs.writeFileString(
+        `${managed}/.install-complete.json`,
+        JSON.stringify({ version: "0.156.0", target, sha256: "a".repeat(64) }),
+      );
+      yield* fs.writeFileString(`${baseDir}/tools/codex/active.json`, '{"version":"0.156.0"}');
+      // pnpm's global shim re-expands %* inside an IF block, which breaks managed -c overrides.
+      // A batch file runs as one cmd.exe command line, so the stub answers by that line.
+      const spawner = ChildProcessSpawner.make((command) => {
+        const line = ChildProcess.isStandardCommand(command) ? command.command : "";
+        return Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(900_000_301),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(
+              Stream.succeed(line.includes("--version") ? "codex-cli 0.171.0\n" : ""),
+            ),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        );
+      });
+      const h = yield* makeHarness({
+        baseDir,
+        platform: "win32",
+        local: { version: "0.171.0", name: shim },
+        spawner,
+        manifestCurrent: Effect.succeed({
+          ...ModelManifest.BUNDLED_MODEL_MANIFEST,
+          compatibility: [
+            {
+              driver: "codex",
+              t3CodeRange: ">=0.0.0",
+              ranges: [{ range: ">=0.156.0", status: "supported" }],
+            },
+          ],
+        }),
+        options: { releaseAsset: null },
+      });
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "managed",
+        executablePath: `${managed}/bin/codex.exe`,
+      });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
