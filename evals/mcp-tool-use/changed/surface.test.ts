@@ -42,3 +42,40 @@ it.effect("uses the request effort when no changed-case override is given", () =
     assert.deepEqual(mixed.cases[kin.id], kinOnly.cases[kin.id]);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "changes every conversational Claude surface and leaves Codex and short seats unchanged",
+  () =>
+    Effect.gen(function* () {
+      const makeCase = (id: string, prompt: string): McpToolUseCase => ({
+        id,
+        area: "kin",
+        kind: "control",
+        pattern: id,
+        experience: id,
+        setup: { role: "top", world: { kinAgent: true, kinLead: true } },
+        prompt,
+        expect: {},
+      });
+      const owner = makeCase("owner", "Hi");
+      const room = makeCase("room", "{{SHARED_TURN}}\nHi");
+      const bills = makeCase("bills", "{{BILLS_TURN:1}}");
+      const common = { shellModel: "claude-haiku-5-5" } as const;
+      const claude = { ...common, model: "claude-haiku-5-5", cases: [owner, room, bills] } as const;
+      const x = yield* surfaceOf({ ...claude, kinPlacement: "system" });
+      const y = yield* surfaceOf({ ...claude, kinPlacement: "first_block" });
+      for (const id of [owner.id, room.id]) {
+        assert.notEqual(x.cases[id]?.request, y.cases[id]?.request, id);
+        assert.deepEqual(
+          { ...x.cases[id], request: undefined },
+          { ...y.cases[id], request: undefined },
+        );
+      }
+      assert.deepEqual(x.cases[bills.id], y.cases[bills.id]);
+      const codex = { ...common, model: "gpt-6.1-sol", cases: [owner, room] } as const;
+      assert.deepEqual(
+        (yield* surfaceOf({ ...codex, kinPlacement: "system" })).cases,
+        (yield* surfaceOf({ ...codex, kinPlacement: "first_block" })).cases,
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

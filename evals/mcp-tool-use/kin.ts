@@ -4,6 +4,8 @@
  * lines its cases write as placeholders, and what Kin's bridge shows or asks after a turn. run.ts
  * reaches each through one call. Runs no `./run.ts` code, only its types, so either loads first.
  */
+import { instructionPlacement } from "../../apps/server/src/kin/lead/turn/providers/provider.ts";
+import type { KinPlacement } from "./kin-session-wire.ts";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Contracts from "@t3tools/contracts";
@@ -183,8 +185,13 @@ import {
   TURN_DIVIDER,
   promptHeaderPlace,
   promptSectionPlace,
+  renderSessionChanges,
   renderSessionDelta,
   workForText,
+  changeNoteLine,
+  KEEP_WARM_PROMPT,
+  summaryNote,
+  type ChangeNote,
 } from "../../apps/server/src/kin/lead/LeadPrompt.ts";
 import {
   CHECK_IN_PULSE_RULE,
@@ -300,6 +307,7 @@ export const KIN_TOOLKITS = [
 
 /** The world flags that shape a Kin turn's tool list and system text. */
 export type KinSeatOptions = {
+  readonly kinPlacement?: KinPlacement | undefined;
   readonly kinSeat?: KinSeat;
   readonly kinAgent?: boolean;
   readonly kinLead?: boolean;
@@ -394,12 +402,12 @@ const ownerNative: ReadonlySet<string> = new Set(OWNER_SEAT_NATIVE_TOOLS);
 const TOOL_SEARCH_DESCRIPTION =
   'Fetches full schema definitions for deferred tools so they can be called.\n\nDeferred tools appear by name in a message from the system. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools\' complete JSONSchema definitions inside a <functions> block. Once a tool\'s schema appears in that result, it is callable exactly like any tool defined at the top of the prompt.\n\nResult format: each matched tool appears as one <function>{"description": "...", "name": "...", "parameters": {...}}</function> line inside the <functions> block — the same encoding as the tool list at the top of this prompt.\n\nQuery forms:\n- "select:Read,Edit,Grep" — fetch these exact tools by name\n- "notebook jupyter" — keyword search, up to max_results best matches\n- "+slack send" — require "slack" in the name, rank by remaining terms';
 
-/**
- * A lead's request as Kin plans its session (`lead/turn/session.ts`): its instructions are the
- * use the provider's placement and only Kin's core loads up front; other tools wait behind ToolSearch. A turn
- * with the owner's seat (kinSession, not shared) has Claude Code's own tools too; a confined one,
- * only its web search.
- */
+export const kinRunPlacement = (
+  driver: string,
+  override: KinPlacement | undefined,
+): KinPlacement => (instructionPlacement(driver, override) === "system" ? "system" : "first_block");
+
+/** Conversational Kin seats defer the same tools under both placements. */
 export const kinLeadBase = <M, E>(input: {
   readonly model: M;
   readonly options: KinSeatOptions;
@@ -433,15 +441,21 @@ export const kinLeadBase = <M, E>(input: {
   const deferred = [...deferredNative, ...deferredKin].toSorted((a, b) =>
     a.name === b.name ? 0 : a.name < b.name ? -1 : 1,
   );
+  const kinPlacement =
+    outsideTriage || options.kinBills === true
+      ? undefined
+      : kinRunPlacement("claudeAgent", options.kinPlacement);
   const instructions = outsideTriage
-    ? { text: TRIAGE_SEAT_INSTRUCTIONS, placement: "system" }
+    ? TRIAGE_SEAT_INSTRUCTIONS
     : options.kinBills === true
-      ? { text: BILLS_SEAT_INSTRUCTIONS, placement: "system" }
-      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent");
+      ? BILLS_SEAT_INSTRUCTIONS
+      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent").text;
+  // Measure placement, not wording: both arms use the shipping first-block instruction bytes.
   return {
     model: input.model,
-    system: instructions.placement === "system" ? [text(instructions.text)] : [],
-    leadingInstructions: instructions.placement === "leadingBlock" ? instructions.text : undefined,
+    system: kinPlacement === "first_block" ? [] : [text(instructions)],
+    leadingInstructions: kinPlacement === "first_block" ? instructions : undefined,
+    kinPlacement,
     kinClaude: true as const,
     deferredAnnouncement:
       deferred.length > 0 && input.deferredHeader !== undefined
@@ -1036,8 +1050,62 @@ const triggerHeader = (prompt: string, world?: McpToolUseCase["setup"]["world"])
   });
 };
 
+/** Each `{{<name>:<json>}}` in `text`, its JSON read to its closing brace, replaced by `render`. */
+const fillJson = (text: string, name: string, render: (input: never) => string) => {
+  const open = `{{${name}:`;
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(open); at !== -1; at = text.indexOf(open, from)) {
+    const start = at + open.length;
+    let depth = 0;
+    let end = start;
+    for (let quoted = false; end < text.length; end++) {
+      const char = text[end];
+      if (quoted) {
+        if (char === "\\") end++;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === "{" || char === "[") depth++;
+      else if ((char === "}" || char === "]") && --depth === 0) break;
+    }
+    if (text.slice(end + 1, end + 3) !== "}}") throw new Error(`Malformed ${open}…}}.`);
+    out += text.slice(from, at) + render(JSON.parse(text.slice(start, end + 1)) as never);
+    from = end + 3;
+  }
+  return out + text.slice(from);
+};
+
+type CaseChangeNote = ChangeNote extends infer Note
+  ? Note extends ChangeNote
+    ? Omit<Note, "at"> & { readonly at: string }
+    : never
+  : never;
+/**
+ * `{{SESSION_CHANGES:{"now", "zone", "notes"}}}` is Kin's changes list for the notes, each
+ * `changeNoteLine`'s input with `at` as an ISO time; `{{SUMMARY_NOTE:{"summary", "at", "now",
+ * "zone"}}}` opens a session restarted from a compaction's summary.
+ */
+const fillNotes = (text: string) =>
+  fillJson(
+    fillJson(
+      text,
+      "SESSION_CHANGES",
+      (input: { now: string; zone: string; notes: ReadonlyArray<CaseChangeNote> }) =>
+        renderSessionChanges(
+          input.notes.map((note) =>
+            changeNoteLine({ ...note, at: Date.parse(note.at) }, Date.parse(input.now), input.zone),
+          ),
+          [],
+        ) ?? "",
+    ),
+    "SUMMARY_NOTE",
+    (input: { summary: string; at: string; now: string; zone: string }) =>
+      summaryNote(input.summary, Date.parse(input.at), Date.parse(input.now), input.zone),
+  );
+
 export const fillKinRules = (prompt: string, world?: McpToolUseCase["setup"]["world"]) =>
-  fillCharacters(fillCardTaps(fillGitHubTrigger(prompt, world)))
+  fillCharacters(fillCardTaps(fillGitHubTrigger(fillNotes(prompt), world)))
+    .replaceAll("{{KEEP_WARM}}", KEEP_WARM_PROMPT)
     .replaceAll("{{UNDO_RULE}}", UNDO_RULE)
     .replaceAll("{{WORK_RULE}}", WORK_RULE)
     .replaceAll("{{MONEY_RULE}}", MONEY_RULE)
