@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -1300,6 +1301,7 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const gt = useGT();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -1761,7 +1763,7 @@ function FilePreviewPanelContent({
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
           {gt(
             "{count, plural, one {Preview limited to the first 1 MB of a {formatted} byte file.} other {Preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: file.data.byteLength.toLocaleString() },
+            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
           )}
         </div>
       ) : null}
@@ -1802,7 +1804,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -1813,7 +1815,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
@@ -1824,7 +1826,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               alt={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
@@ -1934,6 +1936,7 @@ function FilePreviewPanelContent({
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
+                truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ||
@@ -1997,10 +2000,10 @@ function FilePreviewPanelContent({
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
-                {...(previewPath && !isMedia
+                {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf) file.refresh();
+                        if (!isDocument && !isPdf && !isMedia) file.refresh();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }

@@ -956,15 +956,52 @@ export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback)
 
 function stripMarkdownLinks(text: string): string {
   const scan = markdownLinkDestinationScanner(text);
+  const brackets = /\\[!\\[\]]|!\[|[[\]]/g;
+  const openers: Array<{ index: number; image: boolean; linkGeneration: number }> = [];
+  const matchedOpeners = new Set<number>();
+  const destinationEnds = new Map<number, number>();
+  let linkGeneration = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    if (match[0].endsWith("[") && !match[0].startsWith("\\")) {
+      const image = match[0] === "![";
+      openers.push({ index: match.index, image, linkGeneration });
+      continue;
+    }
+    if (match[0] !== "]") continue;
+    const opener = openers.pop();
+    if (opener === undefined) continue;
+    if (!opener.image && opener.linkGeneration !== linkGeneration) continue;
+    const dest = scan(match.index + 1);
+    if (dest === null) continue;
+    // A link deactivates all earlier link openers, even across image boundaries.
+    if (!opener.image) linkGeneration += 1;
+    matchedOpeners.add(opener.index);
+    destinationEnds.set(match.index, dest.end);
+    brackets.lastIndex = dest.end;
+  }
+  if (matchedOpeners.size === 0) return text;
+
   let out = "";
   let cursor = 0;
-  for (const match of text.matchAll(/\[([^[\]]*)\](?=\()/g)) {
-    const dest = match.index >= cursor ? scan(match.index + match[0].length) : null;
-    if (dest === null) continue;
-    out += text.slice(cursor, match.index) + match[1];
-    cursor = dest.end;
+  let labelDepth = 0;
+  for (let match = brackets.exec(text); match; match = brackets.exec(text)) {
+    const index = match.index;
+    const end = destinationEnds.get(index);
+    if (matchedOpeners.has(index)) {
+      out += text.slice(cursor, index);
+      cursor = brackets.lastIndex;
+      labelDepth += 1;
+    } else if (end !== undefined) {
+      out += text.slice(cursor, index);
+      cursor = end;
+      brackets.lastIndex = end;
+      labelDepth -= 1;
+    } else if (labelDepth > 0 && match[0].startsWith("\\")) {
+      out += text.slice(cursor, index) + match[0][1];
+      cursor = brackets.lastIndex;
+    }
   }
-  return cursor === 0 ? text : out + text.slice(cursor);
+  return out + text.slice(cursor);
 }
 
 /**
