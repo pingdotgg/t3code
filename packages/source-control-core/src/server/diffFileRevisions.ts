@@ -150,7 +150,10 @@ export function diffFileSection(patch: string, path: string): string | null {
   return null;
 }
 
-/** Cuts hunk lines more than one character past `maxLength`; headers stay whole. */
+/**
+ * Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole.
+ * A line one character over stays whole: its note would be longer than the cut.
+ */
 export function truncateLongDiffLines(patch: string, maxLength: number): string {
   let inBody = false;
   return patch
