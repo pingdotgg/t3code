@@ -48,6 +48,7 @@ import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { useMcpSignIn } from "./McpSignInSheet.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
@@ -646,10 +647,11 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
 
 function WorkRow(props: { readonly row: ThreadFeedActivity; readonly expanded: boolean }) {
   const theme = useTheme();
-  const { toggleRow } = useActions();
+  const { toggleRow, threadRef } = useActions();
   const { row, expanded } = props;
   const [copied, setCopied] = useState(false);
   const item = row.projectedItem.item;
+  const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   const label = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
@@ -663,11 +665,15 @@ function WorkRow(props: { readonly row: ThreadFeedActivity; readonly expanded: b
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
+  // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
+  const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
+  const canExpand = row.canExpand && !opensMcpSignIn;
   return (
     <View>
       <Pressable
         onPress={() => {
-          if (row.canExpand) toggleRow(row.id, row.groupStandIn?.groupId);
+          if (opensMcpSignIn) mcpSignIn.open();
+          else if (canExpand) toggleRow(row.id, row.groupStandIn?.groupId);
         }}
         onLongPress={() => {
           t3Platform().copyText(row.getCopyText());
@@ -695,10 +701,18 @@ function WorkRow(props: { readonly row: ThreadFeedActivity; readonly expanded: b
           <Text fontSize={10} fontWeight="medium" color={theme.done}>
             Copied
           </Text>
+        ) : mcpSignIn !== null ? (
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={mcpSignIn.signedIn ? theme.done : theme.primary}
+          >
+            {mcpSignIn.signedIn ? "Signed in" : "Sign in"}
+          </Text>
         ) : null}
         {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
         <View layout={{ width: 16, alignItems: "center" }}>
-          {row.canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
+          {canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
         </View>
       </Pressable>
       {!expanded ? null : row.fetchesDetail ? (
