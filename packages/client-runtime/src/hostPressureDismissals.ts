@@ -32,7 +32,10 @@ const HOUR_MS = 60 * 60 * 1000;
 const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
   pressure.severeSince?.[kind] ?? null;
 
-/** Severe kinds not hidden. A hide covers one episode, so a problem that returns shows again. */
+/**
+ * Severe kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
+ * episode, so the problem returning, or a gap nobody watched, shows it again.
+ */
 export function shownHostPressureKinds(
   dismissals: HostPressureDismissals,
   target: HostPressureTarget,
@@ -44,8 +47,9 @@ export function shownHostPressureKinds(
         (dismissal) =>
           dismissal.environmentId === target.environmentId &&
           dismissal.kind === kind &&
-          dismissal.since === episodeOf(target.pressure, kind) &&
-          (dismissal.until === null || now < dismissal.until),
+          (dismissal.until === null
+            ? dismissal.since === episodeOf(target.pressure, kind)
+            : now < dismissal.until),
       ),
   );
 }

@@ -27,6 +27,13 @@ describe("host pressure dismissals", () => {
     expect(shownHostPressureKinds(hidden, overloaded, 5_000 + HOUR)).toEqual(["cpu"]);
   });
 
+  it("keeps a timed hide through a new episode, since the user picked the time", () => {
+    const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
+    const hidden = hideHostPressure([], [overloaded], "tomorrow", 5_000);
+    const restarted = machine({ cpu: "severe", severeSince: { cpu: 60_000 } });
+    expect(shownHostPressureKinds(hidden, restarted, 70_000)).toEqual([]);
+  });
+
   it("keeps showing a different problem on the same machine", () => {
     const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
     const hidden = hideHostPressure([], [overloaded], "untilClear", 5_000);
