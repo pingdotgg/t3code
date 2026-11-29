@@ -12,7 +12,9 @@ vi.mock(import("../../hooks/useSettings"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
+import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 
 const row = (name: string) => <div style={{ height: 40 }}>{name}</div>;
 const blocks = { environment: row("Environment"), scripts: row("Scripts") };
@@ -41,4 +43,25 @@ it("marks the drop past a block that empties mid-drag, and keeps the section mou
   expect(saved.order).toEqual(["openIn", "scripts", "environment"]);
   await screen.rerender(card(false, ["scripts", "environment", "openIn"]));
   expect(scripts.isConnected).toBe(true);
+});
+
+it("centers the grip on a compact block's first row", async () => {
+  const plan = {
+    kind: "todo_list",
+    steps: [{ id: "a", text: "Ship it", status: "running" }],
+  } as unknown as TaskListPlan;
+  await using _ = await render(
+    <ThreadDetailsBlocks
+      order={["tasks"]}
+      density="full"
+      blocks={{ tasks: <ThreadDetailsTasks plan={plan} compact /> } as never}
+    />,
+  );
+  const grip = page.getByRole("button", { name: "Move Agent tasks" }).element();
+  const label = page.getByText("Ship it").element().parentElement!;
+  const center = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.top + rect.height / 2;
+  };
+  expect(center(grip)).toBeCloseTo(center(label), 0);
 });

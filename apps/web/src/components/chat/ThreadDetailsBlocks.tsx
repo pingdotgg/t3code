@@ -272,6 +272,8 @@ const BlockGrip = memo(function BlockGrip(props: {
         className={cn(
           "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           props.inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          // Meter rows are shorter than a heading or control row; the grip centers on the first one.
+          "group-has-[section[data-thread-details-compact]]/block:h-6",
           isDragging && "opacity-100",
         )}
       >
