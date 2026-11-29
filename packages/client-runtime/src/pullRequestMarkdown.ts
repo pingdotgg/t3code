@@ -1,4 +1,4 @@
-import { markdownParagraphLines } from "@t3tools/shared/markdownChunks";
+import { markdownParagraphLines, topLevelIndentedCodeLines } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -383,6 +383,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   };
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
+  let indentedCodeLines: ReadonlySet<number> | undefined;
   let prose: ReadonlySet<number> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
@@ -407,7 +408,13 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     const fenceMatch = FENCE_PATTERN.exec(line);
     const ordered =
       openFence === null && fenceMatch ? LIST_ITEM_PATTERN.exec(line)?.[1] : undefined;
-    if (ordered && ordered !== "1" && (prose ??= markdownParagraphLines(body)).has(index + 1)) {
+    if (
+      (ordered && ordered !== "1" && (prose ??= markdownParagraphLines(body)).has(index + 1)) ||
+      (openFence === null &&
+        fenceMatch !== null &&
+        INDENTED_CODE_PATTERN.test(index === 0 ? line.replace(/^\uFEFF/u, "") : line) &&
+        (indentedCodeLines ??= topLevelIndentedCodeLines(body)).has(index + 1))
+    ) {
       markdown.push(line);
       continue;
     }
