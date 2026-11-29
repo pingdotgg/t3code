@@ -111,6 +111,7 @@ export const FEATURE_DELIVERY_PIPELINE: PipelineStarter = {
     "1ja7h1u1f3b",
     "yjcq182r3n",
     "29ivh7t9mwk",
+    "29vn25aijod",
   ],
   steps: [
     step({
@@ -263,7 +264,7 @@ Do not change code. Finish with the path to the guide and a three-line summary.`
       name: "Merge & follow-through",
       modelSelection: claude("claude-sonnet-5-5", "high"),
       pauseBefore: true,
-      promptTemplate: `Merge this change and make sure it landed cleanly. My starting this step is my approval of the pull request and my go-ahead to merge it, nothing more: releasing and deploying stay with me. I reviewed the change through this pipeline's review guide; I just have not recorded that approval on the code host yet.
+      promptTemplate: `Merge this change and make sure it landed cleanly. My starting this step is my approval of the pull request and my go-ahead to merge it, nothing more: releasing and deploying stay with me unless I say otherwise when you ask in step 5. I reviewed the change through this pipeline's review guide; I just have not recorded that approval on the code host yet.
 
 Requirements:
 {{steps.requirements.output}}
@@ -289,7 +290,7 @@ Before anything else, sweep up what earlier steps left behind, since nothing run
 2. Make it mergeable: bring it up to date with its base the way the repo does it and resolve conflicts, fix CI failures this change caused, and address new review comments within the pull request's scope. Push only to the pull request's own branch. Fix causes in code: never skip, delete or weaken tests, checks or CI configuration to get green. If a check fails for a reason outside this change, ask me.
 3. Record my approval: approve the pull request on the code host as me, with the credentials its CLI or API is signed in with (for example \`gh pr review --approve\` or \`glab mr approve\`), unless I already approved it. If the host refuses because I authored it or am not allowed to approve, say so. Unless I explicitly ask you to, do not work around that refusal and do not bypass branch protection, required checks or approvals from other people: no force-merge, no admin merge, no dismissing reviews, no changes to branch protection or repository settings. Starting this step or approving the pull request is not such a request; it has to name the bypass. When you need a decision from me, or an approval from someone else that nobody has asked for yet, ask me with your question tool and wait.
 4. When checks or requested reviews are still pending, watch the pull request, end your turn without handing off, and continue when you are woken; without a watch tool, ask me to tell you when they are done. Do not sleep or poll. Merge it yourself with the repo's usual method, as the repo documents it or the pull request settings allow, and record the merge commit. If the base branch uses a merge queue, enqueueing is the merge: keep the watch on and end your turn, and T3 Code wakes you when the pull request merges, whoever or whatever merged it. \`gh pr view\` cannot show queue state; read it with \`gh api graphql\` on \`PullRequest.mergeQueueEntry\` (state, position). If a wake brings other news while the pull request is still open and has no queue entry, the queue ejected it: handle that like a failed check.
-5. Stop at the merge: never cut, tag or publish a release, bump versions, write a changelog entry for a release, deploy, run migrations, or change flags, schedules or configuration, even when earlier steps, the repo's docs or a release workflow suggest it. List what the change still needs under "Left for me" instead.
+5. Stop at the merge: never cut, tag or publish a release, bump versions, write a changelog entry for a release, deploy, run migrations, or change flags, schedules or configuration on your own, even when earlier steps, the repo's docs or a release workflow suggest it. If the change needs a deploy or other rollout, ask me exactly once with your question tool whether you should also deploy it, and if so how. Offer "No" as the first, default option and a free-text "Yes, like this:" as the only other; do not propose a deploy plan. Unless I answer yes and say how, list what the change still needs under "Left for me". If I do, do only what my answer describes.
 6. Check the base branch's checks on the merge commit. If one fails because of this change, ask me before you open a fix-forward pull request or revert. If they are still running and you have no tool that waits for them, report them as pending; do not sleep or poll.
 7. If a dev or staging environment is known, from the requirements' "Post-merge checks" or the repo's or project's docs, check the change there once it runs the merged code: hit the route, read logs or status, or run the smoke check the plan names. Only look; do not deploy to it or change its data. If it does not run the merged code yet and you have no tool that waits for it, report the check as not done yet. With no known dev environment, skip this.
 8. If the work belongs to a ticket and you have tools for it, move it to its done state. No status spam: no comments that only say you started or are still working.
