@@ -969,7 +969,9 @@ export const make = Effect.gen(function* () {
       for (const session of projection.providerSessions.filter(
         (candidate) =>
           (candidate.status !== "stopped" && candidate.status !== "error") ||
-          (candidate.status === "error" && (candidate.extensionStatuses?.length ?? 0) > 0),
+          (candidate.status === "error" &&
+            ((candidate.extensionStatuses?.length ?? 0) > 0 ||
+              (candidate.extensionWidgets?.length ?? 0) > 0)),
       )) {
         events.push({
           id: yield* allocateEventId(),
@@ -982,6 +984,7 @@ export const make = Effect.gen(function* () {
             ...session,
             status: session.status === "error" ? "error" : "stopped",
             ...(session.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
+            ...(session.extensionWidgets === undefined ? {} : { extensionWidgets: [] }),
             updatedAt: now,
             lastError: session.status === "error" ? session.lastError : null,
           },

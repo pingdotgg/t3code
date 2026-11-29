@@ -4,10 +4,17 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
+import * as NodeUtil from "node:util";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_PROCESS_PREFIX,
+  PI_PROCESSES_SNAPSHOT_PREFIX,
+  PI_PROCESSES_WIDGET_KEY,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -658,7 +665,7 @@ describe("Pi tool discovery permissions", () => {
   });
 });
 
-async function loadRequestHook() {
+async function loadRequestHook(commandNames: ReadonlyArray<string> = []) {
   const handlers = new Map<string, RequestHook>();
   const commands = new Map<string, CommandHandler>();
   const source = NodeModule.stripTypeScriptTypes(
@@ -673,6 +680,7 @@ async function loadRequestHook() {
       on: (name: string, handler: RequestHook) => handlers.set(name, handler),
       registerCommand: (name: string, options: { handler: CommandHandler }) =>
         commands.set(name, options.handler),
+      getCommands: () => commandNames.map((name) => ({ name })),
     },
   });
   const hook = handlers.get("before_provider_request");
@@ -716,6 +724,127 @@ describe("Pi service tier", () => {
     await hook.setServiceTier("");
     assert.isUndefined(hook({ payload }, { model: sol }));
     assert.isUndefined(hook({ payload }, { model: opus }));
+  });
+  it("leaves provider payloads untouched when pi-service-tier owns Fast state", async () => {
+    const hook = await loadRequestHook(["fast", "ultrafast", "service-tier"]);
+    const model = {
+      provider: "columbia-codex",
+      serviceTiers: [{ id: "priority" }, { id: "ultrafast" }],
+    };
+    await hook.setServiceTier("priority");
+    assert.isUndefined(hook({ payload: { model: "gpt" } }, { model }));
+  });
+});
+
+async function loadProcessBridge() {
+  const handlers = new Map<string, Array<unknown>>();
+  const listeners = new Map<string, Array<(data: unknown) => void>>();
+  const widgets: Array<{ readonly key: string; readonly lines: ReadonlyArray<string> }> = [];
+  const events = {
+    on(channel: string, handler: (data: unknown) => void) {
+      const existing = listeners.get(channel) ?? [];
+      existing.push(handler);
+      listeners.set(channel, existing);
+      return () =>
+        listeners.set(
+          channel,
+          (listeners.get(channel) ?? []).filter((h) => h !== handler),
+        );
+    },
+    emit(channel: string, data: unknown) {
+      for (const handler of listeners.get(channel) ?? []) handler(data);
+    },
+  };
+  const source = NodeModule.stripTypeScriptTypes(
+    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      "export default async function",
+      "async function",
+    ),
+  );
+  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    process: { env: {}, argv: [] },
+    NodeUtil,
+    pi: {
+      on: (name: string, handler: unknown) => {
+        const existing = handlers.get(name) ?? [];
+        existing.push(handler);
+        handlers.set(name, existing);
+      },
+      registerCommand: () => {},
+      getCommands: () => [],
+      events,
+    },
+  });
+  const ctx = {
+    cwd: "/repo",
+    isProjectTrusted: () => true,
+    ui: {
+      notify: () => {},
+      setWidget: (key: string, lines: ReadonlyArray<string>) => widgets.push({ key, lines }),
+    },
+  };
+  return { handlers, listeners, events, widgets, ctx };
+}
+
+describe("Pi processes event-bus bridge", () => {
+  it("republishes bounded redacted process snapshots as encoded widget lines", async () => {
+    const bridge = await loadProcessBridge();
+    let processes: ReadonlyArray<unknown> = [];
+    bridge.events.on("processes:request:list", (request) => {
+      (request as { reply: (processes: ReadonlyArray<unknown>) => void }).reply(processes);
+    });
+    bridge.events.on("processes:request:combined_output", (request) => {
+      (request as { reply: (lines: ReadonlyArray<unknown>) => void }).reply([
+        { type: "stdout", text: "\u001b[32mready\u001b[0m" },
+        { type: "stderr", text: "token=secret-value" },
+      ]);
+    });
+    const beforeAgentStart = bridge.handlers.get("before_agent_start")?.[0] as
+      | ((event: unknown, ctx: unknown) => unknown)
+      | undefined;
+    assert.isDefined(beforeAgentStart);
+    await beforeAgentStart!({}, bridge.ctx);
+    assert.lengthOf(bridge.widgets, 1);
+
+    processes = Array.from({ length: 13 }, (_, index) => ({
+      id: index === 0 ? "proc-1" : `other-${index}`,
+      pid: 4200 + index,
+      command: index === 0 ? "npm run dev -- --token=secret-value" : `worker ${index}`,
+      cwd: "/repo",
+      startTime: 1_700_000_000_000 + index,
+      status: "running",
+    }));
+    bridge.events.emit("processes:started", processes[0]);
+    assert.lengthOf(bridge.widgets, 2);
+    const widget = bridge.widgets[1];
+    assert.equal(widget?.key, PI_PROCESSES_WIDGET_KEY);
+    assert.lengthOf(widget?.lines ?? [], 13);
+    const header = JSON.parse(widget!.lines[0]!.slice(PI_PROCESSES_SNAPSHOT_PREFIX.length)) as {
+      version: number;
+      count: number;
+    };
+    assert.deepEqual({ version: header.version, count: header.count }, { version: 1, count: 12 });
+    const process = JSON.parse(widget!.lines[1]!.slice(PI_PROCESS_PREFIX.length)) as {
+      id: string;
+      pid: number;
+      command: string;
+      cwd: string;
+      startTime: number;
+      status: string;
+      outputTail: ReadonlyArray<{ stream: string; text: string }>;
+    };
+    assert.equal(process.id, "proc-1");
+    assert.equal(process.command, "npm run dev -- --token=[redacted]");
+    assert.deepEqual(process.outputTail, [
+      { stream: "stdout", text: "ready" },
+      { stream: "stderr", text: "token=[redacted]" },
+    ]);
+
+    processes = [];
+    bridge.events.emit("processes:changed", { reason: "cleared" });
+    const cleared = bridge.widgets.at(-1);
+    assert.lengthOf(cleared?.lines ?? [], 1);
+    assert.include(cleared?.lines[0], '"count":0');
   });
 });
 

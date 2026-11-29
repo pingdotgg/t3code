@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the fake Pi process applies slash-command session writes synchronously.
+import * as NodeFS from "node:fs";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -53,11 +56,17 @@ import {
   makePiAdapterV2,
   PiAdapterV2Driver,
   PI_PROVIDER,
+  piExtensionDisplayName,
   type PiAdapterV2Options,
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_PROCESS_PREFIX,
+  PI_PROCESSES_SNAPSHOT_PREFIX,
+  PI_PROCESSES_WIDGET_KEY,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -171,6 +180,7 @@ interface FakePi {
   readonly vetoNextSwitch: () => void;
   readonly failNextFork: () => void;
   readonly queueState: (data: Record<string, unknown>) => void;
+  readonly setSessionFile: (sessionFile: string) => void;
   readonly setStreaming: (streaming: boolean) => void;
   readonly setCompacting: (compacting: boolean) => void;
   readonly deferNextState: (started?: Deferred.Deferred<void>) => void;
@@ -182,6 +192,11 @@ interface FakePi {
   ) => void;
   readonly deferNextModelSelection: () => void;
   readonly queueModels: (models: ReadonlyArray<unknown>) => void;
+  /** Simulates pi-service-tier's commands, including its session custom-entry writes. */
+  readonly enablePiServiceTier: (input: {
+    readonly sessionFile: string;
+    readonly defaults?: Record<string, string>;
+  }) => void;
   readonly vetoNextNewSession: () => void;
   readonly allRequests: () => ReadonlyArray<PiRpcRecord>;
   readonly promptThinkingLevels: ReadonlyArray<string>;
@@ -264,6 +279,12 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let serviceTier: string | null = null;
   let promptDisposition = true;
   let currentModel = "default";
+  let currentModelRecord: Record<string, unknown> | undefined;
+  let piServiceTier:
+    | { readonly sessionFile: string; readonly defaults: Record<string, string> }
+    | undefined;
+  let piServiceTierOverrides: Record<string, string> = {};
+  let piServiceTierEntry = 0;
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
@@ -301,7 +322,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
             ...(currentModel === "default"
               ? {}
               : {
-                  model: {
+                  model: currentModelRecord ?? {
                     provider: currentModel.slice(0, currentModel.indexOf("/")),
                     id: currentModel.slice(currentModel.indexOf("/") + 1),
                   },
@@ -310,11 +331,20 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
             ...stateQueue.shift(),
           },
         };
-      case "set_model":
+      case "set_model": {
         // Pi reapplies the target model's configured thinking default.
         thinkingLevel = "low";
         currentModel = `${String(record["provider"])}/${String(record["modelId"])}`;
+        const discovered = models.find((model) => {
+          const candidate = model as Record<string, unknown>;
+          return candidate.provider === record["provider"] && candidate.id === record["modelId"];
+        });
+        currentModelRecord =
+          typeof discovered === "object" && discovered !== null && !Array.isArray(discovered)
+            ? ({ ...discovered } as Record<string, unknown>)
+            : undefined;
         return base;
+      }
       case "set_thinking_level":
         if (failThinking) {
           failThinking = false;
@@ -323,6 +353,30 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         thinkingLevel = String(record["level"]);
         return base;
       case "prompt":
+        if (
+          piServiceTier !== undefined &&
+          (record["message"] === "/fast" || record["message"] === "/ultrafast")
+        ) {
+          const provider = currentModel.slice(0, currentModel.indexOf("/"));
+          const target = record["message"] === "/fast" ? "priority" : "ultrafast";
+          const effective =
+            piServiceTierOverrides[provider] ?? piServiceTier.defaults[provider] ?? "";
+          const next = effective === target ? "" : target;
+          piServiceTierOverrides = { ...piServiceTierOverrides, [provider]: next };
+          const id = `service-tier-${++piServiceTierEntry}`;
+          NodeFS.appendFileSync(
+            piServiceTier.sessionFile,
+            `${encodeJsonLine({
+              type: "custom",
+              customType: "pi-service-tier",
+              id,
+              parentId: piServiceTierEntry === 1 ? null : `service-tier-${piServiceTierEntry - 1}`,
+              timestamp: DateTime.formatIso(DateTime.makeUnsafe(piServiceTierEntry * 1000)),
+              data: { version: 1, overrides: piServiceTierOverrides },
+            })}\n`,
+          );
+          return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
+        }
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
           return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
@@ -341,6 +395,16 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         return promptDisposition && isStreaming
           ? { ...base, data: { disposition: "queued" } }
           : base;
+      case "get_commands":
+        return {
+          ...base,
+          data: {
+            commands:
+              piServiceTier === undefined
+                ? []
+                : [{ name: "fast" }, { name: "ultrafast" }, { name: "service-tier" }],
+          },
+        };
       case "get_available_models":
         return { ...base, data: { models } };
       case "new_session": {
@@ -405,7 +469,11 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         const record = decodeJsonLine(line) as PiRpcRecord;
         if (
           record["type"] === "prompt" &&
-          !String(record["message"]).startsWith(serviceTierCommand)
+          !String(record["message"]).startsWith(serviceTierCommand) &&
+          !(
+            piServiceTier !== undefined &&
+            (record["message"] === "/fast" || record["message"] === "/ultrafast")
+          )
         ) {
           promptThinkingLevels.push(thinkingLevel);
           promptModels.push(currentModel);
@@ -525,6 +593,14 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
     queueModels: (value) => {
       models = value;
     },
+    enablePiServiceTier: (input) => {
+      piServiceTier = {
+        sessionFile: input.sessionFile,
+        defaults: input.defaults ?? {},
+      };
+      piServiceTierOverrides = {};
+      piServiceTierEntry = 0;
+    },
     vetoNextNewSession: () => {
       vetoNewSession = true;
     },
@@ -536,6 +612,9 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       failFork = true;
     },
     queueState: (data) => stateQueue.push(data),
+    setSessionFile: (file) => {
+      sessionFile = file;
+    },
     setStreaming: (streaming) => {
       isStreaming = streaming;
     },
@@ -558,6 +637,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   launchArgs = "",
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  environment: PiAdapterV2Options["environment"] = {},
 ) {
   const spawner =
     forkFake === undefined
@@ -586,7 +666,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   return yield* makePiAdapterV2({
     instanceId: PI_INSTANCE_ID,
     settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
-    environment: {},
+    environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
 
@@ -598,13 +678,21 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
+  environment: PiAdapterV2Options["environment"] = {},
+  cwdOverride?: string,
 ) {
-  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
+  const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests, environment);
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId,
     modelSelection: modelSelection(model),
-    runtimePolicy,
+    runtimePolicy:
+      cwdOverride === undefined
+        ? runtimePolicy
+        : ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...runtimePolicy,
+            cwd: cwdOverride,
+          }),
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
   });
   const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -786,6 +874,346 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "replaces keyed extension widgets while idle without producing conversation items",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "ssh-active",
+          widgetLines: [
+            "\u001b[32mSSH prod · bastion\u001b[0m",
+            "Commands: /ssh-context · /ssh-disconnect",
+          ],
+          widgetPlacement: "belowEditor",
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "subagent-async",
+          widgetLines: ["not a serializable generic widget"],
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "plan",
+          widgetLines: ["Plan ready", "", "Review the diff"],
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "ssh-active",
+          widgetLines: ["SSH prod · bastion", "Log: .pi/ssh/ssh.log"],
+          widgetPlacement: "belowEditor",
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "plan",
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "widget-barrier",
+          method: "input",
+          title: "Continue?",
+        });
+        const observed: ProviderAdapter.ProviderAdapterV2Event[] = [];
+        yield* takeEvent((event) => {
+          observed.push(event);
+          return event.type === "runtime_request.updated";
+        });
+        assert.deepEqual(runtime.providerSession.extensionWidgets, [
+          {
+            key: "ssh-active",
+            lines: ["SSH prod · bastion", "Log: .pi/ssh/ssh.log"],
+            placement: "belowEditor",
+          },
+        ]);
+        assert.isFalse(observed.some((event) => event.type === "message.updated"));
+        assert.isFalse(
+          observed.some(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type !== "user_input_request",
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("projects pi-processes widget snapshots into pending background work", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const processLine = (outputTail: ReadonlyArray<unknown>) =>
+        PI_PROCESS_PREFIX +
+        JSON.stringify({
+          id: "proc-1",
+          pid: 4242,
+          command: "npm run dev -- --token=secret-value",
+          cwd: "/repo",
+          startTime: 1_700_000_000_000,
+          status: "running",
+          outputTail,
+        });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: PI_PROCESSES_WIDGET_KEY,
+        widgetLines: [
+          PI_PROCESSES_SNAPSHOT_PREFIX + JSON.stringify({ version: 1, count: 1 }),
+          processLine([{ stream: "stdout", text: "ready" }]),
+          PI_PROCESS_PREFIX +
+            JSON.stringify({ id: "proc-ended", command: "echo done", status: "exited" }),
+        ],
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "process-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      const observed: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      yield* takeEvent((event) => {
+        observed.push(event);
+        return event.type === "runtime_request.updated";
+      });
+      assert.deepEqual(runtime.providerSession.extensionWidgets, []);
+      const pending = providerThread.pendingBackgroundTasks ?? [];
+      assert.lengthOf(pending, 0);
+      const updated = observed.find(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "pi-process:proc-1",
+          ),
+      );
+      assert.isDefined(updated);
+      const task =
+        updated?.type === "provider_thread.updated"
+          ? updated.providerThread.pendingBackgroundTasks?.[0]
+          : undefined;
+      assert.equal(task?.kind, "command");
+      assert.equal(task?.stoppable, false);
+      assert.equal(task?.command, "npm run dev -- --token=[redacted]");
+      assert.equal(task?.pid, 4242);
+      assert.equal(task?.cwd, "/repo");
+      assert.deepEqual(task?.outputTail, [{ stream: "stdout", text: "ready" }]);
+      assert.isFalse(
+        (updated?.type === "provider_thread.updated"
+          ? (updated.providerThread.pendingBackgroundTasks ?? [])
+          : []
+        ).some((pendingTask) => pendingTask.taskId === "pi-process:proc-ended"),
+      );
+
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: PI_PROCESSES_WIDGET_KEY,
+        widgetLines: [PI_PROCESSES_SNAPSHOT_PREFIX + JSON.stringify({ version: 1, count: 0 })],
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "process-clear-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      const cleared: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      yield* takeEvent((event) => {
+        cleared.push(event);
+        return event.type === "runtime_request.updated";
+      });
+      assert.isTrue(
+        cleared.some(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds native extension widgets", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      for (let index = 0; index < 18; index++) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: `widget-${index}`,
+          widgetLines: Array.from({ length: 40 }, (_, line) =>
+            line === 0 && index === 1 ? "w".repeat(20_000) : `line ${line}`,
+          ),
+        });
+      }
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "widget-0",
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "replacement",
+        widgetLines: ["Replacement"],
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "widget-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      yield* takeEvent((event) => event.type === "runtime_request.updated");
+      const widgets = runtime.providerSession.extensionWidgets ?? [];
+      assert.lengthOf(widgets, 16);
+      assert.equal(widgets[0]?.key, "widget-1");
+      assert.lengthOf(widgets[0]?.lines ?? [], 32);
+      assert.equal(widgets[0]?.lines[0]?.length, 4096);
+      assert.deepEqual(widgets.at(-1), { key: "replacement", lines: ["Replacement"] });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds native extension statuses and lets cleared keys free capacity", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      for (let index = 0; index < 35; index++) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: `key-${index}`,
+          statusText: index === 1 ? "w".repeat(20000) : "Watching",
+        });
+      }
+      for (const update of [
+        { statusKey: "" },
+        { statusKey: "x".repeat(257) },
+        { statusKey: "malformed", statusText: null },
+      ]) {
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusText: "Invalid",
+          ...update,
+        });
+      }
+      yield* fake.emit({ type: "extension_ui_request", method: "setStatus", statusKey: "key-0" });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setStatus",
+        statusKey: "replacement",
+        statusText: "New status",
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "status-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      yield* takeEvent((event) => event.type === "runtime_request.updated");
+      const statuses = runtime.providerSession.extensionStatuses ?? [];
+      assert.lengthOf(statuses, 32);
+      assert.equal(statuses[0]?.key, "key-1");
+      assert.equal(statuses[0]?.text.length, 4096);
+      assert.deepEqual(statuses.at(-1), { key: "replacement", text: "New status" });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes extension status while native work awaits adoption", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const offers =
+        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        { offer: (offer) => Queue.offer(offers, offer).pipe(Effect.asVoid) },
+      );
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({ type: "agent_start" });
+      yield* Queue.take(offers);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setStatus",
+        statusKey: "watch",
+        statusText: "Native wake",
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "status-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      yield* takeEvent((event) => event.type === "runtime_request.updated");
+      assert.deepEqual(runtime.providerSession.extensionStatuses, [
+        { key: "watch", text: "Native wake" },
+      ]);
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps extension status through turn settlement and clears it on native session replacement",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: "watch",
+          statusText: "Watching",
+        });
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.deepInclude(runtime.providerSession, {
+          status: "ready",
+          extensionStatuses: [{ key: "watch", text: "Watching" }],
+        });
+        yield* startTurn(
+          runtime,
+          providerThread,
+          "anthropic/other-model",
+          [],
+          "Hello again",
+          undefined,
+          2,
+        );
+        assert.deepEqual(runtime.providerSession.extensionStatuses, [
+          { key: "watch", text: "Watching" },
+        ]);
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+        yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        assert.deepInclude(runtime.providerSession, { extensionStatuses: [] });
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each(["model error", "rejected prompt", "failed compact"] as const)(
     "keeps extension status through a reusable %s and the next turn",
     (failure) =>
@@ -863,6 +1291,186 @@ describe("PiAdapterV2", () => {
           extensionStatuses: [{ key: "watch", text: "Watching 4 files" }],
         });
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("preserves extension statuses when a native session switch is vetoed", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setStatus",
+        statusKey: "watch",
+        statusText: "Watching",
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setWidget",
+        widgetKey: "ssh-active",
+        widgetLines: ["SSH prod · bastion"],
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "status-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      yield* takeEvent((event) => event.type === "runtime_request.updated");
+      fake.queueState({ sessionFile: "/fake/other-session.jsonl" });
+      fake.vetoNextSwitch();
+      const exit = yield* runtime.resumeThread({ providerThread }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      assert.deepEqual(runtime.providerSession.extensionStatuses, [
+        { key: "watch", text: "Watching" },
+      ]);
+      assert.deepEqual(runtime.providerSession.extensionWidgets, [
+        { key: "ssh-active", lines: ["SSH prod · bastion"] },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["success", "cancelled", "error"] as const)(
+    "handles native status publications during session switch hooks, outcome=%s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        for (const key of ["watch", "lint"]) {
+          yield* fake.emit({
+            type: "extension_ui_request",
+            method: "setStatus",
+            statusKey: key,
+            statusText: key === "lint" ? "Lint clean" : "Watching",
+          });
+          yield* fake.emit({
+            type: "extension_ui_request",
+            method: "setWidget",
+            widgetKey: key,
+            widgetLines: [key === "lint" ? "Lint widget" : "Watch widget"],
+          });
+        }
+        fake.queueState({ sessionFile: "/fake/other-session.jsonl" });
+        fake.deferNextLifecycle("switch_session");
+        const switching = yield* runtime
+          .resumeThread({ providerThread })
+          .pipe(Effect.exit, Effect.forkScoped);
+        const request = yield* fake.takeRequest("switch_session");
+        yield* fake.emit({ type: "extension_ui_request", method: "setStatus", statusKey: "watch" });
+        yield* fake.emit({ type: "extension_ui_request", method: "setWidget", widgetKey: "watch" });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: "startup",
+          statusText: "Fresh status",
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "startup",
+          widgetLines: ["Fresh widget"],
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "switch-hook",
+          method: "input",
+          title: "Continue?",
+        });
+        yield* takeEvent((event) => event.type === "runtime_request.updated");
+        yield* fake.emit({
+          type: "response",
+          id: request["id"],
+          command: "switch_session",
+          success: outcome !== "error",
+          data: { cancelled: outcome === "cancelled" },
+          ...(outcome === "error" ? { error: "Session replacement failed" } : {}),
+        });
+        const exit = yield* Fiber.join(switching);
+        assert.equal(Exit.isFailure(exit), outcome !== "success");
+        if (outcome === "error") {
+          const reuse = yield* runtime.resumeThread({ providerThread }).pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(reuse));
+          yield* takeEvent(
+            (event) =>
+              event.type === "provider_session.updated" && event.providerSession.status === "error",
+          );
+          assert.deepEqual(runtime.providerSession.extensionStatuses, []);
+          assert.deepEqual(runtime.providerSession.extensionWidgets, []);
+          return;
+        }
+        assert.deepEqual(runtime.providerSession.extensionStatuses, [
+          ...(outcome === "cancelled" ? [{ key: "lint", text: "Lint clean" }] : []),
+          { key: "startup", text: "Fresh status" },
+        ]);
+        assert.deepEqual(runtime.providerSession.extensionWidgets, [
+          ...(outcome === "cancelled" ? [{ key: "lint", lines: ["Lint widget"] }] : []),
+          { key: "startup", lines: ["Fresh widget"] },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["stop", "transport death"] as const)(
+    "clears extension statuses on %s",
+    (retirement) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        const turnStarted = yield* takeEvent((event) => event.type === "provider_turn.updated");
+        assert.equal(turnStarted.type, "provider_turn.updated");
+        if (turnStarted.type !== "provider_turn.updated") return;
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: "watch",
+          statusText: "Watching",
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "status-barrier",
+          method: "input",
+          title: "Continue?",
+        });
+        yield* takeEvent((event) => event.type === "runtime_request.updated");
+        assert.deepInclude(runtime.providerSession, {
+          extensionStatuses: [{ key: "watch", text: "Watching" }],
+        });
+        if (retirement === "stop") {
+          yield* runtime.interruptTurn({
+            providerThread,
+            providerTurnId: turnStarted.providerTurn.id,
+            requestRuntimeRestart: true,
+          });
+        } else yield* fake.closeStdout;
+        yield* takeEvent(
+          (event) =>
+            event.type === "provider_session.updated" &&
+            event.providerSession.status === (retirement === "stop" ? "stopped" : "error"),
+        );
+        assert.deepInclude(runtime.providerSession, { extensionStatuses: [] });
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  // Session release interrupts open tool calls, such as a worktree handoff's, only with this flag.
+  it.effect("declares that its tool calls end with its process", () =>
+    Effect.gen(function* () {
+      const { runtime } = yield* openRuntime(yield* makeFakePi);
+      assert.isTrue(runtime.backgroundTasksEndWithProcess);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("keeps native image bytes and the saved path in the prompt", () =>
@@ -1512,6 +2120,128 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("counts a running Pi for port discovery until its session closes", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      let running = 0;
+      yield* Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        yield* openRuntime(fake);
+        assert.equal(running, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          trackAgent: () => {
+            running += 1;
+            return () => {
+              running -= 1;
+            };
+          },
+        }),
+      );
+      assert.equal(running, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("surfaces idle notify and extension-error diagnostics before the first turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake, "default", THREAD_ID);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "startup-notify",
+        method: "notify",
+        message: "Extension startup warning",
+        notifyType: "warning",
+      });
+      yield* fake.emit({
+        type: "extension_error",
+        extensionPath: "/Users/test/.pi/agent/npm/node_modules/@aliou/pi-processes/dist/index.js",
+        event: "session_start",
+        error: "boom",
+      });
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+
+      const noticeEvent = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+      );
+      assert.isTrue(noticeEvent.type === "turn_item.updated");
+      if (
+        noticeEvent.type === "turn_item.updated" &&
+        noticeEvent.turnItem.type === "system_notice"
+      ) {
+        assert.equal(noticeEvent.sessionScoped, true);
+        assert.equal(noticeEvent.turnItem.runId, null);
+        assert.equal(noticeEvent.turnItem.message, "Extension startup warning");
+        assert.equal(noticeEvent.turnItem.level, "warning");
+      }
+
+      const errorEvent = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+      );
+      assert.isTrue(errorEvent.type === "turn_item.updated");
+      if (errorEvent.type === "turn_item.updated" && errorEvent.turnItem.type === "error") {
+        assert.equal(errorEvent.sessionScoped, true);
+        assert.equal(errorEvent.turnItem.runId, null);
+        assert.equal(errorEvent.turnItem.title, "@aliou/pi-processes");
+        assert.isTrue(errorEvent.turnItem.failure.message.includes("during session_start"));
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("gives notify and extension-error items distinct ids in each thread", () =>
+    Effect.gen(function* () {
+      const itemIds = new Set<string>();
+      for (const [threadId, extensionPath] of [
+        [THREAD_ID, "/ext/a.ts"],
+        [ThreadId.make("thread-pi-test-2"), "/ext/a/index.ts"],
+      ] as const) {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake, "default", threadId);
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(
+          runtime,
+          providerThread,
+          "default",
+          [],
+          "Hello pi",
+          undefined,
+          1,
+          threadId,
+        );
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-notify",
+          method: "notify",
+          message: "note",
+        });
+        yield* fake.emit({ type: "extension_error", extensionPath, error: "boom" });
+        for (const prefix of ["notify:", "extension-error:"]) {
+          const item = yield* takeEvent(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId?.startsWith(prefix) === true,
+          );
+          if (item.type === "turn_item.updated") itemIds.add(item.turnItem.id);
+          if (item.type === "turn_item.updated" && prefix === "extension-error:") {
+            assert.equal(item.turnItem.title, "a");
+          }
+        }
+      }
+      assert.equal(itemIds.size, 4);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("injects the T3 MCP extension and bearer when a session exists", () =>
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -2027,6 +2757,257 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("delegates deterministic service-tier control to pi-service-tier", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pi-service-tier-toggle-" });
+      const workspace = `${root}/workspace`;
+      const agentDir = `${root}/agent`;
+      const sessionFile = `${workspace}/0001_tiersession.jsonl`;
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      yield* fs.makeDirectory(agentDir, { recursive: true });
+      yield* fs.writeFileString(sessionFile, "");
+      const codexModel = {
+        provider: "openai-codex",
+        id: "gpt-5",
+        api: "openai-codex-responses",
+        baseUrl: "https://chatgpt.com/backend-api",
+        reasoning: true,
+      };
+      const fake = yield* makeFakePi;
+      fake.queueModels([codexModel]);
+      fake.setSessionFile(sessionFile);
+      fake.enablePiServiceTier({ sessionFile });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        { PI_CODING_AGENT_DIR: agentDir },
+        workspace,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const selection = (serviceTier: string): ModelSelection => ({
+        instanceId: PI_INSTANCE_ID,
+        model: "openai-codex/gpt-5",
+        options: [{ id: "serviceTier", value: serviceTier }],
+      });
+      const turn = (serviceTier: string, ordinal: number) =>
+        Effect.gen(function* () {
+          yield* startTurn(
+            runtime,
+            providerThread,
+            "default",
+            [],
+            `tier ${serviceTier}`,
+            selection(serviceTier),
+            ordinal,
+          );
+          yield* fake.takeRequest("prompt");
+          yield* fake.takeRequest("prompt");
+          yield* fake.emit({ type: "agent_start" });
+          yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+          yield* fake.emit({ type: "agent_settled" });
+          yield* takeEvent((event) => event.type === "turn.terminal");
+        });
+
+      yield* turn("priority", 1);
+      yield* turn("ultrafast", 2);
+      yield* turn("default", 3);
+
+      assert.deepEqual(
+        fake
+          .allRequests()
+          .flatMap((request) =>
+            request.type === "prompt" &&
+            (request["message"] === "/fast" || request["message"] === "/ultrafast")
+              ? [request["message"]]
+              : [],
+          ),
+        ["/fast", "/ultrafast", "/ultrafast"],
+      );
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some((request) =>
+            String(request["message"]).startsWith(`/${PI_T3_SERVICE_TIER_COMMAND}`),
+          ),
+      );
+      assert.deepEqual(fake.promptServiceTiers, [null, null, null]);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some(
+            (request) =>
+              request.type === "prompt" && String(request["message"]).startsWith("/t3-service"),
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("reports pi-service-tier state truthfully when an exact tier cannot be set", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pi-service-tier-truth-" });
+      const workspace = `${root}/workspace`;
+      const agentDir = `${root}/agent`;
+      const sessionFile = `${workspace}/0001_tiertruth.jsonl`;
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      yield* fs.makeDirectory(agentDir, { recursive: true });
+      yield* fs.writeFileString(sessionFile, "");
+      const codexModel = {
+        provider: "openai-codex",
+        id: "gpt-5",
+        api: "openai-codex-responses",
+        baseUrl: "https://chatgpt.com/backend-api",
+        reasoning: true,
+      };
+      const fake = yield* makeFakePi;
+      fake.queueModels([codexModel]);
+      fake.setSessionFile(sessionFile);
+      fake.enablePiServiceTier({ sessionFile });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        { PI_CODING_AGENT_DIR: agentDir },
+        workspace,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread, "default", [], "flex", {
+        instanceId: PI_INSTANCE_ID,
+        model: "openai-codex/gpt-5",
+        options: [{ id: "serviceTier", value: "flex" }],
+      });
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const correction = yield* takeEvent(
+        (event) => event.type === "thread_model_selection.updated",
+      );
+      if (correction.type !== "thread_model_selection.updated")
+        return yield* Effect.die("Expected a service-tier correction");
+      assert.deepEqual(correction.changes, [{ id: "serviceTier", from: "flex", to: "default" }]);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some(
+            (request) =>
+              request.type === "prompt" &&
+              ["/fast", "/ultrafast", `/${PI_T3_SERVICE_TIER_COMMAND}`].some((prefix) =>
+                String(request["message"]).startsWith(prefix),
+              ),
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("reads pi-service-tier global defaults as authoritative thread state", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pi-service-tier-defaults-" });
+      const workspace = `${root}/workspace`;
+      const agentDir = `${root}/agent`;
+      const sessionFile = `${workspace}/0001_tierdefaults.jsonl`;
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      yield* fs.makeDirectory(agentDir, { recursive: true });
+      yield* fs.writeFileString(sessionFile, "");
+      yield* fs.writeFileString(
+        `${agentDir}/service-tier.json`,
+        JSON.stringify({ "openai-codex": "priority" }),
+      );
+      const codexModel = {
+        provider: "openai-codex",
+        id: "gpt-5",
+        api: "openai-codex-responses",
+        baseUrl: "https://chatgpt.com/backend-api",
+        reasoning: true,
+      };
+      const fake = yield* makeFakePi;
+      fake.queueModels([codexModel]);
+      fake.setSessionFile(sessionFile);
+      fake.enablePiServiceTier({
+        sessionFile,
+        defaults: { "openai-codex": "priority" },
+      });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        { PI_CODING_AGENT_DIR: agentDir },
+        workspace,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("openai-codex/gpt-5"),
+        runtimePolicy,
+      });
+      yield* startTurn(
+        runtime,
+        providerThread,
+        "default",
+        [],
+        "inherit Pi state",
+        modelSelection("openai-codex/gpt-5"),
+      );
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const reportedThread = yield* takeEvent(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.modelSelection?.options?.some(
+            (option) => option.id === "serviceTier" && option.value === "priority",
+          ) === true,
+      );
+      if (reportedThread.type !== "provider_thread.updated")
+        return yield* Effect.die("Expected reported service-tier provider thread state");
+      assert.deepEqual(reportedThread.providerThread.nativeMetadata?.modelSelection, {
+        instanceId: PI_INSTANCE_ID,
+        model: "openai-codex/gpt-5",
+        options: [{ id: "serviceTier", value: "priority" }],
+      });
+      const correction = yield* takeEvent(
+        (event) => event.type === "thread_model_selection.updated",
+      );
+      if (correction.type !== "thread_model_selection.updated")
+        return yield* Effect.die("Expected a service-tier correction");
+      assert.deepEqual(correction.changes, [
+        { id: "serviceTier", from: "default", to: "priority" },
+      ]);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some(
+            (request) =>
+              request.type === "prompt" &&
+              (request["message"] === "/fast" || request["message"] === "/ultrafast"),
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("tracks the session file a user extension switches to during a turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -2317,6 +3298,200 @@ describe("PiAdapterV2", () => {
         });
         assert.deepEqual(event.turnItem.input, { city: "Berlin" });
       }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("projects pi-tasks session files into a native todo list", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pi-tasks-projection-" });
+      const workspace = `${root}/workspace`;
+      const agentDir = `${root}/agent`;
+      const sessionFile = `${workspace}/0001_tasksession.jsonl`;
+      yield* fs.makeDirectory(`${workspace}/.pi/tasks`, { recursive: true });
+      yield* fs.makeDirectory(agentDir, { recursive: true });
+      yield* fs.writeFileString(sessionFile, "");
+      const tasksFile = `${workspace}/.pi/tasks/tasks-tasksession.json`;
+      yield* fs.writeFileString(tasksFile, JSON.stringify({ nextId: 1, tasks: [] }));
+      const fake = yield* makeFakePi;
+      fake.queueState({ sessionFile });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        { PI_CODING_AGENT_DIR: agentDir },
+        workspace,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "task-list-empty",
+        toolName: "TaskList",
+        args: {},
+        result: { content: [{ type: "text", text: "No tasks" }] },
+        isError: false,
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "task-empty-barrier",
+        method: "input",
+        title: "Continue?",
+      });
+      const emptyReadEvents: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      yield* takeEvent((event) => {
+        emptyReadEvents.push(event);
+        return event.type === "runtime_request.updated";
+      });
+      assert.isFalse(emptyReadEvents.some((event) => event.type === "plan.updated"));
+      yield* fs.writeFileString(
+        tasksFile,
+        JSON.stringify({
+          nextId: 3,
+          tasks: [
+            {
+              id: "1",
+              subject: "Inspect the bridge",
+              description: "Confirm file-backed state",
+              status: "completed",
+              metadata: {},
+              blocks: [],
+              blockedBy: [],
+              createdAt: 1,
+              updatedAt: 2,
+            },
+            {
+              id: "2",
+              subject: "Finish projection",
+              description: "",
+              status: "in_progress",
+              metadata: {},
+              blocks: [],
+              blockedBy: ["1"],
+              createdAt: 2,
+              updatedAt: 3,
+            },
+          ],
+        }),
+      );
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "task-update-1",
+        toolName: "TaskUpdate",
+        args: { id: "2", status: "in_progress" },
+        result: { content: [{ type: "text", text: "updated" }] },
+        isError: false,
+      });
+      const planEvent = yield* takeEvent((event) => event.type === "plan.updated");
+      if (planEvent.type !== "plan.updated") return yield* Effect.die("Expected a plan");
+      if (planEvent.plan.kind !== "todo_list") return yield* Effect.die("Expected a todo plan");
+      assert.deepEqual(
+        planEvent.plan.steps.map((step) => [step.text, step.status, step.nativeTaskId]),
+        [
+          ["Inspect the bridge", "completed", "1"],
+          ["Finish projection", "running", "2"],
+        ],
+      );
+      assert.equal(planEvent.plan.steps[0]?.detail, "Confirm file-backed state");
+      const itemEvent = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "todo_list",
+      );
+      if (itemEvent.type !== "turn_item.updated" || itemEvent.turnItem.type !== "todo_list")
+        return yield* Effect.die("Expected a todo-list item");
+      assert.equal(itemEvent.turnItem.planId, planEvent.plan.id);
+      assert.lengthOf(itemEvent.turnItem.steps, 2);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { name: "memory scope", scope: "memory", environment: {} },
+    { name: "project scope", scope: "project", environment: {} },
+    { name: "an explicit PI_TASKS store", scope: "session", environment: { PI_TASKS: "off" } },
+  ] as const)("does not project pi-tasks state for %s", ({ scope, environment }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pi-tasks-unsupported-" });
+      const workspace = `${root}/workspace`;
+      const agentDir = `${root}/agent`;
+      const sessionFile = `${workspace}/0001_tasksession.jsonl`;
+      yield* fs.makeDirectory(`${workspace}/.pi/tasks`, { recursive: true });
+      yield* fs.makeDirectory(agentDir, { recursive: true });
+      yield* fs.writeFileString(sessionFile, "");
+      yield* fs.writeFileString(
+        `${workspace}/.pi/tasks-config.json`,
+        JSON.stringify({ taskScope: scope }),
+      );
+      yield* fs.writeFileString(
+        `${workspace}/.pi/tasks/tasks-tasksession.json`,
+        JSON.stringify({
+          nextId: 2,
+          tasks: [
+            {
+              id: "1",
+              subject: "Unsupported",
+              description: "",
+              status: "pending",
+              metadata: {},
+              blocks: [],
+              blockedBy: [],
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        }),
+      );
+      const fake = yield* makeFakePi;
+      fake.queueState({ sessionFile });
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        { PI_CODING_AGENT_DIR: agentDir, ...environment },
+        workspace,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "task-update-unsupported",
+        toolName: "TaskUpdate",
+        args: { id: "1", status: "pending" },
+        result: { content: [{ type: "text", text: "updated" }] },
+        isError: false,
+      });
+      yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const observed: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      yield* takeEvent((event) => {
+        observed.push(event);
+        return event.type === "turn.terminal";
+      });
+      assert.isFalse(observed.some((event) => event.type === "plan.updated"));
+      assert.isFalse(
+        observed.some(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "todo_list",
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -5853,10 +7028,10 @@ describe("PiRpc early process exit", () => {
       const error = yield* Queue.take(connection.events).pipe(Effect.flip);
       assert.equal(error._tag, "PiRpcError");
       assert.equal(error.operation, "read");
-      assert.equal(error.detail, "pi process exited with code 1");
-      assert.isFalse((error.detail ?? "").includes("API_KEY"));
+      assert.isTrue(error.detail?.startsWith("pi process exited with code 1; stderr:") ?? false);
+      assert.isTrue(error.detail?.includes("API_KEY=[redacted]") ?? false);
       assert.isFalse((error.detail ?? "").includes("super-secret"));
-      assert.isFalse(error.message.includes("API_KEY"));
+      assert.isTrue(error.message.includes("API_KEY=[redacted]"));
       assert.isFalse(error.message.includes("super-secret"));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -5907,4 +7082,25 @@ describe("PiRpc teardown", () => {
         assert.isTrue(closedBeforeGrace);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("piExtensionDisplayName", () => {
+  it("uses npm package names for scoped and unscoped package entrypoints", () => {
+    assert.equal(
+      piExtensionDisplayName(
+        "/Users/test/.pi/agent/npm/node_modules/@aliou/pi-processes/dist/index.js",
+      ),
+      "@aliou/pi-processes",
+    );
+    assert.equal(
+      piExtensionDisplayName("/Users/test/.pi/agent/npm/node_modules/pi-lazy/dist/index.js"),
+      "pi-lazy",
+    );
+  });
+
+  it("uses the nearest package directory for index entrypoints outside npm", () => {
+    assert.equal(piExtensionDisplayName("/Users/test/dev/pi-tasks/src/index.ts"), "pi-tasks");
+    assert.equal(piExtensionDisplayName("/Users/test/dev/pi-tasks/index.ts"), "pi-tasks");
+    assert.equal(piExtensionDisplayName(undefined), "Pi extension");
+  });
 });

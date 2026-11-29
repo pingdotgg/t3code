@@ -83,41 +83,46 @@ function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "statu
 
 const EMPTY_EXTENSION_STATUSES: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]> =
   [];
+const EMPTY_EXTENSION_WIDGETS: NonNullable<OrchestrationV2ProviderSession["extensionWidgets"]> = [];
 
-/** Only the selected provider's current session can supply transient extension status. */
-export function deriveProviderExtensionStatuses(
-  projection:
-    | (Pick<ThreadStructure, "thread"> & {
-        readonly providerThreads: ReadonlyArray<
-          Pick<
-            ThreadStructure["providerThreads"][number],
-            "id" | "providerSessionId" | "providerInstanceId"
-          >
-        >;
-        readonly providerSessions: ReadonlyArray<
-          Pick<
-            OrchestrationV2ProviderSession,
-            "id" | "providerInstanceId" | "status" | "extensionStatuses"
-          >
-        >;
-      })
-    | null,
-) {
-  if (projection === null) return EMPTY_EXTENSION_STATUSES;
+type ProviderExtensionProjection = Pick<ThreadStructure, "thread"> & {
+  readonly providerThreads: ReadonlyArray<
+    Pick<
+      ThreadStructure["providerThreads"][number],
+      "id" | "providerSessionId" | "providerInstanceId"
+    >
+  >;
+  readonly providerSessions: ReadonlyArray<
+    Pick<
+      OrchestrationV2ProviderSession,
+      "id" | "providerInstanceId" | "status" | "extensionStatuses" | "extensionWidgets"
+    >
+  >;
+};
+
+/** Only the selected provider's current session can supply transient extension state. */
+function providerExtensionSession(projection: ProviderExtensionProjection | null) {
+  if (projection === null) return undefined;
   const instanceId = projection.thread.modelSelection.instanceId;
   const activeThread = projection.providerThreads.find(
     (thread) => thread.id === projection.thread.activeProviderThreadId,
   );
   if (activeThread !== undefined && activeThread.providerInstanceId !== instanceId)
-    return EMPTY_EXTENSION_STATUSES;
+    return undefined;
   const session = projection.providerSessions.findLast(
     (session) =>
       session.providerInstanceId === instanceId &&
       (activeThread === undefined || session.id === activeThread.providerSessionId),
   );
-  return session === undefined || session.status === "stopped"
-    ? EMPTY_EXTENSION_STATUSES
-    : (session.extensionStatuses ?? EMPTY_EXTENSION_STATUSES);
+  return session === undefined || session.status === "stopped" ? undefined : session;
+}
+
+export function deriveProviderExtensionStatuses(projection: ProviderExtensionProjection | null) {
+  return providerExtensionSession(projection)?.extensionStatuses ?? EMPTY_EXTENSION_STATUSES;
+}
+
+export function deriveProviderExtensionWidgets(projection: ProviderExtensionProjection | null) {
+  return providerExtensionSession(projection)?.extensionWidgets ?? EMPTY_EXTENSION_WIDGETS;
 }
 
 function latestMatchingRun(
