@@ -171,7 +171,6 @@ import {
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
-  isHomeProject,
   isScratchProject,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
@@ -283,7 +282,8 @@ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootAtom } from "../state/home";
+import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootsAtom } from "../state/home";
+import { isHomeFolderProject } from "../lib/homeFolder";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
@@ -518,7 +518,7 @@ function OpenCommandPaletteDialog(props: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
   const homeThreadId = useAtomValue(homeThreadIdAtom);
-  const homeWorkspaceRoot = useAtomValue(homeWorkspaceRootAtom);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -915,15 +915,13 @@ function OpenCommandPaletteDialog(props: {
   };
 
   // Home's folder belongs to Home alone: no search result or picker starts a thread there.
-  const isHomeFolderProject = (project: {
-    readonly environmentId: EnvironmentId;
-    readonly workspaceRoot: string;
-  }) => project.environmentId === homeEnvironmentId && isHomeProject(project, homeWorkspaceRoot);
   // Pinning from a row keeps rows in place while the palette is open.
   const projectSearchItems = useOrderWhileOpen(
     buildProjectSearchItems(
       {
-        projects: pickerProjects.filter((project) => !isHomeFolderProject(project)),
+        projects: pickerProjects.filter(
+          (project) => !isHomeFolderProject(project, homeWorkspaceRoots),
+        ),
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         runProject: openProjectFromSearch,
@@ -945,7 +943,7 @@ function OpenCommandPaletteDialog(props: {
           : projectPickerEntries.find((entry) => entry.isPreferred);
       const projectItems = buildNewThreadInProjectItems({
         projects: pickerProjects.filter(
-          (project) => !isScratch(project) && !isHomeFolderProject(project),
+          (project) => !isScratch(project) && !isHomeFolderProject(project, homeWorkspaceRoots),
         ),
         currentProjectKey: currentEntry
           ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`

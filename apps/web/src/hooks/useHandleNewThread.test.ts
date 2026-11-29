@@ -253,9 +253,9 @@ vi.mock("../state/entities", () => {
 });
 vi.mock("../state/projects", () => ({ defaultProjectFallbackReadyAtom: () => true }));
 vi.mock("../state/home", () => ({
-  homeEnvironmentIdAtom: "home-environment-id",
-  homeWorkspaceRootAtom: "home-workspace-root",
+  homeWorkspaceRootsAtom: "home-workspace-roots",
 }));
+vi.mock("../lib/homeFolder", () => ({ isHomeFolderProject: () => false }));
 vi.mock("../state/olderSettledShelf", () => ({ readUnloadedThreadCount: () => 0 }));
 vi.mock("../state/presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: "connected-environment-ids" },
@@ -422,7 +422,7 @@ describe("useNewThreadHandler", () => {
 });
 
 describe("default project selection", () => {
-  const noHome = { homeEnvironmentId: null, homeWorkspaceRoot: null };
+  const noHome = new Map<EnvironmentId, string>();
   it("prefers the last used project in its environment and falls back when unavailable", () => {
     const projects = [
       { id: "project", environmentId: "first", workspaceRoot: "/first" },

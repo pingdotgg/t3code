@@ -155,7 +155,8 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootAtom } from "../state/home";
+import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootsAtom } from "../state/home";
+import { isHomeFolderProject } from "../lib/homeFolder";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -172,7 +173,6 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { isHomeProject } from "@t3tools/client-runtime/state/projects";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -867,8 +867,7 @@ function useSidebarLookups() {
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
-  const homeWorkspaceRoot = useAtomValue(homeWorkspaceRootAtom);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
   const projectGroups = useSidebarProjectGroups();
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -893,12 +892,7 @@ function useSidebarLookups() {
     ...pickableProjectGroups(projectGroups)
       .filter(
         (project) =>
-          homeWorkspaceRoot === null ||
-          !project.memberProjects.some(
-            (member) =>
-              member.environmentId === homeEnvironmentId &&
-              isHomeProject(member, homeWorkspaceRoot),
-          ),
+          !project.memberProjects.some((member) => isHomeFolderProject(member, homeWorkspaceRoots)),
       )
       .map((project) => ({ value: project.projectKey, label: project.displayName })),
   ];

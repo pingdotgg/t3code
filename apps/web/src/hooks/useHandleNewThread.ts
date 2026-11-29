@@ -49,7 +49,7 @@ import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
-import { homeEnvironmentIdAtom, homeWorkspaceRootAtom } from "../state/home";
+import { homeWorkspaceRootsAtom } from "../state/home";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -506,15 +506,14 @@ export function useHandleNewThread() {
   );
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
-  const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
-  const homeWorkspaceRoot = useAtomValue(homeWorkspaceRootAtom);
+  const homeWorkspaceRoots = useAtomValue(homeWorkspaceRootsAtom);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(
     projects,
     projectOrder,
     lastUsedProjectKey,
     defaultProjectFallbackReady,
-    { homeEnvironmentId, homeWorkspaceRoot },
+    homeWorkspaceRoots,
     groupingSettings,
   );
 
