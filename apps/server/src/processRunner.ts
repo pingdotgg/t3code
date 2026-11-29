@@ -267,8 +267,47 @@ const commandName = (command: string) => command.replace(/^.*[\\/]/, "");
 
 // The spawner puts the full command line, arguments included, in pathOrDescriptor and the
 // nested Node error's spawnargs. Keep the reason fields callers match NotFound on.
-const withoutSpawnArguments = (cause: unknown, executableName: string): unknown => {
-  if (!PlatformError.isPlatformError(cause)) return cause;
+const withoutSpawnArguments = (
+  cause: unknown,
+  executableName: string,
+  args: ReadonlyArray<string>,
+): unknown => {
+  if (!PlatformError.isPlatformError(cause)) {
+    const argumentsToRedact = [...new Set(args)].filter((arg) => arg.length > 0);
+    argumentsToRedact.sort((left, right) => right.length - left.length);
+    const seen = new WeakMap<object, object>();
+    const sanitize = (value: unknown): unknown => {
+      if (typeof value === "string") {
+        return argumentsToRedact.reduce((text, arg) => text.replaceAll(arg, "[REDACTED]"), value);
+      }
+      if (typeof value === "function") return undefined;
+      if (typeof value !== "object" || value === null) return value;
+      const previous = seen.get(value);
+      if (previous !== undefined) return previous;
+      const sanitized = value instanceof Error ? new Error() : Array.isArray(value) ? [] : {};
+      seen.set(value, sanitized);
+      if (value instanceof Error) {
+        for (const key of ["name", "message", "stack"] as const) {
+          Object.defineProperty(sanitized, key, {
+            value: sanitize(value[key]),
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+      // Copy data properties only: accessors and custom serializers can expose the original arguments.
+      for (const key of Reflect.ownKeys(value)) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor === undefined || !("value" in descriptor)) continue;
+        Object.defineProperty(sanitized, key, {
+          ...descriptor,
+          value: key === "spawnargs" ? [] : sanitize(descriptor.value),
+        });
+      }
+      return sanitized;
+    };
+    return sanitize(cause);
+  }
   const reason = cause.reason;
   if (reason._tag === "BadArgument" || reason.module !== "ChildProcess") return cause;
   return PlatformError.systemError({
@@ -306,7 +345,11 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       resolvedCommand: executableName,
       resolvedArgumentCount: spawnCommand.args.length,
       shell: spawnCommand.shell,
-      cause: withoutSpawnArguments(cause, executableName),
+      cause: withoutSpawnArguments(cause, executableName, [
+        ...input.args,
+        ...spawnCommand.args,
+        ...(spawnCommand.shell ? [spawnCommand.command] : []),
+      ]),
     });
 
   const spawn = spawner

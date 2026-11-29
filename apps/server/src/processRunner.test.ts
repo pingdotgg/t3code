@@ -145,7 +145,63 @@ describe("runProcess", () => {
         return expect.fail("Expected ProcessSpawnError");
       }
       expect(error).toMatchObject({ command: "jj", argumentCount: 1, cwd: "/repo" });
-      expect(error.cause).toBe(defect);
+      expect(error.cause).toMatchObject({ message: "spawn jj ENOTDIR", code: "ENOTDIR" });
+    }),
+  );
+
+  it.effect("removes arguments from non-platform spawn defects while retaining diagnostics", () =>
+    Effect.gen(function* () {
+      const secret = "secret-spawn-defect-arg";
+      const message = `spawn jj --token ${secret} ENOTDIR`;
+      const diagnostics = {
+        code: "ENOTDIR",
+        errno: -20,
+        syscall: "spawn jj",
+        spawnargs: ["--token", secret],
+        cause: { message, code: "ENOTDIR" },
+      };
+      const defects = [
+        Object.assign(new Error(message), diagnostics, {
+          stack: `Error: ${message}\n    at spawnFixture (/fixture.ts:1:1)`,
+        }),
+        { message, ...diagnostics },
+        message,
+      ];
+
+      for (const defect of defects) {
+        const spawner = makeSpawner(() => Effect.die(defect));
+        const error = yield* runWith(spawner)({
+          command: "jj",
+          args: ["--token", secret],
+        }).pipe(Effect.flip);
+
+        if (error._tag !== "ProcessSpawnError") {
+          return expect.fail("Expected ProcessSpawnError");
+        }
+        expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
+        expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
+        if (defect instanceof Error) {
+          expect(error.cause).toBeInstanceOf(Error);
+          expect(error.cause).toMatchObject({
+            stack:
+              "Error: spawn jj [REDACTED] [REDACTED] ENOTDIR\n    at spawnFixture (/fixture.ts:1:1)",
+          });
+        }
+        if (typeof defect === "string") {
+          expect(error.cause).toBe("spawn jj [REDACTED] [REDACTED] ENOTDIR");
+        } else {
+          expect(error.cause).toMatchObject({
+            message: "spawn jj [REDACTED] [REDACTED] ENOTDIR",
+            code: "ENOTDIR",
+            errno: -20,
+            syscall: "spawn jj",
+            spawnargs: [],
+            cause: { message: "spawn jj [REDACTED] [REDACTED] ENOTDIR", code: "ENOTDIR" },
+          });
+          expect(defect.spawnargs).toEqual(["--token", secret]);
+          expect(defect.message).toBe(message);
+        }
+      }
     }),
   );
 
