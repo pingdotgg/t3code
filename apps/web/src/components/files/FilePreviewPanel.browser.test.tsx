@@ -2356,14 +2356,22 @@ describe("missing file search", () => {
       });
       await using screen = await render(filePreview(relativePath));
       await expect
-        .element(screen.getByRole("button", { name: "Search projects for file" }))
+        .element(
+          screen.getByText(
+            "The file could not be accessed or read. It may be missing or inaccessible.",
+          ),
+        )
         .toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
       expect(state.fileRefresh).toHaveBeenCalledOnce();
       state.readError = null;
       await screen.rerender(filePreview(relativePath));
       await expect
-        .element(screen.getByRole("button", { name: "Search projects for file" }))
+        .element(
+          screen.getByText(
+            "The file could not be accessed or read. It may be missing or inaccessible.",
+          ),
+        )
         .not.toBeInTheDocument();
     },
   );
