@@ -305,17 +305,6 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
-        ...(freshSessionAvailable
-          ? ([
-              {
-                id: "slash:clear",
-                type: "slash-command",
-                command: "clear",
-                label: "/clear",
-                description: "Start a fresh session; earlier messages stay visible",
-              },
-            ] as const)
-          : []),
         ...(voiceSlashCommand !== null
           ? ([
               {
@@ -325,8 +314,8 @@ export function useComposerMenuItems({
                 label: "/voice",
                 description:
                   voiceSlashCommand === "stop"
-                    ? "Stop the voice conversation"
-                    : "Start a voice conversation",
+                    ? gt("Stop the voice conversation")
+                    : gt("Start a voice conversation"),
               },
             ] as const)
           : []),

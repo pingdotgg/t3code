@@ -1823,7 +1823,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: "action:voice-start",
         searchTerms: ["voice", "talk", "speak", "conversation", "microphone", "realtime"],
-        title: "Start voice conversation",
+        title: gt("Start voice conversation"),
         description:
           voiceAvailability.kind === "unavailable" ? voiceAvailability.reason : undefined,
         disabled: voiceAvailability.kind === "unavailable",
@@ -1842,7 +1842,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: "action:voice-stop",
         searchTerms: ["voice", "stop", "end", "conversation", "hang up"],
-        title: "Stop voice conversation",
+        title: gt("Stop voice conversation"),
         icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
         // F8 toggles the current thread, so it only stops a conversation held here.
         ...(voiceOnActiveThread ? { shortcutCommand: "voice.toggle" as const } : {}),
@@ -1854,7 +1854,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: "action:voice-mute",
         searchTerms: ["voice", "mute", "unmute", "microphone"],
-        title: voiceState.muted ? "Unmute voice" : "Mute voice",
+        title: voiceState.muted ? gt("Unmute voice") : gt("Mute voice"),
         icon: voiceState.muted ? (
           <MicIcon className={ITEM_ICON_CLASS} />
         ) : (
