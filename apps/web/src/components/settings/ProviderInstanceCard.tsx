@@ -529,8 +529,12 @@ export function ProviderEnvironmentSection(props: {
             }
             const trimmedName = variable.name.trim();
             const nameInvalid =
+              variable.valueRedacted !== true &&
               !ENVIRONMENT_VARIABLE_NAME_PATTERN.test(trimmedName) &&
-              (trimmedName.length > 0 || variable.value !== "");
+              (trimmedName.length > 0 ||
+                variable.value !== "" ||
+                variable.sensitive !== true ||
+                variable.valueRedacted !== undefined);
             const nameInput = (
               <DraftInput
                 size="sm"
