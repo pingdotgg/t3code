@@ -193,6 +193,26 @@ test("the fork release does not deploy hosted web surfaces", () => {
   assert.doesNotMatch(read("workflows/release.yml"), /VERCEL_TOKEN/);
 });
 
+test("macOS release builds use standard runners without signing secrets", () => {
+  const mac = jobs("workflows/release.yml").desktop_mac;
+  assert.match(mac, /runner: macos-26/);
+  assert.match(mac, /target: dmg/);
+  assert.match(mac, /arch: \$\{\{ matrix\.arch \}\}/);
+  assert.match(mac, /cli_archive: false/);
+  assert.doesNotMatch(mac, /^ {4}secrets:/m);
+  assert.doesNotMatch(mac, /CSC_LINK|APPLE_API|MACOS_PROVISIONING_PROFILE/);
+});
+
+test("the release validates and checksums both macOS DMGs", () => {
+  const release = jobs("workflows/release.yml").release;
+  assert.ok(release.includes('"SimplyCode-${VERSION}-arm64.dmg"'));
+  assert.ok(release.includes('"SimplyCode-${VERSION}-x64.dmg"'));
+  assert.ok(
+    release.includes('sha256sum "${installers[@]}" "${mac_dmgs[@]}" "${archives[@]}" > SHA256SUMS'),
+  );
+  assert.ok(release.includes("rm -f latest-mac*.yml"));
+});
+
 test("the version override token covers this repository only", () => {
   const { version, production } = jobs("workflows/mobile-eas-production.yml");
   const mint = steps(version).find((step) => step.includes("create-github-app-token"));

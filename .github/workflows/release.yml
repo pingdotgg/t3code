@@ -176,6 +176,42 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  desktop_mac:
+    name: Desktop macOS ${{ matrix.arch }}
+    needs: [prepare, build_bundle]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rust_target: aarch64-apple-darwin
+            resource_key: darwin-arm64
+            save_pnpm_store: false
+          - arch: x64
+            rust_target: x86_64-apple-darwin
+            resource_key: darwin-x64
+            save_pnpm_store: true
+    uses: ./.github/workflows/release-desktop.yml
+    # No secrets block: release-desktop receives no Apple signing or notarization
+    # credentials, so its unsigned path also scrubs CSC/APPLE variables.
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.ref }}
+      release_channel: stable
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: macOS ${{ matrix.arch }}
+      runner: macos-26
+      platform: mac
+      target: dmg
+      arch: ${{ matrix.arch }}
+      rust_target: ${{ matrix.rust_target }}
+      resource_key: ${{ matrix.resource_key }}
+      cli_archive: false
+      save_pnpm_store: ${{ matrix.save_pnpm_store }}
+
   desktop_win_x64:
     name: Desktop Windows x64
     needs: [prepare, build_bundle, cli_linux_x64]
@@ -202,9 +238,9 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [prepare, build_bundle, cli_linux_x64, desktop_win_x64]
+    needs: [prepare, build_bundle, cli_linux_x64, desktop_mac, desktop_win_x64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -224,10 +260,16 @@ jobs:
 
       - name: Prepare release assets
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           cd release-assets
           rm -f builder-debug*.yml
+          # Unsigned macOS builds are manual DMG downloads for now. Do not
+          # publish the updater feed or zip payloads electron-builder emits
+          # beside them; macOS auto-update belongs with signed builds.
+          rm -f latest-mac*.yml SimplyCode-*.zip SimplyCode-*.zip.blockmap SimplyCode-*.dmg.blockmap
           if [[ ! -f latest-win-x64.yml ]]; then
             echo "Missing latest-win-x64.yml; the Windows updater feed was not produced." >&2
             exit 1
@@ -245,7 +287,17 @@ jobs:
             echo "Expected exactly one Windows installer, got: ${installers[*]:-none}" >&2
             exit 1
           fi
-          sha256sum "${installers[@]}" "${archives[@]}" > SHA256SUMS
+          mac_dmgs=(
+            "SimplyCode-${VERSION}-arm64.dmg"
+            "SimplyCode-${VERSION}-x64.dmg"
+          )
+          for dmg in "${mac_dmgs[@]}"; do
+            if [[ ! -f "$dmg" ]]; then
+              echo "Missing expected macOS DMG: $dmg" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${installers[@]}" "${mac_dmgs[@]}" "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Write release notes
@@ -262,6 +314,7 @@ jobs:
           ### Included
 
           - Windows x64 desktop installer (unsigned)
+          - macOS arm64 and x64 DMGs (unsigned and not notarized)
           - Self-contained SimplyCode CLI archives for Windows x64 and Linux x64
           - The npm \`simplycode\` launcher
           - Bots, bot delegation, memory, import/export, teams, pipelines, Usage, and Telegram notifications from the fork
@@ -274,6 +327,8 @@ jobs:
           irm https://raw.githubusercontent.com/kodji7202-code/simplycode/main/scripts/install.ps1 | iex
           \`\`\`
 
+          macOS: download \`SimplyCode-${VERSION}-arm64.dmg\` for Apple Silicon or \`SimplyCode-${VERSION}-x64.dmg\` for an Intel Mac from the release assets.
+
           Linux shell or npm (on a supported Windows x64 or Linux x64 machine):
 
           \`\`\`bash
@@ -284,14 +339,15 @@ jobs:
           ### Known preview limitations
 
           - The Windows installer is unsigned, so SmartScreen may warn before running it.
-          - macOS, signed installers, and the mobile apps are not part of this preview.
+          - The macOS DMGs are unsigned and not notarized, so Gatekeeper may warn before opening them. No macOS updater feed is published yet.
+          - Signed installers and the mobile apps are not part of this preview.
           - **Stay in project** does not stop commands already running in a terminal.
           - Bots with **Full** access can modify any file on the computer.
           - SimplyCode does not include a hosted relay. Use local pairing, LAN, Tailscale, SSH, or a relay you control.
 
           ### Verify downloads
 
-          The attached \`SHA256SUMS\` covers the Windows installer and both CLI archives:
+          The attached \`SHA256SUMS\` covers the Windows installer, both macOS DMGs, and both CLI archives:
 
           \`\`\`text
           ${sums}
@@ -301,6 +357,12 @@ jobs:
 
           \`\`\`powershell
           Get-FileHash .\SimplyCode-${VERSION}-x64.exe -Algorithm SHA256
+          \`\`\`
+
+          macOS (use x64 instead of arm64 for the Intel DMG):
+
+          \`\`\`bash
+          grep 'SimplyCode-${VERSION}-arm64.dmg' SHA256SUMS | shasum -a 256 -c -
           \`\`\`
 
           Linux:
