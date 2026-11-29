@@ -618,6 +618,23 @@ describe("VoiceOutbox", () => {
     expect(h.stored.size).toBe(0);
   });
 
+  it("moves the live words of a recording whose service is out of reach into the draft", async () => {
+    const h = harness();
+    h.handoff.recordingStarted("file:///cache/a.aac");
+    h.handoff.recordingFinished("file:///cache/a.aac", "send");
+    h.jobs.set("voice-1", h.queued({ status: "sending", transcript: "hallo" }));
+    await h.outbox.poll();
+    await h.outbox.dismiss("voice-1");
+    expect(h.stored.size).toBe(1);
+
+    h.client.fetchJob.mockRejectedValue(new Error("offline"));
+    await h.outbox.poll();
+    expect(h.outbox.getProgress("voice-1")).toEqual({ stage: "unreachable" });
+    await h.outbox.dismiss("voice-1");
+    expect(h.drafts.get("owner")).toBe("typed\n\ngehoert");
+    expect(h.stored.size).toBe(0);
+  });
+
   it("fails an upload the service never takes, then uploads it again on retry", async () => {
     let clock = 0;
     const h = harness({ now: () => clock });
