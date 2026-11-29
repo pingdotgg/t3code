@@ -229,6 +229,8 @@
   "bd4141e4464734ae": "{count, plural, one {Próbowano zapytać o {count} sekret} few {Próbowano zapytać o {count} sekrety} many {Próbowano zapytać o {count} sekretów} other {Próbowano zapytać o {count} sekretów}}",
   "3685ecb8634fe00c": "{count, plural, one {Przekazano do {count} worktree} few {Przekazano do {count} worktreeów} many {Przekazano do {count} worktreeów} other {Przekazano do {count} worktreeów}}",
   "186bc3ed600d2102": "{count, plural, one {Próbowano przekazać do {count} worktree} few {Próbowano przekazać do {count} worktreeów} many {Próbowano przekazać do {count} worktreeów} other {Próbowano przekazać do {count} worktreeów}}",
+  "0166c0dc3f34c937": "{count, plural, one {Zwolniono {count} worktree} few {Zwolniono {count} worktree} many {Zwolniono {count} worktree} other {Zwolniono {count} worktree}}",
+  "8131c8e477f5e30b": "{count, plural, one {Próbowano zwolnić {count} worktree} few {Próbowano zwolnić {count} worktree} many {Próbowano zwolnić {count} worktree} other {Próbowano zwolnić {count} worktree}}",
   "ea38f91437c9fd84": "{count, plural, one {Przeczytano {count} projekt} few {Przeczytano {count} projekty} many {Przeczytano {count} projektów} other {Przeczytano {count} projektów}}",
   "962b5c9a64a23fda": "{count, plural, one {Próbowano przeczytać {count} projekt} few {Próbowano przeczytać {count} projekty} many {Próbowano przeczytać {count} projektów} other {Próbowano przeczytać {count} projektów}}",
   "5f6309ffbb9206e5": "{count, plural, one {Zarejestrowano {count} projekt} few {Zarejestrowano {count} projekty} many {Zarejestrowano {count} projektów} other {Zarejestrowano {count} projektów}}",
