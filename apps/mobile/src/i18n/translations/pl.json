@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} aktywny} few {{count} aktywne} many {{count} aktywnych} other {{count} aktywnych}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} wymaga uwagi} few {{count} wymagają uwagi} many {{count} wymaga uwagi} other {{count} wymaga uwagi}}",
   "97884c869683f97f": "{count, plural, one {{count} potrzebuje Ciebie} few {{count} potrzebują Ciebie} many {{count} potrzebuje Ciebie} other {{count} potrzebuje Ciebie}}",
-  "5def882c684f7e63": "Zaloguj się do {product}, aby zobaczyć agentów",
-  "bff51e99c807d911": "Nie udało się połączyć z {product}",
-  "fce1fffd36b99b45": "Ładowanie agentów…",
   "8870c924e4d9ec32": "Konto",
   "9a4907d3650b1250": "Otwórz {app}, aby odświeżyć",
   "a0b256b49573c479": "Brak zgłoszonego limitu sesji",
@@ -5826,5 +5823,9 @@
   "7385ca17ce898a69": "Działające podagenty",
   "f1fe5ff1f4c8bef4": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
   "0d42104c6921fb4a": "Jedna linia",
-  "c799f2ecb8c6429a": "Zawijaj do dwóch linii"
+  "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
+  "aac3926be3e2c26c": "Otwórz {product}, aby odświeżyć",
+  "f39c0a3bfcf9d2a8": "Zaloguj się, aby zobaczyć aktywność agentów",
+  "ef6e2ff7e0d943b2": "Jeszcze {count} wątków · Otwórz {product}",
+  "79eca9b1e3286ce2": "Liczba aktywności jest niedostępna"
 }

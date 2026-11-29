@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} aktiv} other {{count} aktiv}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} braucht Aufmerksamkeit} other {{count} brauchen Aufmerksamkeit}}",
   "97884c869683f97f": "{count, plural, one {{count} braucht dich} other {{count} brauchen dich}}",
-  "5def882c684f7e63": "Melde dich bei {product} an, um Agenten zu sehen",
-  "bff51e99c807d911": "{product} nicht erreichbar",
-  "fce1fffd36b99b45": "Agenten werden geladen…",
   "8870c924e4d9ec32": "Konto",
   "9a4907d3650b1250": "Öffne {app} zum Aktualisieren",
   "a0b256b49573c479": "Kein Sitzungslimit gemeldet",
@@ -5824,5 +5821,9 @@
   "7385ca17ce898a69": "Laufende Subagenten",
   "f1fe5ff1f4c8bef4": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
   "0d42104c6921fb4a": "Eine Zeile",
-  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen"
+  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen",
+  "aac3926be3e2c26c": "{product} zum Aktualisieren öffnen",
+  "f39c0a3bfcf9d2a8": "Anmelden, um die Agentenaktivität zu sehen",
+  "ef6e2ff7e0d943b2": "{count} weitere Threads · {product} öffnen",
+  "79eca9b1e3286ce2": "Aktivitätsanzahl nicht verfügbar"
 }

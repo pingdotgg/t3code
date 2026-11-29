@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} aktiv} other {{count} aktiva}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} behöver uppmärksamhet} other {{count} behöver uppmärksamhet}}",
   "97884c869683f97f": "{count, plural, one {{count} behöver dig} other {{count} behöver dig}}",
-  "5def882c684f7e63": "Logga in på {product} för att se agenter",
-  "bff51e99c807d911": "Kunde inte nå {product}",
-  "fce1fffd36b99b45": "Läser in agenter…",
   "8870c924e4d9ec32": "Konto",
   "9a4907d3650b1250": "Öppna {app} för att uppdatera",
   "a0b256b49573c479": "Ingen sessionsgräns rapporterades",
@@ -5824,5 +5821,9 @@
   "7385ca17ce898a69": "Körande subagenter",
   "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "0d42104c6921fb4a": "En rad",
-  "c799f2ecb8c6429a": "Radbryt till två rader"
+  "c799f2ecb8c6429a": "Radbryt till två rader",
+  "aac3926be3e2c26c": "Öppna {product} för att uppdatera",
+  "f39c0a3bfcf9d2a8": "Logga in för att se agentaktivitet",
+  "ef6e2ff7e0d943b2": "{count} fler trådar · Öppna {product}",
+  "79eca9b1e3286ce2": "Antalet aktiviteter är inte tillgängligt"
 }

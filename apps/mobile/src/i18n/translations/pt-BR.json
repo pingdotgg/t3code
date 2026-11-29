@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} ativo} other {{count} ativos}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} precisa de atenção} other {{count} precisam de atenção}}",
   "97884c869683f97f": "{count, plural, one {{count} precisa de você} other {{count} precisam de você}}",
-  "5def882c684f7e63": "Entre no {product} para ver os agentes",
-  "bff51e99c807d911": "Não foi possível acessar o {product}",
-  "fce1fffd36b99b45": "Carregando agentes…",
   "8870c924e4d9ec32": "Conta",
   "9a4907d3650b1250": "Abra o {app} para atualizar",
   "a0b256b49573c479": "Nenhum limite de sessão informado",
@@ -5818,5 +5815,9 @@
   "7385ca17ce898a69": "Subagentes em execução",
   "f1fe5ff1f4c8bef4": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para escondê-lo. Toque no título, Branch ou Ambiente para mudar como ele aparece.",
   "0d42104c6921fb4a": "Uma linha",
-  "c799f2ecb8c6429a": "Quebrar em duas linhas"
+  "c799f2ecb8c6429a": "Quebrar em duas linhas",
+  "aac3926be3e2c26c": "Abra {product} para atualizar",
+  "f39c0a3bfcf9d2a8": "Entre para ver a atividade dos agentes",
+  "ef6e2ff7e0d943b2": "Mais {count} conversas · Abrir {product}",
+  "79eca9b1e3286ce2": "Contagem de atividades indisponível"
 }

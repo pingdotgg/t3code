@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} active} other {{count} active}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} needs attention} other {{count} need attention}}",
   "97884c869683f97f": "{count, plural, one {{count} needs you} other {{count} need you}}",
-  "5def882c684f7e63": "Sign in to {product} to see agents",
-  "bff51e99c807d911": "Couldn't reach {product}",
-  "fce1fffd36b99b45": "Loading agents…",
   "8870c924e4d9ec32": "Account",
   "9a4907d3650b1250": "Open {app} to refresh",
   "a0b256b49573c479": "No session limit reported",
@@ -5826,5 +5823,9 @@
   "7385ca17ce898a69": "Running subagents",
   "f1fe5ff1f4c8bef4": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
   "0d42104c6921fb4a": "One line",
-  "c799f2ecb8c6429a": "Wrap to two lines"
+  "c799f2ecb8c6429a": "Wrap to two lines",
+  "aac3926be3e2c26c": "Open {product} to refresh",
+  "f39c0a3bfcf9d2a8": "Sign in to see agent activity",
+  "ef6e2ff7e0d943b2": "{count} more threads · Open {product}",
+  "79eca9b1e3286ce2": "Activity count unavailable"
 }

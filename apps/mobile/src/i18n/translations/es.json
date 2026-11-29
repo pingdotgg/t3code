@@ -1777,9 +1777,6 @@
   "7219cf25e7c97171": "{count, plural, one {{count} activo} other {{count} activos}}",
   "94f538ed9fec5a25": "{count, plural, one {{count} requiere atención} other {{count} requieren atención}}",
   "97884c869683f97f": "{count, plural, one {{count} te necesita} other {{count} te necesitan}}",
-  "5def882c684f7e63": "Inicia sesión en {product} para ver los agentes",
-  "bff51e99c807d911": "No se pudo contactar con {product}",
-  "fce1fffd36b99b45": "Cargando agentes…",
   "8870c924e4d9ec32": "Cuenta",
   "9a4907d3650b1250": "Abre {app} para actualizar",
   "a0b256b49573c479": "No se informó límite de sesión",
@@ -5818,5 +5815,9 @@
   "7385ca17ce898a69": "Subagentes en ejecución",
   "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "0d42104c6921fb4a": "Una línea",
-  "c799f2ecb8c6429a": "Ajustar a dos líneas"
+  "c799f2ecb8c6429a": "Ajustar a dos líneas",
+  "aac3926be3e2c26c": "Abre {product} para actualizar",
+  "f39c0a3bfcf9d2a8": "Inicia sesión para ver la actividad de los agentes",
+  "ef6e2ff7e0d943b2": "{count} hilos más · Abre {product}",
+  "79eca9b1e3286ce2": "Recuento de actividad no disponible"
 }
