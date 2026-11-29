@@ -41,8 +41,8 @@ export function AppRouteModal({
   const backdropPressRef = useRef(false);
   const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, return focus to the opener only after a keyboard close; after a pointer close it
-  // would paint a focus ring.
+  // On close, return focus to the opener only after a keyboard close (Esc, or a shortcut that
+  // closes through `actionsRef`); after a pointer close it would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   const [opener] = useState(
     () =>
