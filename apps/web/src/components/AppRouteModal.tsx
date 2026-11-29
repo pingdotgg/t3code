@@ -4,6 +4,7 @@ import { XIcon } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
+import { useKinModalCloseGuardHost } from "../kin/KinRouteModalGuard";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
@@ -35,6 +36,7 @@ export function AppRouteModal({
   // On close, return focus to the opener only after a keyboard close; after a pointer close it
   // would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
+  const kinGuard = useKinModalCloseGuardHost(popupRef, setOpen);
   const [opener] = useState(
     () =>
       getCommandPaletteOpener() ??
@@ -62,6 +64,7 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+        if (kinGuard.holds(eventDetails)) return;
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         const focused = document.activeElement;
@@ -89,7 +92,7 @@ export function AppRouteModal({
             backdropPressRef.current = event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            if (backdropPressRef.current && event.target === event.currentTarget) kinGuard.close();
             backdropPressRef.current = false;
           }}
         >
@@ -116,7 +119,7 @@ export function AppRouteModal({
               aria-hidden
               className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
             />
-            {children}
+            {kinGuard.provide(children)}
             <GlobalVoiceInputIndicator />
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>

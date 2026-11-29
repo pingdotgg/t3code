@@ -12,21 +12,21 @@ import {
 import { KIN_FORM_DISCARD } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { KinMemoryRules } from "@t3tools/contracts";
-import { useBlocker } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
-import { requestConfirmDialog } from "../../confirmDialog";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isMacPlatform } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { KinConfirm } from "../KinConfirm";
+import { useKinLeaveGuard } from "../KinFormDiscard";
+import { useNowMinuteMs } from "../useKinClock";
 import { kinClient } from "../kinClient";
 import { KinGateView } from "../KinWorkParts";
-import { useKinGate } from "../useKinHost";
+import { useKinGate, useKinHostAt } from "../useKinHost";
 import {
   KinSettingsEmpty,
   KinSettingsLoadFailed,
@@ -74,16 +74,18 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
   const [asking, setAsking] = useState<KinRulesView["ask"]>(null);
   // What was last read stays up while it is read again, and the draft stays over it.
   const read = kinRulesRead(result);
-  const view = read === null ? null : kinRulesView(read, edits);
+  // The minute clock moves "Kin checked … ago" on while the page sits, one render a minute.
+  const now = new Date(useNowMinuteMs());
+  const host = useKinHostAt(environmentId);
+  // The name the host signs the owner's own changes with; a host too old to say keeps the name.
+  const myName =
+    host._tag === "host" && host.probe._tag === "ready"
+      ? (host.probe.orgs.me.find((entry) => entry.orgId === orgId)?.displayName ?? null)
+      : null;
+  const view = read === null ? null : kinRulesView(read, edits, { now, me: myName });
   const dirty = view?.dirty === true;
   // Leaving with unsaved rules, by Settings' own menu, its close, a link or the tab, asks first.
-  useBlocker({
-    shouldBlockFn: async () =>
-      dirty &&
-      !(await (requestConfirmDialog(KIN_FORM_DISCARD.title, { variant: "destructive" }) ??
-        Promise.resolve(false))),
-    enableBeforeUnload: () => dirty,
-  });
+  const leaveAsk = useKinLeaveGuard(dirty);
 
   if (read === null || view === null) {
     const problem = AsyncResult.isFailure(result)
@@ -137,6 +139,7 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
         onConfirm={() => void save(true)}
         onClose={() => setAsking(null)}
       />
+      {leaveAsk}
     </div>
   );
 }
@@ -191,7 +194,8 @@ function KinRulesEditorSection(props: {
         value={view.text}
         onChange={(event) => props.editor.type(props.held, event.currentTarget.value)}
       />
-      <div className="flex min-h-8 items-center justify-end gap-3 pt-1">
+      {/* Held at the foot of Settings' scroller, so Save stays in reach however tall the page. */}
+      <div className="sticky bottom-0 z-10 flex min-h-8 items-center justify-end gap-3 bg-background py-2">
         <p id={statusId} role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
           {view.status}
         </p>
