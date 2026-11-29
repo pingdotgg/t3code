@@ -201,6 +201,7 @@ const make = Effect.gen(function* () {
   const snapshotLock = yield* Semaphore.make(1);
   const inFlightManualTestRuns = new Set<ScheduledTaskId>();
   const deletingBotIds = new Set<BotId>();
+  const deletedScheduleTaskIds = new Set<ScheduledTaskId>();
   const pendingPreLinkedRoutines = new Map<ScheduledTaskId, ThreadId>();
   let sharedSnapshot: {
     readonly atMs: number;
@@ -751,13 +752,17 @@ const make = Effect.gen(function* () {
           return yield* Effect.gen(function* () {
             if (Option.isSome(scheduledTasksOpt)) {
               for (const link of scheduleLinks) {
-                yield* scheduledTasksOpt.value
-                  .delete({ id: link.scheduledTaskId })
-                  .pipe(
-                    Effect.mapError(
-                      (err) => new BotOperationError({ code: "io_error", message: err.message }),
-                    ),
-                  );
+                deletedScheduleTaskIds.add(link.scheduledTaskId);
+                yield* scheduledTasksOpt.value.delete({ id: link.scheduledTaskId }).pipe(
+                  Effect.tapError(() =>
+                    Effect.sync(() => {
+                      deletedScheduleTaskIds.delete(link.scheduledTaskId);
+                    }),
+                  ),
+                  Effect.mapError(
+                    (err) => new BotOperationError({ code: "io_error", message: err.message }),
+                  ),
+                );
               }
             }
             const deleted = yield* store.deleteBot(botId).pipe(Effect.mapError(mapStoreError));
@@ -865,6 +870,7 @@ const make = Effect.gen(function* () {
         updatedAt: nowIso,
       })
       .pipe(Effect.mapError(mapStoreError));
+    deletedScheduleTaskIds.delete(taskResult.task.id);
 
     return {
       botId: bot.id,
@@ -884,57 +890,65 @@ const make = Effect.gen(function* () {
         message: "Standing healthcheck setup is restricted to the built-in @hatch bot.",
       });
     }
-    const existingLinks = yield* store
-      .listScheduleLinks(hatch.id)
-      .pipe(Effect.mapError(mapStoreError));
-    const existingIds = new Set(existingLinks.map((link) => link.scheduledTaskId));
-    const projectIds = yield* loadExistingProjectIds();
-    const fallbackProjectId =
-      input?.projectId ??
-      hatch.assignedProjectIds[0] ??
-      (projectIds !== null ? Array.from(projectIds)[0] : undefined);
+    return yield* writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const currentHatch = yield* store.getBot(hatch.id).pipe(Effect.mapError(mapStoreError));
+        if (currentHatch === null || currentHatch.archivedAt !== null) {
+          return yield* new BotOperationError({ code: "not_found", message: "Bot not found." });
+        }
+        const existingLinks = yield* store
+          .listScheduleLinks(currentHatch.id)
+          .pipe(Effect.mapError(mapStoreError));
+        const existingIds = new Set(existingLinks.map((link) => link.scheduledTaskId));
+        const projectIds = yield* loadExistingProjectIds();
+        const fallbackProjectId =
+          input?.projectId ??
+          currentHatch.assignedProjectIds[0] ??
+          (projectIds !== null ? Array.from(projectIds)[0] : undefined);
 
-    const results: Array<{ readonly id: ScheduledTaskId; readonly created: boolean }> = [];
-    for (const routine of hatchStandingRoutines) {
-      yield* memory
-        .savePlaybook(hatch, {
-          slug: routine.playbook.slug,
-          title: routine.playbook.title,
-          description: routine.playbook.description ?? null,
-          content: routine.playbook.content,
-        })
-        .pipe(Effect.mapError(mapMemoryError));
+        const results: Array<{ readonly id: ScheduledTaskId; readonly created: boolean }> = [];
+        for (const routine of hatchStandingRoutines) {
+          yield* memory
+            .savePlaybook(currentHatch, {
+              slug: routine.playbook.slug,
+              title: routine.playbook.title,
+              description: routine.playbook.description ?? null,
+              content: routine.playbook.content,
+            })
+            .pipe(Effect.mapError(mapMemoryError));
 
-      const taskId = hatchRoutineTaskId(hatch.id, routine.playbook.slug);
-      if (existingIds.has(taskId)) {
-        results.push({ id: taskId, created: false });
-        continue;
-      }
+          const taskId = hatchRoutineTaskId(currentHatch.id, routine.playbook.slug);
+          if (existingIds.has(taskId)) {
+            results.push({ id: taskId, created: false });
+            continue;
+          }
 
-      if (fallbackProjectId !== undefined && Option.isSome(scheduledTasksOpt)) {
-        yield* upsertRoutineInternal(
-          hatch,
-          {
-            botId: hatch.id,
-            scheduledTaskId: taskId,
-            title: `Hatch · ${routine.playbook.title}`,
-            prompt: `Follow playbook \`playbooks/${routine.playbook.slug}.md\`.`,
-            projectId: fallbackProjectId,
-            schedule: routine.schedule,
-            enabled: true,
-            playbookSlug: routine.playbook.slug,
-          },
-          {
-            runtimeMode: HATCH_HEALTHCHECK_RUNTIME_MODE,
-            interactionMode: HATCH_HEALTHCHECK_INTERACTION_MODE,
-          },
-        );
-        results.push({ id: taskId, created: true });
-      } else {
-        results.push({ id: taskId, created: false });
-      }
-    }
-    return { botId: hatch.id, routines: results };
+          if (fallbackProjectId !== undefined && Option.isSome(scheduledTasksOpt)) {
+            yield* upsertRoutineInternal(
+              currentHatch,
+              {
+                botId: currentHatch.id,
+                scheduledTaskId: taskId,
+                title: `Hatch · ${routine.playbook.title}`,
+                prompt: `Follow playbook \`playbooks/${routine.playbook.slug}.md\`.`,
+                projectId: fallbackProjectId,
+                schedule: routine.schedule,
+                enabled: true,
+                playbookSlug: routine.playbook.slug,
+              },
+              {
+                runtimeMode: HATCH_HEALTHCHECK_RUNTIME_MODE,
+                interactionMode: HATCH_HEALTHCHECK_INTERACTION_MODE,
+              },
+            );
+            results.push({ id: taskId, created: true });
+          } else {
+            results.push({ id: taskId, created: false });
+          }
+        }
+        return { botId: currentHatch.id, routines: results };
+      }),
+    );
   });
 
   const ensureMainThread: BotService["Service"]["ensureMainThread"] = Effect.fn(
@@ -1182,21 +1196,31 @@ const make = Effect.gen(function* () {
     "BotService.deleteRoutine",
   )(function* (input, origin = "human_ui") {
     yield* assertHumanInitiatedRoutineMutation(origin);
-    const links = yield* store.listScheduleLinks(input.botId).pipe(Effect.mapError(mapStoreError));
-    if (!links.some((link) => link.scheduledTaskId === input.scheduledTaskId)) {
-      return false;
-    }
-    if (Option.isSome(scheduledTasksOpt)) {
-      yield* scheduledTasksOpt.value
-        .delete({ id: input.scheduledTaskId })
-        .pipe(
-          Effect.mapError(
-            (err) => new BotOperationError({ code: "io_error", message: err.message }),
-          ),
-        );
-    }
-    yield* store.unlinkSchedule(input.scheduledTaskId).pipe(Effect.mapError(mapStoreError));
-    return true;
+    return yield* writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const links = yield* store
+          .listScheduleLinks(input.botId)
+          .pipe(Effect.mapError(mapStoreError));
+        if (!links.some((link) => link.scheduledTaskId === input.scheduledTaskId)) {
+          return false;
+        }
+        if (Option.isSome(scheduledTasksOpt)) {
+          deletedScheduleTaskIds.add(input.scheduledTaskId);
+          yield* scheduledTasksOpt.value.delete({ id: input.scheduledTaskId }).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                deletedScheduleTaskIds.delete(input.scheduledTaskId);
+              }),
+            ),
+            Effect.mapError(
+              (err) => new BotOperationError({ code: "io_error", message: err.message }),
+            ),
+          );
+        }
+        yield* store.unlinkSchedule(input.scheduledTaskId).pipe(Effect.mapError(mapStoreError));
+        return true;
+      }),
+    );
   });
 
   const runRoutineTest: BotService["Service"]["runRoutineTest"] = Effect.fn(
@@ -1265,6 +1289,12 @@ const make = Effect.gen(function* () {
   if (Option.isSome(dispatchHooksOpt)) {
     yield* dispatchHooksOpt.value.register({
       prepareDispatch: Effect.fn("BotService.prepareScheduledRoutineDispatch")(function* (input) {
+        if (deletedScheduleTaskIds.has(input.task.id)) {
+          return yield* new ScheduledTaskError({
+            message: "Routine task was deleted.",
+            taskId: input.task.id,
+          });
+        }
         const scheduleLink = yield* store.getScheduleLink(input.task.id).pipe(
           Effect.mapError(
             (err) =>

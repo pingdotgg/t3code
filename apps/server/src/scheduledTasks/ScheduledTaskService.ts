@@ -1149,6 +1149,12 @@ export const layer = Layer.effect(
               }
             }
 
+            if ((yield* findTask(active.id)) === null) {
+              return yield* taskError("Scheduled task was deleted before dispatch.", {
+                taskId: active.id,
+              });
+            }
+
             if (active.threadId === null) {
               return yield* threadLaunch
                 .launch({
@@ -1696,7 +1702,7 @@ export const layer = Layer.effect(
       };
       yield* saveTask(
         task,
-        input.requireExisting === true,
+        input.requireExisting === true || existingTask !== null,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
