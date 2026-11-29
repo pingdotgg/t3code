@@ -17,5 +17,6 @@ export function cutLineNoteStart(line: string): number | null {
 }
 
 export function hasCutLines(patch: string): boolean {
-  return new RegExp(`^[^\n]{${CUT_LINE_MAX_LENGTH},}${CUT_LINE_NOTE.source}`, "m").test(patch);
+  // Patch lines keep their diff prefix, so a cut one holds the full limit before its note.
+  return patch.split("\n").some((line) => (cutLineNoteStart(line) ?? 0) > CUT_LINE_MAX_LENGTH);
 }

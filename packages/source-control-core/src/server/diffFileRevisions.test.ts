@@ -57,6 +57,12 @@ describe("truncateLongDiffLines", () => {
     assert.notStrictEqual(truncated, patch);
     assert.isTrue(hasCutLines(truncated));
   });
+
+  it("detects a line cut early to keep an emoji whole", () => {
+    const patch = `diff --git a/a.txt b/a.txt\n@@ -0,0 +1 @@\n+${"x".repeat(999)}😀${"y".repeat(200)}\n`;
+
+    assert.isTrue(hasCutLines(truncateLongDiffLines(patch, 1000)));
+  });
 });
 
 describe("parseDiffFileRevisions", () => {
