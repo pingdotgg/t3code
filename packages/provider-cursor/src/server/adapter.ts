@@ -1141,8 +1141,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
-        // Remember the rejected definitions so an edited server gets another policy check.
-        const blockedMcpServers = yield* Ref.make<ReadonlyMap<string, McpServerConfig>>(new Map());
+        // User definitions can be edited. The built-in server's credentials rotate independently.
+        const blockedMcpServers = yield* Ref.make<
+          ReadonlyMap<string, McpServerConfig | "built-in">
+        >(new Map());
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
         const interruptedPrompt = yield* Ref.make<{
           readonly agent: string;
@@ -3122,18 +3124,33 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             // Use the same definitions for the policy check and its retry.
             const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
             const sessionMcpServers = cursorMcpServers(mcpSession);
-            const configuredServers = new Map(
-              Object.entries<McpServerConfig>({ ...workspaceMcpServers, ...sessionMcpServers }),
-            );
             const rejected = yield* Ref.get(blockedMcpServers);
-            const skipped = new Set(
-              [...configuredServers].flatMap(([name, config]) =>
-                Equal.equals(rejected.get(name), config) ? [name] : [],
-              ),
-            );
+            const prepareServers = (skip: ReadonlyArray<string>) => {
+              const mcpServers =
+                rejected.get(T3_MCP_SERVER) === "built-in" || skip.includes(T3_MCP_SERVER)
+                  ? undefined
+                  : sessionMcpServers;
+              const turnMcpServers: Record<string, McpServerConfig> = {
+                ...workspaceMcpServers,
+                ...mcpServers,
+              };
+              for (const [name, config] of Object.entries(turnMcpServers)) {
+                const previous = rejected.get(name);
+                if (
+                  skip.includes(name) ||
+                  previous === "built-in" ||
+                  Equal.equals(previous, config)
+                ) {
+                  delete turnMcpServers[name];
+                }
+              }
+              return { mcpServers, turnMcpServers };
+            };
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
-            const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER) ? undefined : sessionMcpServers;
+            const send = Effect.fnUntraced(function* ({
+              mcpServers,
+              turnMcpServers,
+            }: ReturnType<typeof prepareServers>) {
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.
@@ -3163,11 +3180,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
-              const turnMcpServers: Record<string, McpServerConfig> = {
-                ...workspaceMcpServers,
-                ...mcpServers,
-              };
-              for (const name of blocked) delete turnMcpServers[name];
               const sdkRun = yield* agent.session
                 .send({
                   message,
@@ -3208,6 +3220,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
             // The SDK names every blocked server at once, so one retry without them is enough.
             let noticeServers: ReadonlyArray<string> = [];
+            const offered = prepareServers([]);
             const {
               sdkRun,
               mcpServers,
@@ -3216,23 +3229,28 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               prompt,
               runtimeInstructions,
               compacted,
-            } = yield* sendWithout(skipped).pipe(
+            } = yield* send(offered).pipe(
               Effect.catch((error) => {
                 const servers = CursorAgentSdk.blockedInlineMcpServers(error);
                 if (servers.length === 0) return Effect.fail(error);
-                const blocked = new Set([...skipped, ...servers]);
                 return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
                   providerSessionId: input.providerSessionId,
                   servers,
                 }).pipe(
-                  Effect.andThen(sendWithout(blocked)),
+                  Effect.andThen(send(prepareServers(servers))),
                   // Kept only once a turn starts without them, so a failed retry still warns next time.
                   Effect.tap(() =>
                     Ref.update(blockedMcpServers, (previous) => {
                       const next = new Map(previous);
                       for (const name of servers) {
-                        const config = configuredServers.get(name);
-                        if (config !== undefined) next.set(name, config);
+                        if (!Object.hasOwn(offered.turnMcpServers, name)) continue;
+                        const config = offered.turnMcpServers[name]!;
+                        next.set(
+                          name,
+                          name === T3_MCP_SERVER && offered.mcpServers !== undefined
+                            ? "built-in"
+                            : config,
+                        );
                       }
                       return next;
                     }).pipe(
