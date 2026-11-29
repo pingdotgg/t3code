@@ -1,5 +1,10 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ClientSettings,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
@@ -184,10 +189,19 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
+import {
+  __resetClientSettingsPersistenceForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
+import { I18nProvider } from "~/i18n/I18nProvider";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
 import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
+import Presentation from "./office/Presentation";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
@@ -375,6 +389,49 @@ describe("source file focus", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(editorHasFocus);
   });
+
+  it("does not trap panel focus on the hidden proxy for a read-only workspace file", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const panel = () => (
+      <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
+        <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
+      </div>
+    );
+    const expectVisiblePanelControl = () => {
+      const active = document.activeElement;
+      expect(active).toBeInstanceOf(HTMLElement);
+      expect(active?.matches(".sr-only, [data-file-content-focus]")).toBe(false);
+      expect(active?.closest("[data-right-panel-surface-content]")).not.toBeNull();
+    };
+
+    await using screen = await render(panel());
+    const focus = createWorkspaceFocusController(document);
+    using _focus = { [Symbol.dispose]: focus.dispose };
+    expect(focus.focus("panel")).toBe(true);
+    expect(document.activeElement?.matches("[data-file-content-focus]")).toBe(true);
+
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const server = 1;\n",
+      byteLength: 18,
+      truncated: false,
+      readOnly: true,
+    };
+    await screen.rerender(panel());
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-file-content-focus]")).toBeNull();
+      expectVisiblePanelControl();
+    });
+
+    (document.activeElement as HTMLElement).blur();
+    expect(focus.focus("panel", false)).toBe(true);
+    expectVisiblePanelControl();
+  });
 });
 
 describe("source file scroll", () => {
@@ -537,6 +594,58 @@ describe("source file scroll", () => {
     state.diffWorkersReady = true;
     await screen.rerender(hostFile({ line: 82, requestId: 1 }));
     await vi.waitFor(lineIsCentered);
+  });
+
+  it("reveals a large file's requested line once the line arrives past the preview", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, i) => `large ${i + 1}`).join("\n");
+    const download = Promise.withResolvers<Response>();
+    const requested = Promise.withResolvers<void>();
+    state.file = {
+      relativePath: "large.log",
+      contents: lines(100),
+      byteLength: 2_000_000,
+      truncated: true,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/assets/large.log",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    const realFetch = globalThis.fetch;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (new URL(String(input), location.href).pathname !== "/assets/large.log") {
+        return realFetch(input, init);
+      }
+      requested.resolve();
+      return download.promise;
+    });
+    const root = () => document.querySelector("diffs-container")?.shadowRoot;
+    const expectRevealed = (line: number) => {
+      const target = root()?.querySelector(`[data-line="${line}"]`);
+      expect(target?.hasAttribute("data-file-link-reveal")).toBe(true);
+      const box = target!.getBoundingClientRect();
+      const viewport = document
+        .querySelector<HTMLElement>(".file-preview-virtualizer")!
+        .getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(box.bottom).toBeLessThanOrEqual(viewport.bottom);
+    };
+
+    await using screen = await render(
+      sized(filePreview("large.log", null, { line: 100, requestId: 1 })),
+    );
+    await requested.promise;
+    await vi.waitFor(() => expectRevealed(100));
+
+    await screen.rerender(sized(filePreview("large.log", null, { line: 450, requestId: 2 })));
+    await vi.waitFor(() => expect(root()?.querySelector("[data-file-link-reveal]")).toBeNull());
+
+    download.resolve(new Response(`${lines(500)}\n`));
+    await vi.waitFor(() => expectRevealed(450));
   });
 
   it.each([
@@ -1372,6 +1481,56 @@ describe("Word document preview select all", () => {
   });
 });
 
+describe("PowerPoint preview select all", () => {
+  it("selects only the slides and speaker notes, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const RealWorker = globalThis.Worker;
+    class StubSlideWorker extends EventTarget {
+      postMessage(message: { id?: number; method?: string }) {
+        if (typeof message.id !== "number") return;
+        const value =
+          message.method === "open"
+            ? [{ width: 960, height: 540, hidden: false, notes: "Mention the hiring plan." }]
+            : { kind: "cancelled" };
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: { id: message.id, ok: true, value, transferred: [] },
+            }),
+          ),
+        );
+      }
+      terminate() {}
+    }
+    using _worker = stubGlobal(
+      "Worker",
+      function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+        if (String(scriptURL).includes("presentation.worker")) return new StubSlideWorker();
+        return new RealWorker(scriptURL, options);
+      },
+    );
+    const noop = () => {};
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<Presentation bytes={new ArrayBuffer(8)} onDetails={noop} onError={noop} />)}
+      </>,
+    );
+    await expect.element(screen.getByText("Mention the hiring plan.")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Mention the hiring plan."));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    window.getSelection()?.removeAllRanges();
+    expect(selection).toContain("Mention the hiring plan.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Slide 1 of 1");
+  });
+});
+
 describe("rendered Markdown relative images", () => {
   it.each([
     ["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"],
@@ -2005,4 +2164,159 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
       expect(raw, `raw:${language}`).toBe(1);
     });
   }
+});
+
+it("groups a truncated preview's byte count in the app language, not the browser's", async () => {
+  using _settings = setup();
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  using _readSettings = vi
+    .spyOn(persistence, "getClientSettings")
+    .mockImplementation(async () => savedSettings);
+  using _writeSettings = vi
+    .spyOn(persistence, "setClientSettings")
+    .mockImplementation(async (settings) => {
+      savedSettings = settings;
+    });
+  __resetClientSettingsPersistenceForTests();
+  const setLanguage = async (language: string) => {
+    await act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  };
+  try {
+    startI18n();
+    await setLanguage("de");
+    state.file = {
+      relativePath: "flow.mmd",
+      contents: "graph TD\n  A --> B\n",
+      byteLength: 2_345_678,
+      truncated: true,
+    };
+    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+    const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
+  } finally {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+    // Restore the GT fallback locale for tests that render without an I18nProvider.
+    initializeI18n(() => {});
+  }
+});
+
+it("selects only notebook content on Cmd/Ctrl+A", async () => {
+  using _style = withAppCss();
+  const baseCells = [
+    { kind: "markdown" as const, source: "Quarterly analysis notes.", outputs: [] },
+    {
+      kind: "code" as const,
+      source: "total = 42",
+      outputs: [
+        {
+          kind: "text" as const,
+          text: Array.from({ length: 12 }, (_, index) => `Result: ${42 + index}`).join("\n"),
+        },
+      ],
+    },
+  ];
+  const selectAllKey = isMacPlatform(navigator.platform)
+    ? "{Meta>}a{/Meta}"
+    : "{Control>}a{/Control}";
+  const renderView = (
+    cells: typeof baseCells,
+    style: { width?: number; height: number } = { height: 240 },
+  ) => (
+    <>
+      <p>Transcript text from the chat thread.</p>
+      <button type="button">Before notebook</button>
+      <div style={{ display: "flex", flexDirection: "column", ...style }}>
+        <NotebookPreview
+          notebook={{ type: "notebook", language: "python", cells }}
+          sizeBytes={512}
+        />
+      </div>
+    </>
+  );
+  await using screen = await render(renderView(baseCells));
+  const scroller = screen.container
+    .querySelector<HTMLElement>("section")!
+    .closest<HTMLElement>(".overflow-auto")!;
+
+  const expectNotebookOnlySelection = () => {
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly analysis notes.");
+    expect(selection).toContain("Result: 42");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Saved outputs only. Code is never executed.");
+    expect(selection).not.toContain("cells · python");
+    expect(selection).not.toContain("Show more cells");
+  };
+
+  // Cmd/Ctrl+A inside a code cell's Find input still selects the search query, not the notebook.
+  const firstCodeLine = await vi.waitFor(() => {
+    const line = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>("[data-line]");
+    expect(line?.textContent).toContain("total = 42");
+    return line!;
+  });
+  await userEvent.click(firstCodeLine);
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+  );
+  const findInput = await vi.waitFor(() => {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    expect(active).toBeInstanceOf(HTMLInputElement);
+    return active as HTMLInputElement;
+  });
+  await userEvent.keyboard("total");
+  await userEvent.keyboard(selectAllKey);
+  expect(findInput.selectionStart).toBe(0);
+  expect(findInput.selectionEnd).toBe("total".length);
+  expect(window.getSelection()?.toString() ?? "").not.toContain("Quarterly analysis notes.");
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.click(screen.getByText("Quarterly analysis notes."));
+  await userEvent.keyboard(selectAllKey);
+  expectNotebookOnlySelection();
+
+  // Clicking blank side gutters or space below the last cell focuses the wrapper, not <body>.
+  await screen.rerender(renderView([baseCells[0]!], { width: 1100, height: 420 }));
+  const inner = scroller.firstElementChild as HTMLElement;
+  const firstCellRect = scroller.querySelector("section")!.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  expect(firstCellRect.left - scrollerRect.left).toBeGreaterThan(60);
+  expect(scrollerRect.bottom - firstCellRect.bottom).toBeGreaterThan(60);
+  for (const position of [
+    { x: 8, y: Math.round(firstCellRect.top - scrollerRect.top + 16) },
+    { x: 200, y: Math.round(scrollerRect.height - 16) },
+  ]) {
+    screen.getByRole("button", { name: "Before notebook" }).element().focus();
+    window.getSelection()?.removeAllRanges();
+    await userEvent.click(scroller, { position });
+    expect(document.activeElement).toBe(inner);
+    await userEvent.keyboard(selectAllKey);
+    const selection = window.getSelection()?.toString() ?? "";
+    expect(selection).toContain("Quarterly analysis notes.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Saved outputs only. Code is never executed.");
+  }
+
+  // Show more cells pagination chrome stays excluded from notebook selection.
+  await screen.rerender(
+    renderView([
+      ...baseCells,
+      ...Array.from({ length: 19 }, (_, index) => ({
+        kind: "markdown" as const,
+        source: `Extra cell ${index + 3}.`,
+        outputs: [],
+      })),
+    ]),
+  );
+  await expect.element(screen.getByRole("button", { name: /Show more cells/ })).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Quarterly analysis notes."));
+  await userEvent.keyboard(selectAllKey);
+  expectNotebookOnlySelection();
 });

@@ -1687,6 +1687,48 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
+it("groups a truncated attachment's byte count in the app language, not the browser's", async () => {
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  using _readSettings = vi
+    .spyOn(persistence, "getClientSettings")
+    .mockImplementation(async () => savedSettings);
+  using _writeSettings = vi
+    .spyOn(persistence, "setClientSettings")
+    .mockImplementation(async (settings) => {
+      savedSettings = settings;
+    });
+  __resetClientSettingsPersistenceForTests();
+  const setLanguage = async (language: string) => {
+    await act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  };
+  try {
+    startI18n();
+    await setLanguage("de");
+    const file = new Blob(["a".repeat(2_345_678)], { type: "text/markdown" });
+    await using screen = await render(
+      <I18nProvider>
+        <AttachmentFilePreview
+          name="notes.md"
+          mimeType="text/markdown"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </I18nProvider>,
+    );
+    const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
+  } finally {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+    // Restore the GT fallback locale for tests that render without an I18nProvider.
+    initializeI18n(() => {});
+  }
+});
+
 it("opens a known empty attachment even when its range response is inaccessible", async () => {
   refresh.mockResolvedValue("https://unreachable.invalid/empty.txt");
   await using screen = await render(
@@ -2991,3 +3033,30 @@ it.each([
     await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
   },
 );
+
+it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () => {
+  const file = new Blob(["# Heading\n\nRendered attachment body.\n"], { type: "text/markdown" });
+  await using screen = await render(
+    <>
+      <p>Surrounding chat thread.</p>
+      <div className="flex h-80 flex-col">
+        <AttachmentFilePreview
+          name="notes.md"
+          mimeType="text/markdown"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>
+    </>,
+  );
+  const body = screen.getByText("Rendered attachment body.");
+  await expect.element(body).toBeVisible();
+
+  await userEvent.click(body);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+
+  const selection = window.getSelection()?.toString() ?? "";
+  expect(selection).toContain("Rendered attachment body.");
+  expect(selection).not.toContain("Surrounding chat thread.");
+  expect(selection).not.toContain("notes.md");
+});

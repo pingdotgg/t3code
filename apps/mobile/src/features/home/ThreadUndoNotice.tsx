@@ -14,13 +14,18 @@ import {
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { FabTopContext } from "./FabScrollContext";
+import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-export function ThreadUndoNotice(props: { readonly visible: boolean }) {
+/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+export function ThreadUndoNotice(props: {
+  readonly visible: boolean;
+  readonly onOpenThread: OpenThread;
+}) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const notice = useThreadUndoNotice();
@@ -47,7 +52,7 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible || notice === null) return null;
+  if (!props.visible) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -85,26 +90,30 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
     >
-      <Toast
-        message={
-          notice.action === "Settled"
-            ? gt("Settled thread")
-            : notice.action === "Snoozed"
-              ? gt("Snoozed thread")
-              : gt("Unpinned thread")
-        }
-        action={{
-          label: gt("Undo"),
-          onPress: () => {
-            void notice.undo();
-          },
-        }}
-        dismissMode="swipe"
-        onDismiss={() => {
-          // A newer action can replace the notice while the swipe is animating out.
-          if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-        }}
-      />
+      {notice === null ? (
+        <HostPressurePill onOpenThread={props.onOpenThread} />
+      ) : (
+        <Toast
+          message={
+            notice.action === "Settled"
+              ? gt("Settled thread")
+              : notice.action === "Snoozed"
+                ? gt("Snoozed thread")
+                : gt("Unpinned thread")
+          }
+          action={{
+            label: gt("Undo"),
+            onPress: () => {
+              void notice.undo();
+            },
+          }}
+          dismissMode="swipe"
+          onDismiss={() => {
+            // A newer action can replace the notice while the swipe is animating out.
+            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+          }}
+        />
+      )}
     </View>
   );
 }
