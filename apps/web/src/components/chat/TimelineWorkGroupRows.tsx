@@ -891,7 +891,11 @@ export function BackgroundActivityTimelineRow({
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
   }
-  if (row.automations.length > 0) sources.set("automation", row.automations.length);
+  // The inline calendar before the task names already marks scheduled runs.
+  const inlineTasks = !row.expanded && answer !== "" && tasks !== "";
+  if (row.automations.length > 0 && !inlineTasks) {
+    sources.set("automation", row.automations.length);
+  }
   return (
     <WorkLogButton
       aria-label={gt`${{ label }}: ${{ summary }}`}
@@ -909,10 +913,10 @@ export function BackgroundActivityTimelineRow({
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
                 }
               >
-                <span className="max-w-full shrink-0 truncate">{answer}</span>
-                {/* The tasks that ran give way first, so a narrow row keeps the answer. */}
+                <span className="min-w-0 truncate">{answer}</span>
+                {/* The task names give way first, then the answer; the calendar always stays. */}
                 {tasks ? (
-                  <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                  <span className="flex min-w-3 grow basis-0 items-center gap-1 overflow-hidden">
                     <CalendarClockIcon aria-hidden className="size-3 shrink-0" />
                     <span className="truncate">{tasks}</span>
                   </span>
