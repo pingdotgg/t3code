@@ -185,6 +185,24 @@ describe("resolveOnboardingProviderLoginCommand", () => {
       ),
     ).toBe("codex login");
   });
+
+  it("types the default command when the binary path holds a control character", () => {
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath: "x\u0003id\r" },
+            },
+          },
+        },
+        "darwin",
+      ),
+    ).toBe("codex login");
+  });
 });
 
 describe("resolveProviderTerminalCommand", () => {
@@ -203,6 +221,7 @@ describe("resolveProviderTerminalCommand", () => {
     ["fx", "windows", {}, null],
     ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
     ["acpRegistry", "linux", {}, null],
+    ["constructor", "darwin", {}, null],
   ] as const)("installs a missing %s on %s", (driver, platform, extra, expected) => {
     expect(
       resolveProviderTerminalCommand(missing(driver, extra), DEFAULT_SERVER_SETTINGS, platform),

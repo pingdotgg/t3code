@@ -18,6 +18,8 @@ function quoteProviderBinary(
   fallback: string,
   platform: ExecutionEnvironmentPlatformOs,
 ): string {
+  // A control character typed into the PTY could cancel the quote or run before Enter.
+  if (/[\x00-\x1f\x7f]/.test(binaryPath)) return fallback;
   if (
     SAFE_SHELL_BINARY_PATTERN.test(binaryPath) &&
     (platform === "windows" || !binaryPath.includes("\\"))
@@ -76,10 +78,7 @@ export function resolveProviderTerminalCommand(
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
 ): string | null {
-  if (!provider.installed) {
-    return provider.setup?.canInstall
-      ? null
-      : resolveProviderInstallCommand(provider.driver, platform);
-  }
-  return resolveOnboardingProviderLoginCommand(provider, settings, platform);
+  return provider.installed
+    ? resolveOnboardingProviderLoginCommand(provider, settings, platform)
+    : resolveProviderInstallCommand(provider, platform);
 }

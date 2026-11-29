@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ServerConfig, ServerProvider } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import { AuthTerminalOperateScope, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { TerminalIcon } from "lucide-react";
@@ -10,7 +11,6 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../appearanceFonts";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { randomUUID } from "../lib/utils";
-import { resolveProviderTerminalCommand } from "../onboarding/providerReadiness.logic";
 import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
@@ -28,6 +28,9 @@ export interface ProviderTerminalSession {
   readonly environmentId: EnvironmentId;
   readonly driver: ServerProvider["driver"];
   readonly providerInstanceId: ServerProvider["instanceId"];
+  // Sign-in needs the instance's home and credentials; installers run without them, since a
+  // vendor script should never see stored API keys.
+  readonly signIn: boolean;
   readonly cwd: string;
   readonly command: string;
   readonly keybindings: ServerConfig["keybindings"];
@@ -69,7 +72,8 @@ export function ProviderInstallTerminal({
   readonly onCommandFinished: () => void;
   readonly onClose: () => void;
 }) {
-  const { command, cwd, driver, environmentId, keybindings, providerInstanceId } = session;
+  const { command, cwd, driver, environmentId, keybindings } = session;
+  const providerInstanceId = session.signIn ? session.providerInstanceId : undefined;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const gt = useGT();
   const [advancedTypography] = useLocalStorage(
@@ -129,7 +133,7 @@ export function ProviderInstallTerminal({
           threadId: PROVIDER_SETUP_THREAD_ID,
           terminalId,
           cwd,
-          providerInstanceId,
+          ...(providerInstanceId ? { providerInstanceId } : {}),
         },
       });
       if (opened._tag !== "Success") {
@@ -230,7 +234,7 @@ export function ProviderInstallTerminal({
             terminalId={terminalId}
             terminalLabel={gt("Install {agent}", { agent: driver })}
             cwd={cwd}
-            providerInstanceId={providerInstanceId}
+            {...(providerInstanceId ? { providerInstanceId } : {})}
             advancedTypography={advancedTypography}
             onSessionExited={onClose}
             autoFocus
@@ -260,19 +264,18 @@ export function ProviderInstallAction({
     reportFailure: false,
   });
   const [session, setSession] = useState<ProviderTerminalSession | null>(null);
+  // A revoked grant ends the session, so a later grant cannot reopen it without a click.
+  if (!canOperateTerminal && session !== null) setSession(null);
   const command =
-    serverConfig === null || provider.installed
+    serverConfig === null
       ? null
-      : resolveProviderTerminalCommand(
-          provider,
-          serverConfig.settings,
-          serverConfig.environment.platform.os,
-        );
-  if (serverConfig === null || command === null) return null;
+      : resolveProviderInstallCommand(provider, serverConfig.environment.platform.os);
+  // The open terminal outlives the install, so its output stays readable after the CLI appears.
+  if (serverConfig === null || (command === null && session === null)) return null;
   const refresh = () =>
     void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
 
-  if (!canOperateTerminal) {
+  if (!canOperateTerminal && command !== null) {
     return (
       <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
         <p className="text-muted-foreground">
@@ -284,23 +287,27 @@ export function ProviderInstallAction({
   }
   return (
     <div className="grid gap-2 pt-1">
-      <div>
-        <ProviderTerminalAction
-          name={provider.displayName?.trim() || provider.driver}
-          signIn={false}
-          disabled={session !== null}
-          onClick={() =>
-            setSession({
-              environmentId,
-              driver: provider.driver,
-              providerInstanceId: provider.instanceId,
-              cwd: serverConfig.cwd,
-              command,
-              keybindings: serverConfig.keybindings,
-            })
-          }
-        />
-      </div>
+      {command !== null ? (
+        <div>
+          <ProviderTerminalAction
+            name={provider.displayName?.trim() || provider.driver}
+            signIn={false}
+            disabled={session !== null}
+            onClick={() => {
+              if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+              setSession({
+                environmentId,
+                driver: provider.driver,
+                providerInstanceId: provider.instanceId,
+                signIn: false,
+                cwd: serverConfig.cwd,
+                command,
+                keybindings: serverConfig.keybindings,
+              });
+            }}
+          />
+        </div>
+      ) : null}
       {session !== null ? (
         <ProviderInstallTerminal
           session={session}

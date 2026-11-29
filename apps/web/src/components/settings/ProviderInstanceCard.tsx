@@ -1368,7 +1368,7 @@ export function ProviderInstanceCard({
           />
         </div>
       ) : null}
-      {enabled && liveProvider && environmentId !== undefined ? (
+      {enabled && liveProvider && environmentId !== undefined && !managedDriverReason ? (
         <ProviderInstallAction environmentId={environmentId} provider={liveProvider} />
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (

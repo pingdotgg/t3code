@@ -1,4 +1,4 @@
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts";
+import type { ExecutionEnvironmentPlatformOs, ServerProvider } from "@t3tools/contracts";
 
 interface InstallCommands {
   readonly posix: string;
@@ -51,12 +51,18 @@ const INSTALL_COMMANDS: Readonly<Record<string, InstallCommands>> = {
   },
 };
 
-/** The command that installs a provider's CLI on an environment, or null when none applies. */
+/**
+ * The command that installs a provider's missing CLI on an environment. Null once it is installed,
+ * when T3 installs it in-app instead, or when the vendor publishes no installer for that OS.
+ */
 export function resolveProviderInstallCommand(
-  driver: string,
+  provider: Pick<ServerProvider, "driver" | "installed" | "setup">,
   platform: ExecutionEnvironmentPlatformOs | null | undefined,
 ): string | null {
-  const commands = INSTALL_COMMANDS[driver];
-  if (!commands || !platform || platform === "unknown") return null;
+  if (provider.installed || provider.setup?.canInstall) return null;
+  // Driver kinds come from the server, so names like "constructor" must not hit Object.prototype.
+  if (!Object.hasOwn(INSTALL_COMMANDS, provider.driver)) return null;
+  const commands = INSTALL_COMMANDS[provider.driver]!;
+  if (!platform || platform === "unknown") return null;
   return platform === "windows" ? (commands.windows ?? null) : commands.posix;
 }

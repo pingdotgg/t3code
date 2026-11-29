@@ -453,7 +453,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   );
 }
 
-// In-app installers (Antigravity, managed Codex) are set up from web or desktop instead.
 function ProviderInstallCommand({
   provider,
   platform,
@@ -461,10 +460,7 @@ function ProviderInstallCommand({
   readonly provider: ServerProvider;
   readonly platform: ExecutionEnvironmentPlatformOs;
 }) {
-  const command =
-    provider.installed || provider.setup?.canInstall
-      ? null
-      : resolveProviderInstallCommand(provider.driver, platform);
+  const command = resolveProviderInstallCommand(provider, platform);
   return command ? (
     <Text selectable className="font-mono text-sm text-foreground">
       {command}

@@ -527,6 +527,7 @@ function AgentsSection({
       environmentId,
       driver: provider.driver,
       providerInstanceId: provider.instanceId,
+      signIn: provider.installed,
       cwd: serverConfig.cwd,
       command,
       keybindings: serverConfig.keybindings,

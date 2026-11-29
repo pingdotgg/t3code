@@ -12,7 +12,6 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatProviderDriverKindLabel } from "../../providerModels";
-import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -155,7 +154,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     label: "Refresh provider status",
   });
-  const environmentOs = useServerConfigs().get(environmentId)?.environment.platform.os;
+  const environmentOs = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform.os,
+  );
   const refreshingRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -195,10 +197,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
   // Provider setup opens its install terminal.
-  const installCommand =
-    status.enabled && !status.installed && !status.setup?.canInstall
-      ? resolveProviderInstallCommand(status.driver, environmentOs)
-      : null;
+  const installCommand = status.enabled
+    ? resolveProviderInstallCommand(status, environmentOs)
+    : null;
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
