@@ -721,3 +721,160 @@ fn page_errors_map_to_t3s_error_tags() {
         Some(json!({"staleRef": true}))
     );
 }
+
+#[tokio::test]
+async fn snapshot_compact_filters_accessibility_tree_and_omits_visible_text() {
+    let raw_tree = "\
+- banner [ref=t3-g-e1]:
+  - link \"Home\" [ref=t3-g-e2] [cursor=pointer]:
+    - /url: /
+    - img \"Brand Logo\" [ref=t3-g-e3]
+  - search [ref=t3-g-e4]:
+    - searchbox \"Search products\" [ref=t3-g-e5]
+    - button \"Go\" [ref=t3-g-e6]
+- main [ref=t3-g-e7]:
+  - heading \"Featured Espresso Machines\" [level=1] [ref=t3-g-e8]
+  - generic [ref=t3-g-e9]:
+    - img \"Product photo\" [ref=t3-g-e10]
+    - paragraph [ref=t3-g-e11]: Very long non-interactive marketing copy describing espresso extraction pressure and stainless steel finish.
+    - text: In stock, ships tomorrow
+    - button \"Add to Cart\" [ref=t3-g-e12] [cursor=pointer]";
+    let tree_for_script = raw_tree.to_owned();
+    let page = FakePage::new(move |method, params| {
+        if method == "Page.captureScreenshot" {
+            return Ok(json!({"data": "c2NyZWVu"}));
+        }
+        if method == "Runtime.evaluate"
+            && params.get("contextId").is_some()
+            && params["expression"]
+                .as_str()
+                .is_some_and(|e| e.contains("__connRefGeneration"))
+        {
+            return Ok(json!({"result": {"value": {
+                "url": "http://shop.test/",
+                "title": "Shop",
+                "visibleText": "Featured Espresso Machines Very long non-interactive marketing copy",
+                "accessibilityTree": tree_for_script,
+            }}}));
+        }
+        page_script(|_, _| Ok(json!({})))(method, params)
+    });
+    let runner = runner(&page);
+
+    // Default (omitted `compact`) keeps full `visibleText` and full `accessibilityTree`.
+    let full = runner
+        .respond(request(PreviewAutomationOperation::Snapshot, json!({})))
+        .await;
+    let full = result(&full);
+    assert_eq!(
+        full["visibleText"],
+        "Featured Espresso Machines Very long non-interactive marketing copy"
+    );
+    let full_tree = full["accessibilityTree"].as_str().unwrap();
+    assert!(full_tree.contains("Brand Logo"), "full tree keeps img");
+    assert!(full_tree.contains("marketing copy"), "full tree keeps copy");
+
+    // `compact: true` empties `visibleText` and keeps only headings, landmarks, and controls.
+    let compact = runner
+        .respond(request(
+            PreviewAutomationOperation::Snapshot,
+            json!({"compact": true}),
+        ))
+        .await;
+    let compact = result(&compact);
+    assert_eq!(compact["visibleText"], "");
+    let compact_tree = compact["accessibilityTree"].as_str().unwrap();
+    for kept in [
+        "banner [ref=t3-g-e1]:",
+        "link \"Home\" [ref=t3-g-e2] [cursor=pointer]",
+        "search [ref=t3-g-e4]:",
+        "searchbox \"Search products\" [ref=t3-g-e5]",
+        "button \"Go\" [ref=t3-g-e6]",
+        "main [ref=t3-g-e7]:",
+        "heading \"Featured Espresso Machines\" [level=1] [ref=t3-g-e8]",
+        "button \"Add to Cart\" [ref=t3-g-e12] [cursor=pointer]",
+    ] {
+        assert!(
+            compact_tree.contains(kept),
+            "compact tree missing {kept:?}:\n{compact_tree}"
+        );
+    }
+    for pruned in [
+        "Brand Logo",
+        "/url:",
+        "Product photo",
+        "marketing copy",
+        "In stock",
+        "generic [ref=t3-g-e9]",
+    ] {
+        assert!(
+            !compact_tree.contains(pruned),
+            "compact tree should prune {pruned:?}:\n{compact_tree}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn type_with_submit_presses_enter_after_typing() {
+    let make_page = || {
+        FakePage::new(|method, params| {
+            if method == "Runtime.evaluate"
+                && params.get("contextId").is_some()
+                && params["expression"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("needsinput"))
+            {
+                return Ok(json!({"result": {"value": "needsinput"}}));
+            }
+            page_script(|_, _| Ok(json!({})))(method, params)
+        })
+    };
+
+    // Without `submit`, typing only sends `Input.insertText` and never dispatches Enter.
+    let page = make_page();
+    let response = runner(&page)
+        .respond(request(
+            PreviewAutomationOperation::Type,
+            json!({"locator": "aria-ref=t3-g-e5", "text": "espresso"}),
+        ))
+        .await;
+    assert!(response.ok, "{:?}", response.error);
+    {
+        let sent = page.cdp.sent.lock().unwrap();
+        assert!(
+            sent.iter()
+                .any(|(m, p)| m == "Input.insertText" && p["text"] == "espresso"),
+            "typed text was inserted"
+        );
+        assert!(
+            !sent.iter().any(|(m, _)| m == "Input.dispatchKeyEvent"),
+            "Enter should not be dispatched when submit is omitted"
+        );
+    }
+
+    // With `submit: true`, typing inserts the text and then dispatches Enter keyDown + keyUp.
+    let page = make_page();
+    let response = runner(&page)
+        .respond(request(
+            PreviewAutomationOperation::Type,
+            json!({"locator": "aria-ref=t3-g-e5", "text": "espresso", "submit": true}),
+        ))
+        .await;
+    assert!(response.ok, "{:?}", response.error);
+    let sent = page.cdp.sent.lock().unwrap();
+    let insert_idx = sent
+        .iter()
+        .position(|(m, p)| m == "Input.insertText" && p["text"] == "espresso")
+        .expect("Input.insertText sent");
+    let key_events: Vec<&Value> = sent[insert_idx + 1..]
+        .iter()
+        .filter(|(m, _)| m == "Input.dispatchKeyEvent")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(key_events.len(), 2, "expected keyDown and keyUp for Enter");
+    assert_eq!(key_events[0]["type"], "keyDown");
+    assert_eq!(key_events[0]["key"], "Enter");
+    assert_eq!(key_events[0]["code"], "Enter");
+    assert_eq!(key_events[1]["type"], "keyUp");
+    assert_eq!(key_events[1]["key"], "Enter");
+}

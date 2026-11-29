@@ -391,7 +391,7 @@ impl DesktopTabRunner {
             })),
             PreviewAutomationOperation::Snapshot => {
                 let _turn = self.queue.lock().await;
-                self.snapshot().await
+                self.snapshot(&request.input).await
             }
             // Dialog resolution must bypass a click waiting in the serial queue.
             PreviewAutomationOperation::Dialog => self.dialog(request).await,
@@ -474,7 +474,7 @@ impl DesktopTabRunner {
         Ok(result)
     }
 
-    async fn snapshot(&self) -> OpResult {
+    async fn snapshot(&self, input: &Value) -> OpResult {
         if self.target.pending_dialog().is_some() {
             return Err(OperationError::interrupted(
                 "dialogPending",
@@ -484,6 +484,10 @@ impl DesktopTabRunner {
         let cdp = self.cdp()?;
         // Check both sides of capture: a credential fill or disconnect may land while reading.
         let initially_locked = page::credential_locked(&*cdp).await?;
+        let compact = input
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let sequence = self.snapshots.fetch_add(1, Ordering::AcqRel) + 1;
         let namespace: String = self
             .connection_id
@@ -494,7 +498,7 @@ impl DesktopTabRunner {
         let generation = format!("{namespace}-{sequence:x}");
         let mut snapshot = tokio::time::timeout(
             Duration::from_secs(10),
-            page::snapshot(&*cdp, !initially_locked, &generation),
+            page::snapshot(&*cdp, !initially_locked, compact, &generation),
         )
         .await
         .map_err(|_| {

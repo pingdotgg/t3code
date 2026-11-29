@@ -173,10 +173,13 @@ fn redact_in(value: &mut Value, variants: &[String]) {
 }
 
 /// `PageOperations.snapshot`: the page's text, accessibility tree and a screenshot. The
-/// screenshot is left out (empty data) when `include_image` is false.
+/// screenshot is left out (empty data) when `include_image` is false. When `compact` is true,
+/// `visibleText` is left empty and `accessibilityTree` keeps only headings, landmarks, and
+/// interactive controls.
 pub(crate) async fn snapshot(
     cdp: &dyn Cdp,
     include_image: bool,
+    compact: bool,
     generation: &str,
 ) -> Result<Value, PageError> {
     let tree = cdp
@@ -240,6 +243,12 @@ pub(crate) async fn snapshot(
             "The page changed while capturing its snapshot. Take another snapshot.".into(),
         ));
     }
+    if compact {
+        page["visibleText"] = json!("");
+        if let Some(tree) = page.get("accessibilityTree").and_then(Value::as_str) {
+            page["accessibilityTree"] = json!(compact_accessibility_tree(tree));
+        }
+    }
     for key in ["visibleText", "accessibilityTree"] {
         if let Some(text) = page.get(key).and_then(Value::as_str).map(str::to_owned) {
             page[key] = json!(text.chars().take(20_000).collect::<String>());
@@ -255,6 +264,177 @@ pub(crate) async fn snapshot(
         "data": data,
     });
     Ok(page)
+}
+
+#[derive(Debug)]
+struct AriaNode<'a> {
+    body: &'a str,
+    had_children: bool,
+    children: Vec<AriaNode<'a>>,
+}
+
+fn aria_role(body: &str) -> &str {
+    let rest = body.strip_prefix('\'').unwrap_or(body);
+    let end = rest.find([' ', ':', '\'', '"']).unwrap_or(rest.len());
+    &rest[..end]
+}
+
+fn is_interactive_role(role: &str) -> bool {
+    matches!(
+        role,
+        "link"
+            | "button"
+            | "textbox"
+            | "searchbox"
+            | "combobox"
+            | "listbox"
+            | "option"
+            | "checkbox"
+            | "radio"
+            | "switch"
+            | "tab"
+            | "menuitem"
+            | "menuitemcheckbox"
+            | "menuitemradio"
+            | "slider"
+            | "spinbutton"
+            | "treeitem"
+    )
+}
+
+fn is_kept_leaf_role(role: &str) -> bool {
+    matches!(role, "heading" | "dialog" | "alertdialog" | "alert")
+}
+
+fn is_landmark_container_role(role: &str) -> bool {
+    matches!(
+        role,
+        "navigation"
+            | "main"
+            | "search"
+            | "banner"
+            | "form"
+            | "tablist"
+            | "menu"
+            | "menubar"
+            | "toolbar"
+    )
+}
+
+fn flush_aria_stack<'a>(
+    stack: &mut Vec<(usize, AriaNode<'a>)>,
+    roots: &mut Vec<AriaNode<'a>>,
+    target_depth: usize,
+) {
+    while stack
+        .last()
+        .is_some_and(|(depth, _)| *depth >= target_depth)
+    {
+        let Some((_, mut node)) = stack.pop() else {
+            break;
+        };
+        node.had_children = !node.children.is_empty();
+        if let Some((_, parent)) = stack.last_mut() {
+            parent.children.push(node);
+        } else {
+            roots.push(node);
+        }
+    }
+}
+
+fn parse_aria_tree(tree: &str) -> Vec<AriaNode<'_>> {
+    let mut roots: Vec<AriaNode<'_>> = Vec::new();
+    let mut stack: Vec<(usize, AriaNode<'_>)> = Vec::new();
+    for line in tree.lines() {
+        let spaces = line.bytes().take_while(|&b| b == b' ').count();
+        let Some(body) = line[spaces..].strip_prefix("- ") else {
+            continue;
+        };
+        let depth = spaces / 2;
+        flush_aria_stack(&mut stack, &mut roots, depth);
+        stack.push((
+            depth,
+            AriaNode {
+                body,
+                had_children: false,
+                children: Vec::new(),
+            },
+        ));
+    }
+    flush_aria_stack(&mut stack, &mut roots, 0);
+    roots
+}
+
+fn compact_nodes<'a>(nodes: Vec<AriaNode<'a>>, parent_role: Option<&str>) -> Vec<AriaNode<'a>> {
+    let mut out = Vec::new();
+    for node in nodes {
+        if node.body.starts_with('/') {
+            if matches!(parent_role, Some("textbox" | "searchbox"))
+                && node.body.starts_with("/placeholder:")
+            {
+                out.push(AriaNode {
+                    body: node.body,
+                    had_children: false,
+                    children: Vec::new(),
+                });
+            }
+            continue;
+        }
+        if node.body.starts_with("text:") || node.body == "text" {
+            if matches!(parent_role, Some("alert" | "alertdialog")) {
+                out.push(AriaNode {
+                    body: node.body,
+                    had_children: false,
+                    children: Vec::new(),
+                });
+            }
+            continue;
+        }
+        let role = aria_role(node.body);
+        let kept_children = compact_nodes(node.children, Some(role));
+        if is_interactive_role(role)
+            || is_kept_leaf_role(role)
+            || (is_landmark_container_role(role) && !kept_children.is_empty())
+        {
+            out.push(AriaNode {
+                body: node.body,
+                had_children: node.had_children,
+                children: kept_children,
+            });
+        } else {
+            out.extend(kept_children);
+        }
+    }
+    out
+}
+
+fn render_aria_nodes(nodes: &[AriaNode<'_>], depth: usize, out: &mut String) {
+    for node in nodes {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        for _ in 0..depth {
+            out.push_str("  ");
+        }
+        out.push_str("- ");
+        let body = if node.had_children && node.children.is_empty() {
+            node.body.strip_suffix(':').unwrap_or(node.body)
+        } else {
+            node.body
+        };
+        out.push_str(body);
+        render_aria_nodes(&node.children, depth + 1, out);
+    }
+}
+
+/// Filters Playwright's YAML accessibility tree down to headings, landmarks, and interactive
+/// controls while keeping `[ref=...]` locators and useful structure intact.
+pub(crate) fn compact_accessibility_tree(tree: &str) -> String {
+    let roots = parse_aria_tree(tree);
+    let compacted = compact_nodes(roots, None);
+    let mut out = String::with_capacity(tree.len() / 4);
+    render_aria_nodes(&compacted, 0, &mut out);
+    out
 }
 
 const LOCATOR_JS: &str = r#"const raw=input.locator??input.selector;let selector=raw;if(selector?.startsWith('aria-ref=')){const match=/^aria-ref=t3-(\S+?)-((?:f\d+)?e\d+)$/.exec(selector);if(!match||match[1]!==globalThis.__connRefGeneration)throw Error('__conn_stale_ref');selector='aria-ref='+match[2];}const parsed=selector===undefined?null:injected.parseSelector(selector);const element=parsed===null?document.activeElement:injected.querySelector(parsed,document,true);"#;
@@ -296,6 +476,9 @@ pub(crate) async fn action(cdp: &dyn Cdp, action: &str, input: &Value) -> Result
             )
             .await
             .map_err(err)?;
+        }
+        if input.get("submit").and_then(Value::as_bool) == Some(true) {
+            press(cdp, &json!({"key": "Enter"})).await?;
         }
         return Ok(json!({}));
     }
@@ -765,5 +948,52 @@ mod tests {
     fn encodes_like_encode_uri_component() {
         assert_eq!(encode_component("a b&c/é"), "a%20b%26c%2F%C3%A9");
         assert_eq!(encode_component("-_.!~*'()"), "-_.!~*'()");
+    }
+
+    #[test]
+    fn compacts_accessibility_tree_to_headings_landmarks_and_interactive_controls() {
+        let tree = "\
+- banner [ref=t3-g-e1]:
+  - img \"Hero Banner\" [ref=t3-g-e2]
+- navigation \"Top\" [ref=t3-g-e3]:
+  - list [ref=t3-g-e4]:
+    - listitem [ref=t3-g-e5]:
+      - 'link \"Deals: 50% off\" [ref=t3-g-e6] [cursor=pointer]':
+        - /url: /deals?utm_source=very-long-tracking-query
+        - img \"Promo\" [ref=t3-g-e7]
+- main [ref=t3-g-e8]:
+  - heading \"Catalog\" [level=1] [ref=t3-g-e9]
+  - search [ref=t3-g-e10]:
+    - searchbox \"Find\" [ref=t3-g-e11]:
+      - /placeholder: Search items...
+    - button \"Search\" [ref=t3-g-e12]
+  - generic [ref=t3-g-e13]:
+    - paragraph [ref=t3-g-e14]: Long non-interactive marketing copy that should be pruned.
+    - textbox \"Email\" [ref=t3-g-e15]: user@example.com
+    - checkbox \"Subscribe\" [checked] [ref=t3-g-e16]
+    - combobox \"Sort\" [ref=t3-g-e17]:
+      - option \"Featured\" [selected] [ref=t3-g-e18]
+    - alert [ref=t3-g-e19]:
+      - text: Free shipping over $50";
+
+        let compacted = compact_accessibility_tree(tree);
+        assert_eq!(
+            compacted,
+            "\
+- navigation \"Top\" [ref=t3-g-e3]:
+  - 'link \"Deals: 50% off\" [ref=t3-g-e6] [cursor=pointer]'
+- main [ref=t3-g-e8]:
+  - heading \"Catalog\" [level=1] [ref=t3-g-e9]
+  - search [ref=t3-g-e10]:
+    - searchbox \"Find\" [ref=t3-g-e11]:
+      - /placeholder: Search items...
+    - button \"Search\" [ref=t3-g-e12]
+  - textbox \"Email\" [ref=t3-g-e15]: user@example.com
+  - checkbox \"Subscribe\" [checked] [ref=t3-g-e16]
+  - combobox \"Sort\" [ref=t3-g-e17]:
+    - option \"Featured\" [selected] [ref=t3-g-e18]
+  - alert [ref=t3-g-e19]:
+    - text: Free shipping over $50"
+        );
     }
 }

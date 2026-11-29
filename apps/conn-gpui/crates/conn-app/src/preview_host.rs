@@ -918,20 +918,24 @@ impl DesktopTabExecutor for HostExecutor {
                         .map(str::to_owned)
                 })
                 .flatten();
+            let type_submitted = op == PreviewAutomationOperation::Type
+                && request.input.get("submit").and_then(Value::as_bool) == Some(true);
             let response = runner.respond(request).await;
             if response.ok {
                 if op == PreviewAutomationOperation::SetColorScheme {
                     if let Some(scheme) = requested_scheme {
                         let _ = ui.send(UiRequest::SetColorScheme { tab, scheme });
                     }
-                } else if matches!(
-                    op,
-                    PreviewAutomationOperation::Navigate
-                        | PreviewAutomationOperation::Open
-                        | PreviewAutomationOperation::Click
-                        | PreviewAutomationOperation::Press
-                        | PreviewAutomationOperation::Resize
-                ) {
+                } else if type_submitted
+                    || matches!(
+                        op,
+                        PreviewAutomationOperation::Navigate
+                            | PreviewAutomationOperation::Open
+                            | PreviewAutomationOperation::Click
+                            | PreviewAutomationOperation::Press
+                            | PreviewAutomationOperation::Resize
+                    )
+                {
                     let navigated_url = response
                         .result
                         .as_ref()

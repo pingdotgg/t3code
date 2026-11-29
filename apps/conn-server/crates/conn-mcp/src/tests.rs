@@ -7512,3 +7512,87 @@ async fn cdp_endpoint_never_defaults_to_a_desktop_tab() {
         "a CDP endpoint call reached the desktop"
     );
 }
+
+#[tokio::test]
+async fn preview_snapshot_compact_and_preview_act_type_submit_validate_and_forward() {
+    let rig = desktop_rig("desktop-compact-submit").await;
+    let mut agent = rig.agent().await;
+    rig.host("s1", "desk-1");
+
+    // `preview_snapshot(compact: true)` validates and forwards `compact: true`.
+    let reply = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_snapshot","arguments":{"compact":true}}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    {
+        let log = rig.log.lock().unwrap();
+        assert_eq!(log[0].1, "snapshot", "{log:?}");
+        assert_eq!(log[0].3["compact"], true, "{log:?}");
+    }
+
+    // Invalid `compact` type is rejected by the tool schema.
+    let bad_compact = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_snapshot","arguments":{"compact":"yes"}}),
+        )
+        .await;
+    assert!(
+        bad_compact.get("error").is_some(),
+        "non-boolean compact must fail parameter validation: {bad_compact}"
+    );
+
+    // `preview_act(action: "type", submit: true)` validates and forwards `submit: true`.
+    let before = rig.log.lock().unwrap().len();
+    let reply = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_act","arguments":{"action":"type","locator":"aria-ref=t3-g-e1","text":"espresso","submit":true}}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    {
+        let log = rig.log.lock().unwrap();
+        assert_eq!(log[before].1, "type", "{log:?}");
+        assert_eq!(log[before].3["locator"], "aria-ref=t3-g-e1", "{log:?}");
+        assert_eq!(log[before].3["text"], "espresso", "{log:?}");
+        assert_eq!(log[before].3["submit"], true, "{log:?}");
+        assert!(
+            log[before].3.get("action").is_none(),
+            "action is stripped before forwarding: {log:?}"
+        );
+    }
+
+    // Invalid `submit` type is rejected by the tool schema.
+    let bad_submit = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_act","arguments":{"action":"type","text":"espresso","submit":"yes"}}),
+        )
+        .await;
+    assert!(
+        bad_submit.get("error").is_some(),
+        "non-boolean submit must fail parameter validation: {bad_submit}"
+    );
+
+    // `submit` is rejected on non-`type` actions.
+    let before_click = rig.log.lock().unwrap().len();
+    let wrong_action = agent
+        .request(
+            "tools/call",
+            json!({"name":"preview_act","arguments":{"action":"click","x":1,"y":1,"submit":true}}),
+        )
+        .await;
+    assert!(
+        wrong_action.get("error").is_some(),
+        "submit on click must fail parameter validation: {wrong_action}"
+    );
+    assert_eq!(
+        rig.log.lock().unwrap().len(),
+        before_click,
+        "invalid submit call must not reach desktop"
+    );
+}

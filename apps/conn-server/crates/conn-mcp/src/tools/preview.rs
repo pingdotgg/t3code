@@ -89,6 +89,11 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
             ));
         }
     };
+    if name == "preview_act" && operation != "type" && args.contains_key("submit") {
+        return Err(ToolError::InvalidParams(
+            "`submit` is only valid when `action` is \"type\".".into(),
+        ));
+    }
     let environment = cx.config().environment_id.as_str();
     let tab = str_arg(args, "tabId");
     // Deliberate divergence from T3 (see `conn_preview::relay`): a desktop's integrated browser
