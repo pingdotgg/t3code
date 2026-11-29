@@ -92,6 +92,7 @@ import { SESSION_REFUSAL, SHARED_THREAD_PREFIX, abortChatTurns } from "./Audienc
 import { fullSessionRefusal } from "./AgentSession.ts";
 import { inheritOutside, markOutside, outsideRead, outsideStamp } from "./OutsideContent.ts";
 import { onPersonJoined } from "./ChatSharing.ts";
+import { wakeEvent } from "./ChatWake.ts";
 import { recordJoin } from "../chat/sharing.ts";
 import { socialSeatThread } from "../social/seat.ts";
 import * as TaskWake from "./TaskWake.ts";
@@ -1231,7 +1232,7 @@ describe("WakeupRunner", () => {
       const notices = sql<{ body: string }>`SELECT body FROM kin_messages
           WHERE org_id = ${orgId} AND chat_id = ${chatId} AND author_kind = 'system' ORDER BY seq`;
       const expected = joinFirst
-        ? "Lead didn't reply: someone joined before it answered. Send it again."
+        ? "A message sent just before someone joined went unanswered. Send it again."
         : "Lead took too long and was stopped. Nothing it hadn't finished was sent. Ask again to start fresh.";
       if (joinFirst) {
         yield* join;
@@ -4178,13 +4179,17 @@ describe("WakeupRunner", () => {
   );
 
   it.effect(
-    "the first group wake after a real return cannot continue the in-flight owner session",
+    "an in-flight ask above a returning reader’s floor is answered once on a fresh session",
     () =>
       Effect.gen(function* () {
         const hold = yield* Deferred.make<void>();
+        const privateRule = "Invented owner-only dispatch rule.";
+        const reply = "The dispatch plan is ready.";
         yield* Effect.gen(function* () {
           const sql = yield* seedCarry;
           const queue = yield* KinEventQueue.KinEventQueue;
+          const chats = yield* ChatService.KinChatService;
+          const chatId = KinChatId.make("private");
           const identity = yield* KinIdentity.KinIdentity;
           const owner = { _tag: "person" as const, orgId, personId: KinPersonId.make("owner") };
           const meera = KinPersonId.make("meera");
@@ -4225,17 +4230,29 @@ describe("WakeupRunner", () => {
           );
           yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
           VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
-          yield* ownerSays("dispatch-before-removal", "private");
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+            person_id, role, joined_at) VALUES ('private-owner', ${orgId}, ${chatId},
+            'person', ${owner.personId}, 'owner', '2026-11-26')`;
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+            agent_id, role, joined_at) VALUES ('private-lead', ${orgId}, ${chatId},
+            'agent', ${agentId}, 'member', '2026-11-26')`;
+          const say = (clientMessageId: string, body = "Invented dispatch question.") =>
+            chats.send(owner, { chatId, body, clientMessageId });
+          yield* say("dispatch-before-removal");
           yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, person_id, role, joined_at)
           VALUES ('private-meera', ${orgId}, 'private', 'person', ${meera}, 'member', '2026-11-26')`;
           yield* recordJoin(sql, { orgId, chatId: "private", memberId: "private-meera" });
           yield* people.removeAccess(ownerSession, { orgId, personId: meera });
-          yield* wake("dispatch-owner-alone", "private");
-          yield* wake("dispatch-owner-continued", "private");
+          for (const id of ["dispatch-owner-alone", "dispatch-owner-continued"]) {
+            yield* queue.enqueue(wakeEvent(yield* say(id), agentId, undefined));
+            yield* Fiber.join(yield* run());
+          }
           const prior = (yield* carryRows).at(-1)!;
           assert.include(prior, { sent: "carried" });
 
-          yield* queue.enqueue(yield* ownerSays("dispatch-in-flight", "private"));
+          const ask = yield* say("dispatch-in-flight");
+          const event = wakeEvent(ask, agentId, undefined);
+          yield* queue.enqueue(event);
           const threads = yield* ThreadManagement.ThreadManagementService;
           const running = yield* threads.streamDomainEvents.pipe(
             Stream.filter(
@@ -4260,6 +4277,14 @@ describe("WakeupRunner", () => {
             personId: meera,
           });
           yield* people.accept({ secret: invite.secret });
+          const history = yield* chats.history(
+            { ...owner, personId: meera },
+            { chatId, beforeSeq: ask.seq + 1, limit: 1 },
+          );
+          assert.deepStrictEqual(
+            history.messages.map(({ messageId }) => messageId),
+            [ask.messageId],
+          );
           const [fenced] = yield* sql<{ ended_at: string | null; aborted_at: number | null }>`
           SELECT t.ended_at, w.aborted_at FROM kin_wakeups w JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
           WHERE w.org_id = ${orgId} AND w.wakeup_id = ${inflight.wakeupId}`;
@@ -4267,16 +4292,39 @@ describe("WakeupRunner", () => {
           yield* Fiber.join(active);
           assert.isString(fenced?.ended_at);
           assert.isNumber(fenced?.aborted_at);
-          yield* wake("dispatch-after-return", "private");
+          assert.include((yield* carryRows).at(-1), { status: "released" });
+          const eventState = sql`SELECT state, wakeup_id, replied_at IS NOT NULL AS replied
+            FROM kin_events WHERE org_id = ${orgId} AND event_id = ${event.eventId}`;
+          assert.deepStrictEqual(yield* eventState, [
+            { state: "queued", wakeup_id: null, replied: 0 },
+          ]);
+          yield* Fiber.join(yield* run());
           const next = (yield* carryRows).at(-1)!;
-          assert.include(next, { sent: "fresh", reason: "members" });
+          assert.include(next, { sent: "fresh", reason: "members", status: "completed" });
           assert.notEqual(next.threadId, prior.threadId);
+          assert.notInclude(carriedSend(yield* carryProjection).text, privateRule);
+          assert.notInclude(carriedSend(yield* carryProjection).text, CARRIED_TURN_NOTE);
+          assert.deepStrictEqual(yield* eventState, [
+            { state: "done", wakeup_id: next.wakeupId, replied: 1 },
+          ]);
+          assert.deepStrictEqual(
+            yield* sql`SELECT author_kind, body, source_wakeup_id FROM kin_messages
+              WHERE org_id = ${orgId} AND chat_id = ${chatId} AND seq > ${ask.seq} ORDER BY seq`,
+            [{ author_kind: "agent", body: reply, source_wakeup_id: next.wakeupId }],
+          );
         }).pipe(
           Effect.provide(
-            carryHarness({
-              beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
-              holdRunning: (ordinal) => (ordinal === 3 ? hold : undefined),
-            }),
+            harnessWith(
+              {
+                settings: { kinSessionCarry: true },
+                beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+                holdRunning: (ordinal) => (ordinal === 3 ? hold : undefined),
+                includeRulebook: true,
+                standingRules: () => privateRule,
+                replyText: reply,
+              },
+              Layer.merge(carryServices(), ReplyBridge.layer.pipe(Layer.provideMerge(chatLayers))),
+            ),
           ),
         );
       }).pipe(provideDeterministicTestRuntime),

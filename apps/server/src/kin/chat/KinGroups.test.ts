@@ -854,27 +854,26 @@ it.effect(
         ["expired"],
       );
       // What it was asked goes unanswered, and the chat hears it once, where Sam reads too.
-      const told = "Tech lead didn't reply: someone joined before it answered. Send it again.";
+      const told = "A message sent just before someone joined went unanswered. Send it again.";
       const lines = sql<{ messageId: KinMessageId; body: string }>`SELECT message_id AS
         "messageId", body FROM kin_messages WHERE chat_id = ${chatId} AND author_kind = 'system'
         ORDER BY seq`;
       assert.deepStrictEqual(
         (yield* lines).map((row) => row.body),
-        [told],
+        [told, told, told],
       );
       assert.deepStrictEqual(
         (yield* chats.history([sam], { chatId, beforeSeq: 1000, limit: 50 })).messages.map(
           (message) => message.body,
         ),
-        [told],
+        [told, told, told],
       );
       // The join handled again, or its line retried, posts nothing more.
       const again = yield* sql.withTransaction(
         ChatSharing.onPersonJoined({ orgId, chatId, personId: sam.personId }),
       );
       assert.deepStrictEqual(again.stopped, []);
-      yield* ChatSharing.tellStopped({ orgId, chatId, lines: yield* lines });
-      assert.lengthOf(yield* lines, 1);
+      assert.lengthOf(yield* lines, 3);
       yield* queue.finish({ orgId, wakeupId: running.wakeupId, status: "completed" });
       // Said after Sam joined, and a tap there on the card from before: only the first is his.
       const after = yield* say(sam, chatId, "Invented-sam-question");
@@ -883,7 +882,7 @@ it.effect(
         WHERE message_id = ${tap.messageId}`;
       const turn = yield* wake(tech);
       yield* sql`UPDATE kin_wakeups SET audience = 'shared' WHERE wakeup_id = ${turn.wakeupId}`;
-      assert.deepStrictEqual(yield* seen(turn), [told, "Invented-sam-question"]);
+      assert.deepStrictEqual(yield* seen(turn), [told, told, told, "Invented-sam-question"]);
       assert.deepStrictEqual(
         (yield* chats.read(turn, { chatId, afterSeq: after.seq - 1, limit: 1 })).map(
           (message) => message.messageId,
@@ -899,19 +898,19 @@ it.effect.each([
     joiner: "member",
     before: "a tool call",
     lines: [
-      "Tech lead didn't finish its reply: someone joined while it was working. What it had already done stays; ask again for the answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
     ],
   },
   {
     joiner: "member",
     before: "still queued",
-    lines: ["Tech lead didn't reply: someone joined before it answered. Send it again."],
+    lines: ["A message sent just before someone joined went unanswered. Send it again."],
   },
   // `historyFloor` exempts only the chat's own owner member: a co-owner's join moves it too.
   {
     joiner: "co_owner",
     before: "nothing",
-    lines: ["Tech lead didn't reply: someone joined before it answered. Send it again."],
+    lines: ["A message sent just before someone joined went unanswered. Send it again."],
   },
 ] as const)(
   "a join that leaves a person's question unanswered says so in the chat once ($joiner, $before)",
@@ -930,14 +929,18 @@ it.effect.each([
       if (before === "a tool call" && running !== undefined)
         yield* sql`INSERT INTO kin_lead_tool_calls (org_id, wakeup_id, call_key, request_hash)
           VALUES (${orgId}, ${running.wakeupId}, 'item:task-1', 'fixture-hash')`;
-      yield* groups.addMember([owner], {
-        chatId,
-        principal: { _tag: "person", personId: priya.personId },
-      });
-      assert.deepStrictEqual(
-        yield* sql`SELECT body FROM kin_messages WHERE chat_id = ${chatId}
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* groups.addMember([owner], {
+            chatId,
+            principal: { _tag: "person", personId: priya.personId },
+          });
+          assert.deepStrictEqual(
+            yield* sql`SELECT body FROM kin_messages WHERE chat_id = ${chatId}
           AND author_kind = 'system' ORDER BY seq`,
-        lines.map((body) => ({ body })),
+            lines.map((body) => ({ body })),
+          );
+        }),
       );
       // After the line, the stopped run failing or a restart neither answers nor tells it again.
       if (running !== undefined && before === "a tool call")
@@ -958,13 +961,53 @@ it.effect.each([
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect.each([false, true])(
+  "one join handles a message sent to two leads (already answered: %s)",
+  (answered) =>
+    Effect.gen(function* () {
+      const { sql, groups, queue, owner, orgId, tech, growth, priya, say, wake, events } =
+        yield* seed;
+      const { chatId } = yield* groups.create([owner], {
+        orgId,
+        title: "Planning",
+        agentIds: [tech, growth],
+        personIds: [],
+      });
+      const { members } = yield* groups.members([owner], { chatId });
+      const mentions = members
+        .filter((member) => member.principal._tag === "agent")
+        .map(({ memberId }) => memberId);
+      const ask = yield* say(owner, chatId, "What goes on the launch board?", mentions);
+      const running = yield* wake(tech);
+      if (answered) {
+        const earlier = yield* wake(growth);
+        yield* sql`UPDATE kin_events SET replied_at = 1 WHERE wakeup_id = ${earlier.wakeupId}`;
+        yield* queue.finish({ orgId, wakeupId: earlier.wakeupId, status: "completed" });
+      }
+      yield* groups.addMember([owner], {
+        chatId,
+        principal: { _tag: "person", personId: priya.personId },
+      });
+      yield* queue.finish({ orgId, wakeupId: running.wakeupId, status: "interrupted" });
+      assert.sameMembers(
+        (yield* events).filter((row) => row.messageId === ask.messageId).map(({ state }) => state),
+        answered ? ["expired", "done"] : ["expired", "expired"],
+      );
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM kin_messages WHERE org_id = ${orgId} AND chat_id = ${chatId}
+        AND kind = 'system'`,
+        answered ? 0 : 1,
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
 // Reply model of 25 Nov: a join after the reply posted, mid-run, told the asker to ask again.
 it.effect.each([
   { unanswered: false, lines: [] },
   {
     unanswered: true,
     lines: [
-      "Tech lead didn't finish its reply: someone joined while it was working. What it had already done stays; ask again for the answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
     ],
   },
 ] as const)(
@@ -1081,7 +1124,8 @@ it.effect(
           (message) => message.body,
         ),
         [
-          "Tech lead didn't reply: someone joined before it answered. Send it again.",
+          "A message sent just before someone joined went unanswered. Send it again.",
+          "A message sent just before someone joined went unanswered. Send it again.",
           "Invented-priya-is-back",
         ],
       );

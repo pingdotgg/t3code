@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
+import { SessionStore } from "../../auth/SessionStore.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
@@ -48,6 +49,7 @@ import type { KinDecision } from "../memory/MemoryWriter.ts";
 import { handlers as leadHandlers } from "../lead/mcp/handlers.ts";
 import { KinLeadToolkit } from "../lead/mcp/tools.ts";
 import { laneFor } from "../reply/replyLane.ts";
+import * as People from "../people/KinPeople.ts";
 import * as Team from "./KinTeam.ts";
 import { teamTurnFacts } from "./prompt.ts";
 
@@ -81,9 +83,16 @@ const scopeOf = (agent: string): McpInvocationScope => ({
 const kinServices = Layer.unwrap(
   Effect.gen(function* () {
     const services = Option.getOrThrow((yield* Kin.KinServer).services);
-    return Layer.mergeAll(Handoff.layer, Team.layer, Layer.mock(LeadMemory)({})).pipe(
-      Layer.provideMerge(Layer.succeedContext(services)),
-    );
+    return Layer.mergeAll(
+      Handoff.layer,
+      Team.layer,
+      People.layer.pipe(
+        Layer.provide(
+          Layer.mock(SessionStore)({ cookieName: "fixture-session", legacyCookieName: undefined }),
+        ),
+      ),
+      Layer.mock(LeadMemory)({}),
+    ).pipe(Layer.provideMerge(Layer.succeedContext(services)));
   }),
 );
 const layer = Layer.mergeAll(
@@ -510,29 +519,80 @@ it.effect("a discussion the owner asked for runs its turns, ends, and is told on
   ),
 );
 
-it.effect("adding a co-owner to the Team room retires its old owner-only thread", () =>
-  Effect.gen(function* () {
-    const { sql, orgId } = yield* ambermill;
-    const team = yield* Team.KinTeam;
-    const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
-    yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${orgId} AND person_id = 'meera'`;
-    const room = yield* team.ensureRoom(orgId);
-    const threadId = ThreadId.make("kin:owner-chat:team-fixture");
-    yield* identity.registerAgentThread({
-      orgId,
-      agentId: KinAgentId.make("chief"),
-      threadId,
-      chatId: room.chatId,
-    });
-    assert.isTrue(identity.isLeadThread(threadId));
+it.effect.each(["admission", "promotion"] as const)(
+  "Team %s settles the in-flight owner ask in the join transaction without sharing its words",
+  (road) =>
+    Effect.gen(function* () {
+      const { sql, orgId, chats, owner, person } = yield* ambermill;
+      const team = yield* Team.KinTeam;
+      const services = Option.getOrThrow((yield* Kin.KinServer).services);
+      const identity = Context.get(services, KinIdentity);
+      const people = yield* People.KinPeople;
+      const ownerSession = {
+        sessionId: AuthSessionId.make("owner"),
+        subject: "browser",
+        method: "browser-session-cookie" as const,
+        scopes: AuthStandardClientScopes,
+      };
+      if (road === "admission")
+        yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${orgId} AND person_id = 'meera'`;
+      const room = yield* team.ensureRoom(orgId);
+      if (road === "promotion")
+        yield* people.setAccess(ownerSession, { ...person("meera"), access: "member" });
+      const audience = road === "admission" ? "owner_only" : "shared";
+      const threadId = ThreadId.make(
+        road === "admission" ? "kin:owner-chat:team-fixture" : "kin-shared:team-fixture",
+      );
+      const agentId = KinAgentId.make("chief");
+      yield* identity.registerAgentThread({ orgId, agentId, threadId, chatId: room.chatId });
+      const ask = yield* chats.send(owner, {
+        chatId: room.chatId,
+        clientMessageId: "asked-before-admission",
+        body: "Find the amber ledger.",
+      });
+      const wakeupId = yield* startAgentWakeup({ orgId, agentId, threadId, message: ask });
+      const readWake = sql<{ status: string; aborted: number; audience: string | null }>`
+      SELECT status, aborted_at IS NOT NULL AS aborted, audience FROM kin_wakeups
+      WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}`;
+      assert.deepStrictEqual(yield* readWake, [{ status: "running", aborted: 0, audience }]);
+      assert.isTrue(identity.isLeadThread(threadId));
 
-    yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE org_id = ${orgId} AND person_id = 'meera'`;
-    yield* team.ensureRoom(orgId);
-    const [old] = yield* sql<{ ended_at: string | null }>`SELECT ended_at FROM kin_agent_threads
+      const failure = "A message sent just before someone joined went unanswered. Send it again.";
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (road === "admission") {
+            yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE org_id = ${orgId} AND person_id = 'meera'`;
+            yield* team.ensureRoom(orgId);
+          } else {
+            yield* people.setAccess(ownerSession, { ...person("meera"), access: "co_owner" });
+          }
+          assert.deepStrictEqual(
+            yield* sql`SELECT body FROM kin_messages WHERE org_id = ${orgId} AND chat_id = ${room.chatId} AND kind = 'system'`,
+            [{ body: failure }],
+          );
+        }),
+      );
+      yield* team.ensureRoom(orgId);
+      assert.isFalse(identity.isLeadThread(threadId));
+      const [old] = yield* sql<{ ended_at: string | null }>`SELECT ended_at FROM kin_agent_threads
       WHERE org_id = ${orgId} AND thread_id = ${threadId}`;
-    assert.isString(old?.ended_at);
-    assert.isFalse(identity.isLeadThread(threadId));
-  }).pipe(Effect.provide(layer)),
+      assert.isString(old?.ended_at);
+      assert.deepStrictEqual(yield* readWake, [{ status: "running", aborted: 1, audience }]);
+
+      const queue = Context.get(services, KinEventQueue);
+      yield* queue.finish({ orgId, wakeupId, status: "interrupted" });
+      assert.deepStrictEqual(yield* readWake, [{ status: "released", aborted: 1, audience }]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT state FROM kin_events WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}`,
+        [{ state: "expired" }],
+      );
+      const history = (reader: typeof owner) =>
+        chats.history(reader, { chatId: room.chatId, beforeSeq: 1_000, limit: 20 });
+      const owned = (yield* history(owner)).messages.map(({ body }) => body);
+      const admitted = (yield* history(person("meera"))).messages.map(({ body }) => body);
+      assert.sameMembers(owned, [ask.body, failure]);
+      assert.deepStrictEqual(admitted, [failure]);
+    }).pipe(Effect.provide(layer)),
 );
 
 // Rhea names Finance and the Chief of staff in the Team room: Kin opens their discussion once,
