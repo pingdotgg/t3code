@@ -189,6 +189,37 @@ describe("Cursor usage limits", () => {
     }),
   );
 
+  it.effect("identifies one Cursor account across API keys so environments share its limits", () =>
+    Effect.gen(function* () {
+      const jwt = (payload: object) =>
+        `e30.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
+      const read = (apiKey: string, accessToken: string) =>
+        readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: apiKey }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    request.url.endsWith("/auth/exchange_user_api_key")
+                      ? { accessToken }
+                      : { planUsage: { totalPercentUsed: 85 } },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      const laptop = yield* read("laptop-key", jwt({ sub: "auth0|same-user", exp: 1 }));
+      const desktop = yield* read("desktop-key", jwt({ sub: "auth0|same-user", exp: 2 }));
+      const other = yield* read("other-key", jwt({ sub: "auth0|other-user", exp: 1 }));
+      expect(laptop.credentialFingerprint).toBeDefined();
+      expect(desktop.credentialFingerprint).toBe(laptop.credentialFingerprint);
+      expect(other.credentialFingerprint).not.toBe(laptop.credentialFingerprint);
+    }),
+  );
+
   it.effect("does not send an API key to a custom endpoint", () =>
     Effect.gen(function* () {
       for (const [apiEndpoint, environment] of [
