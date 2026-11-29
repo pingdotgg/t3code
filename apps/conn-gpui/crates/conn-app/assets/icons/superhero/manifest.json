@@ -2323,6 +2323,13 @@
       "library": "foldable-tent",
       "meaning": "Foldable posture: tent stance",
       "drawing": "16/solid"
+    },
+    "radar": {
+      "source": "generated",
+      "name": "radar",
+      "library": "radar",
+      "meaning": "Radar panel",
+      "drawing": "16/solid"
     }
   }
 }

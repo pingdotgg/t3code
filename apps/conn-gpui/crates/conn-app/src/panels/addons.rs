@@ -281,6 +281,7 @@ pub(crate) fn addon_icon_path(icon: Option<&str>) -> &'static str {
         "link" => "superhero/link.svg",
         "checklist" | "tasks" => "superhero/checklist.svg",
         "phone" | "device" => "superhero/phone.svg",
+        "radar" => "superhero/radar.svg",
         _ => DEFAULT_ADDON_ICON,
     }
 }
@@ -899,6 +900,7 @@ mod tests {
             Some("link"),
             Some("checklist"),
             Some("phone"),
+            Some("radar"),
             Some("nonexistent-fallback"),
         ] {
             let path = addon_icon_path(name);
