@@ -2712,11 +2712,11 @@ describe("WakeupRunner", () => {
             const rows = yield* carryRows;
             assert.lengthOf(rows, 4);
             for (const [first, second] of [
-              [rows[0]!, rows[2]!],
-              [rows[1]!, rows[3]!],
-            ])
-              assert.deepInclude(second, {
-                threadId: first.threadId,
+              [0, 2],
+              [1, 3],
+            ] as const)
+              assert.deepInclude(rows[second], {
+                threadId: rows[first]!.threadId,
                 status: "completed",
                 sent: "carried",
                 reason: null,
