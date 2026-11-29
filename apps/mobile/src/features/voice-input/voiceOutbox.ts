@@ -27,8 +27,14 @@ export type VoiceProgress =
       readonly audioSeconds: number;
     };
 
-/** What a recording's status shows besides its phase; `unreachable` comes from this phone. */
-export type VoiceItemProgress = VoiceProgress | { readonly stage: "unreachable" };
+/**
+ * What a recording's status shows besides its phase; `unreachable` comes from this phone,
+ * `delivery-retry` from a service whose chat would not take the message yet.
+ */
+export type VoiceItemProgress =
+  | VoiceProgress
+  | { readonly stage: "unreachable" }
+  | { readonly stage: "delivery-retry"; readonly retryInSeconds: number };
 
 /** A job the service is still receiving: the upload has not finished yet. */
 export type VoiceUploadReport = {
@@ -42,6 +48,9 @@ export type VoiceJob = {
   readonly transcript: string | null;
   readonly queuePosition: number | null;
   readonly lastError: string | null;
+  /** Failed tries of the current step, and when the next one runs; missing from older services. */
+  readonly attempts?: number;
+  readonly retryInSeconds?: number | null;
   /** Who this phone belongs to; the service knows it from the token. */
   readonly speaker?: string | null;
   /** Missing from services older than the hand-over. */
@@ -95,6 +104,8 @@ export type VoiceOutboxItem = {
   readonly remoteStatus: VoiceJob["status"] | null;
   readonly queuePosition: number | null;
   readonly error: string | null;
+  /** The words of a recording the service could not deliver, kept for the draft. */
+  readonly transcript?: string;
   readonly createdAt: number;
   /** When the current upload attempt began; items of older apps fall back to createdAt. */
   readonly uploadingSince?: number;
@@ -384,9 +395,16 @@ export class VoiceOutbox {
     });
   }
 
+  /** A failed recording starts over; one whose delivery waits for its next try goes now. */
   retry(id: string): Promise<void> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
+      if (item?.phase === "processing" && item.remoteStatus === "sending") {
+        await this.dependencies.getClient(item.environmentId)?.retry(id);
+        this.setProgress(id, null);
+        this.schedulePoll();
+        return;
+      }
       if (!item || item.phase !== "failed") return;
       if (item.sourceUri !== null) {
         await this.deliver(item);
@@ -407,10 +425,11 @@ export class VoiceOutbox {
     return this.enqueue(async () => {
       const item = this.items.get(id);
       if (!item || item.phase === "processing" || item.phase === "recording") return;
+      const words = item.transcript
+        ? withTranscript(item.prefixText, item.transcript)
+        : item.prefixText;
       if (item.heldMessage) await this.settleHeldMessage(item, item.heldMessage);
-      else if (item.prefixText) {
-        await this.dependencies.appendDraft(item.ownerKey, item.prefixText);
-      }
+      else if (words) await this.dependencies.appendDraft(item.ownerKey, words);
       await this.dependencies
         .getClient(item.environmentId)
         ?.acknowledge(id)
@@ -423,7 +442,10 @@ export class VoiceOutbox {
     return this.enqueue(async () => {
       for (const item of [...this.items.values()].filter(isInFlight)) {
         const client = this.dependencies.getClient(item.environmentId);
-        if (!client) continue;
+        if (!client) {
+          this.setProgress(item.id, { stage: "unreachable" });
+          continue;
+        }
         try {
           await this.pollItem(client, item);
         } catch {
@@ -486,7 +508,12 @@ export class VoiceOutbox {
     let job: VoiceJob | null;
     try {
       const answer = await client.fetchJob(item.id);
-      this.setProgress(item.id, answer?.progress ?? null);
+      this.setProgress(
+        item.id,
+        answer?.status === "sending" && (answer.attempts ?? 0) > 0
+          ? { stage: "delivery-retry", retryInSeconds: answer.retryInSeconds ?? 0 }
+          : (answer?.progress ?? null),
+      );
       job = answer?.status === "receiving" ? null : answer;
     } catch (error) {
       // A host without the voice service answers with its web page, which never parses.
@@ -530,6 +557,7 @@ export class VoiceOutbox {
         phase: "failed",
         remoteStatus: job.status,
         error: job.lastError,
+        ...(job.transcript ? { transcript: job.transcript } : {}),
       });
       return;
     }

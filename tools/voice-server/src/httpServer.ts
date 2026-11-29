@@ -94,8 +94,9 @@ function sendJson(response: NodeHttp.ServerResponse, status: number, body: unkno
   response.end(JSON.stringify(body));
 }
 
-function publicJob({ store, progress }: HttpOptions, job: Job) {
+function publicJob({ store, progress, now }: HttpOptions, job: Job) {
   const transcription = job.status === "transcribing" ? progress?.transcription(job.id) : null;
+  const waiting = (job.status === "sending" || job.status === "queued") && job.attempts > 0;
   return {
     ...(transcription ? { progress: transcription } : {}),
     id: job.id,
@@ -105,6 +106,11 @@ function publicJob({ store, progress }: HttpOptions, job: Job) {
     transcript: job.transcript,
     queuePosition: store.queuePosition(job.id),
     lastError: job.lastError,
+    attempts: job.attempts,
+    /** Relative, since the phone's clock is not this machine's. */
+    retryInSeconds: waiting
+      ? Math.max(0, Math.ceil((job.nextAttemptAt - (now ?? Date.now)()) / 1000))
+      : null,
     speaker: job.speaker ?? null,
   };
 }
@@ -344,14 +350,22 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
       sendJson(response, handed ? 200 : 409, publicJob(options, handed ?? store.get(id) ?? job));
       return;
     }
-    if (request.method === "POST" && action === "/retry" && job.status === "failed") {
-      const queued = await store.update(
+    // A transcript is never made twice: a failed delivery or one waiting to retry sends now.
+    const delivers = job.mode === "send" && job.transcript !== null && job.transcript.length > 0;
+    if (
+      request.method === "POST" &&
+      action === "/retry" &&
+      (job.status === "failed" || (job.status === "sending" && delivers))
+    ) {
+      const retried = await store.update(
         id,
-        { status: "queued", attempts: 0, nextAttemptAt: 0, acceptUnclear: true },
+        delivers
+          ? { status: "sending", attempts: 0, nextAttemptAt: 0, lastError: null }
+          : { status: "queued", attempts: 0, nextAttemptAt: 0, acceptUnclear: true },
         now,
       );
       options.onJobCreated();
-      sendJson(response, 200, publicJob(options, queued));
+      sendJson(response, 200, publicJob(options, retried));
       return;
     }
     sendJson(response, 405, { error: "method-not-allowed" });

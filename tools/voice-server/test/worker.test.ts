@@ -13,6 +13,7 @@ import {
 import { JobStore, type JobMeta } from "../src/jobStore.ts";
 import {
   composeMessage,
+  MAX_SEND_ATTEMPTS,
   UnclearRecordingError,
   Worker,
   type ThreadSender,
@@ -156,7 +157,7 @@ NodeTest.test("an unclear recording fails at once instead of sending guessed wor
   NodeAssert.deepEqual(sent, []);
 });
 
-NodeTest.test("sending retries for as long as T3 is down", async () => {
+NodeTest.test("sending retries while T3 is down, then gives up with the words kept", async () => {
   let online = false;
   const sent: string[] = [];
   const { store, worker, add, advance } = await harness(
@@ -170,7 +171,7 @@ NodeTest.test("sending retries for as long as T3 is down", async () => {
     },
   );
   await add("job-00005");
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 1; attempt < MAX_SEND_ATTEMPTS; attempt += 1) {
     await worker.runNext();
     advance(10 * 60_000);
   }
@@ -179,6 +180,17 @@ NodeTest.test("sending retries for as long as T3 is down", async () => {
   await worker.runNext();
   NodeAssert.deepEqual(sent, ["text"]);
   NodeAssert.equal(store.get("job-00005")?.status, "done");
+
+  online = false;
+  await add("job-00015");
+  for (let attempt = 0; attempt < MAX_SEND_ATTEMPTS + 2; attempt += 1) {
+    await worker.runNext();
+    advance(10 * 60_000);
+  }
+  const failed = store.get("job-00015");
+  NodeAssert.equal(failed?.status, "failed");
+  NodeAssert.equal(failed?.transcript, "text");
+  NodeAssert.match(failed?.lastError ?? "", /^Could not deliver to the chat: .*server down/);
 });
 
 NodeTest.test(

@@ -21,8 +21,10 @@ const endedLive: string[] = [];
 const livePath = (id: string) => NodePath.join(root, `live-${id}.aac`);
 let progressTime = 0;
 const progress = new ProgressTracker({ now: () => progressTime });
+const httpTime = 1_000_000;
 const server = createHttpServer({
   store,
+  now: () => httpTime,
   progress,
   token,
   environmentId: "env-1",
@@ -169,6 +171,58 @@ NodeTest.test("takes over sending a job until it is sent", async () => {
   await store.update("job-00002", { status: "sending" }, 1);
   NodeAssert.equal((await send("job-00002", { ...target, steer: false })).status, 409);
 });
+
+NodeTest.test(
+  "a delivery that keeps failing says when it retries, and can try again now",
+  async () => {
+    const upload = await fetch(`${base}/v1/jobs/job-deliver1`, {
+      method: "PUT",
+      headers: auth,
+      body: body("audio"),
+    });
+    NodeAssert.equal(upload.status, 201);
+    const retry = () =>
+      fetch(`${base}/v1/jobs/job-deliver1/retry`, { method: "POST", headers: auth });
+    const read = async () =>
+      (await (await fetch(`${base}/v1/jobs/job-deliver1`, { headers: auth })).json()) as {
+        status: string;
+        attempts: number;
+        retryInSeconds: number | null;
+        lastError: string | null;
+      };
+    // Transcribing is not done yet: nothing to deliver, so nothing to retry.
+    NodeAssert.equal((await retry()).status, 405);
+
+    await store.update(
+      "job-deliver1",
+      {
+        status: "sending",
+        transcript: "hallo",
+        attempts: 3,
+        lastError: "server down",
+        nextAttemptAt: httpTime + 90_000,
+      },
+      1,
+    );
+    const waiting = await read();
+    NodeAssert.equal(waiting.attempts, 3);
+    NodeAssert.equal(waiting.retryInSeconds, 90);
+    const createdBefore = created;
+    NodeAssert.equal((await retry()).status, 200);
+    NodeAssert.equal(created, createdBefore + 1);
+    const now = await read();
+    NodeAssert.deepEqual(
+      [now.status, now.attempts, now.retryInSeconds, now.lastError],
+      ["sending", 0, null, null],
+    );
+
+    // Given up: the retry delivers the kept words instead of transcribing again.
+    await store.update("job-deliver1", { status: "failed", lastError: "Could not deliver" }, 1);
+    NodeAssert.equal((await retry()).status, 200);
+    NodeAssert.equal(store.get("job-deliver1")?.status, "sending");
+    NodeAssert.equal(store.get("job-deliver1")?.transcript, "hallo");
+  },
+);
 
 NodeTest.test("streams live audio and tells a phone that lost track where to resume", async () => {
   const live = (id: string, offset: number, audio: string, headers: object = auth) =>
