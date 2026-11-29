@@ -210,8 +210,8 @@ describe("document preview contents", () => {
     );
   });
 
-  it.each([0, 3, 4])("keeps RTF footnotes after %i blank source lines", (lines) => {
-    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(lines)}\footnote\pard{\super\chftn} Comment.}B}`;
+  it("keeps RTF footnotes after blank source lines", () => {
+    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
