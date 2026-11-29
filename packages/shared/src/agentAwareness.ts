@@ -122,7 +122,6 @@ export function runNeedsAttention(run: PluginRun): boolean {
   return run.state !== "closed" && (run.needsPersonCount > 0 || run.state === "degraded");
 }
 
-/** The alerted slugs whose run no longer needs attention in `next`, or is absent from it. */
 export function runAttentionClearedSlugs(
   alertedSlugs: Iterable<string>,
   next: ReadonlyArray<PluginRun>,
