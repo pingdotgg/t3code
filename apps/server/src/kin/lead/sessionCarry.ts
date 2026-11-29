@@ -54,7 +54,8 @@ export interface CarryFacts {
 
 // Leave five minutes of the one-hour cache for launching the request.
 export const WARM_SESSION_MS = 55 * 60_000;
-// At $8 per million cache-write tokens, 5,000 tokens cost roughly a fresh start ($0.04).
+// Measured past the first briefing: a cold resume rewrites that briefing as a fresh start writes
+// its own, so 5,000 more tokens cap continuity at about $0.04 over a fresh start, at $8 per million.
 export const SMALL_CONVERSATION_TOKENS = 5_000;
 export const warmSession = (gap: number | null) =>
   gap !== null && Number.isFinite(gap) && gap >= 0 && gap < WARM_SESSION_MS;

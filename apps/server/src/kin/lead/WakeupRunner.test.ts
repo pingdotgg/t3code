@@ -3403,6 +3403,7 @@ describe("WakeupRunner", () => {
         WHERE wakeup_id = ${last!.wakeupId}`;
       if (scenario === "standing changed while idle") standingPart = "Owner permission is gone.";
       if (scenario === "marked") yield* markOutside({ orgId, wakeupId: first!.wakeupId }, "file");
+      if (scenario === "worked") yield* sensitiveShown({ orgId, wakeupId: first!.wakeupId });
       if (scenario === "org paused")
         yield* sql`INSERT INTO kin_org_state (org_id,paused,paused_at,paused_by)
           VALUES (${orgId},1,1,'owner')`;
@@ -3482,6 +3483,8 @@ describe("WakeupRunner", () => {
       );
       assert.notInclude(sent.text!, oldRule);
       assert.notInclude(sent.text!, "# Standing rules changed since your previous turn");
+      // The summary holds what the old session was shown, so it keeps that session's marks.
+      assert.isTrue(yield* turnSensitive(orgId, next!.wakeupId));
     }).pipe(
       Effect.provide(
         carryHarness({

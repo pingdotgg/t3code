@@ -2566,6 +2566,7 @@ const make = Effect.gen(function* () {
                 : decideCarry({ ...facts.facts, enabled: true });
               let reason: string | null = shadowDecision.carry ? null : shadowDecision.reason;
               let sent: "fresh" | "carried" | "refill" = "fresh";
+              let summarized = false;
               let text = full;
               let beside: string | undefined;
               let stats: string | null = null;
@@ -2638,6 +2639,7 @@ const make = Effect.gen(function* () {
                       seen.zone,
                     );
                     text = `${full}\n\n${note}`;
+                    summarized = true;
                   }
                 } else {
                   const changes = yield* changesFor(
@@ -2673,8 +2675,9 @@ const make = Effect.gen(function* () {
                   }
                 }
               }
-              // A carried turn holds what its session was shown, so it starts with the session's marks.
-              if (sent !== "fresh")
+              // A carried turn, or one given its session's summary, holds what that session was
+              // shown, so it starts with the session's marks.
+              if (sent !== "fresh" || summarized)
                 yield* inheritSession({
                   orgId,
                   wakeupId,
