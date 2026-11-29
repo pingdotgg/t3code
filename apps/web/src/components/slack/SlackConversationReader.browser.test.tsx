@@ -474,3 +474,44 @@ it("ignores an Activity row for another conversation", async () => {
   await setActivity(activity([row({ ref: threadRef, ts: ts(9) })]));
   expect(state.read).not.toHaveBeenCalled();
 });
+
+it("fetches once more when Activity rows arrive during a read, and then stops", async () => {
+  const { registry, setActivity } = setup(AsyncResult.success(conversation({ ref: threadRef })));
+  const firstRead = Promise.withResolvers<Result<SlackConversation>>();
+  state.read = vi
+    .fn()
+    .mockReturnValueOnce(firstRead.promise)
+    .mockResolvedValue(AsyncResult.success(conversation({ messages: [message(6)] })));
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ref: threadRef, ts: ts(5) })]));
+  await setActivity(activity([row({ ref: threadRef, ts: ts(6) })]));
+  await setActivity(activity([row({ ref: threadRef, ts: ts(7) })]));
+  expect(state.read).toHaveBeenCalledTimes(1);
+
+  await act(() => firstRead.resolve(AsyncResult.success(conversation({ messages: [message(5)] }))));
+  await expect.element(screen.getByText("Message 6")).toBeVisible();
+  expect(state.read).toHaveBeenCalledTimes(2);
+  expect(state.read).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { ...threadRef, limit: 50, after: ts(5) },
+  });
+
+  await setActivity(activity([row({ ref: threadRef, ts: ts(7) })]));
+  expect(state.read).toHaveBeenCalledTimes(2);
+});
+
+it("reads an empty conversation when its Activity row arrives", async () => {
+  const { registry, setActivity } = setup(
+    AsyncResult.success(conversation({ ref: threadRef, messages: [] })),
+  );
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  await expect.element(screen.getByText("No messages yet")).toBeVisible();
+
+  state.conversation = AsyncResult.success(
+    conversation({ ref: threadRef, messages: [message(2)] }),
+  );
+  await setActivity(activity([row({ ref: threadRef, ts: ts(2) })]));
+  await expect.element(screen.getByText("Message 2")).toBeVisible();
+});

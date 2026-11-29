@@ -101,6 +101,8 @@ export function useSlackConversation(
   const liveTs = activity.state?.rows.find((row) => slackConversationKey(row.ref) === key)?.ts;
 
   const readingNewer = useRef(false);
+  const fetchedForLiveTs = useRef<SlackTs | null>(null);
+  const queuedLiveTs = useRef<SlackTs | null>(null);
   const fetchNewer = useStableCallback(async () => {
     if (readingNewer.current || conversation === null) return;
     if (newestTs === undefined) {
@@ -108,16 +110,31 @@ export function useSlackConversation(
       return;
     }
     readingNewer.current = true;
-    const result = await runRead({
-      environmentId,
-      input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, after: newestTs },
-    });
-    readingNewer.current = false;
-    if (result._tag === "Failure") return;
-    setLoaded((current) => ({
-      ...current,
-      messages: mergeSlackMessages(current.messages, result.value.messages),
-    }));
+    try {
+      let after = newestTs;
+      let known = messages;
+      for (;;) {
+        const result = await runRead({
+          environmentId,
+          input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, after },
+        });
+        if (result._tag === "Success") {
+          const incoming = result.value.messages;
+          setLoaded((current) => ({
+            ...current,
+            messages: mergeSlackMessages(current.messages, incoming),
+          }));
+          known = mergeSlackMessages(known, incoming);
+          after = newestSlackTs(known) ?? after;
+        }
+        const queued = queuedLiveTs.current;
+        if (queued === null) break;
+        queuedLiveTs.current = null;
+        fetchedForLiveTs.current = queued;
+      }
+    } finally {
+      readingNewer.current = false;
+    }
   });
 
   const loadMore = async () => {
@@ -173,14 +190,19 @@ export function useSlackConversation(
     };
   }, [refreshes, fetchNewer]);
 
-  const fetchedForLiveTs = useRef<SlackTs | null>(null);
   const fetchForLiveRow = useStableCallback((ts: SlackTs) => {
     if (fetchedForLiveTs.current === ts) return;
+    if (readingNewer.current) {
+      queuedLiveTs.current = ts;
+      return;
+    }
     fetchedForLiveTs.current = ts;
     void fetchNewer();
   });
   const liveIsNewer =
-    liveTs !== undefined && newestTs !== undefined && compareSlackTs(liveTs, newestTs) > 0;
+    conversation !== null &&
+    liveTs !== undefined &&
+    (newestTs === undefined || compareSlackTs(liveTs, newestTs) > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an Activity row from the server stream says Slack has newer messages here
   useEffect(() => {
     if (liveIsNewer && liveTs !== undefined) fetchForLiveRow(liveTs);

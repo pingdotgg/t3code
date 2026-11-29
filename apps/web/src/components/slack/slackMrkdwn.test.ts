@@ -106,6 +106,27 @@ describe("parseSlackMrkdwn", () => {
     expect(parseSlackMrkdwn("a <b")).toEqual([{ type: "text", text: "a <b" }]);
   });
 
+  const run = (unit: string) => unit.repeat(5_000);
+  it.each([
+    ["stars", run("*a ")],
+    ["underscores", run("_a ")],
+    ["tildes", run("~a ")],
+    ["all three", run("*a _a ~a ")],
+  ])("keeps a long run of unclosed %s literal", (_name, text) => {
+    expect(parseSlackMrkdwn(text)).toEqual([{ type: "text", text }]);
+  });
+
+  it("still reads emphasis around and inside a long unclosed run", () => {
+    expect(parseSlackMrkdwn(`_it_ ${run("*a ")}~gone~`)).toEqual([
+      { type: "italic", children: [{ type: "text", text: "it" }] },
+      { type: "text", text: ` ${run("*a ")}` },
+      { type: "strike", children: [{ type: "text", text: "gone" }] },
+    ]);
+    expect(parseSlackMrkdwn(`*b ${run("_x ")}end*`)).toEqual([
+      { type: "bold", children: [{ type: "text", text: `b ${run("_x ")}end` }] },
+    ]);
+  });
+
   it("does not close emphasis across a line break", () => {
     expect(parseSlackMrkdwn("*one\ntwo*")).toEqual([
       { type: "text", text: "*one" },

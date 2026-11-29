@@ -66,11 +66,22 @@ function atomicSpanEnd(text: string, index: number): number | null {
   return close + 1;
 }
 
-function findEmphasisClose(text: string, open: number, marker: EmphasisMarker): number | null {
+/**
+ * `unclosed` holds the indexes a failed scan for this marker walked. Scans that reach one of them
+ * follow the same path to the same end, so they fail without rescanning the line.
+ */
+function findEmphasisClose(
+  text: string,
+  open: number,
+  marker: EmphasisMarker,
+  unclosed: Set<number>,
+): number | null {
+  const walked: number[] = [];
   let index = open + 1;
-  while (index < text.length) {
+  while (index < text.length && !unclosed.has(index)) {
+    walked.push(index);
     const character = text[index];
-    if (character === "\n") return null;
+    if (character === "\n") break;
     const spanEnd = atomicSpanEnd(text, index);
     if (spanEnd !== null) {
       index = spanEnd;
@@ -79,6 +90,7 @@ function findEmphasisClose(text: string, open: number, marker: EmphasisMarker): 
     if (character === marker && index > open + 1 && canClose(text, index)) return index;
     index++;
   }
+  for (const walkedIndex of walked) unclosed.add(walkedIndex);
   return null;
 }
 
@@ -90,6 +102,7 @@ function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
     buffer = "";
   };
 
+  const unclosed = { "*": new Set<number>(), _: new Set<number>(), "~": new Set<number>() };
   let index = 0;
   while (index < text.length) {
     const character = text[index]!;
@@ -128,7 +141,7 @@ function parseInline(text: string, allowBlocks: boolean): SlackMrkdwnNode[] {
 
     if (character in EMPHASIS && canOpen(text, index)) {
       const marker = character as EmphasisMarker;
-      const close = findEmphasisClose(text, index, marker);
+      const close = findEmphasisClose(text, index, marker, unclosed[marker]);
       if (close !== null) {
         flush();
         nodes.push({
