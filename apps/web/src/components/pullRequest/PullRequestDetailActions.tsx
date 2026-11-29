@@ -5,7 +5,7 @@ import type {
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
 import { ChevronDownIcon, FolderGit2Icon, GitBranchIcon, PlayIcon } from "lucide-react";
-import { Branch, Select, T, useGT } from "gt-react";
+import { Select, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";

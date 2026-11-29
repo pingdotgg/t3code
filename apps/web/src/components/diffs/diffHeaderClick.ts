@@ -17,7 +17,7 @@ export function getDiffHeaderClickAction(event: MouseEvent) {
   return fileKey ? { type: "toggle" as const, fileKey } : null;
 }
 
-export function getDiffHeaderFileKey(header: HTMLElement) {
+function getDiffHeaderFileKey(header: HTMLElement) {
   const root = header.getRootNode();
   // Pierre renders the prefix through a slot; its React controls live on the shadow host.
   return root instanceof ShadowRoot

@@ -32,9 +32,8 @@ function showChapterReviewMenu(chapter: ReviewChapter, position: { x: number; y:
   if (!review || review.disabled || review.fileCount === 0) return;
   const items: ContextMenuItem<"viewed" | "unviewed">[] = [];
   if (review.reviewedCount < review.fileCount)
-    items.push({ id: "viewed", label: m(msg("Mark all as viewed")) });
-  if (review.reviewedCount > 0)
-    items.push({ id: "unviewed", label: m(msg("Mark all as unviewed")) });
+    items.push({ id: "viewed", label: m(msg`Mark all as viewed`) });
+  if (review.reviewedCount > 0) items.push({ id: "unviewed", label: m(msg`Mark all as unviewed`) });
   void readLocalApi()
     ?.contextMenu.show(items, position)
     .then((action) => {
@@ -103,7 +102,7 @@ export function ReviewChapterRail({
               >
                 {chapter.reviewed ? (
                   <CheckIcon
-                    aria-label={gt("Chapter {chapter}, reviewed", { chapter: index + 1 })}
+                    aria-label={gt`Chapter ${{ chapter: index + 1 }}, reviewed`}
                     className="size-3"
                   />
                 ) : (
@@ -161,7 +160,7 @@ export function ReviewChapterFileLink({
         render={
           <button
             type="button"
-            aria-label={gt("Show {path}", { path })}
+            aria-label={gt`Show ${{ path }}`}
             onClick={onSelect}
             className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-1 text-left text-xs outline-none hover:bg-background/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           />

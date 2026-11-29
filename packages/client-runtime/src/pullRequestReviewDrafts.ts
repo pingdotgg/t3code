@@ -23,13 +23,16 @@ export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | nul
     : { resetOnReload: { replacingDraftId: undefined } };
 }
 
-export function pullRequestReviewKey(params: {
-  readonly environmentId: string;
-  readonly projectId: string;
-  readonly host?: string | undefined;
-  readonly repository: string;
-  readonly number: number;
-}, viewer?: string | null) {
+export function pullRequestReviewKey(
+  params: {
+    readonly environmentId: string;
+    readonly projectId: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+    readonly number: number;
+  },
+  viewer?: string | null,
+) {
   return JSON.stringify([
     ...(viewer === undefined ? [] : [viewer?.trim().toLowerCase() ?? null]),
     params.environmentId,

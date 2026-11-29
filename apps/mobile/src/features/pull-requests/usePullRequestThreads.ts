@@ -27,10 +27,7 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRef, useState } from "react";
 
-import {
-  pendingReviewCommentComposerContext,
-  pullRequestComposerContext,
-} from "../../lib/composerContext";
+import { pendingReviewCommentComposerContext } from "../../lib/composerContext";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -297,9 +294,7 @@ export function usePullRequestThreads(
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Couldn't add to the composer`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
       return false;
     }

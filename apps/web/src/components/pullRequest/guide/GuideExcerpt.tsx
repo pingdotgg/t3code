@@ -15,7 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { PierreEntryIcon } from "../../chat/PierreEntryIcon";
@@ -316,10 +316,8 @@ function ExcerptDiff({
   const options = {
     diffStyle: settings.diffLayout === "split" ? ("split" as const) : ("unified" as const),
     lineDiffType: "none" as const,
-    overflow: "scroll" as const,
     theme: diffThemeName,
     overflow: settings.wordWrap ? ("wrap" as const) : ("scroll" as const),
-    theme: resolveDiffThemeName(resolvedTheme),
     themeType: resolvedTheme,
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
     unsafeCSS: EXCERPT_UNSAFE_CSS,
@@ -489,7 +487,7 @@ export function GuideCommentDraft({
       placeholder={
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
       }
-      submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+      submitLabel={commenting.canComment ? gt`Add to review` : gt`Add to composer`}
       {...(commenting.canComment && onAskAgent !== null
         ? {
             secondaryAction: {

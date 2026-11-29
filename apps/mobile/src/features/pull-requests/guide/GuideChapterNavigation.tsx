@@ -32,7 +32,7 @@ export function GuideChapterNavigation({
         </Text>
         <View className="min-w-0 flex-1">
           <Menu
-            title={gt("Chapters")}
+            title={gt`Chapters`}
             actions={chapters.map((item, index) => ({
               id: String(index),
               title: `${index + 1}. ${item.title}`,
@@ -42,11 +42,7 @@ export function GuideChapterNavigation({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Chapter {position} of {count}: {title}", {
-                position: position + 1,
-                count: chapters.length,
-                title: chapter.title,
-              })}
+              accessibilityLabel={gt`Chapter ${{ position: position + 1 }} of ${{ count: chapters.length }}: ${{ title: chapter.title }}`}
               className="min-h-11 min-w-0 flex-row items-center gap-2"
             >
               <Text numberOfLines={2} className="min-w-0 flex-1 text-sm leading-5 font-t3-semibold">
@@ -62,7 +58,7 @@ export function GuideChapterNavigation({
             <Pressable
               key={delta}
               accessibilityRole="button"
-              accessibilityLabel={delta < 0 ? gt("Previous chapter") : gt("Next chapter")}
+              accessibilityLabel={delta < 0 ? gt`Previous chapter` : gt`Next chapter`}
               accessibilityState={{ disabled }}
               disabled={disabled}
               className="min-h-11 min-w-11 items-center justify-center disabled:opacity-40"
@@ -83,8 +79,8 @@ export function GuideChapterNavigation({
           accessibilityState={{ checked: reviewed, disabled: !onToggleReviewed }}
           accessibilityLabel={
             reviewed
-              ? gt("Mark chapter {position} unreviewed", { position: position + 1 })
-              : gt("Mark chapter {position} reviewed", { position: position + 1 })
+              ? gt`Mark chapter ${{ position: position + 1 }} unreviewed`
+              : gt`Mark chapter ${{ position: position + 1 }} reviewed`
           }
           disabled={!onToggleReviewed}
           onPress={onToggleReviewed}

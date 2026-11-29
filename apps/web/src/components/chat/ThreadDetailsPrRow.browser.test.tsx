@@ -208,16 +208,19 @@ it("merges with the last selected merge method", async () => {
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
-  // A push that a background refresh picks up while the confirmation is open.
+  // A refresh that changes the head invalidates the open confirmation.
   state.headSha = "pushed-head";
   await rerender();
-  await clickMerge(dialog);
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(state.perform).not.toHaveBeenCalled();
+  await clickMerge(container);
+  await clickMerge(page.getByRole("alertdialog").element());
   expect(state.perform).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({
         action: "merge",
         mergeMethod: "squash",
-        expectedHeadSha: "shown-head",
+        expectedHeadSha: "pushed-head",
       }),
     }),
   );

@@ -33,10 +33,10 @@ export function PullRequestMergeControl({
   const inlineConfirm = useInlineActionConfirm(checkboxId);
   const adminOverride = canAdminOverride && bypass;
   const confirmLabel = adminOverride
-    ? gt("Bypass rules and merge")
+    ? gt`Bypass rules and merge`
     : autoMerge
-      ? gt("Enable auto-merge")
-      : gt("Confirm {method}", { method: methodLabel.toLowerCase() });
+      ? gt`Enable auto-merge`
+      : gt`Confirm ${{ method: methodLabel.toLowerCase() }}`;
   const setOpenAndReset = (next: boolean) => {
     setOpen(next && blockedReason === null);
     setBypass(false);
@@ -57,7 +57,7 @@ export function PullRequestMergeControl({
       >
         <PullRequestGlyph.merged aria-hidden className="size-3.5" />
         <span className="@max-[30rem]/pr-header:hidden">
-          {pending ? gt("Working...") : confirming ? confirmLabel : label}
+          {pending ? gt`Working...` : confirming ? confirmLabel : label}
         </span>
       </Button>
     );
@@ -77,9 +77,9 @@ export function PullRequestMergeControl({
         }
       >
         <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-        <span className="@max-[30rem]/pr-header:hidden">{pending ? gt("Working...") : label}</span>
+        <span className="@max-[30rem]/pr-header:hidden">{pending ? gt`Working...` : label}</span>
       </PopoverTrigger>
-      <PopoverPopup width="md" align="end" aria-label={gt("Confirm pull request merge")}>
+      <PopoverPopup width="md" align="end" aria-label={gt`Confirm pull request merge`}>
         <div className="flex flex-col gap-3">
           <div>
             <p className="text-sm font-medium">{methodLabel}</p>
@@ -122,7 +122,7 @@ export function PullRequestMergeControl({
                 if (await onConfirm(adminOverride)) setOpenAndReset(false);
               }}
             >
-              {pending ? gt("Working...") : confirmLabel}
+              {pending ? gt`Working...` : confirmLabel}
             </Button>
           </div>
         </div>

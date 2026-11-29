@@ -49,7 +49,7 @@ export function GuideGeneratingFiles({
       ))}
       {!files.length ? (
         <Text className="py-3 text-sm text-foreground-muted">
-          {error ?? (loading ? gt("Loading files…") : gt("No changed files."))}
+          {error ?? (loading ? gt`Loading files…` : gt`No changed files.`)}
         </Text>
       ) : error ? (
         <Text className="text-xs text-danger-foreground">{error}</Text>

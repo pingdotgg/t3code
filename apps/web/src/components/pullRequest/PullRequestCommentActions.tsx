@@ -58,16 +58,16 @@ export function PullRequestCommentActions({
   const { copyToClipboard } = useCopyToClipboard({
     target: {
       target: "comment",
-      unavailableMessage: msg("Clipboard API is unavailable while copying the comment."),
-      failureMessage: msg("Failed to copy the comment to the clipboard."),
+      unavailableMessage: msg`Clipboard API is unavailable while copying the comment.`,
+      failureMessage: msg`Failed to copy the comment to the clipboard.`,
     },
-    onError: () => toastManager.add({ type: "error", title: m(msg("Could not copy the comment")) }),
+    onError: () => toastManager.add({ type: "error", title: m(msg`Could not copy the comment`) }),
   });
   return (
     <Menu>
       <MenuTrigger
         render={<Button size="icon-xs" variant="ghost-muted" />}
-        aria-label={gt("Comment actions")}
+        aria-label={gt`Comment actions`}
         disabled={disabled}
       >
         <MoreHorizontalIcon className="size-3.5" />
@@ -77,7 +77,7 @@ export function PullRequestCommentActions({
           <>
             <MenuItem disabled={resolution.pending} onClick={resolution.onToggle}>
               <CheckIcon />
-              {resolution.resolved ? gt("Unresolve thread") : gt("Resolve thread")}
+              {resolution.resolved ? gt`Unresolve thread` : gt`Resolve thread`}
             </MenuItem>
             <MenuSeparator />
           </>

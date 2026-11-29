@@ -1,7 +1,10 @@
 import { EnvironmentId, ProjectId, type PullRequestReviewThread } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { RightPanelSheet } from "../RightPanelSheet";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
@@ -131,7 +134,7 @@ it("renders the outdated label in the UI language", async () => {
   using _locale = {
     [Symbol.dispose]() {
       // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n(() => {});
+      initializeI18n();
     },
   };
   await using screen = await render(

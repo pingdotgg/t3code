@@ -1,3 +1,7 @@
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import {
   EnvironmentId,
   ProjectId,
@@ -6,7 +10,7 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -105,6 +109,8 @@ const diffAtoms = await vi.hoisted(async () => {
 });
 const {
   diffAtom,
+  latePage,
+  pendingLatePage,
   whitespaceOnlyDiffAtom,
   onlyTestFilesDiffAtom,
   leadingSpaceDiffAtom,
@@ -566,7 +572,8 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(reviewTab(0), { container });
-  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+  await screen.getByRole("button", { name: "Comment actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit comment", exact: true }).click();
   const input = () => screen.getByRole("textbox", { name: "Edit comment" });
   await input().fill("Please rename this to total.");
 
@@ -617,7 +624,7 @@ it("comes back at the diff scroll position it left when remounted", async () => 
 it.each([false, true])(
   "pages forward to a file asked for that is not loaded yet, then scrolls to it (grouped: %s)",
   async (groupByType) => {
-    setup({ paged: true });
+    const { tab } = setup({ paged: true });
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       diffFilesCollapsed: true,
@@ -665,14 +672,14 @@ it.each(["kept..newer"])(
           ...detail,
           commits: [
             {
-              oid: "newer",
-              messageHeadline: "Newer commit",
-              committedDate: "2026-09-02T00:00:00Z",
-            },
-            {
               oid: "kept",
               messageHeadline: "Kept commit",
               committedDate: "2026-09-01T00:00:00Z",
+            },
+            {
+              oid: "newer",
+              messageHeadline: "Newer commit",
+              committedDate: "2026-09-02T00:00:00Z",
             },
           ],
         }}

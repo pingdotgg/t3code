@@ -239,7 +239,7 @@ export function useReviewSections(input: {
         ? activeTurnDiff.error
         : (selectedGitPreview?.error ?? null)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
-        ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
+        ? (fileAccess.error ?? messages(msg`This connection cannot read local diffs.`))
         : null),
     isSelectedSectionPending:
       selectedSection?.kind === "turn"

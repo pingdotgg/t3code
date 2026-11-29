@@ -74,7 +74,7 @@ export function ReactionBar({
       return { signature: current.signature, values: next };
     });
     if (saved) return;
-    toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
+    toastManager.add({ type: "error", title: m(msg`The reaction could not be saved`) });
   };
 
   if (shown.length === 0 && !canReact) return null;

@@ -16,7 +16,6 @@ import {
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
-import { isMacPlatform } from "~/lib/utils";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
 
@@ -136,8 +135,6 @@ export function DiffCommentAnnotation({
     if (speech) speech.submitAfterDictation(finish);
     else finish(displayedText);
   };
-
-  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
 
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   const renderDraft = (speech?: TextFieldSpeech) => (

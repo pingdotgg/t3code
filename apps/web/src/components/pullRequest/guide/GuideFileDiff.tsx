@@ -1,3 +1,4 @@
+import { useClientSettings } from "~/hooks/useSettings";
 import {
   cloneFileDiffMetadata,
   type DiffLineAnnotation,

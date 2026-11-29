@@ -30,12 +30,12 @@ export function GuideNotice({
     return (
       <View className="mb-3 gap-1 py-2" accessibilityLiveRegion="polite">
         <Text className="text-base font-t3-semibold text-foreground-muted">
-          {notice.kind === "loading" ? gt("Loading guide…") : gt("Waiting to generate guide")}
+          {notice.kind === "loading" ? gt`Loading guide…` : gt`Waiting to generate guide`}
         </Text>
         <Text className="text-xs text-foreground-muted">
           {notice.kind === "loading"
-            ? gt("Checking for a saved guide. You can explore the files below.")
-            : gt("The guide starts automatically when connected with write access.")}
+            ? gt`Checking for a saved guide. You can explore the files below.`
+            : gt`The guide starts automatically when connected with write access.`}
         </Text>
       </View>
     );
@@ -46,8 +46,8 @@ export function GuideNotice({
         <GuideGeneratingHeading rewriting={compact} visible={active} />
         <Text className="text-xs text-foreground-muted">
           {compact
-            ? gt("Keep reading while the guide updates.")
-            : gt("Explore the files while the guide is written.")}
+            ? gt`Keep reading while the guide updates.`
+            : gt`Explore the files while the guide is written.`}
         </Text>
       </View>
     );

@@ -89,7 +89,13 @@ export function usePullRequestDetail(
   const viewer =
     !detailQuery.isPending && !detailQuery.error ? detailQuery.data?.viewer?.trim() : null;
   const activityQuery = useEnvironmentQuery(
-    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference, viewer }) : null,
+    loadActivity
+      ? pullRequestEnvironment.activity({
+          environmentId,
+          input: reference,
+          ...(viewer ? { viewer } : {}),
+        })
+      : null,
   );
   const serverConfigs = useServerConfigs();
   const supportsChecks =

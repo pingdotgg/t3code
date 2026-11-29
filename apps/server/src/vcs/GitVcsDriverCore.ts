@@ -5041,7 +5041,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   allowNonZeroExit: true,
                 },
               )).exitCode !== 0;
-          if (!hasStagedChanges) {
+          if (!hasStagedChanges && !options?.amend) {
             // Like git commit, a merge resolved to HEAD's tree still records its merge commit.
             const mergeHeadPath = yield* runGitStdout("GitVcsDriver.commit.mergeHead", cwd, [
               "rev-parse",
@@ -5075,6 +5075,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          if (options?.amend) args.push("--amend");
           const trimmedBody = body.trim();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);

@@ -50,7 +50,7 @@ export function PullRequestResolveThreadButton({
     });
     setPending(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: m(msg("The conversation could not be updated")) });
+      toastManager.add({ type: "error", title: m(msg`The conversation could not be updated`) });
       return;
     }
     onRefresh();

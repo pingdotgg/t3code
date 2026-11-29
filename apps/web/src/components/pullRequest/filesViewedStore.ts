@@ -247,7 +247,7 @@ const filesViewedStore = createFilesViewedStore({
     ),
   refresh: (target) => appAtomRegistry.refresh(filesViewedAtom(target)),
   reportFailure: () =>
-    toastManager.add({ type: "error", title: m(msg("Could not update viewed files")) }),
+    toastManager.add({ type: "error", title: m(msg`Could not update viewed files`) }),
 });
 
 export function filesViewedScope(target: FilesViewedTarget): FilesViewedScopeHandle {

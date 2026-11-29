@@ -40,7 +40,7 @@ export function PullRequestFilesSheet({
           <Text className="text-xs text-foreground-muted">{files.length}</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Close files")}
+            accessibilityLabel={gt`Close files`}
             className="min-h-11 min-w-11 items-center justify-center"
             onPress={onClose}
           >

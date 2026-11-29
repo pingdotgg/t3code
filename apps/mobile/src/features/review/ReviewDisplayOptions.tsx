@@ -30,7 +30,7 @@ export function ReviewDisplayOptions({
         <Pressable
           className="absolute inset-0"
           accessibilityRole="button"
-          accessibilityLabel={gt("Close view options")}
+          accessibilityLabel={gt`Close view options`}
           onPress={onClose}
         />
         <View className="w-full max-w-[320px] self-end overflow-hidden rounded-2xl border border-border-subtle bg-card shadow-lg">
@@ -40,7 +40,7 @@ export function ReviewDisplayOptions({
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Close view options")}
+              accessibilityLabel={gt`Close view options`}
               onPress={onClose}
               className="min-h-11 min-w-11 items-center justify-center"
             >

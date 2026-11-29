@@ -109,6 +109,7 @@ export function PullRequestAttachments({
                 mimeType: file.type || "application/octet-stream",
                 signal: abort.signal,
                 onProgress: () => {},
+                onTransportFailure: () => {},
               }),
             };
           },
@@ -136,8 +137,8 @@ export function PullRequestAttachments({
         if (!session.cancelled)
           toastManager.add({
             type: "error",
-            title: m(msg("Could not attach the file")),
-            description: error instanceof Error ? error.message : m(msg("Try uploading again.")),
+            title: m(msg`Could not attach the file`),
+            description: error instanceof Error ? error.message : m(msg`Try uploading again.`),
           });
       })
       .finally(async () => {
@@ -204,8 +205,8 @@ export function PullRequestAttachments({
       <Button
         size="icon-xs"
         variant="ghost-muted"
-        aria-label={busy ? gt("Uploading attachment") : gt("Attach files")}
-        title={busy ? gt("Uploading attachment…") : gt("Attach files")}
+        aria-label={busy ? gt`Uploading attachment` : gt`Attach files`}
+        title={busy ? gt`Uploading attachment…` : gt`Attach files`}
         disabled={disabled || busy}
         onClick={() => fileInput.current?.click()}
       >

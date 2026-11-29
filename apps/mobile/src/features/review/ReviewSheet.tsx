@@ -1,4 +1,3 @@
-import { T, useGT, Var } from "gt-react-native";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
@@ -13,8 +12,18 @@ import {
 } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
-import { T, GT, useGT, Var, plural, part as gtPart } from "gt-react-native";
-import { type Ref, type ReactElement, useImperativeHandle, useRef, useState } from "react";
+import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
+import {
+  type Ref,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -776,11 +785,7 @@ export function ReviewSheet(
     .join(" · ");
   const headerTitleText =
     props.openedFile?.path?.split("/").at(-1) ??
-    (props.openedFile?.scope === "staged"
-      ? gt`Staged`
-      : props.openedFile
-        ? gt`Unstaged`
-        : gt`Git`);
+    (props.openedFile?.scope === "staged" ? gt`Staged` : props.openedFile ? gt`Unstaged` : gt`Git`);
 
   return (
     <>

@@ -18,7 +18,6 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { T, useGT, useMessages, Var, plural, part, select } from "gt-react-native";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { pullRequestFileChapters } from "./pullRequestFileChapters";
 import { Chip } from "../../components/ui/Chip";
 import { Toolbar } from "../../components/ui/Toolbar";
@@ -1142,7 +1141,6 @@ export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   const navigation =
     useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList, "PullRequestFile">>();
   const ready = usePullRequestDiffEntry(navigation);
-  const gt = useGT();
   if (ready)
     return <PullRequestFileRouteContent key={props.route.params.commit ?? "all"} {...props} />;
   const title = props.route.params.commit ? gt`Commit changes` : gt`Changes`;
@@ -1781,12 +1779,9 @@ export function PullRequestDiffContent({
           options={{
             title,
             headerTitle: title,
-            unstable_headerSubtitle: `${commit ? commit.slice(0, 7) : `#${params.number}`} · ${gt(
-              "{count, plural, one {{count} file} other {{count} files}}",
-              { count: reportedFileCount ?? data.files.length },
-            )}${
+            unstable_headerSubtitle: `${commit ? commit.slice(0, 7) : `#${params.number}`} · ${gt`${plural({ count: reportedFileCount ?? data.files.length }, { one: part`${{ count: reportedFileCount ?? data.files.length }} file`, other: part`${{ count: reportedFileCount ?? data.files.length }} files` })}`}${
               filter.hideTestFiles && filter.hiddenCount
-                ? ` · ${gt("{count, plural, one {{count} test hidden} other {{count} tests hidden}}", { count: filter.hiddenCount })}`
+                ? ` · ${gt`${plural({ count: filter.hiddenCount }, { one: part`${{ count: filter.hiddenCount }} test hidden`, other: part`${{ count: filter.hiddenCount }} tests hidden` })}`}`
                 : ""
             }`,
           }}
@@ -1859,9 +1854,7 @@ export function PullRequestDiffContent({
                   label={
                     commit === null
                       ? gt`All`
-                      : gt("{count, plural, one {{count} commit} other {{count} commits}}", {
-                          count: selectedCommits.length,
-                        })
+                      : gt`${plural({ count: selectedCommits.length }, { one: part`${{ count: selectedCommits.length }} commit`, other: part`${{ count: selectedCommits.length }} commits` })}`
                   }
                   accessibilityLabel={gt`Commit range`}
                   icon="arrow.triangle.branch"
@@ -1933,9 +1926,7 @@ export function PullRequestDiffContent({
             {selectedRow && selectedFile && canCommentOnDiff ? (
               <Toolbar.MenuAction icon="bubble.left" onPress={() => commentOnLine()}>
                 <Toolbar.Label>
-                  {params.replacingDraftId
-                    ? gt`Move draft to this line`
-                    : gt`Add review comment`}
+                  {params.replacingDraftId ? gt`Move draft to this line` : gt`Add review comment`}
                 </Toolbar.Label>
               </Toolbar.MenuAction>
             ) : null}
@@ -1958,9 +1949,7 @@ export function PullRequestDiffContent({
       {embedded ? (
         <View className="flex-row items-center justify-end gap-1 px-4 py-2">
           <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
-            {gt("{count, plural, one {{count} file} other {{count} files}}", {
-              count: data.files.length,
-            })}
+            {gt`${plural({ count: data.files.length }, { one: part`${{ count: data.files.length }} file`, other: part`${{ count: data.files.length }} files` })}`}
           </Text>
           {!isGuideChapter ? (
             <PullRequestFileExpansionActions collapsed={allCollapsed} onToggle={toggleAllFiles} />
@@ -1975,9 +1964,7 @@ export function PullRequestDiffContent({
               <Text numberOfLines={1} className="min-w-0 shrink text-xs">
                 {commit === null
                   ? gt`All`
-                  : gt("{count, plural, one {{count} commit} other {{count} commits}}", {
-                      count: selectedCommits.length,
-                    })}
+                  : gt`${plural({ count: selectedCommits.length }, { one: part`${{ count: selectedCommits.length }} commit`, other: part`${{ count: selectedCommits.length }} commits` })}`}
               </Text>
               <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
             </Pressable>
@@ -2204,9 +2191,7 @@ export function PullRequestDiffContent({
           (commentsOnly || hideReviewed) ? (
           <View style={{ paddingTop: !embedded && Platform.OS === "ios" ? insets.top : 0 }}>
             <EmptyState
-              title={
-                commentsOnly ? gt`No files with unresolved comments` : gt`No unreviewed files`
-              }
+              title={commentsOnly ? gt`No files with unresolved comments` : gt`No unreviewed files`}
               detail={gt`No files match the current review filters.`}
               action={
                 <Button
@@ -2239,10 +2224,7 @@ export function PullRequestDiffContent({
         ) : !result.isPending && !result.error && !seekingFile ? (
           <EmptyState
             title={gt`Diff unavailable`}
-            detail={gt(
-              "Open this {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to view the changes.",
-              { term: changeRequestTermKind(terminology) },
-            )}
+            detail={gt`Open this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} on its provider to view the changes.`}
             variant="plain"
           />
         ) : null}
@@ -2281,11 +2263,13 @@ export function PullRequestDiffContent({
           {canCommentOnDiff ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt`Comment on ${{ range: reviewPositionLabel(
+              accessibilityLabel={gt`Comment on ${{
+                range: reviewPositionLabel(
                   selectedRange.position,
                   selectedRange.startPosition,
                   messages,
-                ) }}`}
+                ),
+              }}`}
               className="min-h-11 max-w-[85%] flex-row items-center gap-2 rounded-xl bg-primary px-4 py-2"
               onPress={() => commentOnLine()}
             >
@@ -2298,11 +2282,13 @@ export function PullRequestDiffContent({
                 numberOfLines={1}
                 className="shrink text-sm font-t3-medium text-primary-foreground"
               >
-                {gt`Comment · ${{ range: reviewPositionLabel(
+                {gt`Comment · ${{
+                  range: reviewPositionLabel(
                     selectedRange.position,
                     selectedRange.startPosition,
                     messages,
-                  ) }}`}
+                  ),
+                }}`}
               </Text>
             </Pressable>
           ) : null}

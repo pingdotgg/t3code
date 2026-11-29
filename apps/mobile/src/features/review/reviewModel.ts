@@ -10,7 +10,7 @@ import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
 import { msg, plural, part, mFallback } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { M } from "gt-react-native";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
@@ -133,7 +133,7 @@ export type ReviewParsedDiff =
       readonly notice: string | null;
     };
 
-function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver, resolve: M = mFallback): string {
+function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
   return resolve(msg`Turn ${{ count: checkpoint.checkpointTurnCount }}`);
 }
 

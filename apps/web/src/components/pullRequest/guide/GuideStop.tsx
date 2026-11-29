@@ -17,8 +17,6 @@ import { PierreEntryIcon } from "../../chat/PierreEntryIcon";
 
 import { DiffWorkerPoolProvider } from "../../DiffWorkerPoolProvider";
 import { Button } from "../../ui/button";
-import { Kbd } from "../../ui/kbd";
-import { TooltipPath } from "../../ui/tooltip";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";

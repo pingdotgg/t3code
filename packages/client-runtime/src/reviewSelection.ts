@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M as MFunctionType } from "gt-i18n";
 import type { PullRequestReviewPosition } from "@t3tools/contracts";
 
 export function reviewPositionAnchor(position: PullRequestReviewPosition) {
@@ -49,22 +48,21 @@ export function reviewLineRangeLabel(
   },
   resolve: MFunctionType = mFallback,
 ) {
-  if (input.line === null)
-    return resolve(msg("File", { $context: "review comment on a whole file" }));
+  if (input.line === null) return resolve(msg({ context: "review comment on a whole file" })`File`);
   const line = input.line;
   if (input.startLine === undefined)
     return input.side === "left"
-      ? resolve(msg("Old line {line}", { line }))
-      : resolve(msg("Line {line}", { line }));
+      ? resolve(msg`Old line ${{ line }}`)
+      : resolve(msg`Line ${{ line }}`);
   const start = input.startLine;
   const startSide = input.startSide ?? input.side;
   if (startSide === input.side)
     return input.side === "left"
-      ? resolve(msg("Old lines {start}–{line}", { start, line }))
-      : resolve(msg("Lines {start}–{line}", { start, line }));
+      ? resolve(msg`Old lines ${{ start }}–${{ line }}`)
+      : resolve(msg`Lines ${{ start }}–${{ line }}`);
   return startSide === "left"
-    ? resolve(msg("Old line {start} → line {line}", { start, line }))
-    : resolve(msg("Line {start} → old line {line}", { start, line }));
+    ? resolve(msg`Old line ${{ start }} → line ${{ line }}`)
+    : resolve(msg`Line ${{ start }} → old line ${{ line }}`);
 }
 
 export function reviewPositionLabel(

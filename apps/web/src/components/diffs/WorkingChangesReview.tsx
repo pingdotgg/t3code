@@ -1,3 +1,4 @@
+import { getDiffHeaderClickAction } from "./diffHeaderClick";
 import { OptimisticReviewMutationQueue } from "@t3tools/client-runtime/review-mutation-queue";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -8,7 +9,7 @@ import {
   reviewSelectedLinesPatch,
   reviewFolderContains,
 } from "@t3tools/client-runtime/review-workspace";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import type { DraftId } from "~/composerDraftStore";
@@ -98,6 +99,7 @@ function cachedWorkingFile(file: FileDiffMetadata, ignoreWhitespace: boolean) {
 interface WorkingReviewProps {
   environmentId: EnvironmentId;
   cwd: string;
+  visible: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   wordWrap: boolean;
   split: boolean;
@@ -129,24 +131,27 @@ function useWorkingChanges(
   scope: WorkingScope | undefined,
   generation: number,
 ) {
-  const { environmentId, cwd } = props;
+  const { environmentId, cwd, visible } = props;
   const { resolvedTheme } = useTheme();
   const query = useEnvironmentQuery(
-    reviewEnvironment.diffPreview({
-      environmentId,
-      input: { cwd, ...(scope ? { workingTreeScope: scope } : {}) },
-    }),
+    visible
+      ? reviewEnvironment.diffPreview({
+          environmentId,
+          input: { cwd, ...(scope ? { workingTreeScope: scope } : {}) },
+        })
+      : null,
   );
   const refresh = query.refresh;
   const revision = props.revision;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- External Git revisions invalidate the cached working-tree preview.
   useEffect(() => {
-    refresh();
+    if (visible) refresh();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Git status revisions and completed staging actions request a fresh preview.
-  }, [refresh, revision, generation]);
+  }, [refresh, revision, generation, visible]);
   const source = query.data?.sources.find((source) => source.kind === "working-tree") ?? null;
   const parsed = source ? getRenderablePatch(source.diff, `${scope}:${source.diffHash}`) : null;
   const patches = useReviewFilePatches({
+    enabled: visible,
     environmentId,
     cwd,
     source: source?.files ? source : null,
@@ -218,7 +223,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
   const [generatingMessage, setGeneratingMessage] = useState(false);
   const [reverting, setReverting] = useState<{
     paths: string[];
-    description: string;
+    description: string | Msg;
     patch?: string;
   } | null>(null);
   const all = useWorkingChanges(props, undefined, generation);
@@ -401,8 +406,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
     else
       toastManager.add({
         type: "error",
-        title: m(msg("Could not generate a commit message")),
-        description: m(msg("Check your source-control writing model in Settings and try again.")),
+        title: m(msg`Could not generate a commit message`),
+        description: m(msg`Check your source-control writing model in Settings and try again.`),
       });
   };
   const runCommit = async (action: "commit" | "amend" | "commit-push" = "commit") => {
@@ -421,11 +426,9 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not commit")),
+        title: m(msg`Could not commit`),
         description: m(
-          msg(
-            "Check your staged changes and Git or source-control writer settings, then try again.",
-          ),
+          msg`Check your staged changes and Git or source-control writer settings, then try again.`,
         ),
       });
     } else {
@@ -434,16 +437,14 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         type: result.value.pushStatus === "failed" ? "error" : "success",
         title:
           result.value.pushStatus === "failed"
-            ? m(msg("Committed, but push failed"))
+            ? m(msg`Committed, but push failed`)
             : result.value.pushStatus === "pushed"
-              ? m(msg("Committed and pushed"))
-              : m(msg("Committed", { $context: "Git commit success notification" })),
+              ? m(msg`Committed and pushed`)
+              : m(msg({ context: "Git commit success notification" })`Committed`),
         description:
           result.value.pushStatus === "failed"
             ? m(
-                msg(
-                  "Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.",
-                ),
+                msg`Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.`,
               )
             : result.value.commitSha.slice(0, 7),
       });
@@ -479,8 +480,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
       setPending(false);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not revert changes")),
-        description: m(msg("Refresh the diff and try again.")),
+        title: m(msg`Could not revert changes`),
+        description: m(msg`Refresh the diff and try again.`),
       });
     } else {
       setOptimistic((current) =>
@@ -565,9 +566,9 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         onFailure: () =>
           toastManager.add({
             type: "error",
-            title: m(msg("Could not update changes")),
+            title: m(msg`Could not update changes`),
             description: m(
-              msg("The failed action was rolled back. Your other changes have been kept."),
+              msg`The failed action was rolled back. Your other changes have been kept.`,
             ),
           }),
       });
@@ -625,13 +626,11 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
           size="xs"
           variant="outline"
           disabled={!canStage || pending}
-          aria-label={
-            scope === "unstaged" ? gt("Stage {path}", { path }) : gt("Unstage {path}", { path })
-          }
+          aria-label={scope === "unstaged" ? gt`Stage ${{ path }}` : gt`Unstage ${{ path }}`}
           onClick={() => void updateStaging(scope, stagingPaths(scope, path))}
         >
           <MorphIcon icon={scope === "unstaged" ? FilePlus : FileMinus} />
-          {scope === "unstaged" ? gt("Stage file") : gt("Unstage file")}
+          {scope === "unstaged" ? gt`Stage file` : gt`Unstage file`}
         </Button>
       </>
     );
@@ -647,17 +646,13 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
           setView(next);
         }
       }}
-      aria-label={gt("Workspace navigation")}
+      aria-label={gt`Workspace navigation`}
     >
       <Toggle value="git" className="flex-1">
         <MorphIcon icon={GitBranch} />
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- Git is a product name. */}
         {"Git"}
-        <Badge
-          size="sm"
-          variant="info"
-          aria-label={gt("{count} changed files", { count: changedCount })}
-        >
+        <Badge size="sm" variant="info" aria-label={gt`${{ count: changedCount }} changed files`}>
           {changedCount}
         </Badge>
       </Toggle>
@@ -667,6 +662,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
       </Toggle>
     </ToggleGroup>
   );
+  if (!props.visible) return null;
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -677,9 +673,9 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
           <span className="truncate">
             {view === "git"
               ? scope === "staged"
-                ? gt("Staged", { $context: "Git changes ready to commit" })
-                : gt("Unstaged", { $context: "Git changes not staged for commit" })
-              : (workspacePath ?? gt("Workspace files"))}
+                ? gt({ context: "Git changes ready to commit" })`Staged`
+                : gt({ context: "Git changes not staged for commit" })`Unstaged`
+              : (workspacePath ?? gt`Workspace files`)}
           </span>
           {!fileTreeOpen ? viewTabs : null}
         </div>
@@ -690,7 +686,13 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         ) : null}
       </div>
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          onClick={(event) => {
+            const action = getDiffHeaderClickAction(event.nativeEvent);
+            if (action?.type === "open") props.onOpenFile(action.filePath);
+          }}
+        >
           {view === "files" ? (
             <WorkspaceSourcePreview
               environmentId={environmentId}
@@ -715,7 +717,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
               ) : null}
               {files.length === 0 ? (
                 <p className="px-3 py-4 text-xs text-muted-foreground">
-                  {!optimistic && data.query.isPending ? gt("Loading changes…") : gt("No changes.")}
+                  {!optimistic && data.query.isPending ? gt`Loading changes…` : gt`No changes.`}
                 </p>
               ) : (
                 <AnnotatableCodeView
@@ -787,14 +789,8 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                               patch,
                               description:
                                 range.start === range.end
-                                  ? msg(
-                                      "This reverts only the selected line in {path}. Staged changes are kept.",
-                                      { path },
-                                    )
-                                  : msg(
-                                      "This reverts only the selected lines in {path}. Staged changes are kept.",
-                                      { path },
-                                    ),
+                                  ? msg`This reverts only the selected line in ${{ path }}. Staged changes are kept.`
+                                  : msg`This reverts only the selected lines in ${{ path }}. Staged changes are kept.`,
                             });
                         }
                       : undefined
@@ -814,18 +810,12 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                                   size="xs"
                                   variant="ghost-muted"
                                   disabled={!canRevert || pending || props.ignoreWhitespace}
-                                  aria-label={gt("Revert hunk {number} in {path}", {
-                                    number: index + 1,
-                                    path,
-                                  })}
+                                  aria-label={gt`Revert hunk ${{ number: index + 1 }} in ${{ path }}`}
                                   onClick={() =>
                                     setReverting({
                                       paths: stagingPaths(scope, path),
                                       patch,
-                                      description: msg(
-                                        "This reverts only hunk {number} in {path}. Staged changes are kept.",
-                                        { number: index + 1, path },
-                                      ),
+                                      description: msg`This reverts only hunk ${{ number: index + 1 }} in ${{ path }}. Staged changes are kept.`,
                                     })
                                   }
                                 >
@@ -839,21 +829,15 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                                 disabled={!canStage || pending || props.ignoreWhitespace}
                                 aria-label={
                                   scope === "unstaged"
-                                    ? gt("Stage hunk {number} in {path}", {
-                                        number: index + 1,
-                                        path,
-                                      })
-                                    : gt("Unstage hunk {number} in {path}", {
-                                        number: index + 1,
-                                        path,
-                                      })
+                                    ? gt`Stage hunk ${{ number: index + 1 }} in ${{ path }}`
+                                    : gt`Unstage hunk ${{ number: index + 1 }} in ${{ path }}`
                                 }
                                 onClick={() =>
                                   void updateStaging(scope, stagingPaths(scope, path), patch)
                                 }
                               >
                                 <MorphIcon icon={scope === "unstaged" ? Plus : Minus} />
-                                {scope === "unstaged" ? gt("Stage hunk") : gt("Unstage hunk")}
+                                {scope === "unstaged" ? gt`Stage hunk` : gt`Unstage hunk`}
                               </Button>
                             </div>
                           ) : null;
@@ -871,7 +855,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={gt("Toggle {path}", { path: resolveFileDiffPath(file) })}
+                      aria-label={gt`Toggle ${{ path: resolveFileDiffPath(file) }}`}
                       onClick={() => {
                         if (file.cacheKey?.endsWith(":pending")) {
                           if (data.patches.fileStates.get(resolveFileDiffPath(file))?.error)
@@ -929,7 +913,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
         </div>
         {fileTreeOpen ? (
           <aside
-            aria-label={gt("Changed files panel")}
+            aria-label={gt`Changed files panel`}
             className="relative flex w-(--resizable-width) min-w-48 max-w-[60%] shrink-0 flex-col border-l border-border/60"
             style={{ "--resizable-width": `${width.width}px` } as React.CSSProperties}
           >
@@ -948,11 +932,11 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
             ) : (
               <>
                 <div className="flex shrink-0 flex-col gap-1 px-2 py-1.5">
-                  <InputGroup size="compact" aria-label={gt("Commit message field")}>
+                  <InputGroup size="compact" aria-label={gt`Commit message field`}>
                     <InputGroupTextarea
                       rows={1}
-                      aria-label={gt("Commit message")}
-                      placeholder={gt("Message (blank generates one)")}
+                      aria-label={gt`Commit message`}
+                      placeholder={gt`Message (blank generates one)`}
                       value={message}
                       disabled={pending || stagingCount > 0 || !canCommit}
                       onChange={(event) => setMessage(event.target.value)}
@@ -969,7 +953,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                           size="icon-xs"
                           variant="ghost"
                           disabled={pending || stagingCount > 0 || !canGenerate}
-                          aria-label={gt("Generate commit message")}
+                          aria-label={gt`Generate commit message`}
                           aria-busy={generatingMessage}
                           onClick={() => void generatePreview()}
                         >
@@ -978,7 +962,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                       </InputGroupAddon>
                     ) : null}
                   </InputGroup>
-                  <Group className="w-full" aria-label={gt("Commit actions")}>
+                  <Group className="w-full" aria-label={gt`Commit actions`}>
                     <Button
                       size="sm"
                       className="min-w-0 flex-1"
@@ -989,10 +973,10 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                     >
                       <MorphIcon icon={GitCommitHorizontal} />
                       {generatingMessage
-                        ? gt("Generating…")
+                        ? gt`Generating…`
                         : pending && !optimistic
-                          ? gt("Working…")
-                          : gt("Commit", { $context: "verb, creates a Git commit" })}
+                          ? gt`Working…`
+                          : gt({ context: "verb, creates a Git commit" })`Commit`}
                     </Button>
                     <GroupSeparator />
                     <Menu>
@@ -1001,7 +985,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                           <Button
                             size="icon-sm"
                             disabled={pending || stagingCount > 0 || !canCommit}
-                            aria-label={gt("Commit options")}
+                            aria-label={gt`Commit options`}
                           />
                         }
                       >
@@ -1020,10 +1004,10 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                             onClick={() => void runCommit(action)}
                           >
                             {action === "amend"
-                              ? gt("Commit (Amend)")
+                              ? gt`Commit (Amend)`
                               : action === "commit-push"
-                                ? gt("Commit & Push")
-                                : gt("Commit", { $context: "verb, creates a Git commit" })}
+                                ? gt`Commit & Push`
+                                : gt({ context: "verb, creates a Git commit" })`Commit`}
                           </MenuItem>
                         ))}
                       </MenuPopup>
@@ -1063,18 +1047,10 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                         .map(resolveFileDiffPath),
                       description:
                         paths === null
-                          ? msg(
-                              "This reverts unstaged edits in all unstaged changes. Staged changes are kept. Selected new, untracked files will be deleted.",
-                            )
+                          ? msg`This reverts unstaged edits in all unstaged changes. Staged changes are kept. Selected new, untracked files will be deleted.`
                           : paths.length === 1
-                            ? msg(
-                                "This reverts unstaged edits in {path}. Staged changes are kept. Selected new, untracked files will be deleted.",
-                                { path: paths[0]! },
-                              )
-                            : msg(
-                                "This reverts unstaged edits in {count} selected files. Staged changes are kept. Selected new, untracked files will be deleted.",
-                                { count: paths.length },
-                              ),
+                            ? msg`This reverts unstaged edits in ${{ path: paths[0]! }}. Staged changes are kept. Selected new, untracked files will be deleted.`
+                            : msg`This reverts unstaged edits in ${{ count: paths.length }} selected files. Staged changes are kept. Selected new, untracked files will be deleted.`,
                     });
                   }}
                 />

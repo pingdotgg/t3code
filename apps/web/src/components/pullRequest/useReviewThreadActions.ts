@@ -87,7 +87,7 @@ export function useReviewThreadActions(
         if (result._tag === "Failure") {
           toastManager.add({
             type: "error",
-            title: m(msg("The conversation could not be updated")),
+            title: m(msg`The conversation could not be updated`),
           });
         }
       });
@@ -98,7 +98,7 @@ export function useReviewThreadActions(
         input: { ...reference, threadId: thread.id, cursor },
       });
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: m(msg("More comments could not be loaded")) });
+        toastManager.add({ type: "error", title: m(msg`More comments could not be loaded`) });
         return null;
       }
       return result.value;

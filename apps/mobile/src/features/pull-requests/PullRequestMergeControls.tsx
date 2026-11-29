@@ -220,7 +220,7 @@ export function PullRequestMergeControls(props: {
     const expectedHeadSha = shownHeadSha ?? pr.headSha;
     pending.current = true;
     setBusy(true);
-    return await (async () => {
+    return (async () => {
       const response = await runAction({
         ...target,
         input: {
@@ -262,23 +262,26 @@ export function PullRequestMergeControls(props: {
               : action === "enable-auto-merge" && method
                 ? { mergeMethod: method }
                 : {}),
-      },
+        },
+      });
+      // A stack can partly merge before the provider reports a failure.
+      if (!AsyncResult.isSuccess(response)) refreshDetail();
+      refreshActivity();
+      stack.refresh();
+      if (AsyncResult.isFailure(response)) {
+        const cause = squashAtomCommandFailure(response);
+        Dialog.alert(
+          gt`Couldn't complete the merge action`,
+          cause instanceof Error
+            ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
+            : gt`Try again.`,
+        );
+      }
+      return AsyncResult.isSuccess(response);
+    })().finally(() => {
+      pending.current = false;
+      setBusy(false);
     });
-    // A stack can partly merge before the provider reports a failure.
-    if (!AsyncResult.isSuccess(response)) refreshDetail();
-    refreshActivity();
-    stack.refresh();
-    pending.current = false;
-    setBusy(false);
-    if (AsyncResult.isFailure(response)) {
-      const cause = squashAtomCommandFailure(response);
-      Dialog.alert(
-        gt`Couldn't complete the merge action`,
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
-      );
-    }
   };
   const confirm = (action: "merge" | "enable-auto-merge" | "disable-auto-merge") => {
     if (action === "merge" && canAdminMerge) {
@@ -369,7 +372,7 @@ export function PullRequestMergeControls(props: {
             : action === "enable-auto-merge"
               ? gt`Enable auto-merge`
               : gt`Disable auto-merge`,
-        onPress: () => void perform(action, shownHeadSha),
+        onPress: () => void perform(action, false, shownHeadSha),
       },
     ]);
   };
@@ -445,37 +448,21 @@ export function PullRequestMergeControls(props: {
               <Text className="text-lg font-t3-semibold">
                 {method
                   ? m(MERGE_METHODS[method].title)
-                  : gt(
-                      "Merge {term, select, mr {merge request} cr {change request} other {pull request}}",
-                      { term: changeRequestTermKind(terminology) },
-                    )}
+                  : gt`Merge ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
               </Text>
               <Text className="text-sm text-foreground-muted">
                 {bypass
-                  ? gt("Merge #{number} into {branch} before its requirements are met.", {
-                      number: pr.number,
-                      branch: pr.baseBranch,
-                    })
+                  ? gt`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} before its requirements are met.`
                   : requirementsUnmet
                     ? canConfirmAutoMerge || pr.autoMergeEnabled
-                      ? gt(
-                          "Merge requirements have not passed. Auto-merge waits for them to be met.",
-                        )
-                      : gt("Merge requirements have not passed.")
-                    : gt(
-                        "Merge #{number} into {branch} using {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}}.",
-                        {
-                          number: pr.number,
-                          branch: pr.baseBranch,
-                          kind: mergeMethodKind(method),
-                          method: method ?? "",
-                        },
-                      )}
+                      ? gt`Merge requirements have not passed. Auto-merge waits for them to be met.`
+                      : gt`Merge requirements have not passed.`
+                    : gt`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select({ kind: mergeMethodKind(method) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}.`}
               </Text>
             </View>
             <Pressable
               accessibilityRole="checkbox"
-              accessibilityLabel={gt("Merge with admin permissions")}
+              accessibilityLabel={gt`Merge with admin permissions`}
               accessibilityState={{ checked: bypass, disabled: busy }}
               disabled={busy}
               className="min-h-11 flex-row items-start gap-2 py-2"
@@ -493,20 +480,20 @@ export function PullRequestMergeControls(props: {
                 ) : null}
               </View>
               <Text className="min-w-0 flex-1 text-sm text-danger-foreground">
-                {gt("Merge with admin permissions")}
+                {gt`Merge with admin permissions`}
               </Text>
             </Pressable>
             <View className="flex-row flex-wrap justify-end gap-2">
-              <Button label={gt("Cancel")} disabled={busy} onPress={() => setConfirmation(null)} />
+              <Button label={gt`Cancel`} disabled={busy} onPress={() => setConfirmation(null)} />
               <Button
                 label={
                   busy
-                    ? gt("Working…")
+                    ? gt`Working…`
                     : bypass
-                      ? gt("Bypass rules and merge")
+                      ? gt`Bypass rules and merge`
                       : confirmAction === "enable-auto-merge"
-                        ? gt("Enable auto-merge")
-                        : gt("Confirm merge")
+                        ? gt`Enable auto-merge`
+                        : gt`Confirm merge`
                 }
                 tone={bypass ? "danger" : "primary"}
                 disabled={

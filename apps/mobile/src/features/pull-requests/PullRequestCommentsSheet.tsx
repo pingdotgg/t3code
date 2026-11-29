@@ -58,16 +58,16 @@ export function PullRequestCommentsSheet({
   const options = [
     {
       value: "unresolved" as const,
-      label: gt("Unresolved"),
+      label: gt`Unresolved`,
       ...(draft.activityLoaded ? { badge: unresolved.length } : {}),
     },
     {
       value: "resolved" as const,
-      label: gt("Resolved"),
+      label: gt`Resolved`,
       ...(draft.activityLoaded ? { badge: resolved.length } : {}),
     },
     ...(draft.comments.length
-      ? [{ value: "pending" as const, label: gt("Pending"), badge: draft.comments.length }]
+      ? [{ value: "pending" as const, label: gt`Pending`, badge: draft.comments.length }]
       : []),
   ];
   return (
@@ -86,21 +86,16 @@ export function PullRequestCommentsSheet({
             </Text>
             <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
               {draft.activityLoaded
-                ? gt("{open} open · {resolved} resolved", {
-                    open: counts.open,
-                    resolved: counts.resolved,
-                  })
+                ? gt`${{ open: counts.open }} open · ${{ resolved: counts.resolved }} resolved`
                 : draft.activityError
-                  ? gt("Could not load comments")
-                  : gt("Loading comments…")}
-              {draft.comments.length
-                ? gt(" · {count} pending", { count: draft.comments.length })
-                : ""}
+                  ? gt`Could not load comments`
+                  : gt`Loading comments…`}
+              {draft.comments.length ? gt` · ${{ count: draft.comments.length }} pending` : ""}
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Close comments")}
+            accessibilityLabel={gt`Close comments`}
             onPress={onClose}
             hitSlop={6}
             className="size-9 items-center justify-center rounded-xl bg-subtle active:opacity-70"
@@ -192,8 +187,8 @@ export function PullRequestCommentsSheet({
             {draft.activityLoaded && !draft.activityError && !threads.length && !pending.length ? (
               <Text className="text-sm text-foreground-muted">
                 {selectedStatus === "resolved"
-                  ? gt("No resolved comments.")
-                  : gt("No unresolved comments.")}
+                  ? gt`No resolved comments.`
+                  : gt`No unresolved comments.`}
               </Text>
             ) : null}
           </ScrollView>

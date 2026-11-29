@@ -55,7 +55,7 @@ export function DiffDisplayControls({
           render={
             <PopoverTrigger
               render={<Button size="icon-sm" variant="ghost" />}
-              aria-label={gt("Diff options")}
+              aria-label={gt`Diff options`}
             />
           }
         >
@@ -65,10 +65,10 @@ export function DiffDisplayControls({
           <T>Diff options</T>
         </TooltipPopup>
       </Tooltip>
-      <PopoverPopup align="end" width="md" padding="none" aria-label={gt("Diff options")}>
+      <PopoverPopup align="end" width="md" padding="none" aria-label={gt`Diff options`}>
         <div className="px-3 py-2">
           <ToggleGroup
-            aria-label={gt("Diff layout")}
+            aria-label={gt`Diff layout`}
             variant="segmented"
             className="w-full *:flex-1"
             value={[settings.diffLayout]}
@@ -77,11 +77,11 @@ export function DiffDisplayControls({
               if (next === "stacked" || next === "split") updateSettings({ diffLayout: next });
             }}
           >
-            <Toggle aria-label={gt("Unified diff view")} value="stacked">
+            <Toggle aria-label={gt`Unified diff view`} value="stacked">
               <Rows3Icon className="size-3.5" />
               <T>Unified</T>
             </Toggle>
-            <Toggle aria-label={gt("Split diff view")} value="split">
+            <Toggle aria-label={gt`Split diff view`} value="split">
               <Columns2Icon className="size-3.5" />
               <T>Split</T>
             </Toggle>
@@ -90,12 +90,12 @@ export function DiffDisplayControls({
         <Separator />
         <div className="px-3 py-1.5">
           <DiffDisplayOptionRow
-            label={gt("Wrap lines")}
+            label={gt`Wrap lines`}
             checked={wordWrap ?? settings.wordWrap}
             onCheckedChange={onWrapChange ?? ((checked) => updateSettings({ wordWrap: checked }))}
           />
           <DiffDisplayOptionRow
-            label={gt("Hide whitespace changes")}
+            label={gt`Hide whitespace changes`}
             checked={whitespace ?? settings.diffIgnoreWhitespace}
             onCheckedChange={
               onWhitespaceChange ?? ((checked) => updateSettings({ diffIgnoreWhitespace: checked }))

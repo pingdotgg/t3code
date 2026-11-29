@@ -1,18 +1,28 @@
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { parseReviewDiffFromFiles } from "./reviewDiffMetadata.ts";
 
+const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
+
 /** Hide whitespace using the same diff arithmetic on web and native. */
 export function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
+    // Re-diffing a one-sided hunk can move changed lines onto repeated context.
+    if (hunk.additionLines === 0 || hunk.deletionLines === 0) {
+      return {
+        ...hunk,
+        splitLineStart: hunk.splitLineStart + splitDelta,
+        unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
+      };
+    }
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const filtered = parseReviewDiffFromFiles(
       { name: file.name, contents: oldContents },

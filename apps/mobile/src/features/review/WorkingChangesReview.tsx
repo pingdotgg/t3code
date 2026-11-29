@@ -1,3 +1,4 @@
+import { select, part } from "gt-react-native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -102,10 +103,10 @@ function useWorkingChanges(props: Props, scope: WorkingScope | undefined, genera
       kind: "working-tree",
       title:
         scope === "staged"
-          ? gt("Staged")
+          ? gt`Staged`
           : scope === "unstaged"
-            ? gt("Unstaged")
-            : gt("All changed files"),
+            ? gt`Unstaged`
+            : gt`All changed files`,
       subtitle: null,
       diff: source?.diff ?? null,
       ...(source ? { source: { ...source, kind: "working-tree" as const } } : {}),
@@ -474,8 +475,8 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
         },
         onFailure: () =>
           Alert.alert(
-            m(msg("Could not update changes")),
-            m(msg("The failed action was rolled back. Your other changes have been kept.")),
+            m(msg`Could not update changes`),
+            m(msg`The failed action was rolled back. Your other changes have been kept.`),
           ),
       });
     }
@@ -491,14 +492,12 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
     const paths = pathsFor("unstaged", path);
     if (!canRevert || pending || !paths.length) return;
     Alert.alert(
-      path ? gt("Revert {path}?", { path }) : gt("Revert all unstaged changes?"),
-      gt(
-        "Unstaged changes will be discarded and selected untracked files deleted. Staged changes are kept.",
-      ),
+      path ? gt`Revert ${{ path }}?` : gt`Revert all unstaged changes?`,
+      gt`Unstaged changes will be discarded and selected untracked files deleted. Staged changes are kept.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Revert", { $context: "verb, discards git changes" }),
+          text: gt({ context: "verb, discards git changes" })`Revert`,
           style: "destructive",
           onPress: () => {
             void (async () => {
@@ -530,7 +529,7 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
               unlock();
               refresh();
               if (result._tag === "Failure")
-                Alert.alert(gt("Could not revert changes"), gt("Refresh and try again."));
+                Alert.alert(gt`Could not revert changes`, gt`Refresh and try again.`);
             })();
           },
         },
@@ -540,18 +539,12 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
   const confirmPatchRevert = (path: string, patch: string, kind: "hunk" | "line" | "lines") => {
     if (!canRevert || busy.current) return;
     Alert.alert(
-      gt(
-        "{kind, select, hunk {Revert this hunk?} line {Revert the selected line?} other {Revert the selected lines?}}",
-        { kind },
-      ),
-      gt(
-        "{kind, select, hunk {Only this hunk in {path} will be discarded. Other edits and staged changes are kept.} line {Only the selected line in {path} will be discarded. Other edits and staged changes are kept.} other {Only the selected lines in {path} will be discarded. Other edits and staged changes are kept.}}",
-        { kind, path },
-      ),
+      gt`${select({ kind }, { hunk: "Revert this hunk?", line: "Revert the selected line?", other: "Revert the selected lines?" })}`,
+      gt`${select({ kind }, { hunk: part`Only this hunk in ${{ path }} will be discarded. Other edits and staged changes are kept.`, line: part`Only the selected line in ${{ path }} will be discarded. Other edits and staged changes are kept.`, other: part`Only the selected lines in ${{ path }} will be discarded. Other edits and staged changes are kept.` })}`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Revert", { $context: "verb, discards git changes" }),
+          text: gt({ context: "verb, discards git changes" })`Revert`,
           style: "destructive",
           onPress: () => {
             updateStaging("unstaged", [path], patch, true);
@@ -571,8 +564,8 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
     if (result._tag === "Success") setMessage(result.value);
     else
       Alert.alert(
-        gt("Could not generate a commit message"),
-        gt("Check your source-control writing model in Settings and try again."),
+        gt`Could not generate a commit message`,
+        gt`Check your source-control writing model in Settings and try again.`,
       );
   };
   const runCommit = async (action: "commit" | "amend" | "commit-push") => {
@@ -584,21 +577,19 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
     refresh();
     if (result._tag === "Failure")
       Alert.alert(
-        gt("Could not commit"),
-        gt("Check your staged changes and Git or source-control writer settings, then try again."),
+        gt`Could not commit`,
+        gt`Check your staged changes and Git or source-control writer settings, then try again.`,
       );
     else {
       setMessage("");
       Alert.alert(
         result.value.pushStatus === "failed"
-          ? gt("Committed, but push failed")
+          ? gt`Committed, but push failed`
           : result.value.pushStatus === "pushed"
-            ? gt("Committed and pushed")
-            : gt("Committed"),
+            ? gt`Committed and pushed`
+            : gt`Committed`,
         result.value.pushStatus === "failed"
-          ? gt(
-              "Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.",
-            )
+          ? gt`Your commit is saved locally. Check the remote connection and retry pushing from the Git menu.`
           : result.value.commitSha.slice(0, 7),
       );
     }
@@ -795,12 +786,12 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
             <View className="gap-2 px-3 py-2">
               <View className="min-h-11 flex-row items-center rounded-xl border border-border-subtle bg-card">
                 <TextInput
-                  accessibilityLabel={gt("Commit message")}
+                  accessibilityLabel={gt`Commit message`}
                   value={message}
                   onChangeText={setMessage}
                   editable={!pending}
                   multiline
-                  placeholder={gt("Message (blank generates one)")}
+                  placeholder={gt`Message (blank generates one)`}
                   textAlignVertical="top"
                   className="min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 py-2 text-sm"
                   style={{ maxHeight: 144 }}
@@ -808,7 +799,7 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
                 {tree.staged.length ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Generate commit message")}
+                    accessibilityLabel={gt`Generate commit message`}
                     accessibilityState={{ disabled: !canGenerate || pending }}
                     disabled={!canGenerate || pending}
                     onPress={() => void generatePreview()}
@@ -821,7 +812,7 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
               <View className="min-h-11 flex-row overflow-hidden rounded-xl bg-primary">
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Commit", { $context: "verb, git action" })}
+                  accessibilityLabel={gt({ context: "verb, git action" })`Commit`}
                   accessibilityState={{
                     disabled: !canCommit || pending || !tree.staged.length,
                   }}
@@ -835,29 +826,27 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
                     tintColorClassName="accent-primary-foreground"
                   />
                   <Text className="font-t3-medium text-primary-foreground">
-                    {generating
-                      ? gt("Generating…")
-                      : gt("Commit", { $context: "verb, git action" })}
+                    {generating ? gt`Generating…` : gt({ context: "verb, git action" })`Commit`}
                   </Text>
                 </Pressable>
                 <Menu
-                  title={gt("Commit options")}
+                  title={gt`Commit options`}
                   actions={[
                     {
                       id: "commit",
-                      title: gt("Commit", { $context: "verb, git action" }),
+                      title: gt({ context: "verb, git action" })`Commit`,
                       attributes: { disabled: !canCommit || pending || !tree.staged.length },
                     },
                     {
                       id: "amend",
-                      title: gt("Commit (Amend)"),
+                      title: gt`Commit (Amend)`,
                       attributes: {
                         disabled: !canCommit || pending || (!tree.staged.length && !message.trim()),
                       },
                     },
                     {
                       id: "commit-push",
-                      title: gt("Commit & Push"),
+                      title: gt`Commit & Push`,
                       attributes: { disabled: !canCommit || pending || !tree.staged.length },
                     },
                   ]}
@@ -872,7 +861,7 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
                 >
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Commit options")}
+                    accessibilityLabel={gt`Commit options`}
                     className="size-11 items-center justify-center border-l border-primary-foreground/30"
                   >
                     <SymbolView
@@ -916,10 +905,10 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
           >
             <Text className="px-4 py-3 text-xs text-foreground-muted">
               {loadingChanges
-                ? gt("Loading changes…")
+                ? gt`Loading changes…`
                 : error
-                  ? gt("Changes are unavailable.")
-                  : gt("No uncommitted changes.")}
+                  ? gt`Changes are unavailable.`
+                  : gt`No uncommitted changes.`}
             </Text>
           </ScrollView>
         )}
@@ -1087,14 +1076,14 @@ function WorkingChangesReader(props: Props & { readonly memoryKey: string }) {
         ) : (
           <Text className="px-4 py-3 text-xs text-foreground-muted">
             {loadingChanges
-              ? gt("Loading changes…")
+              ? gt`Loading changes…`
               : files.length
-                ? gt("The native diff viewer is unavailable.")
+                ? gt`The native diff viewer is unavailable.`
                 : props.openedFile.path
-                  ? gt("No changes remaining in this file.")
+                  ? gt`No changes remaining in this file.`
                   : scope === "staged"
-                    ? gt("No staged changes.")
-                    : gt("No unstaged changes.")}
+                    ? gt`No staged changes.`
+                    : gt`No unstaged changes.`}
           </Text>
         )}
       </View>

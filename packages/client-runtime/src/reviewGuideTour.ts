@@ -97,7 +97,7 @@ export function reviewGuideStopProgress(
 
 export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
   const count = stopFilePaths(stop).length;
-  if (count === 0) return resolve(msg("Context, no code"));
+  if (count === 0) return resolve(msg`Context, no code`);
   return resolve(
     msg`${plural(
       { count },

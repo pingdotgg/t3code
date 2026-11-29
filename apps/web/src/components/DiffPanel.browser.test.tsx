@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
 vi.mock("~/state/server", () => ({
   serverEnvironment: { configValueAtom: () => state.config },
 }));
+const noReviewWrite = Atom.make(false);
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffPreview: ({ input }: { input: { baseRef?: string } }) =>
@@ -65,6 +66,11 @@ vi.mock("~/state/review", () => ({
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
+    commit: { permissionAtom: () => noReviewWrite },
+    revert: { permissionAtom: () => noReviewWrite },
+    generateCommitMessage: { permissionAtom: () => noReviewWrite },
+    setStaged: { permissionAtom: () => noReviewWrite },
+    markDiffPreviewUserRefresh: () => {},
   },
 }));
 vi.mock("~/state/vcs", () => ({
@@ -95,6 +101,7 @@ vi.mock("~/hooks/useSettings", () => ({
   updateClientSettings: async () => {},
 }));
 vi.mock("~/hooks/useTheme", () => ({
+  useTheme: () => ({ resolvedTheme: "dark" }),
   useRenderedAppearance: () => "dark",
   getRenderedAppearance: () => "dark",
   subscribeRenderedAppearance: () => () => {},
@@ -167,7 +174,6 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     };
   },
 }));
-vi.mock("./diffs/WorkingChangesReview", () => ({ WorkingChangesReview: () => null }));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 

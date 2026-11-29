@@ -559,7 +559,7 @@ function providerDetail(
  * Whether a write may have changed the change request: a host can apply part of a write it then
  * rejects, while a refusal before any host call carries no provider error.
  */
-function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+function mayHaveWritten(exit: Exit.Exit<unknown, PullRequestError>): boolean {
   if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
   return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
     isPullRequestProviderError(error.cause),
@@ -4863,7 +4863,7 @@ export const make = Effect.gen(function* () {
     (input) =>
       Effect.gen(function* () {
         const { project, ref } = yield* resolveCanonicalRef(input);
-        yield* invalidateRefCache(ref).pipe(
+        return yield* invalidateRefCache(ref).pipe(
           Effect.andThen(method(input)),
           Effect.onExit((exit) =>
             mayHaveWritten(exit)
@@ -4875,8 +4875,6 @@ export const make = Effect.gen(function* () {
               : invalidateRefCache(ref),
           ),
         );
-        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
-        return result;
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,

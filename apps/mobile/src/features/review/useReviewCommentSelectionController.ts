@@ -74,10 +74,12 @@ export function useReviewCommentSelectionController(input: {
   const selectionAction =
     activeCommentTarget !== null
       ? {
-          title: gt`Comment on ${{ range: reviewCommentRangeText(
+          title: gt`Comment on ${{
+            range: reviewCommentRangeText(
               formatReviewSelectedRangeLabel(activeCommentTarget),
               messages,
-            ) }}`,
+            ),
+          }}`,
           onOpenComment: openReviewCommentSheet,
         }
       : pendingRange

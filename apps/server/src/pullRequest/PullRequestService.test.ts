@@ -219,6 +219,10 @@ function makeService(input: {
     Layer.build(
       Layer.mergeAll(
         NodeCrypto.layer,
+        NodeServices.layer,
+        ServerConfig.layerTest("/tmp/t3-pr-tests", { prefix: "t3-pr-attachments-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
         Layer.mock(ServerSettingsService.ServerSettingsService)({
           getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
         }),

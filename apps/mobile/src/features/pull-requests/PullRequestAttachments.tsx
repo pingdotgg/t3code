@@ -132,8 +132,8 @@ export function PullRequestAttachments({
       .catch(async (error: unknown) => {
         if (!session.cancelled)
           Alert.alert(
-            gt("Could not attach the file"),
-            error instanceof Error ? error.message : gt("Try uploading again."),
+            gt`Could not attach the file`,
+            error instanceof Error ? error.message : gt`Try uploading again.`,
           );
       })
       .finally(async () => {
@@ -151,7 +151,7 @@ export function PullRequestAttachments({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={busy ? gt("Uploading attachment") : gt("Attach files")}
+      accessibilityLabel={busy ? gt`Uploading attachment` : gt`Attach files`}
       disabled={disabled || busy}
       className="min-h-11 min-w-11 items-center justify-center"
       onPress={() => void upload()}

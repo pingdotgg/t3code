@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { ReviewDraft } from "./pullRequestReviewDrafts";
+import type { ReviewDraft } from "@t3tools/client-runtime/pull-request-review-drafts";
 
 const mocks = vi.hoisted(() => ({
   draft: null as ReviewDraft | null,

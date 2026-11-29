@@ -25,7 +25,7 @@ export function GuideChapterPanel({ children }: { children: ReactNode }) {
       <RightPanelResizeHandle
         handlers={width.handlers}
         edge="right"
-        label={gt("Resize chapter panel")}
+        label={gt`Resize chapter panel`}
       />
     </aside>
   );

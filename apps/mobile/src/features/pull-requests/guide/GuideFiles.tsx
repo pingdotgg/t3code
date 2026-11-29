@@ -92,12 +92,8 @@ export function GuideFiles({
                   accessibilityRole="button"
                   accessibilityLabel={
                     file
-                      ? gt("View diff for {path}, {additions} additions, {deletions} deletions", {
-                          path,
-                          additions: file.additions,
-                          deletions: file.deletions,
-                        })
-                      : gt("View diff for {path}", { path })
+                      ? gt`View diff for ${{ path }}, ${{ additions: file.additions }} additions, ${{ deletions: file.deletions }} deletions`
+                      : gt`View diff for ${{ path }}`
                   }
                   onPress={() => onOpenFile(path)}
                   className="flex-row items-center gap-2 px-3 active:opacity-60"
@@ -148,7 +144,7 @@ export function GuideFiles({
             key={path}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: isViewed(path), disabled: !onToggleViewed }}
-            accessibilityLabel={gt("Viewed {path}", { path })}
+            accessibilityLabel={gt`Viewed ${{ path }}`}
             disabled={!onToggleViewed}
             onPress={() => onToggleViewed?.(path)}
             className="w-11 items-center justify-center"

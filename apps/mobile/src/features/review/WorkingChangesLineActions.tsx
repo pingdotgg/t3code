@@ -1,3 +1,4 @@
+import { plural, part } from "gt-react-native";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -20,8 +21,8 @@ type Props = {
 export function WorkingChangesLineActions(props: Props) {
   const gt = useGT();
   const stageLabel = props.staged
-    ? gt("{count, plural, =1 {Unstage line} other {Unstage lines}}", { count: props.lineCount })
-    : gt("{count, plural, =1 {Stage line} other {Stage lines}}", { count: props.lineCount });
+    ? gt`${plural({ count: props.lineCount }, { "=1": "Unstage line", other: "Unstage lines" })}`
+    : gt`${plural({ count: props.lineCount }, { "=1": "Stage line", other: "Stage lines" })}`;
   const actions = [
     {
       id: "stage",
@@ -33,9 +34,7 @@ export function WorkingChangesLineActions(props: Props) {
       ? [
           {
             id: "revert",
-            title: gt("{count, plural, =1 {Revert line} other {Revert lines}}", {
-              count: props.lineCount,
-            }),
+            title: gt`${plural({ count: props.lineCount }, { "=1": "Revert line", other: "Revert lines" })}`,
             image: "arrow.uturn.backward",
             attributes: { disabled: !props.canRevert, destructive: true },
           },
@@ -46,14 +45,11 @@ export function WorkingChangesLineActions(props: Props) {
     <View className="gap-1 border-t border-border-subtle bg-card px-3 pb-2 pt-1">
       <View className="flex-row items-center">
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-          {gt("{count, plural, =1 {Line {range} selected} other {Lines {range} selected}}", {
-            count: props.lineCount,
-            range: props.rangeLabel,
-          })}
+          {gt`${plural({ count: props.lineCount }, { "=1": part`Line ${{ range: props.rangeLabel }} selected`, other: part`Lines ${{ range: props.rangeLabel }} selected` })}`}
         </Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Clear line selection")}
+          accessibilityLabel={gt`Clear line selection`}
           onPress={props.onClear}
           className="size-11 items-center justify-center"
         >
@@ -63,7 +59,7 @@ export function WorkingChangesLineActions(props: Props) {
       <View className="flex-row items-center gap-2">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Comment on selected lines")}
+          accessibilityLabel={gt`Comment on selected lines`}
           accessibilityState={{ disabled: !props.onComment }}
           disabled={!props.onComment}
           onPress={props.onComment}
@@ -81,7 +77,7 @@ export function WorkingChangesLineActions(props: Props) {
           </Text>
         </Pressable>
         <Menu
-          title={gt("Selected line actions")}
+          title={gt`Selected line actions`}
           actions={actions}
           onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "stage" && props.canStage) props.onStage();
@@ -90,7 +86,7 @@ export function WorkingChangesLineActions(props: Props) {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Selected line actions")}
+            accessibilityLabel={gt`Selected line actions`}
             className="min-h-11 flex-row items-center justify-center gap-2 rounded-lg border border-border-subtle px-3"
           >
             <Text className="text-sm font-t3-medium">

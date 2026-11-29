@@ -131,7 +131,7 @@ function createDiffFileContentsLoader(
     }
     if (!reproducesPatch(fileDiff, contents.oldContents, contents.newContents)) {
       throw new Error(
-        m(msg("This file changed since the diff was loaded. Refresh the diff to expand it.")),
+        m(msg`This file changed since the diff was loaded. Refresh the diff to expand it.`),
       );
     }
     return {

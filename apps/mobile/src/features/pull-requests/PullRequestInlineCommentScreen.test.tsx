@@ -1,6 +1,9 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { PendingReviewComment, ReviewDraft } from "./pullRequestReviewDrafts";
+import type {
+  PendingReviewComment,
+  ReviewDraft,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({

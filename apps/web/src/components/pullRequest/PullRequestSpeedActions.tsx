@@ -137,10 +137,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       <SpeedModeGroup
         busy={busy}
         pending={actionPending || closing}
-        label={gt(
-          "Quick actions for {term, select, mr {merge request} cr {change request} other {pull request}} #{number}",
-          { term: changeRequestTermKind(terminology), number: entry.number },
-        )}
+        label={gt`Quick actions for ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`}
       >
         {actions.map((action) => {
           const label = resolve(ACTIONS[action].label);
@@ -155,7 +152,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
                     disabled={
                       !canWrite || busy || (action === "merge" && entry.stack !== undefined)
                     }
-                    aria-label={resolve(ACTIONS[action].numbered, { number: entry.number })}
+                    aria-label={resolve(ACTIONS[action].numbered({ number: entry.number }))}
                     onClick={() => (action === "merge" ? setMergeOpen(true) : void perform(action))}
                     onPointerDown={(event) => {
                       if (action !== "close" || !event.isPrimary || event.button !== 0) return;
@@ -170,10 +167,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
               </TooltipTrigger>
               <TooltipPopup>
                 {action === "merge" && entry.stack
-                  ? gt(
-                      "Open this {term, select, mr {merge request} cr {change request} other {pull request}} to merge its stack",
-                      { term: changeRequestTermKind(terminology) },
-                    )
+                  ? gt`Open this ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`
                   : action === "close" && onCloseSweepStart
                     ? gt`Close immediately, or drag across rows to close several`
                     : action === "merge"
@@ -189,10 +183,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {gt(
-                  "Merge {term, select, mr {merge request} cr {change request} other {pull request}}?",
-                  { term: changeRequestTermKind(terminology) },
-                )}
+                {gt`Merge ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {mergeDetail.error ??

@@ -7,7 +7,7 @@ import * as Clipboard from "expo-clipboard";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { PendingReviewComment } from "./pullRequestReviewDrafts";
+import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import {
   readReviewDraft,
@@ -43,10 +43,8 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
     if (comment.hostedComment) {
       if (!(await store.flush())) {
         Alert.alert(
-          m(msg("Could not copy the pending comment link")),
-          m(
-            msg("This device could not save the hosted identity. Retry to save it before copying."),
-          ),
+          m(msg`Could not copy the pending comment link`),
+          m(msg`This device could not save the hosted identity. Retry to save it before copying.`),
         );
         return;
       }
@@ -65,9 +63,7 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
       }));
       if (!(await store.flush()))
         throw new Error(
-          m(
-            msg("This device could not save the hosted identity. Retry to save it before copying."),
-          ),
+          m(msg`This device could not save the hosted identity. Retry to save it before copying.`),
         );
       await Clipboard.setStringAsync(result.value.url);
       detail.refresh();
@@ -75,8 +71,8 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
     })()
       .catch(async (cause: unknown) => {
         Alert.alert(
-          m(msg("Could not copy the pending comment link")),
-          cause instanceof Error ? cause.message : m(msg("Your draft has been kept. Try again.")),
+          m(msg`Could not copy the pending comment link`),
+          cause instanceof Error ? cause.message : m(msg`Your draft has been kept. Try again.`),
         );
       })
       .finally(async () => {
@@ -93,7 +89,7 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
         isReviewDraftCommentRetired(scope, comment.hostedComment.commentId);
       if (comment.hostedComment && !alreadyRemoved) {
         if (!canDiscard)
-          throw new Error(m(msg("This connection cannot discard saved review comments.")));
+          throw new Error(m(msg`This connection cannot discard saved review comments.`));
         const result = await remove({
           ...target,
           input: { ...target.input, ...comment.hostedComment },
@@ -108,9 +104,7 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
       if (!(await store.flush()))
         throw new Error(
           m(
-            msg(
-              "The comment was removed from the host, but this device could not save the draft. Retry to finish discarding it.",
-            ),
+            msg`The comment was removed from the host, but this device could not save the draft. Retry to finish discarding it.`,
           ),
         );
       detail.refresh();
@@ -119,8 +113,8 @@ export function usePendingReviewCommentActions(params: PullRequestParams) {
     })()
       .catch(async (cause: unknown) => {
         Alert.alert(
-          m(msg("Could not discard the pending comment")),
-          cause instanceof Error ? cause.message : m(msg("Your draft has been kept. Try again.")),
+          m(msg`Could not discard the pending comment`),
+          cause instanceof Error ? cause.message : m(msg`Your draft has been kept. Try again.`),
         );
         return false;
       })

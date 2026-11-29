@@ -16,7 +16,7 @@ import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { PullRequestSheetContent } from "./PullRequestSheetContent";
 import { setReviewDraftBusy, usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
-import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
@@ -164,9 +164,12 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
       .catch(async (cause: unknown) => {
         Alert.alert(
           gt`Could not save the review comment`,
-          gt`${{ error: cause instanceof Error
+          gt`${{
+            error:
+              cause instanceof Error
                 ? (errorDisplayMessage(cause, m) ?? cause.message)
-                : gt("Saving failed.") }}
+                : gt`Saving failed.`,
+          }}
 Your draft is kept in T3. Try saving again.`,
         );
       })

@@ -63,7 +63,7 @@ export function ReviewChapterHeader({
           <Button
             size="icon-xs"
             variant="outline"
-            aria-label={gt("Previous chapter")}
+            aria-label={gt`Previous chapter`}
             disabled={index === 0}
             onClick={() => onStep(-1)}
           >
@@ -72,7 +72,7 @@ export function ReviewChapterHeader({
           <Button
             size="icon-xs"
             variant="outline"
-            aria-label={gt("Next chapter")}
+            aria-label={gt`Next chapter`}
             disabled={index === count - 1}
             onClick={() => onStep(1)}
           >
@@ -114,7 +114,7 @@ export function ReviewChapterProgress({
       {onSetReviewed ? (
         <Checkbox
           id={id}
-          aria-label={gt("Mark chapter reviewed")}
+          aria-label={gt`Mark chapter reviewed`}
           disabled={disabled}
           checked={fileCount > 0 && reviewedCount === fileCount}
           onCheckedChange={(checked) => onSetReviewed(checked === true)}

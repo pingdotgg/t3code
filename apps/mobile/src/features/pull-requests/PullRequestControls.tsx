@@ -1,3 +1,4 @@
+import { select } from "gt-react-native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
@@ -24,7 +25,7 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
-import type { PullRequestAgentTask } from "./pullRequestAgentTasks";
+import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
 
 export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
   return (
@@ -225,7 +226,7 @@ function PullRequestVerticalHeaderToolbar(props: PullRequestHeaderToolbarProps) 
   );
   const threadLabel = agent.threads.length
     ? gt`Continue thread`
-    : gt("Work on {term, select, mr {MR} cr {change request} other {PR}}", { term });
+    : gt`Work on ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`;
   const submitLabel = draft.comments.length
     ? gt`Submit review · ${{ count: draft.comments.length }}`
     : gt`Submit review`;

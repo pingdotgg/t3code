@@ -1,8 +1,5 @@
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
-import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { msg, T, useGT, useMessages } from "gt-react";
 
 import { getDiffLineStat } from "~/lib/diffRendering";
 
@@ -32,7 +29,7 @@ const ATTENTION_LABELS = {
   product: msg`A product call`,
   risk: msg`A risk to judge`,
   accessibility: msg`An accessibility call`,
-} as const satisfies Record<PullRequestReviewGuideAttention["kind"], string>;
+} as const satisfies Record<PullRequestReviewGuideAttention["kind"], string | Msg>;
 
 /** The Guide table of contents uses the same chapter navigation as grouped Code review. */
 export function GuideRail({
@@ -138,10 +135,7 @@ export function GuideRail({
               {onSetViewed && paths.length > 0 ? (
                 index !== position ? (
                   <span>
-                    {gt(
-                      "{total, plural, one {{reviewed} of {total} files reviewed} other {{reviewed} of {total} files reviewed}}",
-                      { reviewed: progress.reviewedCount, total: paths.length },
-                    )}
+                    {gt`${plural({ total: paths.length }, { one: part`${{ reviewed: progress.reviewedCount }} of ${{ total: paths.length }} files reviewed`, other: part`${{ reviewed: progress.reviewedCount }} of ${{ total: paths.length }} files reviewed` })}`}
                   </span>
                 ) : null
               ) : (

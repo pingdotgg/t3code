@@ -34,7 +34,7 @@ export function DiffFileRename({
             className="block min-w-0 max-w-full overflow-x-auto whitespace-nowrap text-left text-xs [scrollbar-width:thin]"
           />
         }
-        aria-label={gt("Renamed from {previous} to {path}", { previous, path })}
+        aria-label={gt`Renamed from ${{ previous }} to ${{ path }}`}
       >
         {keyedRenameSegments(previous, path).map((part) => (
           <span

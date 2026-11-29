@@ -68,9 +68,7 @@ export function WorkingChangesTree({
       {scope === "unstaged" ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            path ? gt("Revert {path}", { path }) : gt("Revert all unstaged changes")
-          }
+          accessibilityLabel={path ? gt`Revert ${{ path }}` : gt`Revert all unstaged changes`}
           accessibilityState={{ disabled: revertDisabled || unstaged.length === 0 }}
           disabled={revertDisabled || unstaged.length === 0}
           onPress={() => onRevert(path)}
@@ -88,11 +86,11 @@ export function WorkingChangesTree({
         accessibilityLabel={
           scope === "staged"
             ? path === null
-              ? gt("Unstage all files")
-              : gt("Unstage {path}", { path })
+              ? gt`Unstage all files`
+              : gt`Unstage ${{ path }}`
             : path === null
-              ? gt("Stage all files")
-              : gt("Stage {path}", { path })
+              ? gt`Stage all files`
+              : gt`Stage ${{ path }}`
         }
         accessibilityState={{
           disabled: disabled || (scope === "staged" ? staged : unstaged).length === 0,
@@ -128,7 +126,7 @@ export function WorkingChangesTree({
               <View className="min-h-[42px] flex-row items-center border-b border-border-subtle pl-3">
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={row.scope === "staged" ? gt("Staged") : gt("Unstaged")}
+                  accessibilityLabel={row.scope === "staged" ? gt`Staged` : gt`Unstaged`}
                   accessibilityState={{ expanded: open[row.scope] }}
                   className="min-h-[42px] min-w-0 flex-1 flex-row items-center gap-2"
                   onPress={() =>
@@ -141,7 +139,7 @@ export function WorkingChangesTree({
                     tintColorClassName="accent-icon-muted"
                   />
                   <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-t3-semibold">
-                    {row.scope === "staged" ? gt("Staged") : gt("Unstaged")}
+                    {row.scope === "staged" ? gt`Staged` : gt`Unstaged`}
                   </Text>
                 </Pressable>
                 <Text className="rounded-md bg-secondary px-1.5 text-xs text-foreground-muted">
@@ -151,8 +149,8 @@ export function WorkingChangesTree({
                   accessibilityRole="button"
                   accessibilityLabel={
                     row.scope === "staged"
-                      ? gt("View all staged changes")
-                      : gt("View all unstaged changes")
+                      ? gt`View all staged changes`
+                      : gt`View all unstaged changes`
                   }
                   disabled={(row.scope === "staged" ? staged : unstaged).length === 0}
                   onPress={() => onOpenScope(row.scope)}
@@ -171,8 +169,8 @@ export function WorkingChangesTree({
                 accessibilityRole="button"
                 accessibilityLabel={
                   row.scope === "staged"
-                    ? gt("staged: {path}", { path: row.path })
-                    : gt("unstaged: {path}", { path: row.path })
+                    ? gt`staged: ${{ path: row.path }}`
+                    : gt`unstaged: ${{ path: row.path }}`
                 }
                 accessibilityState={
                   folder

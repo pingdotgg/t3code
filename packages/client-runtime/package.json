@@ -728,13 +728,17 @@
       "types": "./src/pullRequestChecks.ts",
       "default": "./src/pullRequestChecks.ts"
     },
+    "./pull-request-editing": {
+      "types": "./src/reviewEditing.ts",
+      "default": "./src/reviewEditing.ts"
+    },
     "./pull-request-reactions": {
-      "types": "./src/pullRequestReactions.ts",
-      "default": "./src/pullRequestReactions.ts"
+      "types": "./src/reviewReactions.ts",
+      "default": "./src/reviewReactions.ts"
     },
     "./pull-request-activity-filter": {
-      "types": "./src/pullRequestActivityFilter.ts",
-      "default": "./src/pullRequestActivityFilter.ts"
+      "types": "./src/reviewActivity.ts",
+      "default": "./src/reviewActivity.ts"
     },
     "./pull-request-reply": {
       "types": "./src/pullRequestReply.ts",

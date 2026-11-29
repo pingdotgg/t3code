@@ -319,10 +319,8 @@ export function PullRequestDetailGhost({
                     value={seed.headBranch}
                     target={{
                       target: "branch name",
-                      unavailableMessage: msg(
-                        "Clipboard API is unavailable while copying branch name.",
-                      ),
-                      failureMessage: msg("Failed to copy branch name to the clipboard."),
+                      unavailableMessage: msg`Clipboard API is unavailable while copying branch name.`,
+                      failureMessage: msg`Failed to copy branch name to the clipboard.`,
                     }}
                     copyLabel={gt`Copy ${select(
                       { term: changeRequestTermKind(terminology) },

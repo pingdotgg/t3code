@@ -63,10 +63,10 @@ export function PullRequestTitleEditor({
       setTitleScope({ pullRequestKey, text: title });
       toastManager.add({
         type: "error",
-        title: m(msg("The title could not be saved")),
+        title: m(msg`The title could not be saved`),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The host refused the new title.")),
+          m(msg`The host refused the new title.`),
         ),
       });
     }

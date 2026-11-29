@@ -51,7 +51,7 @@ const VERDICTS: ReadonlyArray<{
   {
     value: "comment",
     label: msg({ context: "review verdict" })`Comment`,
-    sent: () => m(msg("Review submitted")),
+    sent: () => m(msg`Review submitted`),
     icon: <MessageSquareIcon className="size-3" />,
   },
   {
@@ -72,8 +72,8 @@ const VERDICTS: ReadonlyArray<{
   },
   {
     value: "request-changes",
-    label: msg("Request changes"),
-    sent: () => m(msg("Changes requested")),
+    label: msg`Request changes`,
+    sent: () => m(msg`Changes requested`),
     icon: <XCircleIcon className="size-3" />,
   },
 ];
@@ -201,10 +201,10 @@ export function PullRequestReviewForm({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The review could not be submitted")),
+        title: m(msg`The review could not be submitted`),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The host refused the review. Your draft is still here to try again.")),
+          m(msg`The host refused the review. Your draft is still here to try again.`),
         ),
       });
       onRefused();

@@ -108,7 +108,7 @@ import {
   clearSubmittedReview,
   pullRequestReviewKey,
   type ReviewDraft,
-} from "./pullRequestReviewDrafts";
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { setReviewDraftBusy, usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 
 function setup() {

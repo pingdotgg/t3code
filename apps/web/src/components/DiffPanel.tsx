@@ -957,10 +957,10 @@ export default function DiffPanel({
   // such as a mutation's refetch while hidden, already counts as that revalidation.
   useLiveRefresh(
     branchDiffPreview.data !== null && !branchDiffPreview.isPending
-      ? () => {
+      ? (now) => {
           // A read that began after this render, as a thread switch's, is that revalidation.
           if (branchDiffPreviewIsPending()) return false;
-          if (Date.now() - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS) {
+          if (now - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS) {
             return false;
           }
           refreshBranchDiffPreview();
@@ -1906,12 +1906,13 @@ export default function DiffPanel({
             {fileAccess.error ?? gt`This connection cannot read local diffs.`}
           </div>
         )
-      ) : selectedRunId === null && selectedGitScope === "unstaged" && activeCwd ? (
+      ) : selectedRunId === null && selectedGitScope === "unstaged" && gitCwd ? (
         <WorkingChangesReview
-          key={`${activeThread.environmentId}:${panelThreadRef?.threadId ?? composerDraftTarget}:${activeCwd}`}
+          key={`${activeThread.environmentId}:${panelThreadRef?.threadId ?? composerDraftTarget}:${gitCwd}`}
           navigationKey={`${activeThread.environmentId}:${panelThreadRef?.threadId ?? composerDraftTarget}`}
           environmentId={activeThread.environmentId}
-          cwd={activeCwd}
+          cwd={gitCwd}
+          visible={visible}
           composerDraftTarget={composerDraftTarget}
           wordWrap={wordWrap}
           split={diffLayout === "split"}
@@ -1919,7 +1920,7 @@ export default function DiffPanel({
           projectName={activeProject?.title ?? gt`Workspace`}
           onOpenFile={openDiffFile}
           fileTreeOpen={fileTreeOpen}
-          revision={`${workspaceMutationId ?? ""}:${workingRefresh}`}
+          revision={`${workspaceMutationId ?? ""}:${statusRevision ?? ""}:${workingRefresh}`}
           onChanged={refreshBranchDiffPreview}
         />
       ) : (

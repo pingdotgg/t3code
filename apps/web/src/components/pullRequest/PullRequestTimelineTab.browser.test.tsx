@@ -5,7 +5,6 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 const linkState = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
@@ -90,7 +89,7 @@ it.each([false, true])("virtualizes a huge timeline with embedded=%s", async (em
           scroller.current = node;
         }}
         detail={detail}
-        environmentId={EnvironmentId.make("environment")}
+        environmentId={EnvironmentId.make(`timeline-embedded-${embedded}`)}
         reference={detail}
         order="oldest"
         onOpenCommit={() => {}}

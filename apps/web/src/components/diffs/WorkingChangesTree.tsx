@@ -132,9 +132,9 @@ export function WorkingChangesTree({
             aria-label={
               path
                 ? multiple
-                  ? gt("Revert selected files")
-                  : gt("Revert {path}", { path })
-                : gt("Revert all unstaged changes")
+                  ? gt`Revert selected files`
+                  : gt`Revert ${{ path }}`
+                : gt`Revert all unstaged changes`
             }
             onClick={() => onRevert(row ? targets() : null)}
           >
@@ -148,15 +148,15 @@ export function WorkingChangesTree({
           aria-label={
             scope === "staged"
               ? multiple
-                ? gt("Unstage selected files")
+                ? gt`Unstage selected files`
                 : path === null
-                  ? gt("Unstage all files")
-                  : gt("Unstage {path}", { path })
+                  ? gt`Unstage all files`
+                  : gt`Unstage ${{ path }}`
               : multiple
-                ? gt("Stage selected files")
+                ? gt`Stage selected files`
                 : path === null
-                  ? gt("Stage all files")
-                  : gt("Stage {path}", { path })
+                  ? gt`Stage all files`
+                  : gt`Stage ${{ path }}`
           }
           onClick={() => onStage(scope, row ? targets() : null)}
         >
@@ -168,7 +168,7 @@ export function WorkingChangesTree({
   return (
     <div
       role="tree"
-      aria-label={gt("Git files")}
+      aria-label={gt`Git files`}
       aria-multiselectable="true"
       className="flex min-h-0 flex-1 flex-col"
     >
@@ -197,8 +197,8 @@ export function WorkingChangesTree({
                     icon={open[row.scope] ? ChevronDown : ChevronRight}
                   />
                   {row.scope === "staged"
-                    ? gt("Staged", { $context: "Git changes ready to commit" })
-                    : gt("Unstaged", { $context: "Git changes not staged for commit" })}
+                    ? gt({ context: "Git changes ready to commit" })`Staged`
+                    : gt({ context: "Git changes not staged for commit" })`Unstaged`}
                 </button>
                 <Badge variant="info" size="sm">
                   {sections[row.scope].length}
@@ -208,8 +208,8 @@ export function WorkingChangesTree({
                   variant="ghost"
                   aria-label={
                     row.scope === "staged"
-                      ? gt("View all staged changes")
-                      : gt("View all unstaged changes")
+                      ? gt`View all staged changes`
+                      : gt`View all unstaged changes`
                   }
                   disabled={sections[row.scope].length === 0}
                   onClick={() => onViewAll(row.scope)}
@@ -256,8 +256,8 @@ export function WorkingChangesTree({
                   type="button"
                   aria-label={
                     collapsed.has(`${row.scope}:${row.path}`)
-                      ? gt("Expand {path}", { path: row.path })
-                      : gt("Collapse {path}", { path: row.path })
+                      ? gt`Expand ${{ path: row.path }}`
+                      : gt`Collapse ${{ path: row.path }}`
                   }
                   className="flex size-4 shrink-0 items-center justify-center text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => toggleFolder(row)}
@@ -273,8 +273,8 @@ export function WorkingChangesTree({
                 className={`flex min-w-0 flex-1 items-center gap-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${row.scope === "unstaged" ? "group-hover:pr-11 group-focus-within:pr-11" : "group-hover:pr-6 group-focus-within:pr-6"}`}
                 aria-label={
                   row.scope === "staged"
-                    ? gt("staged: {path}", { path: row.path })
-                    : gt("unstaged: {path}", { path: row.path })
+                    ? gt`staged: ${{ path: row.path }}`
+                    : gt`unstaged: ${{ path: row.path }}`
                 }
                 aria-current={!folder && current ? "true" : undefined}
                 onMouseDown={(event) => {
@@ -314,7 +314,7 @@ export function WorkingChangesTree({
               <span
                 className={`w-3 shrink-0 text-center ${statusClass} ${folder ? "opacity-50" : ""}`}
                 style={{ colorScheme: resolvedTheme }}
-                aria-label={folder ? gt("Contains changes") : row.file.status}
+                aria-label={folder ? gt`Contains changes` : row.file.status}
               >
                 {folder
                   ? "•"
@@ -347,7 +347,7 @@ export function WorkingChangesTree({
                 }}
               >
                 <MorphIcon icon={contextMenu.row.scope === "staged" ? Minus : Plus} />
-                {contextMenu.row.scope === "staged" ? gt("Unstage changes") : gt("Stage changes")}
+                {contextMenu.row.scope === "staged" ? gt`Unstage changes` : gt`Stage changes`}
               </MenuItem>
               {contextMenu.row.scope === "unstaged" ? (
                 <MenuItem

@@ -1,3 +1,4 @@
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
@@ -16,6 +17,9 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   COMPOSER_CONTEXT_MAX_RECORDS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  type PullRequestContextMetadata,
+  type ReviewCommentContextRecord,
   ComposerContextId,
   type ComposerContextRecord,
   OrchestrationMessageContext,
@@ -59,7 +63,7 @@ export function composerContextSendBlockReason(
     );
   }
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"
-    ? m(msg("This draft has too much context to send. Remove some context items and try again."))
+    ? m(msg`This draft has too much context to send. Remove some context items and try again.`)
     : null;
 }
 

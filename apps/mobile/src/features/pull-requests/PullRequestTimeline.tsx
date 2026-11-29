@@ -17,7 +17,7 @@ import {
   type PullRequestComment,
 } from "@t3tools/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
-import { msg, T, useMessages, Var } from "gt-react-native";
+import { msg, T, useMessages, type Msg, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -71,11 +71,11 @@ function TimelineEvent(props: {
 
 const VERDICT_PRESENTATION: Record<
   PullRequestReviewVerdict,
-  { icon: AppSymbolName; tone?: "success" | "danger"; title: string }
+  { icon: AppSymbolName; tone?: "success" | "danger"; title: string | Msg }
 > = {
-  approved: { icon: "checkmark", tone: "success", title: msg("approved") },
-  "changes-requested": { icon: "doc.text", tone: "danger", title: msg("requested changes") },
-  dismissed: { icon: "xmark", title: msg("review dismissed") },
+  approved: { icon: "checkmark", tone: "success", title: msg`approved` },
+  "changes-requested": { icon: "doc.text", tone: "danger", title: msg`requested changes` },
+  dismissed: { icon: "xmark", title: msg`review dismissed` },
 };
 
 /** A top-level remark or review summary in the same dense card the review threads use. */
@@ -90,135 +90,6 @@ function TimelineComment({
 }) {
   const messages = useMessages();
   return (
-    <TimelineEvent
-      icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      tone={approved ? "success" : changes ? "danger" : undefined}
-    >
-      <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-        <PullRequestAvatar actor={comment.author} size={22} />
-        <View className="min-w-0 flex-1">
-          <Text className="text-sm">
-            {approved ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> approved</Text>
-              </T>
-            ) : changes ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> requested changes</Text>
-              </T>
-            ) : (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> commented</Text>
-              </T>
-            )}
-          </Text>
-        </View>
-        <Text className="text-2xs text-foreground-tertiary">
-          {relativeTime(comment.createdAt, undefined, messages)}
-        </Text>
-      </View>
-      {comment.path ? (
-        <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={2}>
-          {comment.path}
-        </Text>
-      ) : null}
-      {preview.trim() || content.attachments.length ? (
-        <View
-          className={
-            linked
-              ? "gap-2 overflow-hidden rounded-2xl border border-primary bg-primary/10 p-3"
-              : "gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3"
-          }
-        >
-          <View style={long && !expanded ? { maxHeight: 240, overflow: "hidden" } : undefined}>
-            <PullRequestMarkdown
-              markdown={
-                long && !expanded ? collapsedTimelineCommentMarkdown(comment.body) : comment.body
-              }
-              imageGroupMarkdown={comment.body}
-            />
-          </View>
-          {long && !expanded ? (
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { top: undefined, bottom: 0, left: 0, right: 0, height: 80, zIndex: 1 },
-              ]}
-            >
-              <Svg width="100%" height={80}>
-                <Defs>
-                  <LinearGradient
-                    id="comment-fade"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="80"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0" stopColor={colors["--color-grouped-card"]} stopOpacity={0} />
-                    <Stop
-                      offset="0.5"
-                      stopColor={colors["--color-grouped-card"]}
-                      stopOpacity={0.94}
-                    />
-                    <Stop
-                      offset="0.72"
-                      stopColor={colors["--color-grouped-card"]}
-                      stopOpacity={1}
-                    />
-                    <Stop offset="1" stopColor={colors["--color-grouped-card"]} stopOpacity={1} />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill="url(#comment-fade)" />
-              </Svg>
-              <View
-                style={{
-                  position: "absolute",
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  height: 22,
-                  backgroundColor: colors["--color-grouped-card"],
-                }}
-              />
-            </View>
-          ) : null}
-          {long ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setExpanded(!expanded)}
-              hitSlop={8}
-              style={
-                !expanded
-                  ? { position: "absolute", bottom: 2, left: 12, right: 12, height: 44, zIndex: 2 }
-                  : undefined
-              }
-              className="flex-row items-center justify-center gap-1 py-2 active:opacity-70"
-            >
-              <Text className="text-xs font-t3-medium text-foreground">
-                {expanded ? gt`Show less` : gt`Show more`}
-              </Text>
-              <SymbolView
-                name={expanded ? "chevron.up" : "chevron.down"}
-                size={10}
-                tintColorClassName="accent-foreground"
-              />
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      <PullRequestCommentFooter
     <View className="overflow-hidden rounded-xl border border-border-subtle bg-grouped-card">
       <PullRequestCommentItem
         params={params}
@@ -227,8 +98,8 @@ function TimelineComment({
           verdict
             ? messages(VERDICT_PRESENTATION[verdict].title)
             : comment.kind === "review"
-              ? messages(msg("reviewed"))
-              : messages(msg("commented"))
+              ? messages(msg`reviewed`)
+              : messages(msg`commented`)
         }
         badges={comment.pendingReviewId ? <PullRequestPendingBadge /> : null}
         meta={
@@ -347,9 +218,7 @@ export function pullRequestTimelineRows(
                 <Text className="flex-1 text-sm">
                   <T>
                     <Text className="font-t3-medium">
-                      <Var>
-                        {thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}
-                      </Var>
+                      <Var>{thread.comments[0]?.author?.login ?? resolve(msg`Unknown author`)}</Var>
                     </Text>
                     <Text className="text-foreground-muted"> started a discussion</Text>
                   </T>
@@ -364,8 +233,8 @@ export function pullRequestTimelineRows(
                 accessibilityRole="button"
                 accessibilityLabel={
                   thread.isResolved
-                    ? resolve(msg("Open resolved discussion in the overview"))
-                    : resolve(msg("Open unresolved discussion in the overview"))
+                    ? resolve(msg`Open resolved discussion in the overview`)
+                    : resolve(msg`Open unresolved discussion in the overview`)
                 }
                 onPress={() =>
                   navigation.navigate("PullRequestDiscussion", {
@@ -380,10 +249,10 @@ export function pullRequestTimelineRows(
                 </Text>
                 <Text className="text-xs text-foreground-muted">
                   {thread.isResolved
-                    ? resolve(msg("Resolved", { $context: "review thread state" }))
-                    : resolve(msg("Unresolved", { $context: "review thread state" }))}
+                    ? resolve(msg({ context: "review thread state" })`Resolved`)
+                    : resolve(msg({ context: "review thread state" })`Unresolved`)}
                   {thread.isOutdated
-                    ? ` · ${resolve(msg("Outdated", { $context: "review thread state" }))}`
+                    ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
                     : ""}{" "}
                   ·{" "}
                   {discussionCommentCountLabel(

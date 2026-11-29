@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { part, plural } from "gt-i18n";
+import { mFallback, msg, type M as MFunctionType } from "gt-i18n";
 import type { PullRequestActor, PullRequestReviewThread } from "@t3tools/contracts";
 
 /**
@@ -57,13 +57,10 @@ export function reviewParticipantsLabel(
   const names = [...new Set(actors.map(actorName))];
   return names.length > 2
     ? resolve(
-        msg("{names} and {count} more", {
-          names: names.slice(0, 2).join(", "),
-          count: names.length - 2,
-        }),
+        msg`${{ names: names.slice(0, 2).join(", ") }} and ${{ count: names.length - 2 }} more`,
       )
     : names.length === 2
-      ? resolve(msg("{first} and {second}", { first: names[0]!, second: names[1]! }))
+      ? resolve(msg`${{ first: names[0]! }} and ${{ second: names[1]! }}`)
       : (names[0] ?? "");
 }
 
@@ -75,7 +72,7 @@ export function reviewThreadSummary(
   const count = thread.commentCount ?? thread.comments.length;
   if (!thread.isResolved)
     return resolve(
-      msg("Open · {count, plural, one {{count} comment} other {{count} comments}}", { count }),
+      msg`Open · ${plural({ count }, { one: part`${{ count }} comment`, other: part`${{ count }} comments` })}`,
     );
   const authors = reviewParticipantsLabel(
     thread.comments.map((comment) => comment.author),
@@ -83,15 +80,10 @@ export function reviewThreadSummary(
   );
   return authors
     ? resolve(
-        msg(
-          "{count, plural, one {{count} resolved comment} other {{count} resolved comments}} from {authors}",
-          { count, authors },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} resolved comment`, other: part`${{ count }} resolved comments` })} from ${{ authors }}`,
       )
     : resolve(
-        msg("{count, plural, one {{count} resolved comment} other {{count} resolved comments}}", {
-          count,
-        }),
+        msg`${plural({ count }, { one: part`${{ count }} resolved comment`, other: part`${{ count }} resolved comments` })}`,
       );
 }
 

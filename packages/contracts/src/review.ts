@@ -133,7 +133,6 @@ export type ReviewDiffPreviewSource = typeof ReviewDiffPreviewSource.Type;
 
 export const ReviewDiffFileContentsInput = Schema.Struct({
   cwd: NonBlankString,
-  cwd: TrimmedNonEmptyString,
   workingTreeScope: Schema.optionalKey(Schema.Literals(["staged", "unstaged"])),
   sourceKind: ReviewDiffPreviewSourceKind,
   changeType: ReviewDiffChangeType,

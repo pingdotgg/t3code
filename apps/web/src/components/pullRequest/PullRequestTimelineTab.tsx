@@ -241,21 +241,6 @@ type OpenOnHost = (
   event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly button?: number },
 ) => void;
 
-function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnHost }) {
-  const gt = useGT();
-  return url === null ? null : (
-    <Button
-      size="icon-xs"
-      variant="ghost-muted"
-      className="-mr-1 shrink-0"
-      aria-label={gt`Open activity on host`}
-      onClick={(event) => onOpen(url, event)}
-    >
-      <ExternalLinkIcon className="size-3" />
-    </Button>
-  );
-}
-
 function ConversationCard({
   event,
   editable,
