@@ -628,6 +628,21 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
+    if (
+      odf &&
+      node.name === "frame" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+      children(node).some((child) => child.name === "image")
+    ) {
+      // An image frame's SVG title and description are its alternative text.
+      const description = children(node)
+        .filter((child) => child.name === "title" || child.name === "desc")
+        .map((child) => child.children.filter((part) => typeof part === "string").join(""))
+        .join(" ")
+        .replaceAll(/\s+/g, " ")
+        .trim();
+      if (description) node.imageDescription = description;
+    }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
     if (HIDDEN.has(node.name) || (!hasContent && !node.docxHiddenContent)) return;
     if (hasContent) parent.hasText = true;
@@ -2137,7 +2152,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       }
       if (rtfNote === undefined) result += value;
       else rtfNote += rtfNote === "" ? value.trimStart() : value;
-      if (extension === ".epub") {
+      if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
