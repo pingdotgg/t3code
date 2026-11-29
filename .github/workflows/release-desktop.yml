@@ -745,6 +745,13 @@ jobs:
             --outfile=verify/verify-windows-desktop-artifact.mjs
           "$esbuild" scripts/smoke-cli-archive.ts --bundle --platform=node --format=esm \
             --target=node24 --banner:js="$banner" --outfile=verify/smoke-cli-archive.mjs
+          if [[ "${{ inputs.platform }}" == "win" ]]; then
+            "$esbuild" scripts/smoke-windows-installer.ts --bundle --platform=node --format=esm \
+              --target=node24 --banner:js="$banner" --external:playwright-core \
+              --outfile=verify/smoke-windows-installer.mjs
+            mkdir -p verify/fixtures/desktop-launch
+            cp scripts/fixtures/desktop-launch/statev2.sqlite verify/fixtures/desktop-launch/
+          fi
 
       - name: Upload verification inputs
         if: inputs.verify_runner != ''
@@ -835,7 +842,7 @@ jobs:
     needs: [build]
     if: inputs.verify_runner != ''
     runs-on: ${{ inputs.verify_runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Download verification inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -863,6 +870,33 @@ jobs:
         if: inputs.cli_archive
         shell: bash
         run: node verify/smoke-cli-archive.mjs --archive release-cli/* --expect-version "${{ inputs.version }}"
+
+      - name: Download desktop installer
+        if: inputs.platform == 'win'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-${{ inputs.platform }}-${{ inputs.arch }}
+          path: release-desktop
+
+      # Electron carries its own Chromium, so no playwright browser download is needed.
+      - name: Install the installer smoke's one dependency
+        if: inputs.platform == 'win'
+        shell: bash
+        working-directory: verify
+        run: npm install --no-save --no-audit --no-fund playwright-core@1.64.1
+
+      - name: Smoke-test the installer
+        if: inputs.platform == 'win'
+        shell: bash
+        run: node verify/smoke-windows-installer.mjs --installer release-desktop/*.exe --expect-version "${{ inputs.version }}" --artifacts-dir installer-smoke
+
+      - name: Upload installer smoke output
+        if: failure() && inputs.platform == 'win'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-smoke-${{ inputs.platform }}-${{ inputs.arch }}
+          path: installer-smoke
+          if-no-files-found: ignore
 
       # cargo-xwin links this binary on Linux, and nothing else runs it before users do.
       # Node rather than pwsh: PowerShell on Windows ARM crashes intermittently

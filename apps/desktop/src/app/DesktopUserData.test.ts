@@ -7,38 +7,28 @@ import * as PlatformError from "effect/PlatformError";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
-it.effect.each(["simplycode", "SimplyCode (Alpha)"])(
-  "preserves Windows credential keys from %s without copying browser databases",
-  (sourceName) =>
+it.effect.each(["win32", "darwin", "linux"] as const)(
+  "production resolves <appData>/simplycode on %s and never touches t3code-v2",
+  (platform) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-" });
-      const source = path.join(directory, sourceName);
-      const destination = path.join(directory, "t3code-v2");
-      const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
-      yield* fs.makeDirectory(path.join(directory, "SimplyCode (Alpha)"), { recursive: true });
-      yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
-      yield* fs.writeFileString(path.join(source, "Local State"), state);
-      yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
-      yield* resolveUserDataPath({
-        appDataDirectory: directory,
-        isDevelopment: false,
-        platform: "win32",
-      });
-      assert.equal(yield* fs.readFileString(path.join(destination, "Local State")), state);
-      assert.equal(yield* fs.readFileString(path.join(source, "Local State")), state);
-      assert.isFalse(yield* fs.exists(path.join(destination, "IndexedDB")));
-      yield* fs.writeFileString(path.join(destination, "Local State"), "existing V2 state");
-      yield* resolveUserDataPath({
-        appDataDirectory: directory,
-        isDevelopment: false,
-        platform: "win32",
-      });
-      assert.equal(
-        yield* fs.readFileString(path.join(destination, "Local State")),
-        "existing V2 state",
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "sc-profile-" });
+      const upstream = path.join(directory, "t3code-v2");
+      yield* fs.makeDirectory(upstream, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(upstream, "Local State"),
+        '{"os_crypt":{"encrypted_key":"upstream-key"}}',
       );
+      const resolved = yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: false,
+        platform,
+      });
+      assert.equal(resolved, path.join(directory, "simplycode"));
+      // Nothing is created in the new profile and upstream's is never read or copied.
+      assert.isFalse(yield* fs.exists(resolved));
+      assert.isFalse(yield* fs.exists(path.join(directory, "simplycode", "Local State")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

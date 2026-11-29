@@ -554,6 +554,63 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("defaults the update feed to the public repo when no env is set", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.deepStrictEqual(release.publish, [
+        {
+          provider: "github",
+          owner: "kodji7202-code",
+          repo: "simplycode",
+          releaseType: "release",
+        },
+      ]);
+    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
+  it.effect("prefers the explicit update repository over the default feed", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.deepStrictEqual(release.publish, [
+        {
+          provider: "github",
+          owner: "some-fork",
+          repo: "their-repo",
+          releaseType: "release",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_DESKTOP_UPDATE_REPOSITORY: "some-fork/their-repo",
+              GITHUB_REPOSITORY: "kodji7202-code/simplycode",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
       const linux = yield* createBuildConfig(

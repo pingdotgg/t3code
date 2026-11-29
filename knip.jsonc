@@ -47,6 +47,7 @@
         "rebrand.ts",
         "generate-simplycode-icons.ts",
         "smoke-desktop-app.ts",
+        "smoke-windows-installer.ts",
         "verify-windows-desktop-artifact.ts",
       ],
       "ignoreDependencies": ["esbuild"],

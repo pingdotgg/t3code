@@ -337,6 +337,14 @@ const FILE_EDITS: ReadonlyArray<{
     ],
   },
   {
+    file: "apps/desktop/src/app/DesktopUserData.ts",
+    edits: [
+      // The production profile must never be upstream's: sharing "t3code-v2" shares the
+      // Chromium profile, the safeStorage key, and the single-instance lock.
+      ['current: "t3code-v2"', 'current: "simplycode"'],
+    ],
+  },
+  {
     file: "packages/ssh/src/tunnel.ts",
     edits: [["const DEFAULT_REMOTE_PORT = 3773;", "const DEFAULT_REMOTE_PORT = 4773;"]],
   },

@@ -30,6 +30,32 @@ npm install -g simplycode
 The Windows installer is currently unsigned, so SmartScreen may warn before running it.
 Download desktop installers and checksums from [GitHub Releases](https://github.com/kodji7202-code/simplycode/releases).
 
+## Verify your download
+
+<!-- release-checksums:start -->
+
+### v0.1.1
+
+| File                        | SHA-256                                                            |
+| --------------------------- | ------------------------------------------------------------------ |
+| `SimplyCode-0.1.1-x64.exe`  | `08dd80e16c1b9f406a30df40cad5956e422d9db4f78d00fc753f29c931a3b938` |
+| `t3-0.1.1-win32-x64.zip`    | `ff15c4ec9bec7cf3aea4c7a32f7a313bdf03e0bb8934d9682352b4a0384251ec` |
+| `t3-0.1.1-linux-x64.tar.gz` | `b8d8f213ceeb39d82e990ee581405ce14d7cb4b6090e994b6e38940e99e8856b` |
+
+Windows PowerShell:
+
+```powershell
+Get-FileHash .\SimplyCode-0.1.1-x64.exe -Algorithm SHA256
+```
+
+Linux:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+<!-- release-checksums:end -->
+
 ## Bots
 
 Bots are saved, reusable agent profiles: a name, a robot avatar, an optional

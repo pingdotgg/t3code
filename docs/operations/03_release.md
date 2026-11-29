@@ -6,8 +6,16 @@ It is intentionally smaller than upstream's release train.
 ## What a release publishes
 
 - Windows x64 desktop installer, blockmap, and `latest.yml` updater feed
-- Self-contained CLI archives for Windows x64 and Linux x64, plus `SHA256SUMS`
+- Self-contained CLI archives for Windows x64 and Linux x64, plus `SHA256SUMS`,
+  which covers the installer and both archives. The release notes embed its
+  content under "Verify downloads", and a job updates the README "Verify your
+  download" section (between the `release-checksums` markers) with the new
+  release's checksums via `scripts/update-readme-checksums.ts`.
 - The `simplycode` npm launcher
+
+The workflow's manual `dry_run` input builds and verifies everything but skips
+publishing the GitHub release, the README checksum commit, and npm — use it to
+exercise the pipeline without releasing.
 
 macOS, Linux desktop, Windows ARM64, mobile apps, nightly automation, signing,
 hosted web deployment, and package-manager publishing are not part of the preview

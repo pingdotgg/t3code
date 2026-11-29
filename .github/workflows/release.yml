@@ -10,6 +10,11 @@ on:
         description: "Stable version to release (for example 0.1.0)"
         required: true
         type: string
+      dry_run:
+        description: "Build and verify without publishing the release, README, or npm"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -235,7 +240,12 @@ jobs:
             echo "Expected exactly the Linux and Windows CLI archives, got: ${archives[*]:-none}" >&2
             exit 1
           fi
-          sha256sum "${archives[@]}" > SHA256SUMS
+          installers=(SimplyCode-*-x64.exe)
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "Expected exactly one Windows installer, got: ${installers[*]:-none}" >&2
+            exit 1
+          fi
+          sha256sum "${installers[@]}" "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Write release notes
@@ -243,6 +253,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          sums="$(cat release-assets/SHA256SUMS)"
           cat > release-notes.md <<EOF
           ## SimplyCode v${VERSION} - public preview
 
@@ -280,10 +291,27 @@ jobs:
 
           ### Verify downloads
 
-          CLI archives are covered by the attached \`SHA256SUMS\` file.
+          The attached \`SHA256SUMS\` covers the Windows installer and both CLI archives:
+
+          \`\`\`text
+          ${sums}
+          \`\`\`
+
+          Windows PowerShell:
+
+          \`\`\`powershell
+          Get-FileHash .\SimplyCode-${VERSION}-x64.exe -Algorithm SHA256
+          \`\`\`
+
+          Linux:
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS --ignore-missing
+          \`\`\`
           EOF
 
       - name: Publish GitHub release
+        if: ${{ !inputs.dry_run }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -306,8 +334,73 @@ jobs:
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" "${assets[@]}" --target "$REF" --title "$TITLE" --notes-file ../release-notes.md
           fi
 
+  update_readme_checksums:
+    name: Update README checksums
+    if: ${{ !inputs.dry_run }}
+    needs: [prepare, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      - name: Download SHA256SUMS from the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS --clobber
+
+      - name: Update README checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/update-readme-checksums.ts --version "$VERSION" --sums SHA256SUMS --readme README.md
+
+      - name: Commit and push README
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet README.md; then
+            echo "README checksums already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs: SHA-256 checksums for v$VERSION"
+          for attempt in 1 2 3; do
+            if git push origin main; then
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt); rebasing onto origin/main." >&2
+            git pull --rebase origin main
+          done
+          echo "Could not push the README checksum update after 3 attempts." >&2
+          exit 1
+
   publish_npm:
     name: Publish npm launcher
+    if: ${{ !inputs.dry_run }}
     needs: [prepare, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
