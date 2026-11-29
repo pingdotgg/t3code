@@ -194,7 +194,7 @@ export function planMcpServerSecrets(
     const previous = stored.get(from);
     if (previous === undefined) return plain;
     kept.add(secretName);
-    if (!previous.valueRedacted && previous.value.length > 0) {
+    if (previous.value.length > 0) {
       changes.push({ kind: "write", secretName, value: previous.value });
     } else if (from !== secretName) {
       changes.push({ kind: "copy", secretName, from });

@@ -2641,6 +2641,93 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerSettings));
   });
 
+  it.effect("keeps an MCP value typed into settings.json through a save from Settings", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const encode = (value: string) => Buffer.from(value).toString("base64url");
+      yield* secrets.set(
+        `mcp-env-${encode("tracker")}-env-${encode("TOKEN")}`,
+        new TextEncoder().encode("old-token"),
+      );
+      yield* secrets.set(
+        `mcp-env-${encode("linear")}-header-${encode("Authorization")}`,
+        new TextEncoder().encode("old-header"),
+      );
+      // New values typed over stored ones, keeping their redacted markers.
+      const typed = (name: string, value: string) => ({
+        name,
+        value,
+        sensitive: true,
+        valueRedacted: true,
+      });
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: {
+            tracker: {
+              transport: {
+                type: "stdio",
+                command: "tracker-mcp",
+                env: [typed("TOKEN", "new-token")],
+              },
+            },
+            linear: {
+              transport: {
+                type: "http",
+                url: "https://linear.example/mcp",
+                headers: [typed("Authorization", "new-header")],
+              },
+            },
+          },
+        }),
+      );
+      yield* serverSettings.getSettings;
+
+      // Settings sends back the redacted rows: one server toggled, the other renamed.
+      yield* serverSettings.updateSettings({
+        mcpServers: {
+          tracker: {
+            enabled: false,
+            transport: {
+              type: "stdio",
+              command: "tracker-mcp",
+              args: [],
+              env: [typed("TOKEN", "")],
+            },
+          },
+          linear: null,
+          "linear-2": {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://linear.example/mcp",
+              headers: [
+                {
+                  ...typed("Authorization", ""),
+                  storedAs: { server: "linear", variable: "Authorization" },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const settings = yield* serverSettings.getSettings;
+      const tracker = settings.mcpServers.tracker?.transport;
+      const linear = settings.mcpServers["linear-2"]?.transport;
+      assert.deepEqual(
+        [
+          tracker?.type === "stdio" ? tracker.env[0]?.value : undefined,
+          linear?.type === "http" ? linear.headers[0]?.value : undefined,
+        ],
+        ["new-token", "new-header"],
+      );
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("keeps the retired keys for another load when a token cannot be copied", () => {
     const cause = new ServerSecretStore.SecretStoreReadError({
       resource: "bitbucket-access-token",
