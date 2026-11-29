@@ -193,6 +193,7 @@ vi.mock(import("../../state/team"), async (original) => ({
   useTeamEnvironmentState: (environmentId: EnvironmentId | null) =>
     environmentId === envC ? teamStateC : environmentId === envB ? teamStateB : teamStateA,
   teamEnvironment: {
+    updateIcon: { tag: "updateIcon", permissionAtom: () => alwaysAllowedAtom },
     initialize: { tag: "initialize", permissionAtom: () => alwaysAllowedAtom },
     updateMyPseudo: { tag: "updateMyPseudo", permissionAtom: () => alwaysAllowedAtom },
     leave: { tag: "leave", permissionAtom: () => alwaysAllowedAtom },
@@ -337,6 +338,14 @@ const makeInviteResult = (token: string): TeamInviteCreatedResult => ({
 });
 
 describe("TeamsSettings", () => {
+  it("opens a targeted server from a GitHub reconnect action", async () => {
+    await using screen = await render(<TeamsSettings initialEnvironmentId={envC} />);
+    await expect.element(screen.getByTestId("team-server-select")).toHaveTextContent("Server C");
+    await screen.getByTestId("teams-tab-providers").click();
+    await expect.element(screen.getByTestId("team-my-github-token-input")).toBeVisible();
+    expect(screen.getByTestId("team-automation-github-token-input").query()).toBeNull();
+  });
+
   it("scopes generated invite links to their originating server after switching servers", async () => {
     mockState.createInviteHandler.mockResolvedValueOnce(
       AsyncResult.success(makeInviteResult("t3team_server_a_after")),

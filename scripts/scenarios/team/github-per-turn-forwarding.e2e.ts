@@ -1,3 +1,4 @@
+import { selectTeamWorkspace } from "./ui-helpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP git probe and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -245,6 +246,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(invitee.page);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -404,6 +406,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
 
   // 4. Turn 1 (Alice): start a thread on Team Server, commit + push + create PR via gh wrapper.
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   const aliceColleaguesToggle = alice.page.getByTestId("team-colleagues-toggle");
   await aliceColleaguesToggle.waitFor({ state: "visible", timeout: 15_000 });
   if ((await aliceColleaguesToggle.getAttribute("aria-pressed")) !== "true") {

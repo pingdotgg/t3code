@@ -27,3 +27,7 @@ export async function confirmDestructiveActionDialog(page: Page): Promise<void> 
   await confirmButton.waitFor({ state: "visible", timeout: 15_000 });
   await confirmButton.click();
 }
+
+export async function selectTeamWorkspace(page: Page): Promise<void> {
+  await page.getByTestId("workspace-team").first().click({ timeout: 20_000 });
+}

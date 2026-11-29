@@ -12,6 +12,8 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellSnapshot,
   ProjectId,
+  ProviderDriverKind,
+  makeTeamProviderInstanceId,
   ProviderInstanceId,
   TEAM_CLIENT_CAPABILITY_HEADER,
   TEAM_CLIENT_CAPABILITY_VALUE,
@@ -26,6 +28,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
@@ -33,9 +37,10 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 async function waitForAssistantTurnSettled(
   page: TeamMemberHandle["page"],
@@ -209,6 +214,7 @@ test("unmodified upstream mobile client inherits member identity via standard pa
   await bob.page.goto(bobJoinUrl, { waitUntil: "domcontentloaded" });
   await bob.page.getByTestId("team-join-preview").waitFor({ state: "visible", timeout: 15_000 });
   await bob.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(bob.page);
   await bob.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -218,6 +224,7 @@ test("unmodified upstream mobile client inherits member identity via standard pa
   //    (b) Default View locked:   "Release lock"
   //    (c) Exec Only View:        "Secret roadmap"
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 15_000 });
@@ -608,6 +615,108 @@ test("unmodified upstream mobile client inherits member identity via standard pa
         );
         expect(String(localPostError.message)).toContain("Desktop or Web");
         expect(String(localPostError.message)).toContain("Note");
+
+        const teamState = yield* aliceWsClient["team.getState"]({});
+        const path = yield* Path.Path;
+        const replaySource = ProviderInstanceId.make("scheduled-mobile-replay");
+        const replayInstance = makeTeamProviderInstanceId(teamState.team!.id, replaySource);
+        yield* aliceWsClient["team.upsertProvider"]({
+          providerInstanceId: replaySource,
+          displayName: "Scheduled Replay",
+          driver: ProviderDriverKind.make("acpRegistry"),
+          deliveryStrategy: "proxy",
+          upstreamBaseUrl: "http://127.0.0.1:1",
+          config: {
+            source: "local",
+            commandPath: process.execPath,
+            commandArgs: [path.join(TEAM_APP_DIR, "apps/server/scripts/dev-replay-agent.ts")],
+          },
+        });
+        yield* Effect.promise(() =>
+          expect
+            .poll(
+              () =>
+                runPromise(
+                  aliceWsClient["server.getConfig"]({}).pipe(
+                    Effect.map((config) =>
+                      config.providers.some(
+                        (provider) =>
+                          provider.instanceId === replayInstance && provider.status === "ready",
+                      ),
+                    ),
+                  ),
+                ),
+              { timeout: 20_000 },
+            )
+            .toBe(true),
+        );
+        for (const ownerKind of ["team", "member"] as const) {
+          const ownClient = ownerKind === "team" ? aliceWsClient : mobileClient;
+          const rawTitle = `Nightly ${ownerKind}`;
+          const { task } = yield* ownClient["scheduledTasks.upsert"]({
+            title: rawTitle,
+            prompt: "Run the scheduled check",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 3_600_000 },
+            projectId: ProjectId.make(teamProjectId),
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: replayInstance, model: "dev-replay-multi-turn" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            teamMeta: { ownerKind },
+          });
+          if (ownerKind === "member") {
+            expect(
+              (yield* Effect.exit(aliceWsClient["scheduledTasks.runNow"]({ id: task.id })))._tag,
+            ).toBe("Failure");
+          }
+          const run = yield* ownClient["scheduledTasks.runNow"]({ id: task.id });
+          expect(run.task.lastRunStatus).toBe("succeeded");
+          const prefix = ownerKind === "team" ? "scheduled" : "bob (scheduled)";
+          const snapshot = yield* Effect.promise(() =>
+            fetchShellSnapshotHttp({
+              origin: topology.teamServer.origin,
+              accessToken: aliceToken,
+              teamAware: true,
+            }),
+          );
+          const scheduledThread = snapshot.threads.find((thread) => thread.title === rawTitle);
+          if (!scheduledThread)
+            throw new Error(`Scheduled thread missing from Team Server: ${rawTitle}`);
+          const threadId = scheduledThread.id;
+          const getTitle = () =>
+            runPromise(
+              ownClient[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId }).pipe(
+                Effect.map((projection) => projection.thread.title),
+              ),
+            );
+          expect(yield* Effect.promise(getTitle)).toBe(`${prefix}: ${rawTitle}`);
+          yield* ownClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`rename-${task.id}`),
+            threadId,
+            title: `${prefix}: ${prefix}: Nightly renamed`,
+          });
+          expect(yield* Effect.promise(getTitle)).toBe(`${prefix}: Nightly renamed`);
+          if (ownerKind === "member") {
+            const paused = yield* aliceWsClient["scheduledTasks.setEnabled"]({
+              id: task.id,
+              enabled: false,
+            });
+            expect(paused.task.enabled).toBe(false);
+            const runWhilePaused = yield* Effect.flip(
+              ownClient["scheduledTasks.runNow"]({ id: task.id }),
+            );
+            expect(runWhilePaused.message).toContain("Enable the member-owned task");
+            const state = yield* ownClient["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+            const unchanged = Option.getOrUndefined(state)?.tasks.find(
+              (candidate) => candidate.id === task.id,
+            );
+            expect(unchanged?.lastRunAt).toBe(paused.task.lastRunAt);
+            expect(unchanged?.lastRunStatus).toBe(paused.task.lastRunStatus);
+          }
+        }
 
         yield* Fiber.interrupt(shellFiber);
       }),

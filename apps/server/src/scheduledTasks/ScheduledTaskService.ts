@@ -61,6 +61,11 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as TeamService from "../team/TeamService.ts";
+import * as RunnerBinding from "../team/RunnerBinding.ts";
+import { syncRunnerProvider } from "../team/RunnerProviderSetup.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import {
@@ -503,6 +508,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
+    const teamRepositoryOption = yield* Effect.serviceOption(TeamRepository);
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -1065,6 +1071,18 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        const teamServiceForRun =
+          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
+            ? teamServiceOption.value
+            : null;
+        if (trigger === "manual" && !active.enabled && teamServiceForRun !== null) {
+          const meta = yield* teamServiceForRun.getScheduledTaskMeta(active.id);
+          if (Option.isSome(meta) && meta.value.ownerKind === "member") {
+            return yield* taskError("Enable the member-owned task before running it.", {
+              taskId: active.id,
+            });
+          }
+        }
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1129,17 +1147,75 @@ export const layer = Layer.effect(
               }),
             );
 
-        const teamServiceForRun =
-          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
-            ? teamServiceOption.value
-            : null;
+        const authorizeTeamRun =
+          teamServiceForRun === null
+            ? Effect.succeed(null)
+            : teamServiceForRun
+                .authorizeMemberScheduledRun({
+                  taskId: active.id,
+                  taskTitle: active.title,
+                  threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+                  providerInstanceId: active.modelSelection.instanceId,
+                  requireEnabled: true,
+                  expectedCreatedAt: active.createdAt,
+                })
+                .pipe(
+                  Effect.tapError((error) =>
+                    error.requiredPermission === "team:scheduled_owner_inactive"
+                      ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
+                      : Effect.void,
+                  ),
+                );
+
+        const prepareAttachedRunner = Effect.fn("ScheduledTaskService.prepareAttachedRunner")(
+          function* (existingThreadId: ThreadId | null) {
+            if (Option.isNone(teamRepositoryOption)) return null;
+            const teamId = yield* teamRepositoryOption.value.getRunnerTaskTeam(active.id);
+            if (teamId === null) return null;
+            const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+            if (Option.isNone(store)) {
+              return yield* taskError("The scheduled task's team runner binding is unavailable.");
+            }
+            const installed = yield* RunnerBinding.readRunnerBinding(store.value);
+            if (Option.isNone(installed) || installed.value.teamId !== teamId) {
+              yield* setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore);
+              return yield* taskError("The scheduled task's team runner binding is unavailable.");
+            }
+            const threadId = existingThreadId ?? ThreadId.make(`thread:${yield* random.uuidV4()}`);
+            const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+            const { provider, providerLease } = yield* RunnerBinding.prepareRunnerTurn(
+              store.value,
+              client,
+              installed.value,
+              {
+                environmentId: installed.value.environmentId,
+                taskId: active.id,
+                projectId: active.projectId,
+                providerInstanceId: active.modelSelection.instanceId,
+                threadId,
+                turnId: `msg:${messageId}`,
+                isNewThread: existingThreadId === null,
+                taskTitle: active.title,
+              },
+            ).pipe(
+              Effect.tapError((error) =>
+                error._tag === "RunnerPrepareError" && error.inactiveOwner
+                  ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            );
+            yield* syncRunnerProvider(store.value, provider, providerLease);
+            return threadId;
+          },
+        );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
           active.threadId === null
             ? yield* Effect.exit(
                 Effect.gen(function* () {
-                  let allocatedThreadId: ThreadId | undefined;
+                  const memberId = yield* authorizeTeamRun;
+                  let allocatedThreadId = (yield* prepareAttachedRunner(null)) ?? undefined;
                   let preparedTeamThread = false;
                   if (teamServiceForRun !== null) {
                     const uuid = yield* random.uuidV4();
@@ -1151,9 +1227,10 @@ export const layer = Layer.effect(
                         projectId: active.projectId,
                       });
                     yield* teamServiceForRun
-                      .requireTeamAutomationTurn({
+                      .recordScheduledTurn({
                         threadId: allocatedThreadId,
                         turnId: `msg:${messageId}`,
+                        memberId,
                         taskId: active.id,
                         projectId: active.projectId,
                       })
@@ -1189,7 +1266,18 @@ export const layer = Layer.effect(
                         preparedTeamThread &&
                         teamServiceForRun !== null &&
                         allocatedThreadId !== undefined
-                          ? teamServiceForRun.rollbackPreparedThreadAttribution(allocatedThreadId)
+                          ? teamServiceForRun
+                              .rollbackRecordedTurnAttribution({
+                                threadId: allocatedThreadId,
+                                turnId: `msg:${messageId}`,
+                              })
+                              .pipe(
+                                Effect.andThen(
+                                  teamServiceForRun.rollbackPreparedThreadAttribution(
+                                    allocatedThreadId,
+                                  ),
+                                ),
+                              )
                           : Effect.void,
                       ),
                     );
@@ -1206,11 +1294,14 @@ export const layer = Layer.effect(
               )
             : yield* Effect.exit(
                 Effect.gen(function* () {
+                  const memberId = yield* authorizeTeamRun;
                   const targetThreadId = ThreadId.make(active.threadId!);
+                  yield* prepareAttachedRunner(targetThreadId);
                   if (teamServiceForRun !== null) {
-                    yield* teamServiceForRun.requireTeamAutomationTurn({
+                    yield* teamServiceForRun.recordScheduledTurn({
                       threadId: targetThreadId,
                       turnId: `msg:${messageId}`,
+                      memberId,
                       taskId: active.id,
                       projectId: active.projectId,
                     });
@@ -1232,6 +1323,12 @@ export const layer = Layer.effect(
               );
 
         const runSucceeded = result._tag === "Success";
+        if (!runSucceeded && teamServiceForRun === null) {
+          const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+          if (Option.isSome(store)) {
+            yield* RunnerBinding.abandonPreparedRunnerTurn(store.value, `msg:${messageId}`);
+          }
+        }
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);

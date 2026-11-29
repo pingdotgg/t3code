@@ -104,6 +104,8 @@ import {
   TeamUpdateMemberStatusInput,
   TeamUpdateMyMobileVisibilityInput,
   TeamUpdateMyPseudoInput,
+  TeamUpdateIconInput,
+  TeamWorkspace,
   TeamUpdateViewInput,
   TeamUpsertPrepromptInput,
   TeamUpsertProviderInput,
@@ -117,6 +119,7 @@ export const TEAM_WS_METHODS = {
   teamInitialize: "team.initialize",
   teamLeave: "team.leave",
   teamDelete: "team.delete",
+  teamUpdateIcon: "team.updateIcon",
   teamUpdateMyPseudo: "team.updateMyPseudo",
   teamUpdateMemberRole: "team.updateMemberRole",
   teamUpdateMemberStatus: "team.updateMemberStatus",
@@ -179,6 +182,7 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamInitialize]: AuthAccessWriteScope,
   [TEAM_WS_METHODS.teamLeave]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamDelete]: AuthAccessWriteScope,
+  [TEAM_WS_METHODS.teamUpdateIcon]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamUpdateMyPseudo]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamUpdateMyMobileVisibility]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamCreateMobilePairingLink]: AuthOrchestrationReadScope,
@@ -273,6 +277,12 @@ const WsTeamLeaveRpc = Rpc.make(TEAM_WS_METHODS.teamLeave, {
 const WsTeamDeleteRpc = Rpc.make(TEAM_WS_METHODS.teamDelete, {
   payload: TeamDeleteInput,
   success: TeamDeleteResult,
+  error: TeamRpcError,
+});
+
+const WsTeamUpdateIconRpc = Rpc.make(TEAM_WS_METHODS.teamUpdateIcon, {
+  payload: TeamUpdateIconInput,
+  success: TeamWorkspace,
   error: TeamRpcError,
 });
 
@@ -617,6 +627,7 @@ export const TeamWsRpcGroup = RpcGroup.make(
   WsTeamInitializeRpc,
   WsTeamLeaveRpc,
   WsTeamDeleteRpc,
+  WsTeamUpdateIconRpc,
   WsTeamUpdateMyPseudoRpc,
   WsTeamUpdateMemberRoleRpc,
   WsTeamUpdateMemberStatusRpc,

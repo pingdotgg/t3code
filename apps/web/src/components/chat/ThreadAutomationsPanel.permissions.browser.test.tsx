@@ -27,6 +27,10 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
 }));
+vi.mock(import("../../state/team"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTeamStatesByEnvironment: () => new Map(),
+}));
 
 import { act, render as renderUi } from "../../../test/render";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";

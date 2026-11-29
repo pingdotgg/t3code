@@ -83,12 +83,15 @@ import { TeamMobileCompatSection } from "./TeamMobileCompatSection";
 import { TeamNotificationSoundRow } from "./TeamNotificationSoundSettings";
 import { TeamProvidersSettingsSection } from "./TeamProvidersSettingsSection";
 import { TeamSkillsAndPrepromptsSettingsSection } from "./TeamSkillsAndPrepromptsSettingsSection";
+import { PersonalWorkspaceIconSettings, TeamWorkspaceIconSettings } from "./WorkspaceIconSettings";
 import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 
 type TeamsSettingsTab = "overview" | "access" | "providers" | "skills";
 
 const TARGET_ID_TO_TAB: Readonly<Record<string, TeamsSettingsTab>> = {
   "teams-workspace": "overview",
+  "teams-workspace-icon": "overview",
+  "teams-personal-workspace-icon": "overview",
   "teams-pseudo": "overview",
   "teams-colleagues-filter": "overview",
   "teams-notification-sound": "overview",
@@ -183,7 +186,11 @@ function resolveShareableWebAppBaseUrl(): string {
   return configuredHostedAppUrl();
 }
 
-export function TeamsSettings() {
+export function TeamsSettings({
+  initialEnvironmentId = null,
+}: {
+  readonly initialEnvironmentId?: EnvironmentId | null;
+}) {
   const gt = useGT();
   const locationHash = useLocation({ select: (location) => location.hash });
   const { environments } = useEnvironments();
@@ -213,7 +220,7 @@ export function TeamsSettings() {
     ) ?? null;
 
   const [selectedEnvironmentIdOverride, setSelectedEnvironmentIdOverride] =
-    useState<EnvironmentId | null>(null);
+    useState(initialEnvironmentId);
   const selectedEnvironment =
     connectedEnvironments.find(
       (environment) => environment.environmentId === selectedEnvironmentIdOverride,
@@ -823,6 +830,14 @@ export function TeamsSettings() {
                   }
                 />
 
+                {selectedEnvironmentId ? (
+                  <TeamWorkspaceIconSettings
+                    team={teamState.team}
+                    member={currentMember}
+                    environmentId={selectedEnvironmentId}
+                  />
+                ) : null}
+                <PersonalWorkspaceIconSettings />
                 {currentMember ? (
                   <SettingsRow
                     id="teams-pseudo"

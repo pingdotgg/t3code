@@ -2,7 +2,7 @@ import { deriveProjectIdentity } from "../../projectIdentity";
 import { ProjectMonogram } from "../ProjectMonogram";
 import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { createElement, useState } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import {
   filterProjectIconNames,
   firstEmoji,
@@ -41,18 +41,28 @@ function iconLabel(name: string): string {
     .join(" ");
 }
 
+interface AdditionalIconTab {
+  readonly label: string;
+  readonly title: string;
+  readonly description: string;
+  readonly selected: boolean;
+  readonly render: (close: () => void) => ReactNode;
+}
+
 export function ProjectIconPickerDialog({
   current,
   projectName,
   open,
   onOpenChange,
   onSelect,
+  additionalTab,
 }: {
   readonly current: ProjectIconOverride | null;
   readonly projectName: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onSelect: (icon: ProjectIconOverride) => void;
+  readonly additionalTab?: AdditionalIconTab | undefined;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -63,6 +73,7 @@ export function ProjectIconPickerDialog({
           projectName={projectName}
           onClose={() => onOpenChange(false)}
           onSelect={onSelect}
+          additionalTab={additionalTab}
         />
       </DialogPopup>
     </Dialog>
@@ -74,16 +85,20 @@ function ProjectIconPickerBody({
   projectName,
   onClose,
   onSelect,
+  additionalTab,
 }: {
   readonly current: ProjectIconOverride | null;
   readonly projectName: string;
   readonly onClose: () => void;
   readonly onSelect: (icon: ProjectIconOverride) => void;
+  readonly additionalTab?: AdditionalIconTab | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const automatic = deriveProjectIdentity(projectName);
-  const [mode, setMode] = useState<ProjectIconOverride["kind"]>(current?.kind ?? "lucide");
+  const [mode, setMode] = useState<ProjectIconOverride["kind"] | "additional">(
+    additionalTab?.selected ? "additional" : (current?.kind ?? "lucide"),
+  );
   const [iconName, setIconName] = useState<string>(
     current?.kind === "lucide" ? current.name : DEFAULT_ICON,
   );
@@ -102,6 +117,7 @@ function ProjectIconPickerBody({
   const monogram = letters.normalize("NFKC").trim().toUpperCase();
   const validMonogram = isValidProjectMonogram(monogram);
   const save = () => {
+    if (mode === "additional") return;
     if (mode === "monogram" && !validMonogram) return;
     onSelect(
       mode === "monogram"
@@ -116,11 +132,9 @@ function ProjectIconPickerBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
-          <T>Choose project icon</T>
-        </DialogTitle>
+        <DialogTitle>{additionalTab?.title ?? <T>Choose project icon</T>}</DialogTitle>
         <DialogDescription>
-          <T>Choose an icon, emoji, or monogram.</T>
+          {additionalTab?.description ?? <T>Choose an icon, emoji, or monogram.</T>}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel className="flex min-h-0 flex-col">
@@ -130,7 +144,13 @@ function ProjectIconPickerBody({
           value={[mode]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "lucide" || value === "emoji" || value === "monogram") setMode(value);
+            if (
+              value === "lucide" ||
+              value === "emoji" ||
+              value === "monogram" ||
+              value === "additional"
+            )
+              setMode(value);
           }}
         >
           <Toggle value="lucide">
@@ -142,9 +162,10 @@ function ProjectIconPickerBody({
           <Toggle value="monogram">
             <T>Monogram</T>
           </Toggle>
+          {additionalTab ? <Toggle value="additional">{additionalTab.label}</Toggle> : null}
         </ToggleGroup>
 
-        {mode !== "emoji" ? (
+        {mode !== "emoji" && mode !== "additional" ? (
           <div>
             <div className="mb-2 text-xs font-medium text-muted-foreground">
               <T>Color</T>
@@ -169,7 +190,9 @@ function ProjectIconPickerBody({
           </div>
         ) : null}
 
-        {mode === "lucide" ? (
+        {mode === "additional" ? (
+          additionalTab?.render(onClose)
+        ) : mode === "lucide" ? (
           <>
             {/* Native search inputs clear on Escape even during IME composition. */}
             <Input
@@ -286,14 +309,16 @@ function ProjectIconPickerBody({
           </>
         )}
       </DialogPanel>
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
-          <T>Cancel</T>
-        </Button>
-        <Button onClick={save} disabled={mode === "monogram" && !validMonogram}>
-          <T>Save icon</T>
-        </Button>
-      </DialogFooter>
+      {mode !== "additional" ? (
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button onClick={save} disabled={mode === "monogram" && !validMonogram}>
+            <T>Save icon</T>
+          </Button>
+        </DialogFooter>
+      ) : null}
     </>
   );
 }

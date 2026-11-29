@@ -761,6 +761,99 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 13,
+    name: "workspace_icons_and_scheduled_ownership",
+    up: Effect.fn("TeamMigrations.workspaceIconsAndScheduledOwnership")(function* (sql) {
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN icon_json TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'team'`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN owner_member_id TEXT`;
+      yield* sql`ALTER TABLE team_thread_meta ADD COLUMN is_scheduled INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`UPDATE team_thread_meta SET is_scheduled = 1 WHERE owner_kind = 'team'`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`
+        CREATE TRIGGER team_member_schedule_revoke_lease_on_pause
+        AFTER UPDATE OF enabled ON scheduled_tasks
+        WHEN OLD.enabled = 1 AND NEW.enabled = 0
+        BEGIN
+          UPDATE team_scheduled_task_meta SET lease_generation = lease_generation + 1
+          WHERE task_id = NEW.task_id AND owner_kind = 'member';
+        END
+      `;
+    }),
+  },
+  {
+    id: 14,
+    name: "align_bound_schedule_views",
+    up: Effect.fn("TeamMigrations.alignBoundScheduleViews")(function* (sql) {
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta
+        SET view_id = thread.view_id
+        FROM scheduled_tasks AS task
+        JOIN team_thread_meta AS thread ON thread.thread_id = task.thread_id
+        WHERE task.task_id = meta.task_id AND thread.team_id = meta.team_id
+          AND meta.view_id <> thread.view_id
+      `;
+    }),
+  },
+  {
+    id: 15,
+    name: "runner_schedule_authority",
+    up: Effect.fn("TeamMigrations.runnerScheduleAuthority")(function* (sql) {
+      yield* sql`ALTER TABLE team_environments ADD COLUMN runner_secret_hash TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))`;
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta SET enabled = task.enabled
+        FROM scheduled_tasks AS task WHERE task.task_id = meta.task_id
+      `;
+      yield* sql`DROP TRIGGER team_member_schedule_revoke_lease_on_pause`;
+      yield* sql`
+        CREATE TRIGGER team_schedule_sync_enabled
+        AFTER UPDATE OF enabled ON scheduled_tasks
+        WHEN NEW.enabled <> OLD.enabled
+        BEGIN
+          UPDATE team_scheduled_task_meta
+          SET enabled = NEW.enabled, lease_generation = lease_generation + (NEW.enabled = 0)
+          WHERE task_id = NEW.task_id;
+        END
+      `;
+      yield* sql`
+        CREATE TRIGGER team_schedule_disable_on_delete
+        AFTER DELETE ON scheduled_tasks
+        BEGIN
+          UPDATE team_scheduled_task_meta SET enabled = 0, lease_generation = lease_generation + 1
+          WHERE task_id = OLD.task_id;
+        END
+      `;
+    }),
+  },
+  {
+    id: 16,
+    name: "scheduled_runner_project_binding",
+    up: Effect.fn("TeamMigrations.scheduledRunnerProjectBinding")(function* (sql) {
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN project_id TEXT`;
+      yield* sql`ALTER TABLE team_scheduled_task_meta ADD COLUMN runner_provider_id TEXT`;
+      yield* sql`
+        CREATE TABLE team_runner_scheduled_tasks (
+          task_id TEXT PRIMARY KEY,
+          team_id TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TRIGGER team_runner_schedule_revoke_on_pause
+        AFTER UPDATE OF enabled ON team_scheduled_task_meta
+        WHEN OLD.enabled = 1 AND NEW.enabled = 0
+        BEGIN
+          UPDATE team_scheduled_task_meta SET lease_generation = lease_generation + 1
+          WHERE task_id = NEW.task_id AND lease_generation = OLD.lease_generation;
+        END
+      `;
+      yield* sql`
+        UPDATE team_scheduled_task_meta AS meta SET project_id = task.project_id
+        FROM scheduled_tasks AS task WHERE task.task_id = meta.task_id
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

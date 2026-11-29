@@ -30,6 +30,7 @@ import {
 import { useState, type FormEvent } from "react";
 
 import { m } from "~/i18n/messages";
+import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamEnvironment } from "~/state/team";
@@ -126,6 +127,7 @@ export function TeamEnvironmentsSettingsSection({
     teamEnvironment.detachEnvironment.permissionAtom(environmentId),
   );
   const runAttach = useAtomCommand(teamEnvironment.attachEnvironment, { reportFailure: false });
+  const hubBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const runUpdate = useAtomCommand(teamEnvironment.updateEnvironment, { reportFailure: false });
   const runDetach = useAtomCommand(teamEnvironment.detachEnvironment, { reportFailure: false });
 
@@ -222,6 +224,7 @@ export function TeamEnvironmentsSettingsSection({
       return;
     }
     setAttaching(true);
+    const hubOrigin = hubBaseUrl ? URL.parse(hubBaseUrl)?.origin : undefined;
     const result = await runAttach({
       environmentId,
       input: {
@@ -229,6 +232,7 @@ export function TeamEnvironmentsSettingsSection({
           ? { environmentId: selectedExistingPeer.environmentId }
           : { url, pairingCode }),
         ...(attachName.trim().length > 0 ? { name: attachName.trim() } : {}),
+        ...(hubOrigin && hubOrigin !== "null" ? { teamServerUrl: hubOrigin } : {}),
         accessRule: {
           roles: [...attachRoles],
           memberIds: attachMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),

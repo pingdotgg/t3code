@@ -861,7 +861,7 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
   it("enforces scheduled-task RBAC and anti-escalation across owner, admin, modo, and regular", () => {
     expect(canManageTeamScheduledTasks("owner")).toBe(true);
     expect(canManageTeamScheduledTasks("admin")).toBe(true);
-    expect(canManageTeamScheduledTasks("modo")).toBe(true);
+    expect(canManageTeamScheduledTasks("modo")).toBe(false);
     expect(canManageTeamScheduledTasks("regular")).toBe(false);
 
     expect(canManagePrivilegedTeamScheduledTasks("owner")).toBe(true);
@@ -880,89 +880,46 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
       canMemberReadTeamScheduledTask({ member: regular, environment: openEnv, view: adminView }),
     ).toBe(false);
 
-    // Modo can mutate minimal unlocked tasks in accessible scope, but NOT elevated/locked ones.
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        existingMeta: { locked: false, mcpAccessLevel: "minimal" },
-      }),
-    ).toBe(true);
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        nextLocked: true,
-      }),
-    ).toBe(false);
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        nextMcpAccessLevel: "elevated",
-      }),
-    ).toBe(false);
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        existingMeta: { locked: true, mcpAccessLevel: "minimal" },
-      }),
-    ).toBe(false);
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        existingMeta: { locked: false, mcpAccessLevel: "elevated" },
-      }),
-    ).toBe(false);
-    expect(
-      canMemberMutateTeamScheduledTask({
-        member: admin,
-        environment: openEnv,
-        view: openView,
-        existingMeta: { locked: true, mcpAccessLevel: "elevated" },
-      }),
-    ).toBe(true);
-
-    // Webhook visibility mirrors mutation authority (redacted for regular and for modo on locked/elevated).
-    expect(
-      canMemberSeeTeamScheduledTaskWebhook({
-        member: regular,
-        environment: openEnv,
-        view: openView,
-        meta: { locked: false, mcpAccessLevel: "minimal" },
-      }),
-    ).toBe(false);
-    expect(
-      canMemberSeeTeamScheduledTaskWebhook({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        meta: { locked: false, mcpAccessLevel: "minimal" },
-      }),
-    ).toBe(true);
-    expect(
-      canMemberSeeTeamScheduledTaskWebhook({
-        member: modo,
-        environment: openEnv,
-        view: openView,
-        meta: { locked: false, mcpAccessLevel: "elevated" },
-      }),
-    ).toBe(false);
-    expect(
-      canMemberSeeTeamScheduledTaskWebhook({
-        member: owner,
-        environment: openEnv,
-        view: openView,
-        meta: { locked: true, mcpAccessLevel: "elevated" },
-      }),
-    ).toBe(true);
+    for (const actor of [owner, admin, modo, regular]) {
+      const adminRole = actor.role === "admin" || actor.role === "owner";
+      const moderator = adminRole || actor.role === "modo";
+      const teamTask = {
+        ownerKind: "team" as const,
+        ownerMemberId: null,
+        locked: true,
+        mcpAccessLevel: "elevated" as const,
+      };
+      for (const creator of [owner, admin, modo, regular]) {
+        const memberTask = {
+          ownerKind: "member" as const,
+          ownerMemberId: creator.id,
+          locked: false,
+          mcpAccessLevel: "minimal" as const,
+        };
+        const ownerOfTask = actor.id === creator.id;
+        const input = { member: actor, environment: openEnv, view: openView };
+        for (const action of ["manage", "pause", "delete"] as const) {
+          expect(
+            canMemberMutateTeamScheduledTask({ ...input, existingMeta: teamTask, action }),
+          ).toBe(action === "pause" ? moderator : adminRole);
+          expect(
+            canMemberMutateTeamScheduledTask({ ...input, existingMeta: memberTask, action }),
+          ).toBe(ownerOfTask || (action !== "manage" && moderator));
+          expect(
+            canMemberMutateTeamScheduledTask({
+              ...input,
+              view: adminView,
+              existingMeta: memberTask,
+              action,
+            }),
+          ).toBe(adminRole && (ownerOfTask || action !== "manage"));
+        }
+        expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta: teamTask })).toBe(adminRole);
+        expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta: memberTask })).toBe(
+          ownerOfTask,
+        );
+      }
+    }
   });
 
   it("enforces posting, queueing, steering, interrupt, and notification rules on team-owned threads", () => {

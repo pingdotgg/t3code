@@ -28,7 +28,7 @@ import { Socket } from "effect/socket";
 
 import { rpcClient, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Lightweight ACP agent that routes every turn through `T3_TEAM_PROXY_URL` using `T3_TEAM_PROXY_TOKEN`
 // (proving zero company keys reach the member's local environment) and reports which pre-prompt tags
@@ -198,6 +198,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await input.invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(input.invitee.page);
   await input.invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });

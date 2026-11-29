@@ -27,7 +27,7 @@ import { Socket } from "effect/socket";
 import { TEAM_SCENARIOS_HOME } from "../../e2e.team.config.ts";
 import { rpcClient, runPromise } from "../t3.ts";
 import { startT3ServerProcess, startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Minimal ACP agent that logs its PID and injected T3 MCP endpoint/token on every prompt so the
 // E2E test can verify real actingMemberId-bound /mcp calls, warm session recycling on author
@@ -155,6 +155,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(invitee.page);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -392,6 +393,7 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
     await member.page.getByRole("option", { name: "Notifications only" }).click();
 
     await member.open("/");
+    await selectTeamWorkspace(member.page);
     await member.page
       .getByTestId("team-colleagues-toggle")
       .waitFor({ state: "visible", timeout: 15_000 });

@@ -9,6 +9,7 @@ import {
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   type TeamMemberId,
+  IsoDateTime,
   type TeamViewId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -17,6 +18,9 @@ import * as Option from "effect/Option";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as TeamService from "./TeamService.ts";
+import { TeamRepository } from "./TeamRepository.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as RunnerBinding from "./RunnerBinding.ts";
 
 export interface ResolvedTeamMcpCaller {
   readonly teamService: TeamService.TeamService["Service"];
@@ -38,6 +42,29 @@ const forbiddenFailure = (message: string) =>
     message,
   });
 
+const getRunnerTaskTeam = (taskId: ScheduledTaskId) =>
+  Effect.serviceOption(TeamRepository).pipe(
+    Effect.flatMap((repository) =>
+      Option.isNone(repository)
+        ? Effect.succeed(null)
+        : repository.value
+            .getRunnerTaskTeam(taskId)
+            .pipe(
+              Effect.mapError(() =>
+                forbiddenFailure("Could not verify the scheduled task's team."),
+              ),
+            ),
+    ),
+  );
+
+const assertTaskManagedHere = Effect.fn("TeamMcpAccess.assertTaskManagedHere")(function* (
+  taskId: ScheduledTaskId,
+) {
+  if ((yield* getRunnerTaskTeam(taskId)) !== null) {
+    return yield* forbiddenFailure("Manage this task on its team hub.");
+  }
+});
+
 /**
  * Resolves the team member bound to the current MCP invocation when the server has an active team.
  * Returns `Option.none()` in personal mode (or when `TeamService` is not mounted).
@@ -50,10 +77,16 @@ const resolveTeamMcpCaller = Effect.fn("TeamMcpAccess.resolveTeamMcpCaller")(fun
     return Option.none<ResolvedTeamMcpCaller>();
   }
   const teamService = teamOption.value;
+  const scopeOption = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (!(yield* teamService.isTeamConfigured())) {
+    const thread = Option.getOrUndefined(scopeOption)?.thread;
+    if (thread?.actingMemberId !== undefined || thread?.teamAutomation !== undefined) {
+      return yield* forbiddenFailure(
+        "Team authorization is unavailable for this runner's MCP tools.",
+      );
+    }
     return Option.none<ResolvedTeamMcpCaller>();
   }
-  const scopeOption = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (Option.isNone(scopeOption)) {
     return yield* forbiddenFailure("Missing MCP invocation context for team authorization.");
   }
@@ -110,10 +143,84 @@ const resolveTeamMcpCaller = Effect.fn("TeamMcpAccess.resolveTeamMcpCaller")(fun
   return yield* forbiddenFailure("This MCP caller is not bound to an active team member.");
 });
 
-export const assertActiveMemberIfTeamConfigured = resolveTeamMcpCaller().pipe(Effect.asVoid);
+const runnerMcpScope = Effect.fn("TeamMcpAccess.runnerMcpScope")(function* () {
+  const context = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+  );
+  const caller = context?.thread;
+  if (caller?.actingMemberId === undefined && caller?.teamAutomation === undefined) return null;
+  const store = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore),
+  );
+  if (store === undefined) return null;
+  const plan = RunnerBinding.activeRunnerTurn(store, caller.threadId);
+  if (plan === undefined) return null;
+  if (
+    context?.environmentId !== plan.environmentId ||
+    (plan.authorKind === "member"
+      ? caller.actingMemberId !== plan.authorMemberId
+      : caller.teamAutomation?.taskId !== plan.request.taskId ||
+        caller.teamAutomation.teamId !== plan.teamId ||
+        caller.teamAutomation.mcpAccessLevel !== plan.mcpAccessLevel)
+  )
+    return yield* forbiddenFailure("The MCP credential does not match the scheduled turn.");
+  const installed = yield* RunnerBinding.readRunnerBinding(store).pipe(
+    Effect.mapError(() => forbiddenFailure("The team runner binding is unavailable.")),
+  );
+  if (
+    Option.isNone(installed) ||
+    installed.value.teamId !== plan.teamId ||
+    installed.value.teamServerUrl !== plan.teamServerUrl
+  ) {
+    return yield* forbiddenFailure("The team runner binding is unavailable.");
+  }
+  return {
+    callerThreadId: caller.threadId,
+    minimalProjectId:
+      plan.authorKind === "team_automation" && plan.mcpAccessLevel === "minimal"
+        ? Option.some(plan.request.projectId)
+        : Option.none<ProjectId>(),
+    check: (operation?: RunnerBinding.RunnerMcpOperation) =>
+      RunnerBinding.validatePreparedRunnerTurn(
+        installed.value,
+        plan,
+        operation === undefined ? undefined : { mcp: operation },
+      ),
+    readSnoozes: (threadIds?: ReadonlyArray<ThreadId>) =>
+      RunnerBinding.readRunnerSnoozes(installed.value, plan, threadIds).pipe(
+        Effect.mapError(() =>
+          forbiddenFailure("The team hub denied this scheduled-turn MCP request."),
+        ),
+      ),
+  };
+});
+
+const assertRunnerMcpOperation = (permitted: Effect.Effect<boolean>) =>
+  permitted.pipe(
+    Effect.flatMap((allowed) =>
+      allowed
+        ? Effect.void
+        : Effect.fail(forbiddenFailure("The team hub denied this scheduled-turn MCP request.")),
+    ),
+  );
+
+export const assertActiveMemberIfTeamConfigured = Effect.gen(function* () {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) return yield* assertRunnerMcpOperation(runner.check());
+  yield* resolveTeamMcpCaller();
+});
 
 export const assertCanAccessCallerThread = Effect.fn("TeamMcpAccess.assertCanAccessCallerThread")(
   function* (mode: "read" | "write") {
+    const runner = yield* runnerMcpScope();
+    if (runner !== null) {
+      return yield* assertRunnerMcpOperation(
+        runner.check({
+          _tag: mode === "read" ? "readThread" : "postThread",
+          threadId: runner.callerThreadId,
+        }),
+      );
+    }
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller) || caller.value.callerThreadId === undefined) return;
     const { teamService, actor, callerThreadId } = caller.value;
@@ -135,6 +242,9 @@ export const assertCanAccessCallerThread = Effect.fn("TeamMcpAccess.assertCanAcc
 export const assertCanReadThread = Effect.fn("TeamMcpAccess.assertCanReadThread")(function* (
   threadId: ThreadId,
 ) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null)
+    return yield* assertRunnerMcpOperation(runner.check({ _tag: "readThread", threadId }));
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) return;
   yield* caller.value.teamService
@@ -144,6 +254,13 @@ export const assertCanReadThread = Effect.fn("TeamMcpAccess.assertCanReadThread"
 
 export const filterReadableThreadIds = Effect.fn("TeamMcpAccess.filterReadableThreadIds")(
   function* (threadIds: ReadonlyArray<ThreadId>) {
+    const runner = yield* runnerMcpScope();
+    if (runner !== null)
+      return new Set(
+        yield* Effect.filter(threadIds, (threadId) =>
+          runner.check({ _tag: "readThread", threadId }),
+        ),
+      );
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) {
       return new Set<ThreadId>(threadIds) as ReadonlySet<ThreadId>;
@@ -158,6 +275,9 @@ export const filterReadableThreadIds = Effect.fn("TeamMcpAccess.filterReadableTh
 export const assertCanPostInThread = Effect.fn("TeamMcpAccess.assertCanPostInThread")(function* (
   threadId: ThreadId,
 ) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null)
+    return yield* assertRunnerMcpOperation(runner.check({ _tag: "postThread", threadId }));
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) return;
   yield* caller.value.teamService
@@ -170,6 +290,9 @@ export const assertCanPostInThread = Effect.fn("TeamMcpAccess.assertCanPostInThr
 
 export const assertCanAccessEnvironment = Effect.fn("TeamMcpAccess.assertCanAccessEnvironment")(
   function* (environmentId: EnvironmentId) {
+    const runner = yield* runnerMcpScope();
+    if (runner !== null)
+      return yield* assertRunnerMcpOperation(runner.check({ _tag: "environment", environmentId }));
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;
     yield* caller.value.teamService
@@ -181,6 +304,13 @@ export const assertCanAccessEnvironment = Effect.fn("TeamMcpAccess.assertCanAcce
 export const filterAccessibleEnvironmentIds = Effect.fn(
   "TeamMcpAccess.filterAccessibleEnvironmentIds",
 )(function* (environmentIds: ReadonlyArray<EnvironmentId>) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null)
+    return new Set(
+      yield* Effect.filter(environmentIds, (environmentId) =>
+        runner.check({ _tag: "environment", environmentId }),
+      ),
+    );
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) {
     return new Set<EnvironmentId>(environmentIds) as ReadonlySet<EnvironmentId>;
@@ -194,6 +324,11 @@ export const filterAccessibleEnvironmentIds = Effect.fn(
 export const getMinimalAutomationProjectId = Effect.fn(
   "TeamMcpAccess.getMinimalAutomationProjectId",
 )(function* () {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) {
+    yield* assertRunnerMcpOperation(runner.check());
+    return runner.minimalProjectId;
+  }
   const caller = yield* resolveTeamMcpCaller();
   if (
     Option.isSome(caller) &&
@@ -321,10 +456,13 @@ export const assertCanUseScheduledTasks = Effect.fn("TeamMcpAccess.assertCanUseS
 export const filterReadableScheduledTasks = Effect.fn("TeamMcpAccess.filterReadableScheduledTasks")(
   function* (tasks: ReadonlyArray<ScheduledTask>) {
     const caller = yield* resolveTeamMcpCaller();
-    if (Option.isNone(caller)) return tasks;
+    const localTasks = yield* Effect.filter(tasks, (task) =>
+      getRunnerTaskTeam(task.id).pipe(Effect.map((teamId) => teamId === null)),
+    );
+    if (Option.isNone(caller)) return localTasks;
     return yield* caller.value.teamService.filterReadableScheduledTasksForActor(
       caller.value.actor,
-      tasks,
+      localTasks,
     );
   },
 );
@@ -334,6 +472,8 @@ export const authorizeScheduledTaskUpsert = Effect.fn("TeamMcpAccess.authorizeSc
     readonly input: ScheduledTaskUpsertInput;
     readonly existingTask: ScheduledTask | null;
   }) {
+    const taskId = args.existingTask?.id ?? args.input.id;
+    if (taskId !== undefined) yield* assertTaskManagedHere(taskId);
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) {
       return Option.none<{
@@ -365,8 +505,11 @@ export const assertCanMutateScheduledTask = Effect.fn("TeamMcpAccess.assertCanMu
   function* (
     taskId: ScheduledTaskId,
     boundThreadId?: ThreadId | null,
-    options?: { readonly isRunNow?: boolean },
+    options?: Parameters<
+      TeamService.TeamService["Service"]["assertActorCanMutateScheduledTask"]
+    >[3],
   ) {
+    yield* assertTaskManagedHere(taskId);
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;
     yield* caller.value.teamService
@@ -533,6 +676,8 @@ export const notifyQueuedMessageByCaller = Effect.fn("TeamMcpAccess.notifyQueued
 export const loadThreadSnoozes = Effect.fn("TeamMcpAccess.loadThreadSnoozes")(function* (
   threadIds?: ReadonlyArray<ThreadId>,
 ) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) return yield* runner.readSnoozes(threadIds);
   const caller = yield* resolveTeamMcpCaller();
   return Option.isNone(caller)
     ? null
@@ -548,6 +693,19 @@ export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSno
     command.type !== "thread.mark-unread"
   )
     return false;
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) {
+    yield* assertRunnerMcpOperation(
+      runner.check({
+        _tag: "setSnooze",
+        threadId: command.threadId,
+        snoozedUntil:
+          command.type === "thread.snooze" ? IsoDateTime.make(command.snoozedUntil) : null,
+        expiredOnly: command.type === "thread.mark-unread",
+      }),
+    );
+    return command.type !== "thread.mark-unread";
+  }
   const caller = yield* resolveTeamMcpCaller();
   if (
     Option.isNone(caller) ||

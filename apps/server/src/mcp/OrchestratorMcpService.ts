@@ -2630,6 +2630,29 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        if (
+          existing.enabled &&
+          input.enabled === false &&
+          Object.entries(input).every(
+            ([key, value]) => value === undefined || key === "scheduledTaskId" || key === "enabled",
+          ) &&
+          (yield* Effect.serviceOption(TeamService.TeamService).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.succeed(false),
+                onSome: (team) => team.isTeamConfigured(),
+              }),
+            ),
+          ))
+        ) {
+          yield* TeamMcpAccess.assertCanMutateScheduledTask(existing.id, existing.threadId, {
+            action: "pause",
+          });
+          const { task } = yield* scheduledTasks
+            .setEnabled({ id: existing.id, enabled: false })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+          return scheduledTaskSummary(task, false);
+        }
         yield* assertProjectProviderAllowed(existing.projectId, existing.modelSelection.instanceId);
         if (
           input.bindToCurrentThread === true &&
@@ -2717,6 +2740,7 @@ const make = Effect.gen(function* () {
         yield* TeamMcpAccess.assertCanMutateScheduledTask(
           existing.id,
           existing.threadId == null ? null : ThreadId.make(existing.threadId),
+          { action: "delete" },
         );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks

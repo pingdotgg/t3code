@@ -3,14 +3,28 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
+  EnvironmentId,
+  makeTeamProviderInstanceId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { rpcClient, runPromise } from "../t3.ts";
+import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
+import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Dual-purpose ACP probe for Milestone 8: logs PID, injected T3 MCP credentials, and
 // GitHub broker state on every turn, optionally commits+pushes to Fake GitHub when prompted
@@ -73,6 +87,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     let pushStatus = null;
     let pushStderr = "";
     let ghTokenStatus = null;
+    let providerProxyStatus = null;
+    if (promptText.includes("PROBE_TEAM_PROVIDER")) {
+      const response = await fetch(process.env.T3_TEAM_PROXY_URL + "/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + process.env.T3_TEAM_PROXY_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ model: "default", messages: [{ role: "user", content: "scheduled runner" }] }),
+      });
+      providerProxyStatus = response.status;
+    }
     if (doGitPush) {
       const filePath = join(process.cwd(), "auto-turn-" + turnNum + ".txt");
       writeFileSync(filePath, "turn " + turnNum + " pid=" + process.pid + "\\n", "utf8");
@@ -114,6 +140,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         pushStatus,
         pushStderr,
         ghTokenStatus,
+        providerProxyStatus,
       }) + "\\n",
       "utf8",
     );
@@ -157,6 +184,7 @@ interface AutomationProbeRecord {
   readonly pushStatus: number | null;
   readonly pushStderr: string;
   readonly ghTokenStatus: number | null;
+  readonly providerProxyStatus: number | null;
 }
 
 function readProbeRecords(logPath: string): ReadonlyArray<AutomationProbeRecord> {
@@ -267,6 +295,7 @@ async function createInviteAndJoin(input: {
   readonly invitee: TeamMemberHandle;
   readonly roleLabel: string;
   readonly pseudo: string;
+  readonly verifySidebar?: boolean;
 }) {
   const { inviter, invitee, roleLabel, pseudo } = input;
   await openTeamInviteForm(inviter.page);
@@ -290,16 +319,49 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
-  await invitee.page
-    .getByTestId("team-colleagues-toggle")
-    .waitFor({ state: "visible", timeout: 20_000 });
+  if (input.verifySidebar !== false) {
+    await selectTeamWorkspace(invitee.page);
+    await invitee.page
+      .getByTestId("team-colleagues-toggle")
+      .waitFor({ state: "visible", timeout: 20_000 });
+  } else {
+    await expect.poll(() => new URL(invitee.page.url()).pathname).not.toContain("/join");
+  }
 }
 
-test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, synthetic team-automation MCP containment, and GitHub automation integration", async ({
+async function issueMemberToken(member: TeamMemberHandle, origin: string) {
+  await member.open("/settings/teams");
+  await member.page.getByTestId("team-mobile-pairing-create").click();
+  await member.page.getByTestId("team-mobile-pairing-generated").waitFor({ state: "visible" });
+  const pairingCode = await member.page.getByTestId("team-mobile-pairing-code").inputValue();
+  const response = await member.page.request.post(`${origin}/oauth/token`, {
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    data: new URLSearchParams({
+      grant_type: AuthTokenExchangeGrantType,
+      subject_token_type: AuthEnvironmentBootstrapTokenType,
+      requested_token_type: AuthAccessTokenType,
+      subject_token: pairingCode,
+      client_label: "Scheduled task test",
+      client_device_type: "mobile",
+      client_os: "iOS",
+    }).toString(),
+  });
+  expect(response.status()).toBe(200);
+  const payload: { access_token: string } = await response.json();
+  return payload.access_token;
+}
+
+test("Milestone 8: team and member scheduled-task permissions, attribution, and offline GitHub", async ({
   app,
 }) => {
+  const viteUrl = app.baseUrl ?? "";
+  await checkSingleServer(viteUrl);
+  await checkAttachedRunner(viteUrl);
+});
+
+async function checkSingleServer(viteUrl: string) {
   await using topology = await startTeamTopology({
-    viteUrl: app.baseUrl ?? "",
+    viteUrl,
     members: [
       { pseudo: "alice", role: "owner" },
       { pseudo: "charlie", role: "modo" },
@@ -403,6 +465,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
 
   // Alice starts a thread on Team Server and moves it into "Admin Secret" view.
   await alice.open("/");
+  await selectTeamWorkspace(alice.page);
   await alice.page.getByRole("button", { name: "New thread" }).first().click();
   const aliceComposer = alice.page.locator('[contenteditable="true"]').first();
   await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
@@ -446,28 +509,29 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   expect(optionTexts.some((text) => /personal/i.test(text))).toBe(false);
   await charlie.page.keyboard.press("Escape");
 
-  // 4. Charlie (modo) creates a minimal team scheduled task on (team, env) ->
-  //    verifies modo sees Target view, does NOT see locked or elevated MCP controls.
-  await charlie.page.getByRole("button", { name: "New task" }).click();
-  const dialog = charlie.page.getByRole("dialog", { name: "New task" });
+  // 4. Alice (owner) creates a minimal team scheduled task on (team, env) ->
+  //    chooses team ownership and uses the minimal MCP defaults.
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "New task" }).click();
+  const dialog = alice.page.getByRole("dialog", { name: "New task" });
   await dialog.waitFor({ state: "visible", timeout: 15_000 });
   // Ensure Team Server is selected in "Runs on".
   await dialog.locator("#scheduled-task-environment").click();
-  await charlie.page.getByRole("option", { name: /Automation Corp/ }).click();
+  await alice.page.getByRole("option", { name: /Automation Corp/ }).click();
 
   await dialog
     .getByTestId("scheduled-task-team-view")
     .waitFor({ state: "visible", timeout: 10_000 });
-  expect(await dialog.getByTestId("scheduled-task-team-locked").count()).toBe(0);
-  expect(await dialog.getByTestId("scheduled-task-team-mcp-access").count()).toBe(0);
+  await dialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
+  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
 
   await dialog.locator("#scheduled-task-title").fill("Daily Triage");
   await dialog.locator("#scheduled-task-workspace").click();
-  await charlie.page.getByRole("option", { name: "Use the project checkout" }).click();
+  await alice.page.getByRole("option", { name: "Use the project checkout" }).click();
   await dialog.locator("#scheduled-task-prompt").fill("Run daily triage DO_GIT_PUSH");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 15_000 });
-  await charlie.page
+  await alice.page
     .getByRole("heading", { name: "Daily Triage" })
     .waitFor({ state: "visible", timeout: 15_000 });
 
@@ -480,9 +544,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     .getByTestId("scheduled-task-team-readonly-badge")
     .first()
     .waitFor({ state: "visible", timeout: 10_000 });
-  expect(await bob.page.getByRole("switch", { name: "Enable Daily Triage" }).isDisabled()).toBe(
-    true,
-  );
+  expect(await bob.page.getByRole("switch", { name: "Enable Daily Triage" }).count()).toBe(0);
   await bob.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
   await bob.page
     .getByRole("menuitem", { name: "View" })
@@ -491,7 +553,7 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   expect(await bob.page.getByRole("menuitem", { name: "Delete" }).count()).toBe(0);
   await bob.page.keyboard.press("Escape");
 
-  // 6. Prepare notification watchers (unfocused windows) before Charlie runs "Daily Triage"
+  // 6. Prepare notification watchers (unfocused windows) before Alice runs "Daily Triage"
   //    with NO Team Automation GitHub account configured -> runs cleanly with zero GitHub creds,
   //    creates team-owned thread "scheduled: Daily Triage", hidden by default, zero notifications!
   await alice.open("/");
@@ -503,8 +565,9 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   fakeGitHub.reset();
 
   const recordsBeforeRun1 = readProbeRecords(probeLogPath).length;
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Run now" }).click();
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Run now" }).click();
 
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
@@ -573,21 +636,22 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     )
     .toContain("@acme-bot");
 
-  // 8. Charlie edits "Daily Triage" to hold open + git push, runs it ->
+  // 8. Alice edits "Daily Triage" to hold open + git push, runs it ->
   //    proves dedicated Team Automation GitHub PAT (never human PAT), mid-turn dashed queue for modo
   //    with NO Send now and NO Interrupt, and warm-session recycle when Charlie's follow-up turn runs!
   fakeGitHub.reset();
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Edit" }).click();
-  const editDialog = charlie.page.getByRole("dialog", { name: "Edit task" });
+  await alice.open("/settings/scheduled-tasks");
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Edit" }).click();
+  const editDialog = alice.page.getByRole("dialog", { name: "Edit task" });
   await editDialog.waitFor({ state: "visible", timeout: 15_000 });
   await editDialog.locator("#scheduled-task-prompt").fill("Run triage HOLD_TURN:t2 DO_GIT_PUSH");
   await editDialog.getByRole("button", { name: "Save task" }).click();
   await editDialog.waitFor({ state: "hidden", timeout: 15_000 });
 
   const recordsBeforeRun2 = readProbeRecords(probeLogPath).length;
-  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await charlie.page.getByRole("menuitem", { name: "Run now" }).click();
+  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await alice.page.getByRole("menuitem", { name: "Run now" }).click();
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
     .toBeGreaterThanOrEqual(recordsBeforeRun2 + 1);
@@ -648,6 +712,8 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
   await ownerDialog
     .locator("#scheduled-task-prompt")
     .fill("Elevated release check HOLD_TURN:t4 DO_GIT_PUSH");
+  await ownerDialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
+  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
   await ownerDialog.getByTestId("scheduled-task-team-locked").click();
   await ownerDialog.getByTestId("scheduled-task-team-mcp-access").click();
   await alice.page.getByRole("option", { name: /Elevated/ }).click();
@@ -663,8 +729,8 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     .getByRole("heading", { name: "Admin Release" })
     .waitFor({ state: "visible", timeout: 20_000 });
   expect(
-    await charlie.page.getByRole("switch", { name: "Enable Admin Release" }).isDisabled(),
-  ).toBe(true);
+    await charlie.page.getByRole("button", { name: "Pause", exact: true }).count(),
+  ).toBeGreaterThan(0);
   await charlie.page.getByRole("button", { name: "Actions for Admin Release" }).click();
   await charlie.page
     .getByRole("menuitem", { name: "View" })
@@ -725,6 +791,376 @@ test("Milestone 8: (team, env) scheduled-task RBAC, team-owned threads, syntheti
     .poll(() => queryCapturedAskpass(elevAutoRecord, fakeGitHub.origin).status, { timeout: 15_000 })
     .not.toBe(0);
 
+  await charlie.open("/settings/scheduled-tasks");
+  const releaseTask = charlie.page
+    .locator('[data-slot="settings-row"]')
+    .filter({ has: charlie.page.getByRole("heading", { name: "Admin Release" }) });
+  await releaseTask.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect.poll(async () => (await releaseTask.textContent()) ?? "").toContain("Paused");
+
   // Release the held turn cleanly for process teardown.
   NodeFS.writeFileSync(NodePath.join(projectDir, "automation-probe-release-t4"), "go\n", "utf8");
-});
+
+  const origin = topology.teamServer.origin;
+  const bobToken = await issueMemberToken(bob, origin);
+  const aliceToken = await issueMemberToken(alice, origin);
+  const scheduleForBob = (delayMs: number, title: string) =>
+    runPromise(
+      Effect.gen(function* () {
+        const owner = yield* rpcClientForToken(origin, aliceToken);
+        const creator = yield* rpcClientForToken(origin, bobToken);
+        const state = yield* owner["team.getState"]({});
+        const team = state.team!;
+        const probe = makeTeamProviderInstanceId(team.id, probeInstanceId);
+        const result = yield* creator["scheduledTasks.upsert"]({
+          title,
+          prompt: "Offline member schedule DO_GIT_PUSH",
+          enabled: true,
+          schedule: {
+            type: "once",
+            runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { milliseconds: delayMs })),
+          },
+          projectId: memberProjectId,
+          threadMode: "new_thread",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: probe, model: "default" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          teamMeta: { ownerKind: "member" },
+        });
+        expect(
+          (yield* Effect.result(owner["scheduledTasks.runNow"]({ id: result.task.id })))._tag,
+        ).toBe("Failure");
+        return result.task.id;
+      }).pipe(Effect.scoped),
+    );
+
+  const memberProjectId = await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(origin, aliceToken);
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId: ThreadId.make(adminSecretThreadId),
+      });
+      const projectId = projection.thread.projectId;
+      yield* owner["team.assignProject"]({ projectId });
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        displayName: "Scheduled member probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "proxy",
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+      });
+      yield* creator["team.connectMyGitHub"]({
+        token: fakeGitHub.tokens.bob,
+        apiBaseUrl: fakeGitHub.origin,
+      });
+      return projectId;
+    }).pipe(Effect.scoped),
+  );
+
+  const firstMemberRecord = readProbeRecords(probeLogPath).length;
+  fakeGitHub.reset();
+  await bob.page.close();
+  await scheduleForBob(8_000, "Member nightly");
+  await expect
+    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 35_000 })
+    .toBeGreaterThanOrEqual(firstMemberRecord + 1);
+  const memberRecord = readProbeRecords(probeLogPath)[firstMemberRecord]!;
+  expect(memberRecord.gitAuthorName).toBe("Bob Regular");
+  expect(memberRecord.commitStatus).toBe(0);
+  expect(memberRecord.pushStatus).toBe(0);
+  expect(
+    NodeChildProcess.spawnSync("git", [
+      "--git-dir",
+      fakeGitHub.bareRepoPath,
+      "show-ref",
+      "--verify",
+      `refs/heads/auto-turn-${memberRecord.turnNum}`,
+    ]).status,
+  ).toBe(0);
+  expect(fakeGitHub.gitRequests().some((request) => request.token === fakeGitHub.tokens.bob)).toBe(
+    true,
+  );
+
+  fakeGitHub.revokeToken(fakeGitHub.tokens.bob);
+  const revokedTaskId = await scheduleForBob(8_000, "Revoked member grant");
+  await expect
+    .poll(
+      () =>
+        runPromise(
+          Effect.gen(function* () {
+            const owner = yield* rpcClientForToken(origin, aliceToken);
+            const tasks = yield* owner["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+            const failedTask = Option.getOrUndefined(tasks)?.tasks.find(
+              (task) => task.id === revokedTaskId,
+            );
+            return {
+              status: failedTask?.lastRunStatus,
+              error: failedTask?.lastRunError,
+            };
+          }).pipe(Effect.scoped),
+        ),
+      { timeout: 35_000 },
+    )
+    .toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("GitHub reconnect required"),
+    });
+  expect(readProbeRecords(probeLogPath)).toHaveLength(firstMemberRecord + 1);
+  const needsReconnect = await runPromise(
+    Effect.gen(function* () {
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      return (yield* creator["team.getState"]({})).myGitHubIdentity?.needsReconnect;
+    }).pipe(Effect.scoped),
+  );
+  expect(needsReconnect).toBe(true);
+
+  const moderationTaskId = await scheduleForBob(3_600_000, "Member moderation");
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(origin, aliceToken);
+      const creator = yield* rpcClientForToken(origin, bobToken);
+      const paused = yield* owner["scheduledTasks.setEnabled"]({
+        id: moderationTaskId,
+        enabled: false,
+      });
+      expect(paused.task.enabled).toBe(false);
+      const pausedError = yield* Effect.flip(
+        creator["scheduledTasks.runNow"]({ id: moderationTaskId }),
+      );
+      expect(pausedError.message).toContain("Enable the member-owned task");
+      yield* owner["scheduledTasks.delete"]({ id: moderationTaskId });
+    }).pipe(Effect.scoped),
+  );
+}
+
+async function checkAttachedRunner(viteUrl: string) {
+  await using topology = await startTeamTopology({
+    viteUrl,
+    teamHubOnly: true,
+    extraRemoteEnvironments: 1,
+    fakeGitHub: true,
+    fakeTeamLlm: true,
+    members: [
+      { pseudo: "alice", role: "owner" },
+      { pseudo: "charlie", role: "modo" },
+    ],
+  });
+  const hub = topology.teamServer;
+  const runner = topology.extraRemoteEnvironments[0]!;
+  const github = topology.fakeGitHub!;
+  const llm = topology.fakeTeamLlm!;
+  const alice = topology.member("alice");
+  const charlie = topology.member("charlie");
+  const projectDir = await runner.project(
+    "Runner schedule",
+    { "README.md": "# Runner\n" },
+    {
+      gitOriginUrl: github.repoUrl,
+    },
+  );
+  const probePath = NodePath.join(runner.home, "runner-acp.mjs");
+  NodeFS.writeFileSync(probePath, AUTOMATION_PROBE_ACP, "utf8");
+  const records = NodePath.join(projectDir, "automation-probe-turns.jsonl");
+  const probeInstanceId = ProviderInstanceId.make("scheduled-runner-probe");
+  await alice.pairWithRemoteServer({ host: hub.origin, pairingToken: hub.pairingToken });
+  await alice.open("/settings/teams");
+  await alice.page.getByTestId("team-server-select").click();
+  await alice.page.getByRole("option", { name: /Team Server/ }).click();
+  await alice.page.getByTestId("team-init-name").fill("Runner Hub");
+  await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible" });
+  await createInviteAndJoin({
+    inviter: alice,
+    invitee: charlie,
+    roleLabel: "Modo",
+    pseudo: "charlie",
+    verifySidebar: false,
+  });
+  const ownerToken = await issueMemberToken(alice, hub.origin);
+  const modoToken = await issueMemberToken(charlie, hub.origin);
+  const authority = await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      const worker = yield* rpcClient(runner.home, runner.origin);
+      yield* owner["team.attachEnvironment"]({
+        url: runner.origin,
+        pairingCode: runner.pairingToken,
+        teamServerUrl: hub.origin,
+      });
+      yield* owner["team.connectMyGitHub"]({
+        token: github.tokens.alice,
+        apiBaseUrl: github.origin,
+      });
+      const state = yield* owner["team.getState"]({});
+      if (!state.team || !state.currentMember) throw new Error("Missing runner schedule team.");
+      const instanceId = makeTeamProviderInstanceId(state.team.id, probeInstanceId);
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        displayName: "Attached runner probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "remote-only",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
+      });
+      const proxyProviderId = ProviderInstanceId.make("scheduled-runner-proxy");
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: proxyProviderId,
+        displayName: "Attached runner proxy probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "proxy",
+        upstreamBaseUrl: llm.origin,
+        apiKey: llm.expectedApiKey,
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
+      });
+      const projects = yield* worker[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+        Stream.runHead,
+      );
+      const snapshot = Option.getOrThrow(projects);
+      if (snapshot.kind !== "snapshot") throw new Error("Missing runner shell snapshot.");
+      const project = snapshot.snapshot.projects.find(
+        (candidate) => candidate.title === "Runner schedule",
+      );
+      if (!project) throw new Error("Missing runner schedule project.");
+      const scheduleInput = {
+        title: "Attached runner scheduled turn",
+        prompt: "Run on the attached runner DO_GIT_PUSH HOLD_TURN:runner",
+        projectId: project.id,
+        enabled: true,
+        schedule: { type: "webhook", signature: null },
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId, model: "default" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        teamMeta: { environmentId: EnvironmentId.make(runner.environmentId), ownerKind: "member" },
+      } as const;
+      const { task } = yield* owner["scheduledTasks.upsert"](scheduleInput);
+      const { task: teamTask } = yield* owner["scheduledTasks.upsert"]({
+        ...scheduleInput,
+        title: "Attached team automation",
+        prompt: "Run without a personal GitHub credential PROBE_TEAM_PROVIDER",
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        modelSelection: {
+          instanceId: makeTeamProviderInstanceId(state.team.id, proxyProviderId),
+          model: "default",
+        },
+        teamMeta: { ...scheduleInput.teamMeta, ownerKind: "team" },
+      });
+      return { task, teamTask };
+    }).pipe(Effect.scoped),
+  );
+  await alice.page.close();
+  const webhook = authority.task.webhook;
+  if (!webhook) throw new Error("The runner returned no webhook endpoint.");
+  const url = webhook.url ?? new URL(webhook.path, runner.origin);
+  const trigger = () =>
+    runPromise(
+      HttpClient.HttpClient.use((client) =>
+        client.execute(
+          HttpClientRequest.post(url.toString()).pipe(
+            HttpClientRequest.bodyText("{}", "application/json"),
+          ),
+        ),
+      ).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+  const readMemberTask = () =>
+    runPromise(
+      Effect.gen(function* () {
+        const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+        const list = yield* owner["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+        return Option.getOrThrow(list).tasks.find((task) => task.id === authority.task.id);
+      }).pipe(Effect.scoped),
+    );
+  expect((await trigger()).status).toBe(202);
+  await expect
+    .poll(
+      async () => {
+        const task = await readMemberTask();
+        return { status: task?.lastRunStatus, error: task?.lastRunError };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ status: "succeeded", error: null });
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 40_000 }).toBe(1);
+  const record = readProbeRecords(records)[0]!;
+  expect(record.gitAuthorName).toBe("Alice Owner");
+  expect(record.commitStatus).toBe(0);
+  expect(record.pushStatus, record.pushStderr).toBe(0);
+  expect(
+    NodeChildProcess.spawnSync("git", [
+      "--git-dir",
+      github.bareRepoPath,
+      "show-ref",
+      "--verify",
+      `refs/heads/auto-turn-${record.turnNum}`,
+    ]).status,
+  ).toBe(0);
+  expect(github.gitRequests().some((request) => request.token === github.tokens.alice)).toBe(true);
+  const mcp = await callMcpTool({
+    request: charlie.page.request,
+    endpoint: record.mcpEndpoint!,
+    authorization: record.mcpAuthorization!,
+    toolName: "t3_thread_read",
+    args: { threadId: record.t3ThreadId, limit: 1 },
+  });
+  expect(mcp.isError, mcp.text).toBe(false);
+  const release = NodePath.join(projectDir, "automation-probe-release-runner");
+  NodeFS.writeFileSync(release, "");
+  await expect
+    .poll(() => queryCapturedAskpass(record, github.origin).status, { timeout: 15_000 })
+    .not.toBe(0);
+  NodeFS.rmSync(release);
+  expect((await trigger()).status).toBe(202);
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 15_000 }).toBe(2);
+  const active = readProbeRecords(records)[1]!;
+  expect(queryCapturedAskpass(active, github.origin).status).toBe(0);
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      const modo = yield* rpcClientForToken(hub.origin, modoToken);
+      const list = yield* modo["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
+      const visible = Option.getOrThrow(list).tasks.find((task) => task.id === authority.task.id);
+      expect(visible).toMatchObject({ id: authority.task.id, enabled: true });
+      expect(visible?.webhook).toBeUndefined();
+      const paused = yield* modo["scheduledTasks.setEnabled"]({
+        id: authority.task.id,
+        enabled: false,
+      });
+      expect(paused.task.enabled).toBe(false);
+      expect(paused.task.webhook).toBeUndefined();
+      expect(
+        (yield* Effect.result(
+          modo["scheduledTasks.setEnabled"]({ id: authority.task.id, enabled: true }),
+        ))._tag,
+      ).toBe("Failure");
+      expect(queryCapturedAskpass(active, github.origin).status).not.toBe(0);
+      NodeFS.writeFileSync(release, "");
+      expect(
+        (yield* owner["scheduledTasks.runNow"]({ id: authority.teamTask.id })).task.lastRunStatus,
+      ).toBe("succeeded");
+    }).pipe(Effect.scoped),
+  );
+  expect((await trigger()).status).toBe(409);
+  await expect.poll(() => readProbeRecords(records).length, { timeout: 15_000 }).toBe(3);
+  expect(readProbeRecords(records)[2]?.gitAuthorName).not.toBe("Alice Owner");
+  expect(readProbeRecords(records)[2]?.providerProxyStatus).toBe(200);
+  expect(
+    llm.requests().some((request) => request.authorization === `Bearer ${llm.expectedApiKey}`),
+  ).toBe(true);
+  github.revokeToken(github.tokens.alice);
+  await runPromise(
+    Effect.gen(function* () {
+      const owner = yield* rpcClientForToken(hub.origin, ownerToken);
+      yield* owner["scheduledTasks.setEnabled"]({ id: authority.task.id, enabled: true });
+    }).pipe(Effect.scoped),
+  );
+  expect((await trigger()).status).toBe(202);
+  await expect.poll(readMemberTask, { timeout: 20_000 }).toMatchObject({
+    lastRunStatus: "failed",
+    lastRunError: expect.stringContaining("GitHub reconnect required"),
+  });
+  expect(readProbeRecords(records)).toHaveLength(3);
+}

@@ -689,6 +689,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly actingMemberId?: TeamMemberId | null;
   /** Recycles the warm provider session after a mid-turn team OAuth lease refresh. */
   readonly recycleSession?: () => Effect.Effect<void>;
+  readonly onTurnClosed?: Effect.Effect<void>;
 }
 
 type RunBaselineInput = Pick<
@@ -2373,6 +2374,7 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
+            Effect.ensuring(input.onTurnClosed ?? Effect.void),
             Effect.ensuring(
               githubLeaseRenewFiber === null
                 ? Effect.void

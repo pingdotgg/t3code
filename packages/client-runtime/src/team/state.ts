@@ -755,6 +755,10 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:delete",
       tag: TEAM_WS_METHODS.teamDelete,
     }),
+    updateIcon: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:update-icon",
+      tag: TEAM_WS_METHODS.teamUpdateIcon,
+    }),
     updateMyPseudo: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:update-my-pseudo",
       tag: TEAM_WS_METHODS.teamUpdateMyPseudo,

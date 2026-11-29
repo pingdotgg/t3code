@@ -1591,6 +1591,9 @@ importers:
       effect:
         specifier: 4.1.5
         version: 4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a)
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
     devDependencies:
       '@effect/vitest':
         specifier: 4.1.5

@@ -102,6 +102,9 @@ export function makeTeamWsRpcHandlers(
           ? { scheduledTaskService: deps.scheduledTaskService }
           : {}),
       }),
+    [TEAM_WS_METHODS.teamUpdateIcon]: (
+      payload: Parameters<typeof teamService.updateIcon>[0]["payload"],
+    ) => teamService.updateIcon({ sessionId, payload }),
     [TEAM_WS_METHODS.teamUpdateMyPseudo]: (
       payload: Parameters<typeof teamService.updateMyPseudo>[0]["payload"],
     ) => teamService.updateMyPseudo({ sessionId, payload }),

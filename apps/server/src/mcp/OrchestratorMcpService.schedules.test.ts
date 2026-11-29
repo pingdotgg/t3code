@@ -1,9 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, TeamMemberId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -18,8 +19,9 @@ import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Secrets from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamService from "../team/TeamService.ts";
 import * as Git from "../vcs/GitVcsDriver.ts";
-import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
 
 const dependencies = Layer.mergeAll(
@@ -43,7 +45,7 @@ const dependencies = Layer.mergeAll(
   Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
 );
 
-const client: McpInvocationScope = {
+const client: McpInvocationContext.McpInvocationScope = {
   environmentId: EnvironmentId.make("schedule-test"),
   requestNamespace: "client",
   thread: undefined,
@@ -70,6 +72,43 @@ const fixture = Effect.gen(function* () {
 
 const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
 
+it.effect("MCP disable-only requests use the pause path with omitted tool fields", () =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const pauseOnly = {
+      ...schedules,
+      upsert: () => Effect.die("A disable-only request must not edit the task."),
+    };
+    yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.updateScheduledTask(client, {
+          scheduledTaskId: id,
+          enabled: false,
+          prompt: undefined,
+          title: undefined,
+          schedule: undefined,
+          freshSession: undefined,
+          bindToCurrentThread: undefined,
+        }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.provideService(Schedules.ScheduledTaskService, pauseOnly),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, client),
+      Effect.provide(
+        Layer.mock(TeamService.TeamService)({
+          isTeamConfigured: () => Effect.succeed(true),
+          resolveMemberIdForSession: () =>
+            Effect.sync(() => Option.some(TeamMemberId.make("modo"))),
+          assertActorIsActiveMember: () => Effect.void,
+          assertActorCanMutateScheduledTask: (_actor, _taskId, _threadId, options) =>
+            Effect.sync(() => expect(options?.action).toBe("pause")),
+        }),
+      ),
+    );
+    expect((yield* schedules.list()).tasks[0]?.enabled).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
     const { schedules, id } = yield* fixture;
@@ -79,7 +118,15 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     };
     const result = yield* Mcp.OrchestratorMcpService.pipe(
       Effect.flatMap((mcp) =>
-        mcp.updateScheduledTask(client, { scheduledTaskId: id, enabled: false }),
+        mcp.updateScheduledTask(client, {
+          scheduledTaskId: id,
+          enabled: false,
+          prompt: undefined,
+          title: undefined,
+          schedule: undefined,
+          freshSession: undefined,
+          bindToCurrentThread: undefined,
+        }),
       ),
       Effect.provide(Mcp.layer),
       Effect.provideService(Schedules.ScheduledTaskService, editing),

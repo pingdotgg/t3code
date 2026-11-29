@@ -8,15 +8,20 @@ import {
   canMemberInterruptTeamTurn,
   canMemberReadTeamView,
   isTeamAdminRole,
+  ProviderSessionId,
   resolveTeamThreadPostBlockReason,
   TeamGitHubRemoteLeaseIssueRequest,
   TeamGitHubRemoteLeaseResolveRequest,
   TeamGitHubRemoteLeaseRevokeRequest,
-  type AuthSessionId,
+  TeamGitHubScheduledLeaseIssueRequest,
+  TeamRunnerScheduledTurnPrepareRequest,
+  AuthSessionId,
   type TeamMember,
+  type TeamProviderLeaseResponse,
   type TeamWorkspace,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,6 +29,7 @@ import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
@@ -31,6 +37,12 @@ import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 import { localSyncMirroredRunId } from "./TeamLocalSyncService.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
+import * as RunnerBinding from "./RunnerBinding.ts";
+import { TeamProviderManager } from "./TeamProviderManager.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import * as RunnerScheduledTasks from "./RunnerScheduledTasks.ts";
 
 const GITHUB_LEASE_ISSUE_PATH = "/api/team/github-lease/issue";
 const GITHUB_LEASE_RESOLVE_PATH = "/api/team/github-lease/resolve";
@@ -396,6 +408,23 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
     }
   }
 
+  if (authorKind === "member" && Option.isSome(turnAttrOpt)) {
+    const scheduled = yield* teamRepo
+      .isScheduledMemberTurnActive({
+        threadId: payload.threadId,
+        turnId: turnAttrOpt.value.turnId,
+        memberId: auth.member.id,
+      })
+      .pipe(Effect.result);
+    if (scheduled._tag === "Failure") return jsonResponse(503, { code: "unavailable" });
+    if (scheduled.success) {
+      return jsonResponse(403, {
+        code: "forbidden",
+        message: "Use the attached runner credential for scheduled member turns.",
+      });
+    }
+  }
+
   const issued = yield* broker.issueRemoteTurnLease({
     teamId: auth.team.id,
     environmentId: payload.environmentId,
@@ -406,6 +435,407 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
     issuingSessionId: auth.sessionId,
   });
   return jsonResponse(200, issued);
+});
+
+const handleRunnerBinding = Effect.fn("TeamGitHubHttp.runnerBinding")(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const forbidden = () => jsonResponse(403, { code: "forbidden" });
+  if (request.headers.origin !== undefined) return forbidden();
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const caller = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+  if (Option.isNone(caller) || !caller.value.peerLink || caller.value.access !== "full-access")
+    return forbidden();
+  const payload = RunnerBinding.decodeBindingRequest(
+    yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(payload)) return jsonResponse(400, { code: "invalid_request" });
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  if (Option.isNone(environment)) return jsonResponse(503, { code: "unavailable" });
+  const here = yield* environment.value.getEnvironmentId.pipe(Effect.option);
+  if (Option.isNone(here) || here.value !== payload.value.environmentId) return forbidden();
+  const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+  if (Option.isNone(store)) return jsonResponse(503, { code: "unavailable" });
+  const sessions = yield* Effect.serviceOption(AuthSessions.AuthSessionRepository);
+  const previousActive = (sessionId: string) =>
+    Option.isNone(sessions)
+      ? Effect.succeed(true)
+      : Effect.gen(function* () {
+          const old = yield* sessions.value.getById({ sessionId: AuthSessionId.make(sessionId) });
+          const now = yield* DateTime.now;
+          return (
+            Option.isSome(old) &&
+            old.value.revokedAt === null &&
+            old.value.expiresAt.epochMilliseconds > now.epochMilliseconds
+          );
+        }).pipe(Effect.orElseSucceed(() => true));
+  const stored = yield* RunnerBinding.writeRunnerBinding(
+    store.value,
+    payload.value,
+    caller.value.sessionId,
+    previousActive,
+  ).pipe(Effect.result);
+  return stored._tag === "Failure"
+    ? jsonResponse(503, { code: "unavailable" })
+    : stored.success
+      ? HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS })
+      : forbidden();
+});
+
+const decodeScheduledIssueRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(TeamGitHubScheduledLeaseIssueRequest),
+);
+
+const handleIssueScheduledLease = Effect.fn("TeamGitHubHttp.issueScheduled")(function* (
+  links: PeerLinks["Service"],
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const token = extractBearerToken(request);
+  const unauthorized = () =>
+    jsonResponse(403, {
+      code: "forbidden",
+      message: "The attached runner credential is required.",
+    });
+  if (request.headers.origin !== undefined || token === null) return unauthorized();
+  const parsed = decodeScheduledIssueRequest(
+    yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(parsed))
+    return jsonResponse(400, {
+      code: "invalid_request",
+      message: "Invalid scheduled GitHub lease request.",
+    });
+  const input = parsed.value;
+  const repo = yield* TeamRepository.TeamRepository;
+  const task = yield* repo
+    .getScheduledTaskMeta(input.taskId)
+    .pipe(Effect.orElseSucceed(() => Option.none()));
+  if (
+    Option.isNone(task) ||
+    task.value.ownerKind !== "member" ||
+    task.value.environmentId !== input.environmentId
+  )
+    return unauthorized();
+  const runnerHash = yield* repo
+    .getRunnerSecretHash({
+      teamId: task.value.teamId,
+      environmentId: input.environmentId,
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  if (
+    runnerHash === null ||
+    !/^[a-f0-9]{64}$/.test(runnerHash) ||
+    !NodeCrypto.timingSafeEqual(
+      NodeCrypto.createHash("sha256").update(token).digest(),
+      Buffer.from(runnerHash, "hex"),
+    )
+  )
+    return unauthorized();
+  const isRunnerBindingActive = RunnerScheduledTasks.checkBinding(links, task.value, runnerHash);
+  if (!(yield* isRunnerBindingActive)) return unauthorized();
+
+  const team = yield* TeamService.TeamService;
+  const authorized = yield* Effect.result(team.authorizeScheduledMemberLease(input));
+  if (authorized._tag === "Failure") {
+    return jsonResponse(403, { code: "forbidden", message: authorized.failure.message });
+  }
+  const { teamId, memberId, leaseVersion } = authorized.success;
+  const credentials = yield* Effect.serviceOption(TeamGitHubRepository.TeamGitHubRepository);
+  if (Option.isNone(credentials)) return jsonResponse(503, { code: "unavailable" });
+  const configured = yield* credentials.value.getMemberCredential(memberId).pipe(Effect.result);
+  if (configured._tag === "Failure") return jsonResponse(503, { code: "unavailable" });
+  const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+  const issued = yield* broker.issueRemoteTurnLease({
+    teamId,
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    turnId: input.turnId,
+    authorKind: "member",
+    authorMemberId: memberId,
+    scheduledMemberTask: { id: input.taskId, leaseVersion, isRunnerBindingActive },
+  });
+  if (!issued.hasCredential && Option.isSome(configured.success)) {
+    return jsonResponse(403, { code: "forbidden", message: "GitHub reconnect required" });
+  }
+  return jsonResponse(200, issued);
+});
+
+const decodeRunnerPrepareRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(TeamRunnerScheduledTurnPrepareRequest),
+);
+const runnerProxySessionId = (input: TeamRunnerScheduledTurnPrepareRequest) =>
+  ProviderSessionId.make(
+    `runner-scheduled:${input.environmentId}:${input.threadId}:${input.turnId}`,
+  );
+const runnerTurnSecret = Effect.fn("TeamGitHubHttp.runnerTurnSecret")(function* (
+  httpRequest: HttpServerRequest.HttpServerRequest,
+  input: TeamRunnerScheduledTurnPrepareRequest,
+  links: PeerLinks["Service"],
+) {
+  const token = extractBearerToken(httpRequest);
+  if (httpRequest.headers.origin !== undefined || token === null) return null;
+  const repo = yield* TeamRepository.TeamRepository;
+  const task = yield* repo.getScheduledTaskMeta(input.taskId).pipe(Effect.option);
+  const meta = Option.flatten(task);
+  if (Option.isNone(meta) || meta.value.environmentId !== input.environmentId) return null;
+  const hash = yield* repo.getRunnerSecretHash(meta.value).pipe(Effect.orElseSucceed(() => null));
+  if (
+    hash === null ||
+    !/^[a-f0-9]{64}$/.test(hash) ||
+    !NodeCrypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(hashToken(token), "hex"))
+  )
+    return null;
+  const isRunnerBindingActive = RunnerScheduledTasks.checkBinding(links, meta.value, hash);
+  return { hash, meta: meta.value, isRunnerBindingActive };
+});
+
+const handleRunnerValidate = Effect.fn("TeamGitHubHttp.validateRunnerTurn")(function* (
+  links: PeerLinks["Service"],
+) {
+  const httpRequest = yield* HttpServerRequest.HttpServerRequest;
+  const parsed = RunnerBinding.decodeValidateRequest(
+    yield* httpRequest.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(parsed)) return jsonResponse(400, { code: "invalid_request" });
+  const input = parsed.value;
+  const auth = yield* runnerTurnSecret(httpRequest, input.request, links);
+  const team = yield* TeamService.TeamService;
+  const forbidden = () => jsonResponse(403, { code: "forbidden" });
+  if (
+    auth === null ||
+    !(yield* auth.isRunnerBindingActive) ||
+    !(yield* team.validateRunnerScheduledTurn(input.request, input.leaseVersion, auth.hash))
+  )
+    return forbidden();
+  const operation = input.mcpOperation;
+  if (operation !== undefined) {
+    const { meta } = auth;
+    if (operation._tag === "environment" && operation.environmentId !== meta.environmentId) {
+      return forbidden();
+    }
+    if (operation._tag !== "environment" && operation._tag !== "readSnoozes") {
+      const target = yield* team.getThreadAttribution(operation.threadId);
+      if (
+        Option.isNone(target) ||
+        target.value.teamId !== meta.teamId ||
+        target.value.executionEnvironmentId !== meta.environmentId
+      )
+        return forbidden();
+    }
+    const actor: TeamService.TeamActor =
+      meta.ownerMemberId === null
+        ? {
+            kind: "team_automation",
+            principal: {
+              taskId: meta.taskId,
+              teamId: meta.teamId,
+              environmentId: meta.environmentId,
+              projectId: input.request.projectId,
+              viewId: meta.viewId,
+              mcpAccessLevel: meta.mcpAccessLevel,
+            },
+          }
+        : { kind: "member", memberId: meta.ownerMemberId };
+    if (operation._tag === "readSnoozes") {
+      return jsonResponse(
+        200,
+        (yield* team.listActorThreadSnoozes(actor, operation.threadIds)) ?? [],
+      );
+    }
+    if (operation._tag === "setSnooze") {
+      const update = yield* Effect.result(
+        team.updateActorThreadSnooze({
+          actor,
+          threadId: operation.threadId,
+          snoozedUntil: operation.snoozedUntil,
+          expiredOnly: operation.expiredOnly,
+        }),
+      );
+      return update._tag === "Success"
+        ? HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS })
+        : forbidden();
+    }
+    const check =
+      operation._tag === "environment"
+        ? team.assertActorCanAccessEnvironment(actor, operation.environmentId)
+        : operation._tag === "postThread"
+          ? team
+              .assertActorCanPostInThread(actor, operation.threadId)
+              .pipe(
+                Effect.andThen(
+                  team.assertActorCanExecuteOnThreadEnvironment(actor, operation.threadId),
+                ),
+              )
+          : team.assertActorCanReadThread(actor, operation.threadId);
+    if ((yield* Effect.result(check))._tag === "Failure") return forbidden();
+  }
+  if (input.runId !== undefined) {
+    const attributed = yield* Effect.result(
+      team.recordScheduledTurn({
+        ...input.request,
+        turnId: input.runId,
+        memberId: auth.meta.ownerMemberId,
+      }),
+    );
+    if (attributed._tag === "Failure") return forbidden();
+    if (input.request.isNewThread) {
+      yield* team.publishTeamAutomationThreadAttributed(input.request.threadId);
+    }
+  }
+  return HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS });
+});
+
+const handleRunnerPrepare = Effect.fn("TeamGitHubHttp.prepareRunnerTurn")(function* (
+  links: PeerLinks["Service"],
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const token = extractBearerToken(request);
+  const unauthorized = () =>
+    jsonResponse(403, {
+      code: "forbidden",
+      message: "The attached runner credential is required.",
+    });
+  if (request.headers.origin !== undefined || token === null) return unauthorized();
+  const parsed = decodeRunnerPrepareRequest(
+    yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(parsed)) return jsonResponse(400, { code: "invalid_request" });
+  const input = parsed.value;
+  const auth = yield* runnerTurnSecret(request, input, links);
+  if (auth === null) return unauthorized();
+  if (!(yield* auth.isRunnerBindingActive)) {
+    return jsonResponse(403, {
+      code: "forbidden",
+      message: "The attached runner peer session is inactive.",
+    });
+  }
+  const { hash, meta } = auth;
+  const team = yield* TeamService.TeamService;
+  const provider = yield* Effect.result(
+    team.loadRunnerProvider(meta.teamId, input.providerInstanceId),
+  );
+  if (provider._tag === "Failure") {
+    return jsonResponse(403, { code: "forbidden", message: provider.failure.message });
+  }
+  const prepared = yield* Effect.result(team.prepareRunnerScheduledTurn(input, hash));
+  if (prepared._tag === "Failure") {
+    return jsonResponse(403, {
+      code:
+        prepared.failure.requiredPermission === "team:scheduled_owner_inactive"
+          ? "inactive_owner"
+          : "forbidden",
+      message: prepared.failure.message,
+    });
+  }
+  const { teamId, memberId, leaseVersion, mcpAccessLevel } = prepared.success;
+  const authorKind = memberId === null ? "team_automation" : "member";
+  const credentials = yield* Effect.serviceOption(TeamGitHubRepository.TeamGitHubRepository);
+  if (Option.isNone(credentials)) return jsonResponse(503, { code: "unavailable" });
+  const configured =
+    memberId === null
+      ? false
+      : yield* credentials.value.getMemberCredential(memberId).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => true),
+        );
+  const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+  const githubLease = yield* broker.issueRemoteTurnLease({
+    teamId,
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+    turnId: input.turnId,
+    authorKind,
+    authorMemberId: memberId,
+    runnerScheduledTurn: {
+      request: input,
+      leaseVersion,
+      runnerHash: hash,
+      isRunnerBindingActive: auth.isRunnerBindingActive,
+    },
+  });
+  const rejectPreparedTurn = Effect.fn("TeamGitHubHttp.rejectPreparedTurn")(function* (
+    message: string,
+  ) {
+    if (githubLease.leaseId !== null) {
+      yield* broker.revokeRemoteTurnLease({ teamId, leaseId: githubLease.leaseId });
+    }
+    yield* team.rollbackRecordedTurnAttribution(input);
+    if (input.isNewThread) yield* team.rollbackPreparedThreadAttribution(input.threadId);
+    return jsonResponse(403, { code: "forbidden", message });
+  });
+  if (!(yield* team.validateRunnerScheduledTurn(input, leaseVersion, hash))) {
+    return yield* rejectPreparedTurn("The runner is not authorized for this scheduled turn.");
+  }
+  if (configured && !githubLease.hasCredential) {
+    return yield* rejectPreparedTurn("GitHub reconnect required");
+  }
+  const manager = Option.getOrUndefined(yield* Effect.serviceOption(TeamProviderManager));
+  let providerLease: TeamProviderLeaseResponse | null = null;
+  let providerProxyToken: string | null = null;
+  const strategy = provider.success.provider.deliveryStrategy;
+  if (manager !== undefined && strategy === "token-lease") {
+    providerLease = yield* manager
+      .getLeasedAccessToken(input.providerInstanceId, {
+        actingMemberId: memberId,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+  } else if (manager !== undefined && strategy === "proxy") {
+    const expiresAt = (yield* Clock.currentTimeMillis) + 60 * 60 * 1000;
+    const credentials = yield* manager.issueInternalProxySessionToken({
+      virtualInstanceId: input.providerInstanceId,
+      providerSessionId: runnerProxySessionId(input),
+      memberId,
+      runnerAuthorization: Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          now < expiresAt
+            ? auth.isRunnerBindingActive.pipe(
+                Effect.flatMap((active) =>
+                  active
+                    ? team.validateRunnerScheduledTurn(input, leaseVersion, hash)
+                    : Effect.succeed(false),
+                ),
+              )
+            : Effect.succeed(false),
+        ),
+      ),
+    });
+    providerProxyToken = credentials?.T3_TEAM_PROXY_TOKEN ?? null;
+  }
+  if (
+    (strategy === "proxy" && providerProxyToken === null) ||
+    (strategy === "token-lease" && providerLease === null)
+  ) {
+    return yield* rejectPreparedTurn("The team provider credential is unavailable.");
+  }
+  return jsonResponse(200, {
+    authorKind,
+    authorMemberId: memberId,
+    mcpAccessLevel,
+    viewId: meta.viewId,
+    leaseVersion,
+    provider: provider.success,
+    providerLease,
+    providerProxyToken,
+    githubLease,
+  });
+});
+
+const handleRunnerComplete = Effect.fn("TeamGitHubHttp.completeRunnerTurn")(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const token = extractBearerToken(request);
+  if (request.headers.origin !== undefined || token === null)
+    return jsonResponse(403, { code: "forbidden" });
+  const input = decodeRunnerPrepareRequest(
+    yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(input)) return jsonResponse(400, { code: "invalid_request" });
+  const manager = Option.getOrUndefined(yield* Effect.serviceOption(TeamProviderManager));
+  if (
+    manager === undefined ||
+    !(yield* manager.revokeRunnerProxyToken(token, runnerProxySessionId(input.value)))
+  ) {
+    return jsonResponse(403, { code: "forbidden" });
+  }
+  return HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS });
 });
 
 const handleResolveRemoteLease = Effect.fn("TeamGitHubHttp.resolve")(function* () {
@@ -605,4 +1035,25 @@ export const layer = Layer.mergeAll(
   HttpRouter.add("POST", GITHUB_LEASE_RENEW_PATH, handleRenewRemoteLease()),
   HttpRouter.add("POST", GITHUB_LEASE_REVOKE_PATH, handleRevokeRemoteLease()),
   HttpRouter.add("GET", GITHUB_OAUTH_CALLBACK_PATH, handleGitHubOAuthCallback()),
+);
+
+export const runnerLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const links = yield* PeerLinks;
+    return Layer.mergeAll(
+      HttpRouter.add("POST", RunnerBinding.RUNNER_BINDING_PATH, handleRunnerBinding()),
+      HttpRouter.add("POST", "/api/team/runner/scheduled-turn/prepare", handleRunnerPrepare(links)),
+      HttpRouter.add(
+        "POST",
+        "/api/team/runner/scheduled-turn/validate",
+        handleRunnerValidate(links),
+      ),
+      HttpRouter.add("POST", "/api/team/runner/scheduled-turn/complete", handleRunnerComplete()),
+      HttpRouter.add(
+        "POST",
+        "/api/team/github-lease/issue-scheduled",
+        handleIssueScheduledLease(links),
+      ),
+    );
+  }),
 );

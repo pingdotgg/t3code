@@ -687,7 +687,7 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
       message: "GitHub API redirected the verification request; check the API base URL.",
     });
   }
-  if (userRes.status === 401 || userRes.status === 403) {
+  if (userRes.status === 401) {
     return yield* new TeamOperationError({
       code: "github_verification_failed",
       message: "GitHub rejected the token. Check that the PAT is valid and has not expired.",

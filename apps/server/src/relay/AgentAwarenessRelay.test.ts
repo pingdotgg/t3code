@@ -12,6 +12,9 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
+  TeamId,
+  TeamMemberId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -1396,6 +1399,47 @@ describe("AgentAwarenessRelay team notification gating", () => {
         assert.equal(publications.length, 4);
         assert.isNull(publications[3]?.state);
       }),
+  );
+
+  it.effect("publishes one GitHub reconnect push for the bound creator", () =>
+    Effect.gen(function* () {
+      const triggers = yield* PubSub.unbounded<TeamService.TeamNotificationTriggerEvent>();
+      const creator = TeamMemberId.make("creator");
+      const teamService = {
+        shouldPublishRelayNotificationForThread: () => Effect.succeed(false),
+        shouldPublishGitHubReconnectNotification: (input: { memberId: TeamMemberId }) =>
+          Effect.succeed(input.memberId === creator),
+        subscribeNotificationEvents: () => Stream.fromPubSub(triggers),
+      } as unknown as TeamService.TeamService["Service"];
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: () => Effect.succeed(null),
+        teamService,
+      });
+      const trigger = {
+        type: "githubReconnectRequired",
+        teamId: TeamId.make("team"),
+        memberId: creator,
+        taskId: ScheduledTaskId.make("nightly"),
+        taskTitle: "Nightly",
+        message: "GitHub reconnect required",
+        credentialUpdatedAt: NOW,
+      } as const;
+
+      yield* relay.start();
+      yield* Effect.yieldNow;
+      yield* PubSub.publish(triggers, { ...trigger, memberId: TeamMemberId.make("colleague") });
+      yield* PubSub.publish(triggers, trigger);
+      yield* PubSub.publish(triggers, trigger);
+      yield* Effect.yieldNow;
+      yield* relay.drain;
+
+      assert.equal(publications.length, 1);
+      assert.include(publications[0]?.state, {
+        threadTitle: "Nightly",
+        phase: "failed",
+        headline: "GitHub reconnect required",
+      });
+    }),
   );
 
   it.effect(

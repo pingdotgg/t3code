@@ -274,7 +274,10 @@ const authenticateTeamMemberHttpRequest = Effect.fn("TeamProviderProxyHttp.authe
           .verifyInternalProxyToken(presentedToken, options.providerInstanceId)
           .pipe(Effect.orElseSucceed(() => null));
         if (internalMatch !== null) {
-          if (!localOriginAllowed || internalMatch.teamId !== team.id) {
+          if (
+            (!localOriginAllowed && internalMatch.isRunnerTurn !== true) ||
+            internalMatch.teamId !== team.id
+          ) {
             return {
               ok: false,
               status: 403,

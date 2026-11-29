@@ -25,7 +25,8 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

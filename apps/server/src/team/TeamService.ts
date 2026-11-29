@@ -23,7 +23,6 @@ import {
   canManageTeamPreprompts,
   canManageTeamProjects,
   canManageTeamProviders,
-  canManageTeamScheduledTasks,
   canManageTeamSkills,
   canManageTeamViews,
   canMemberAccessTeamEnvironment,
@@ -48,6 +47,8 @@ import {
   formatAcceptedTeamNoteForPrompt,
   isTeamOwnedThreadAttribution,
   isTeamProviderInstanceId,
+  isTeamProviderInstanceIdForTeam,
+  parseTeamProviderInstanceId,
   isValidTeamPseudo,
   normalizeTeamPseudo,
   resolveScheduledTaskEffectiveThreadId,
@@ -79,6 +80,7 @@ import {
   type AuthSessionId,
   type OrchestrationV2Command,
   type ProjectId,
+  type ProviderInstanceId,
   type ScheduledTask,
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -119,6 +121,8 @@ import {
   type TeamEnvironment,
   type TeamGitHubAppConfig,
   type TeamGitHubIdentity,
+  type TeamGitHubScheduledLeaseIssueRequest,
+  type TeamRunnerScheduledTurnPrepareRequest,
   type TeamGitHubOAuthMode,
   type TeamInitializeInput,
   type TeamInitializeResult,
@@ -150,6 +154,7 @@ import {
   type TeamRole,
   type TeamScheduledTaskMcpAccessLevel,
   type TeamScheduledTaskMeta,
+  type TeamScheduledTaskAction,
   type TeamSetAutomationGitHubInput,
   type TeamSetGitHubAppConfigInput,
   type TeamSetThreadLockedInput,
@@ -179,6 +184,8 @@ import {
   type TeamUpdateMemberStatusInput,
   type TeamUpdateMyMobileVisibilityInput,
   type TeamUpdateMyPseudoInput,
+  type TeamUpdateIconInput,
+  sanitizeWorkspaceImage,
   type TeamUpdateViewInput,
   type TeamUpsertPrepromptInput,
   type TeamUpsertProviderInput,
@@ -210,6 +217,10 @@ import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as RunnerBinding from "./RunnerBinding.ts";
+import * as RunnerScheduledTasks from "./RunnerScheduledTasks.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
+import type { RunnerProviderBundle } from "./RunnerProviderCatalog.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpTeamAutomationPrincipal } from "../mcp/McpInvocationContext.ts";
 import type * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -311,6 +322,15 @@ export type TeamNotificationTriggerEvent =
   | { readonly type: "thread"; readonly threadId: ThreadId }
   | { readonly type: "relayBinding" }
   | {
+      readonly type: "githubReconnectRequired";
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly taskId: ScheduledTaskId;
+      readonly taskTitle: string;
+      readonly message: string;
+      readonly credentialUpdatedAt: string;
+    }
+  | {
       readonly type: "queuedMessage";
       readonly threadId: ThreadId;
       readonly queuedRunId: string;
@@ -343,9 +363,12 @@ export type TeamTurnPrincipal =
   | { readonly kind: "team_automation"; readonly principal: McpTeamAutomationPrincipal };
 
 export interface AuthorizedTeamScheduledTaskUpsert {
+  readonly ownerKind: TeamScheduledTaskMeta["ownerKind"];
+  readonly ownerMemberId: TeamMemberId | null;
   readonly teamId: TeamId;
   readonly environmentId: EnvironmentId;
   readonly viewId: TeamViewId;
+  readonly boundThreadId?: ThreadId;
   readonly locked: boolean;
   readonly mcpAccessLevel: TeamScheduledTaskMcpAccessLevel;
   readonly actorMemberId: TeamMemberId | null;
@@ -462,6 +485,10 @@ export class TeamService extends Context.Service<
       readonly teamProviderManager?: TeamProviderManager.TeamProviderManager["Service"];
       readonly scheduledTaskService?: ScheduledTasks.ScheduledTaskService["Service"];
     }) => Effect.Effect<TeamDeleteResult, TeamOperationError>;
+    readonly updateIcon: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamUpdateIconInput;
+    }) => Effect.Effect<TeamWorkspace, TeamOperationError>;
     readonly updateMyPseudo: (input: {
       readonly sessionId: AuthSessionId;
       readonly payload: TeamUpdateMyPseudoInput;
@@ -582,6 +609,51 @@ export class TeamService extends Context.Service<
     readonly assertCanUseScheduledTasks: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly authorizeScheduledMemberLease: (
+      input: TeamGitHubScheduledLeaseIssueRequest,
+      skipGitHubVerification?: boolean,
+    ) => Effect.Effect<
+      { readonly teamId: TeamId; readonly memberId: TeamMemberId; readonly leaseVersion: string },
+      EnvironmentAuthorizationError
+    >;
+    readonly authorizeMemberScheduledRun: (input: {
+      readonly taskId: ScheduledTaskId;
+      readonly taskTitle?: string;
+      readonly threadId: ThreadId | null;
+      readonly providerInstanceId?: ProviderInstanceId;
+      readonly requireEnabled?: boolean;
+      readonly expectedMemberId?: TeamMemberId;
+      readonly expectedCreatedAt?: string;
+      readonly skipGitHubVerification?: boolean;
+    }) => Effect.Effect<TeamMemberId | null, EnvironmentAuthorizationError>;
+    readonly prepareRunnerScheduledTurn: (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      runnerHash: string,
+    ) => Effect.Effect<
+      {
+        readonly teamId: TeamId;
+        readonly memberId: TeamMemberId | null;
+        readonly leaseVersion: string;
+        readonly mcpAccessLevel: TeamScheduledTaskMcpAccessLevel;
+      },
+      EnvironmentAuthorizationError
+    >;
+    readonly loadRunnerProvider: (
+      teamId: TeamId,
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<RunnerProviderBundle, EnvironmentAuthorizationError>;
+    readonly validateRunnerScheduledTurn: (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      leaseVersion: string,
+      runnerHash: string,
+    ) => Effect.Effect<boolean>;
+    readonly recordScheduledTurn: (input: {
+      readonly threadId: ThreadId;
+      readonly turnId: string;
+      readonly taskId: ScheduledTaskId;
+      readonly projectId: ProjectId;
+      readonly memberId: TeamMemberId | null;
+    }) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly getScheduledTaskMeta: (
       taskId: ScheduledTaskId,
     ) => Effect.Effect<Option.Option<TeamScheduledTaskMeta>>;
@@ -627,12 +699,18 @@ export class TeamService extends Context.Service<
       readonly sessionId: AuthSessionId;
       readonly input: ScheduledTaskUpsertInput;
       readonly existingTask: ScheduledTask | null;
+      readonly attachedRunner?: boolean;
     }) => Effect.Effect<
       Option.Option<AuthorizedTeamScheduledTaskUpsert>,
       EnvironmentAuthorizationError
     >;
     readonly persistScheduledTaskMeta: (
       input: AuthorizedTeamScheduledTaskUpsert & { readonly taskId: ScheduledTaskId },
+      runner?: {
+        readonly projectId: ProjectId;
+        readonly enabled: boolean;
+        readonly providerInstanceId: ProviderInstanceId;
+      },
     ) => Effect.Effect<TeamScheduledTaskMeta, TeamRepository.TeamRepositoryError>;
     readonly withScheduledTaskWorkspaceGate: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
@@ -646,13 +724,13 @@ export class TeamService extends Context.Service<
       actor: TeamActor,
       taskId: ScheduledTaskId,
       boundThreadId?: ThreadId | null,
-      options?: { readonly isRunNow?: boolean },
+      options?: { readonly isRunNow?: boolean; readonly action?: TeamScheduledTaskAction },
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertCanMutateScheduledTask: (
       sessionId: AuthSessionId,
       taskId: ScheduledTaskId,
       boundThreadId?: ThreadId | null,
-      options?: { readonly isRunNow?: boolean },
+      options?: { readonly isRunNow?: boolean; readonly action?: TeamScheduledTaskAction },
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly listActorThreadSnoozes: (
       actor: TeamActor,
@@ -700,6 +778,11 @@ export class TeamService extends Context.Service<
       readonly turnId?: string;
       readonly threadCreatedAt?: string;
       readonly cloudUserId?: string | null;
+    }) => Effect.Effect<boolean>;
+    readonly shouldPublishGitHubReconnectNotification?: (input: {
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly cloudUserId: string | null;
     }) => Effect.Effect<boolean>;
     readonly shouldPublishRelayQueuedMessageNotification?: (input: {
       readonly threadId: ThreadId;
@@ -1312,6 +1395,7 @@ const make = Effect.gen(function* () {
             ownerKind:
               attribution.ownerKind ?? (attribution.creatorMemberId === null ? "team" : "member"),
             creatorPseudo: attribution.creatorPseudo,
+            isScheduled: attribution.isScheduled === true,
           });
         }
         return result;
@@ -1329,6 +1413,7 @@ const make = Effect.gen(function* () {
           ownerKind:
             attribution.ownerKind ?? (attribution.creatorMemberId === null ? "team" : "member"),
           creatorPseudo: attribution.creatorPseudo,
+          isScheduled: attribution.isScheduled === true,
         });
       }
       return result;
@@ -2818,7 +2903,20 @@ const make = Effect.gen(function* () {
 
             // 1. Delete team scheduled tasks (and revoke their webhooks) BEFORE removing
             //    team_workspaces so no team schedule can survive into personal mode.
-            if (targets.scheduledTaskIds.length > 0) {
+            const scheduledTaskMetas = yield* repository
+              .listScheduledTaskMetas(activeTeam.id)
+              .pipe(Effect.mapError(toInternalError));
+            const remoteEnvIds = new Set(
+              currentEnvs.filter((env) => !env.isDefault).map((env) => env.environmentId),
+            );
+            const remoteTasks = scheduledTaskMetas.filter((task) =>
+              remoteEnvIds.has(task.environmentId),
+            );
+            const remoteTaskIds = new Set(remoteTasks.map((task) => task.taskId));
+            const localTaskIds = targets.scheduledTaskIds.filter(
+              (taskId) => !remoteTaskIds.has(taskId),
+            );
+            if (localTaskIds.length > 0) {
               if (!input.scheduledTaskService) {
                 return yield* new TeamOperationError({
                   code: "internal",
@@ -2826,7 +2924,7 @@ const make = Effect.gen(function* () {
                     "Scheduled task service is unavailable; cannot safely delete team scheduled tasks.",
                 });
               }
-              for (const taskId of targets.scheduledTaskIds) {
+              for (const taskId of localTaskIds) {
                 yield* input.scheduledTaskService.delete({ id: taskId }).pipe(
                   Effect.mapError(
                     (cause) =>
@@ -2836,6 +2934,36 @@ const make = Effect.gen(function* () {
                       }),
                   ),
                 );
+              }
+            }
+            const links = input.peerLinks;
+            for (const task of remoteTasks) {
+              yield* repository
+                .setRunnerTaskEnabled(task.taskId, false)
+                .pipe(Effect.mapError(toInternalError));
+              if (links !== undefined) {
+                yield* RunnerScheduledTasks.call(links, {
+                  teamId: activeTeam.id,
+                  environmentId: task.environmentId,
+                  command: { _tag: "delete", input: { id: task.taskId } },
+                }).pipe(Effect.ignore);
+              }
+            }
+            if (links !== undefined && remoteEnvIds.size > 0) {
+              const client = Option.isSome(httpClientOption)
+                ? httpClientOption.value
+                : yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+              for (const environmentId of remoteEnvIds) {
+                const target = { teamId: activeTeam.id, environmentId };
+                const hash = yield* repository
+                  .getRunnerSecretHash(target)
+                  .pipe(Effect.mapError(toInternalError));
+                if (hash !== null) {
+                  yield* RunnerBinding.sendRunnerBinding(links, client, {
+                    ...target,
+                    binding: null,
+                  }).pipe(Effect.ignore);
+                }
               }
             }
 
@@ -3330,9 +3458,10 @@ const make = Effect.gen(function* () {
         message: "Team thread attribution could not be found.",
       });
     }
-    yield* publish({ version: 1, type: "threadAttributed", payload: updated.value });
+    yield* publish({ version: 1, type: "threadAttributed", payload: updated.value.attribution });
+    for (const meta of updated.value.scheduledTasks) yield* publishScheduledTaskMeta(meta);
     yield* publishAccessChange({ type: "threadView", threadId: input.payload.threadId });
-    return updated.value;
+    return updated.value.attribution;
   }, withMembershipMutationGate);
 
   const setThreadLocked = Effect.fn("TeamService.setThreadLocked")(function* (input: {
@@ -3373,6 +3502,35 @@ const make = Effect.gen(function* () {
     yield* publish({ version: 1, type: "threadAttributed", payload: updated.value });
     yield* publishAccessChange({ type: "threadView", threadId: input.payload.threadId });
     return updated.value;
+  }, withMembershipMutationGate);
+
+  const updateIcon = Effect.fn("TeamService.updateIcon")(function* (input: {
+    readonly sessionId: AuthSessionId;
+    readonly payload: TeamUpdateIconInput;
+  }) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(input.sessionId);
+    if (actor.teamId !== team.id || !isTeamAdminOrOwner(actor)) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Only team owners and admins can update the workspace icon.",
+      });
+    }
+    let icon = input.payload.icon;
+    if (icon?.kind === "image") {
+      const dataUrl = sanitizeWorkspaceImage(icon.dataUrl);
+      if (dataUrl === null) {
+        return yield* new TeamOperationError({
+          code: "invalid_input",
+          message: "Use a PNG, JPEG, WebP, or static SVG image up to 256 KB.",
+        });
+      }
+      icon = { kind: "image", dataUrl };
+    }
+    const updated = { ...team, icon, updatedAt: DateTime.formatIso(yield* DateTime.now) };
+    yield* repository.updateWorkspaceIcon(updated).pipe(Effect.mapError(toInternalError));
+    yield* publish({ version: 1, type: "teamUpdated", payload: updated });
+    return updated;
   }, withMembershipMutationGate);
 
   const updateMyPseudo = Effect.fn("TeamService.updateMyPseudo")(function* (input: {
@@ -5140,7 +5298,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(() =>
           teamAdminAuthError(
-            "Only modo, admin, and owner members can manage team scheduled tasks.",
+            "An active team membership is required to manage scheduled tasks.",
             "team:scheduled_tasks",
           ),
         ),
@@ -5155,7 +5313,7 @@ const make = Effect.gen(function* () {
       const memberOption = yield* resolveMemberForActor(actor).pipe(
         Effect.mapError(() =>
           teamAdminAuthError(
-            "Only modo, admin, and owner members can manage team scheduled tasks.",
+            "An active team membership is required to manage scheduled tasks.",
             "team:scheduled_tasks",
           ),
         ),
@@ -5164,9 +5322,9 @@ const make = Effect.gen(function* () {
         Option.isSome(memberOption) && memberOption.value.teamId === workspaceOption.value.id
           ? memberOption.value
           : null;
-      if (!member || member.status !== "active" || !canManageTeamScheduledTasks(member.role)) {
+      if (!member || member.status !== "active") {
         return yield* teamAdminAuthError(
-          "Only modo, admin, and owner members can manage team scheduled tasks.",
+          "An active team membership is required to manage scheduled tasks.",
           "team:scheduled_tasks",
         );
       }
@@ -5199,11 +5357,10 @@ const make = Effect.gen(function* () {
           : null;
       if (!member || member.status !== "active") return [] as ReadonlyArray<ScheduledTask>;
       yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
-      const [views, environments, metas, localEnv] = yield* Effect.all([
+      const [views, environments, metas] = yield* Effect.all([
         repository.listViews(team.id),
         repository.listEnvironments(team.id),
         repository.listScheduledTaskMetas(team.id),
-        resolveLocalEnvironmentIdentity(),
       ]);
       const viewById = new Map(views.map((view) => [view.id, view] as const));
       const defaultView = viewById.get(team.defaultViewId) ?? null;
@@ -5219,7 +5376,6 @@ const make = Effect.gen(function* () {
           : new Set<ThreadId>();
 
       const result: Array<ScheduledTask> = [];
-      const localEnvironment = envById.get(localEnv.environmentId) ?? null;
       for (const task of tasks) {
         const meta = metaByTaskId.get(task.id);
         if (!meta) {
@@ -5235,8 +5391,6 @@ const make = Effect.gen(function* () {
         }
         const environmentId = meta.environmentId;
         const viewId = meta.viewId;
-        const locked = meta.locked;
-        const mcpAccessLevel = meta.mcpAccessLevel;
         if (isMinimalAutomationActor(actor)) {
           if (
             task.projectId !== actor.principal.projectId ||
@@ -5264,14 +5418,12 @@ const make = Effect.gen(function* () {
         if (task.threadId !== null && !readableBoundThreads.has(ThreadId.make(task.threadId))) {
           continue;
         }
-        let canSeeWebhook =
-          canMemberAccessTeamEnvironment(member, localEnvironment) &&
-          canMemberSeeTeamScheduledTaskWebhook({
-            member,
-            environment,
-            view,
-            meta: { locked, mcpAccessLevel },
-          });
+        let canSeeWebhook = canMemberSeeTeamScheduledTaskWebhook({
+          member,
+          environment,
+          view,
+          meta,
+        });
         if (canSeeWebhook && task.threadId !== null && !isTeamAdminOrOwner(member)) {
           const boundThreadId = ThreadId.make(task.threadId);
           const canPostBound = yield* canActorPostInThread(actor, boundThreadId);
@@ -5428,16 +5580,13 @@ const make = Effect.gen(function* () {
       return yield* teamReadAuthError("This caller is not bound to an active team member.");
     }
     yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
-    const [metaOption, localEnv] = yield* Effect.all([
-      repository
-        .getScheduledTaskMeta(taskId)
-        .pipe(
-          Effect.mapError(() =>
-            teamReadAuthError("You cannot view webhook deliveries for this scheduled task."),
-          ),
+    const metaOption = yield* repository
+      .getScheduledTaskMeta(taskId)
+      .pipe(
+        Effect.mapError(() =>
+          teamReadAuthError("You cannot view webhook deliveries for this scheduled task."),
         ),
-      resolveLocalEnvironmentIdentity(),
-    ]);
+      );
     const meta =
       Option.isSome(metaOption) && metaOption.value.teamId === team.id ? metaOption.value : null;
     if (meta === null) {
@@ -5451,23 +5600,14 @@ const make = Effect.gen(function* () {
       }
       return;
     }
-    const [localEnvOpt, metaEnvOpt, viewOption, defaultViewOption] = yield* Effect.all([
+    const [metaEnvOpt, viewOption, defaultViewOption] = yield* Effect.all([
       repository
-        .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: localEnv.environmentId })
+        .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: meta.environmentId })
         .pipe(
           Effect.mapError(() =>
             teamReadAuthError("You cannot view webhook deliveries for this scheduled task."),
           ),
         ),
-      meta.environmentId === localEnv.environmentId
-        ? Effect.succeed(Option.none<TeamEnvironment>())
-        : repository
-            .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: meta.environmentId })
-            .pipe(
-              Effect.mapError(() =>
-                teamReadAuthError("You cannot view webhook deliveries for this scheduled task."),
-              ),
-            ),
       repository
         .getViewById(meta.viewId)
         .pipe(
@@ -5485,14 +5625,9 @@ const make = Effect.gen(function* () {
               ),
             ),
     ]);
-    const localEnvironment = Option.getOrNull(localEnvOpt);
-    const metaEnvironment =
-      meta.environmentId === localEnv.environmentId
-        ? localEnvironment
-        : Option.getOrNull(metaEnvOpt);
+    const metaEnvironment = Option.getOrNull(metaEnvOpt);
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
-      !canMemberAccessTeamEnvironment(member, localEnvironment) ||
       !canMemberSeeTeamScheduledTaskWebhook({
         member,
         environment: metaEnvironment,
@@ -5524,6 +5659,7 @@ const make = Effect.gen(function* () {
     readonly actor: TeamActor;
     readonly input: ScheduledTaskUpsertInput;
     readonly existingTask: ScheduledTask | null;
+    readonly attachedRunner?: boolean;
   }): Effect.fn.Return<
     Option.Option<AuthorizedTeamScheduledTaskUpsert>,
     EnvironmentAuthorizationError
@@ -5556,29 +5692,22 @@ const make = Effect.gen(function* () {
     if (!member || member.status !== "active") {
       return yield* teamPostAuthError("This caller is not bound to an active team member.");
     }
-    if (!canManageTeamScheduledTasks(member.role)) {
-      return yield* teamPostAuthError(
-        "Only modo, admin, and owner members can create or edit team scheduled tasks.",
-      );
-    }
     yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
     const localEnv = yield* resolveLocalEnvironmentIdentity();
-    if (
-      args.input.teamMeta?.environmentId !== undefined &&
-      args.input.teamMeta.environmentId !== localEnv.environmentId
-    ) {
+    const targetEnvironmentId = args.input.teamMeta?.environmentId ?? localEnv.environmentId;
+    if (!args.attachedRunner && targetEnvironmentId !== localEnv.environmentId) {
       return yield* teamPostAuthError(
         "Scheduled tasks can only be configured for the host environment handling this request.",
       );
     }
-    const localEnvOpt = yield* repository
-      .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: localEnv.environmentId })
+    const targetEnvOpt = yield* repository
+      .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: targetEnvironmentId })
       .pipe(
         Effect.mapError(() =>
           teamPostAuthError("Could not verify host environment permissions for scheduled task."),
         ),
       );
-    const targetEnv = Option.getOrNull(localEnvOpt);
+    const targetEnv = Option.getOrNull(targetEnvOpt);
     if (targetEnv === null || !canMemberAccessTeamEnvironment(member, targetEnv)) {
       return yield* teamPostAuthError(
         "You do not have permission to schedule tasks on this team environment.",
@@ -5599,6 +5728,34 @@ const make = Effect.gen(function* () {
         ? existingMetaOption.value
         : null;
 
+    const ownerKind =
+      existingMeta?.ownerKind ??
+      (args.existingTask !== null
+        ? "team"
+        : (args.input.teamMeta?.ownerKind ?? (isTeamAdminOrOwner(member) ? "team" : "member")));
+    const ownerMemberId =
+      ownerKind === "member" ? (existingMeta?.ownerMemberId ?? member.id) : null;
+    if (
+      (args.input.teamMeta?.ownerKind !== undefined &&
+        args.input.teamMeta.ownerKind !== ownerKind) ||
+      (args.input.teamMeta?.ownerMemberId !== undefined &&
+        args.input.teamMeta.ownerMemberId !== ownerMemberId)
+    ) {
+      return yield* teamPostAuthError(
+        "Scheduled task ownership cannot be changed or assigned to someone else.",
+      );
+    }
+    if (ownerKind === "team" && !isTeamAdminOrOwner(member)) {
+      return yield* teamPostAuthError(
+        "Only team owners and admins can create or edit team-owned scheduled tasks.",
+      );
+    }
+    if (ownerKind === "member" && args.actor.kind === "team_automation") {
+      return yield* teamPostAuthError(
+        "Team automation cannot own or edit a member's scheduled task.",
+      );
+    }
+
     if (args.existingTask !== null) {
       if (existingMeta === null) {
         if (!isTeamAdminOrOwner(member)) {
@@ -5611,8 +5768,8 @@ const make = Effect.gen(function* () {
         const existingEnvId = existingMeta.environmentId;
         const existingViewId = existingMeta.viewId;
         const [existingEnvOpt, existingViewOpt, defaultViewOpt] = yield* Effect.all([
-          existingEnvId === localEnv.environmentId
-            ? Effect.succeed(localEnvOpt)
+          existingEnvId === targetEnvironmentId
+            ? Effect.succeed(targetEnvOpt)
             : repository
                 .getEnvironmentByEnvironmentId({ teamId: team.id, environmentId: existingEnvId })
                 .pipe(
@@ -5663,7 +5820,33 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const effectiveBoundThreadId = resolveScheduledTaskEffectiveThreadId(
+      args.input,
+      args.existingTask,
+    );
+    const boundThreadId =
+      effectiveBoundThreadId === null ? null : ThreadId.make(effectiveBoundThreadId);
+    const boundThread =
+      boundThreadId !== null
+        ? yield* repository
+            .getThreadAttribution(boundThreadId)
+            .pipe(
+              Effect.mapError(() => teamPostAuthError("Could not verify scheduled task thread.")),
+            )
+        : Option.none<TeamThreadAttribution>();
+    if (
+      boundThreadId !== null &&
+      (Option.isNone(boundThread) ||
+        boundThread.value.teamId !== team.id ||
+        (boundThread.value.executionEnvironmentId ??
+          (targetEnv.isDefault ? targetEnv.environmentId : null)) !== targetEnv.environmentId)
+    ) {
+      return yield* teamPostAuthError(
+        "The scheduled task thread must belong to its team and environment.",
+      );
+    }
     const resolvedViewId =
+      Option.getOrUndefined(boundThread)?.viewId ??
       args.input.teamMeta?.viewId ??
       existingMeta?.viewId ??
       (yield* resolveDefaultViewIdForProject(team, args.input.projectId));
@@ -5697,12 +5880,26 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const effectiveBoundThreadId = resolveScheduledTaskEffectiveThreadId(
-      args.input,
-      args.existingTask,
-    );
-    if (effectiveBoundThreadId !== null && effectiveBoundThreadId !== args.existingTask?.threadId) {
-      const boundThreadId = ThreadId.make(effectiveBoundThreadId);
+    if (ownerKind === "member" && nextMcpAccessLevel !== "minimal") {
+      return yield* teamPostAuthError(
+        "Member-owned scheduled tasks use the creator's live permissions.",
+      );
+    }
+    if (
+      ownerKind === "member" &&
+      boundThreadId === null &&
+      !canMemberCreateThreadInTeamView(member, targetView, nextLocked)
+    ) {
+      return yield* teamPostAuthError("You do not have permission to create threads in this view.");
+    }
+    if (
+      (ownerKind === "member" || args.attachedRunner) &&
+      !isTeamProviderInstanceIdForTeam(args.input.modelSelection.instanceId, team.id)
+    ) {
+      return yield* teamPostAuthError("This scheduled task must use a team provider.");
+    }
+
+    if (boundThreadId !== null && boundThreadId !== args.existingTask?.threadId) {
       yield* assertActorCanReadThread(args.actor, boundThreadId);
       yield* assertActorCanPostInThread(args.actor, boundThreadId);
       yield* assertActorCanExecuteOnThreadEnvironment(args.actor, boundThreadId);
@@ -5710,8 +5907,11 @@ const make = Effect.gen(function* () {
 
     return Option.some<AuthorizedTeamScheduledTaskUpsert>({
       teamId: team.id,
+      ownerKind,
+      ownerMemberId,
       environmentId: targetEnv.environmentId,
       viewId: targetView.id,
+      ...(boundThreadId === null ? {} : { boundThreadId }),
       locked: nextLocked,
       mcpAccessLevel: nextMcpAccessLevel,
       actorMemberId: args.actor.kind === "team_automation" ? null : member.id,
@@ -5722,29 +5922,75 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly input: ScheduledTaskUpsertInput;
     readonly existingTask: ScheduledTask | null;
+    readonly attachedRunner?: boolean;
   }) =>
     authorizeScheduledTaskUpsertForActor({
       actor: sessionActor(input.sessionId),
       input: input.input,
       existingTask: input.existingTask,
+      ...(input.attachedRunner ? { attachedRunner: true } : {}),
     });
 
   const persistScheduledTaskMeta = Effect.fn("TeamService.persistScheduledTaskMeta")(function* (
     input: AuthorizedTeamScheduledTaskUpsert & { readonly taskId: ScheduledTaskId },
+    runner?: {
+      readonly projectId: ProjectId;
+      readonly enabled: boolean;
+      readonly providerInstanceId: ProviderInstanceId;
+    },
   ) {
+    const [workspace, existing, actor, boundThread] = yield* Effect.all([
+      repository.getWorkspace(),
+      repository.getScheduledTaskMeta(input.taskId),
+      input.actorMemberId === null
+        ? Effect.succeed(Option.none<TeamMember>())
+        : repository.getMemberById(input.actorMemberId),
+      input.boundThreadId === undefined
+        ? Effect.succeed(Option.none<TeamThreadAttribution>())
+        : repository.getThreadAttribution(input.boundThreadId),
+    ]);
+    if (
+      Option.isNone(workspace) ||
+      workspace.value.id !== input.teamId ||
+      (input.boundThreadId !== undefined &&
+        (Option.isNone(boundThread) ||
+          boundThread.value.teamId !== input.teamId ||
+          boundThread.value.viewId !== input.viewId)) ||
+      (Option.isSome(existing) &&
+        (existing.value.teamId !== input.teamId ||
+          existing.value.ownerKind !== input.ownerKind ||
+          existing.value.ownerMemberId !== input.ownerMemberId)) ||
+      (input.actorMemberId !== null &&
+        (Option.isNone(actor) ||
+          actor.value.status !== "active" ||
+          actor.value.teamId !== input.teamId ||
+          ((input.ownerKind === "team" || input.locked) && !isTeamAdminOrOwner(actor.value))))
+    ) {
+      return yield* new TeamRepository.TeamRepositoryError({
+        operation: "persistScheduledTaskMeta",
+        cause: new Error(
+          "Scheduled task ownership or write permissions changed before the update.",
+        ),
+      });
+    }
     const nowIso = DateTime.formatIso(yield* DateTime.now);
-    return yield* repository.upsertScheduledTaskMeta({
-      taskId: input.taskId,
-      teamId: input.teamId,
-      environmentId: input.environmentId,
-      viewId: input.viewId,
-      locked: input.locked,
-      mcpAccessLevel: input.mcpAccessLevel,
-      createdByMemberId: input.actorMemberId,
-      updatedByMemberId: input.actorMemberId,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
+    return yield* repository.upsertScheduledTaskMeta(
+      {
+        taskId: input.taskId,
+        ownerKind: input.ownerKind,
+        ownerMemberId: input.ownerMemberId,
+        teamId: input.teamId,
+        environmentId: input.environmentId,
+        viewId: input.viewId,
+        locked: input.locked,
+        mcpAccessLevel: input.mcpAccessLevel,
+        createdByMemberId: input.actorMemberId,
+        updatedByMemberId: input.actorMemberId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      runner,
+    );
   });
 
   const publishScheduledTaskMeta = Effect.fn("TeamService.publishScheduledTaskMeta")(function* (
@@ -5788,7 +6034,7 @@ const make = Effect.gen(function* () {
     actor: TeamActor,
     taskId: ScheduledTaskId,
     boundThreadId?: ThreadId | null,
-    _options?: { readonly isRunNow?: boolean },
+    options?: { readonly isRunNow?: boolean; readonly action?: TeamScheduledTaskAction },
   ) {
     const workspaceOption = yield* repository
       .getWorkspace()
@@ -5816,11 +6062,6 @@ const make = Effect.gen(function* () {
     if (!member || member.status !== "active") {
       return yield* teamPostAuthError("This caller is not bound to an active team member.");
     }
-    if (!canManageTeamScheduledTasks(member.role)) {
-      return yield* teamPostAuthError(
-        "Only modo, admin, and owner members can modify or run team scheduled tasks.",
-      );
-    }
     yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
     const [metaOption, localEnv] = yield* Effect.all([
       repository
@@ -5840,15 +6081,15 @@ const make = Effect.gen(function* () {
         ),
       );
     const localEnvironment = Option.getOrNull(localEnvOption);
-    if (!canMemberAccessTeamEnvironment(member, localEnvironment)) {
-      return yield* teamAdminAuthError(
-        "You do not have permission to manage scheduled tasks on this team environment.",
-        "team:scheduled_tasks:write",
-      );
-    }
     const meta =
       Option.isSome(metaOption) && metaOption.value.teamId === team.id ? metaOption.value : null;
     if (meta === null) {
+      if (!canMemberAccessTeamEnvironment(member, localEnvironment)) {
+        return yield* teamAdminAuthError(
+          "You do not have permission to manage scheduled tasks on this team environment.",
+          "team:scheduled_tasks:write",
+        );
+      }
       if (!isTeamAdminOrOwner(member)) {
         return yield* teamAdminAuthError(
           "Only owner and admin members can manage unattributed scheduled tasks.",
@@ -5894,11 +6135,13 @@ const make = Effect.gen(function* () {
     const environment = Option.getOrNull(envOption);
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
+      (actor.kind === "team_automation" && meta.ownerKind === "member") ||
       !canMemberMutateTeamScheduledTask({
         member,
         environment,
         view,
         existingMeta: meta,
+        ...(options?.action ? { action: options.action } : {}),
       })
     ) {
       return yield* teamAdminAuthError(
@@ -5908,7 +6151,7 @@ const make = Effect.gen(function* () {
         "team:scheduled_tasks:write",
       );
     }
-    if (boundThreadId !== undefined && boundThreadId !== null) {
+    if (options?.action !== "pause" && options?.action !== "delete" && boundThreadId != null) {
       yield* assertActorCanReadThread(actor, boundThreadId);
       yield* assertActorCanPostInThread(actor, boundThreadId);
       yield* assertActorCanExecuteOnThreadEnvironment(actor, boundThreadId);
@@ -5919,7 +6162,7 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     taskId: ScheduledTaskId,
     boundThreadId?: ThreadId | null,
-    options?: { readonly isRunNow?: boolean },
+    options?: { readonly isRunNow?: boolean; readonly action?: TeamScheduledTaskAction },
   ) => assertActorCanMutateScheduledTask(sessionActor(sessionId), taskId, boundThreadId, options);
 
   const assertActorCanCreateThreadInView = Effect.fn(
@@ -6999,6 +7242,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const shouldPublishGitHubReconnectNotification = Effect.fn(
+    "TeamService.shouldPublishGitHubReconnectNotification",
+  )(
+    function* (input: { teamId: TeamId; memberId: TeamMemberId; cloudUserId: string | null }) {
+      if (!input.cloudUserId) return false;
+      const [binding, member] = yield* Effect.all([
+        repository.getRelayRecipientBinding(),
+        repository.getMemberById(input.memberId),
+      ]);
+      return (
+        Option.isSome(binding) &&
+        Option.isSome(member) &&
+        binding.value.cloudUserId === input.cloudUserId &&
+        binding.value.teamId === input.teamId &&
+        binding.value.memberId === input.memberId &&
+        member.value.teamId === input.teamId &&
+        member.value.status === "active"
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const subscribeNotificationEvents = () =>
     Stream.unwrap(
       PubSub.subscribe(notificationTriggersPubSub).pipe(
@@ -7402,6 +7667,365 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const authorizeMemberScheduledRun = Effect.fn("TeamService.authorizeMemberScheduledRun")(
+    function* (input: {
+      readonly taskId: ScheduledTaskId;
+      readonly taskTitle?: string;
+      readonly threadId: ThreadId | null;
+      readonly providerInstanceId?: ProviderInstanceId;
+      readonly requireEnabled?: boolean;
+      readonly expectedMemberId?: TeamMemberId;
+      readonly expectedCreatedAt?: string;
+      readonly skipGitHubVerification?: boolean;
+    }): Effect.fn.Return<TeamMemberId | null, EnvironmentAuthorizationError> {
+      const meta = yield* repository
+        .getScheduledTaskMeta(input.taskId)
+        .pipe(
+          Effect.mapError(() => teamPostAuthError("Could not verify scheduled task ownership.")),
+        );
+      if (Option.isNone(meta) || meta.value.ownerKind !== "member") {
+        return input.expectedMemberId === undefined
+          ? null
+          : yield* teamPostAuthError("Scheduled task ownership could not be verified.");
+      }
+      const { teamId, ownerMemberId, environmentId, viewId, locked } = meta.value;
+      if (input.expectedMemberId !== undefined && ownerMemberId !== input.expectedMemberId) {
+        return yield* teamPostAuthError("Scheduled task ownership could not be verified.");
+      }
+
+      const creator =
+        ownerMemberId === null
+          ? Option.none<TeamMember>()
+          : yield* repository
+              .getMemberById(ownerMemberId)
+              .pipe(
+                Effect.mapError(() =>
+                  teamPostAuthError("Could not verify scheduled task creator."),
+                ),
+              );
+      if (
+        Option.isNone(creator) ||
+        creator.value.status !== "active" ||
+        creator.value.teamId !== teamId
+      ) {
+        return yield* teamAdminAuthError(
+          "Scheduled task creator is no longer an active team member.",
+          "team:scheduled_owner_inactive",
+        );
+      }
+      const actor = { kind: "member", memberId: creator.value.id } as const;
+      const environment = yield* repository
+        .getEnvironmentByEnvironmentId({ teamId, environmentId })
+        .pipe(
+          Effect.mapError(() => teamPostAuthError("Could not verify scheduled task environment.")),
+        );
+      if (
+        Option.isNone(environment) ||
+        !canMemberAccessTeamEnvironment(creator.value, environment.value)
+      ) {
+        return yield* teamPostAuthError(
+          "Scheduled task creator no longer has access to its environment.",
+        );
+      }
+      const view = yield* repository
+        .getViewById(viewId)
+        .pipe(Effect.mapError(() => teamPostAuthError("Could not verify scheduled task view.")));
+      if (
+        Option.isNone(view) ||
+        view.value.teamId !== teamId ||
+        !canMemberReadTeamView(creator.value, view.value)
+      ) {
+        return yield* teamPostAuthError("Scheduled task creator no longer has access to its view.");
+      }
+      if (input.threadId !== null) {
+        const attribution = yield* repository
+          .getThreadAttribution(input.threadId)
+          .pipe(
+            Effect.mapError(() => teamPostAuthError("Could not verify scheduled task thread.")),
+          );
+        if (
+          Option.isNone(attribution) ||
+          attribution.value.teamId !== teamId ||
+          attribution.value.viewId !== viewId ||
+          (attribution.value.executionEnvironmentId ??
+            (environment.value.isDefault ? environmentId : null)) !== environmentId
+        ) {
+          return yield* teamPostAuthError(
+            "The scheduled task thread no longer belongs to its configured environment and view.",
+          );
+        }
+        yield* assertActorCanPostInThread(actor, input.threadId);
+        yield* assertActorCanExecuteOnThreadEnvironment(actor, input.threadId);
+      } else if (!canMemberCreateThreadInTeamView(creator.value, view.value, locked)) {
+        return yield* teamPostAuthError(
+          "Scheduled task creator no longer has permission to create threads in its view.",
+        );
+      }
+      if (
+        input.providerInstanceId !== undefined &&
+        !isTeamProviderInstanceIdForTeam(input.providerInstanceId, teamId)
+      ) {
+        return yield* teamPostAuthError("Member-owned scheduled tasks must use a team provider.");
+      }
+      if (
+        input.requireEnabled &&
+        !(yield* repository
+          .isScheduledTaskEnabled(input.taskId, input.expectedCreatedAt)
+          .pipe(Effect.mapError(() => teamPostAuthError("Could not verify scheduled task state."))))
+      )
+        return yield* teamPostAuthError("Member-owned scheduled task is paused or deleted.");
+      if (input.skipGitHubVerification) return creator.value.id;
+      yield* requireScheduledMemberGitHub(teamId, creator.value.id).pipe(
+        Effect.tapError((error) => {
+          if (
+            error.message !== "GitHub reconnect required" ||
+            Option.isNone(githubRepositoryOption)
+          )
+            return Effect.void;
+          return githubRepositoryOption.value.getMemberCredential(creator.value.id).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (credential) =>
+                  credential.teamId === teamId && credential.needsReconnect === true
+                    ? PubSub.publish(notificationTriggersPubSub, {
+                        type: "githubReconnectRequired",
+                        teamId,
+                        memberId: creator.value.id,
+                        taskId: input.taskId,
+                        taskTitle: input.taskTitle ?? "Scheduled task",
+                        message: error.message,
+                        credentialUpdatedAt: credential.updatedAt,
+                      })
+                    : Effect.void,
+              }),
+            ),
+            Effect.ignore,
+          );
+        }),
+      );
+      return yield* authorizeMemberScheduledRun({
+        ...input,
+        expectedMemberId: creator.value.id,
+        skipGitHubVerification: true,
+      });
+    },
+  );
+
+  const requireRunnerProvider = Effect.fn("TeamService.requireRunnerProvider")(function* (
+    teamId: TeamId,
+    instanceId: ProviderInstanceId,
+  ) {
+    const denied = teamPostAuthError("The scheduled provider is not enabled for this team.");
+    const parsed = parseTeamProviderInstanceId(instanceId);
+    if (parsed?.teamId !== teamId || Option.isNone(assetsRepositoryOption)) return yield* denied;
+    const assets = assetsRepositoryOption.value;
+    const record = yield* assets
+      .getProviderByInstanceId(teamId, parsed.sourceInstanceId)
+      .pipe(Effect.mapError(() => denied));
+    if (Option.isNone(record) || !record.value.enabled) return yield* denied;
+    return TeamAssetsRepository.stripProviderSecretKey(record.value);
+  });
+
+  const loadRunnerProvider = Effect.fn("TeamService.loadRunnerProvider")(function* (
+    teamId: TeamId,
+    instanceId: ProviderInstanceId,
+  ) {
+    const provider = yield* requireRunnerProvider(teamId, instanceId);
+    if (Option.isNone(assetsRepositoryOption)) return yield* teamPostAuthError();
+    const assets = assetsRepositoryOption.value;
+    const [workspace, skills, preprompts, assetsRevision] = yield* Effect.all([
+      repository.getWorkspace(),
+      assets.listSkills(teamId),
+      assets.listPreprompts(teamId),
+      assets.getAssetsRevision(teamId),
+    ]).pipe(
+      Effect.mapError(() => teamPostAuthError("Could not prepare the runner's team provider.")),
+    );
+    if (Option.isNone(workspace) || workspace.value.id !== teamId)
+      return yield* teamPostAuthError();
+    return {
+      teamName: workspace.value.name,
+      provider,
+      skills: skills.filter(
+        (skill) =>
+          skill.enabled &&
+          (skill.providerDriver === "*" || skill.providerDriver === provider.driver),
+      ),
+      preprompts: preprompts.filter(
+        (preprompt) =>
+          preprompt.enabled &&
+          (preprompt.providerDriver === "*" || preprompt.providerDriver === provider.driver),
+      ),
+      assetsRevision,
+    } satisfies RunnerProviderBundle;
+  });
+
+  const authorizeRunnerScheduledTask = Effect.fn("TeamService.authorizeRunnerScheduledTask")(
+    function* (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      skipGitHubVerification: boolean,
+      expectedRunnerHash: string,
+    ) {
+      const denied = teamPostAuthError("The runner is not authorized for this scheduled turn.");
+      const [task, leaseVersion, thread] = yield* Effect.all([
+        repository.getScheduledTaskMeta(input.taskId),
+        repository.readRunnerScheduledTaskVersion(
+          input.taskId,
+          input.projectId,
+          input.providerInstanceId,
+        ),
+        repository.getThreadAttribution(input.threadId),
+      ]).pipe(Effect.mapError(() => denied));
+      if (
+        Option.isNone(task) ||
+        leaseVersion === null ||
+        task.value.environmentId !== input.environmentId
+      )
+        return yield* denied;
+      const scope = task.value;
+      yield* requireRunnerProvider(scope.teamId, input.providerInstanceId);
+      const [runnerHash, view] = yield* Effect.all([
+        repository.getRunnerSecretHash(scope),
+        repository.getViewById(scope.viewId),
+      ]).pipe(Effect.mapError(() => denied));
+      if (
+        runnerHash !== expectedRunnerHash ||
+        Option.isNone(view) ||
+        view.value.teamId !== scope.teamId
+      ) {
+        return yield* denied;
+      }
+      if (
+        input.isNewThread
+          ? Option.isSome(thread)
+          : Option.isNone(thread) ||
+            thread.value.teamId !== scope.teamId ||
+            thread.value.executionEnvironmentId !== input.environmentId ||
+            thread.value.viewId !== scope.viewId
+      )
+        return yield* denied;
+      const memberId =
+        scope.ownerKind === "member"
+          ? yield* authorizeMemberScheduledRun({
+              taskId: input.taskId,
+              providerInstanceId: input.providerInstanceId,
+              ...(input.taskTitle === undefined ? {} : { taskTitle: input.taskTitle }),
+              threadId: input.isNewThread ? null : input.threadId,
+              skipGitHubVerification,
+              ...(scope.ownerMemberId === null ? {} : { expectedMemberId: scope.ownerMemberId }),
+            })
+          : null;
+      if (scope.ownerKind === "member" && memberId === null) return yield* denied;
+      return { teamId: scope.teamId, memberId, leaseVersion, mcpAccessLevel: scope.mcpAccessLevel };
+    },
+  );
+
+  const prepareRunnerScheduledTurn = Effect.fn("TeamService.prepareRunnerScheduledTurn")(function* (
+    input: TeamRunnerScheduledTurnPrepareRequest,
+    runnerHash: string,
+  ) {
+    const scope = yield* authorizeRunnerScheduledTask(input, false, runnerHash).pipe(
+      Effect.tapError((error) =>
+        error.requiredPermission === "team:scheduled_owner_inactive"
+          ? repository.setRunnerTaskEnabled(input.taskId, false).pipe(Effect.ignore)
+          : Effect.void,
+      ),
+    );
+    if (input.isNewThread && !(yield* prepareTeamAutomationThreadAttribution(input))) {
+      return yield* teamPostAuthError("Could not prepare scheduled runner thread attribution.");
+    }
+    yield* recordScheduledTurn({ ...input, memberId: scope.memberId }).pipe(
+      Effect.onError(() =>
+        input.isNewThread ? rollbackPreparedThreadAttribution(input.threadId) : Effect.void,
+      ),
+    );
+    return scope;
+  }, withMembershipMutationGate);
+
+  const validateRunnerScheduledTurn = Effect.fn("TeamService.validateRunnerScheduledTurn")(
+    function* (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      leaseVersion: string,
+      runnerHash: string,
+    ) {
+      const scope = yield* authorizeRunnerScheduledTask(
+        { ...input, isNewThread: false },
+        true,
+        runnerHash,
+      );
+      if (scope.leaseVersion !== leaseVersion) return false;
+      const turn = yield* repository.getTurnAttribution(input.turnId);
+      return (
+        Option.isSome(turn) &&
+        turn.value.threadId === input.threadId &&
+        turn.value.authorMemberId === scope.memberId &&
+        turn.value.authorKind === (scope.memberId === null ? "team_automation" : "member")
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const authorizeScheduledMemberLease = Effect.fn("TeamService.authorizeScheduledMemberLease")(
+    function* (input: TeamGitHubScheduledLeaseIssueRequest, skipGitHubVerification = false) {
+      const denied = teamPostAuthError(
+        "The runner is not authorized for this scheduled member turn.",
+      );
+      const [metadata, leaseVersion] = yield* Effect.all([
+        repository.getScheduledTaskMeta(input.taskId),
+        repository.getScheduledMemberLeaseVersion(input.taskId),
+      ]).pipe(Effect.mapError(() => denied));
+      if (
+        Option.isNone(metadata) ||
+        metadata.value.ownerKind !== "member" ||
+        metadata.value.ownerMemberId === null ||
+        metadata.value.environmentId !== input.environmentId ||
+        leaseVersion === null
+      ) {
+        return yield* denied;
+      }
+      const memberId = metadata.value.ownerMemberId;
+      const turn = { ...input, memberId };
+      const active = yield* repository.isScheduledMemberTurnActive(turn).pipe(
+        Effect.flatMap((active) =>
+          active
+            ? Effect.succeed(true)
+            : repository.isScheduledMemberTurnActive({
+                ...turn,
+                turnId: localSyncMirroredRunId(input.threadId, input.turnId),
+              }),
+        ),
+        Effect.mapError(() => denied),
+      );
+      if (!active) return yield* denied;
+      const liveMember = yield* authorizeMemberScheduledRun({
+        ...input,
+        requireEnabled: true,
+        skipGitHubVerification,
+      });
+      if (liveMember !== memberId) return yield* denied;
+      return { teamId: metadata.value.teamId, memberId, leaseVersion };
+    },
+  );
+
+  const recordScheduledTurn = Effect.fn("TeamService.recordScheduledTurn")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly turnId: string;
+    readonly taskId: ScheduledTaskId;
+    readonly projectId: ProjectId;
+    readonly memberId: TeamMemberId | null;
+  }) {
+    if (input.memberId === null) {
+      yield* requireTeamAutomationTurn(input);
+    } else {
+      yield* requireTurnAuthoredByMember({
+        threadId: input.threadId,
+        turnId: input.turnId,
+        memberId: input.memberId,
+      });
+    }
+  });
+
   const prepareTeamAutomationThreadAttribution = Effect.fn(
     "TeamService.prepareTeamAutomationThreadAttribution",
   )(function* (input: {
@@ -7423,6 +8047,7 @@ const make = Effect.gen(function* () {
         Option.isSome(taskMetaOption) && taskMetaOption.value.teamId === team.id
           ? taskMetaOption.value
           : null;
+      const ownerKind = taskMeta?.ownerKind ?? "team";
       const resolvedViewId =
         input.viewId ??
         taskMeta?.viewId ??
@@ -7442,8 +8067,9 @@ const make = Effect.gen(function* () {
       const inserted = yield* repository.recordThreadAttribution({
         threadId: input.threadId,
         teamId: team.id,
-        ownerKind: "team",
-        creatorMemberId: null,
+        ownerKind,
+        isScheduled: true,
+        creatorMemberId: taskMeta?.ownerMemberId ?? null,
         viewId: resolvedViewId,
         locked,
         lockedByMemberId: null,
@@ -7451,17 +8077,21 @@ const make = Effect.gen(function* () {
         executionEnvironmentLabel,
         isLocalSynced: false,
         createdAt: nowIso,
-        ownerAutomationScope: {
-          turnId: `thread-owner:${input.threadId}`,
-          threadId: input.threadId,
-          taskId: input.taskId,
-          teamId: team.id,
-          projectId: input.projectId,
-          environmentId: executionEnvironmentId,
-          viewId: resolvedViewId,
-          mcpAccessLevel: taskMeta?.mcpAccessLevel ?? "minimal",
-          createdAt: nowIso,
-        },
+        ...(ownerKind === "team"
+          ? {
+              ownerAutomationScope: {
+                turnId: `thread-owner:${input.threadId}`,
+                threadId: input.threadId,
+                taskId: input.taskId,
+                teamId: team.id,
+                projectId: input.projectId,
+                environmentId: executionEnvironmentId,
+                viewId: resolvedViewId,
+                mcpAccessLevel: taskMeta?.mcpAccessLevel ?? "minimal",
+                createdAt: nowIso,
+              },
+            }
+          : {}),
       });
       if (Option.isNone(inserted)) {
         return yield* teamPostAuthError("Failed to prepare team automation thread attribution.");
@@ -7531,6 +8161,7 @@ const make = Effect.gen(function* () {
           Option.isSome(taskMetaOpt) && taskMetaOpt.value.teamId === team.id
             ? taskMetaOpt.value
             : null;
+        if (taskMeta?.ownerKind === "member") return Option.none<McpTeamAutomationPrincipal>();
         const localEnv = yield* resolveLocalEnvironmentIdentity();
         const projectId = Option.getOrUndefined(threadProjectOpt);
         if (projectId === undefined) {
@@ -8231,24 +8862,106 @@ const make = Effect.gen(function* () {
             createdAt: nowIso,
             updatedAt: nowIso,
           };
-          yield* repository.createEnvironment(nextEnvironment).pipe(
-            Effect.catchTags({
-              TeamEnvironmentAlreadyAttachedError: (error) =>
-                Effect.fail(
-                  new TeamOperationError({
-                    code: "environment_already_attached",
-                    message: error.message,
-                  }),
-                ),
-              TeamRepositoryError: (error) => Effect.fail(toInternalError(error)),
-            }),
-          );
+          const peer =
+            input.peerLinks === undefined ||
+            (input.payload.teamServerUrl === undefined &&
+              !Option.getOrUndefined(serverConfigOption)?.teamHubOnly)
+              ? Option.none()
+              : yield* input.peerLinks.resolve(environmentId).pipe(Effect.option);
+          const isLoopbackRunner =
+            Option.isSome(peer) &&
+            ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(peer.value.url)?.hostname ?? "");
+          const runnerUrl =
+            Option.isNone(peer) || peer.value.link.access !== "full-access"
+              ? undefined
+              : isLoopbackRunner &&
+                  Option.isSome(serverConfigOption) &&
+                  serverConfigOption.value.teamHubOnly &&
+                  serverConfigOption.value.port > 0
+                ? resolveLocalOrigin(serverConfigOption.value.host, serverConfigOption.value.port)
+                : input.payload.teamServerUrl;
+          const runnerSecret =
+            runnerUrl === undefined
+              ? undefined
+              : Buffer.from(
+                  yield* random.randomBytes(32).pipe(Effect.mapError(toInternalError)),
+                ).toString("base64url");
+          const existing = yield* repository
+            .getEnvironmentByEnvironmentId({
+              teamId: activeTeam.id,
+              environmentId,
+            })
+            .pipe(Effect.mapError(toInternalError));
+          const reconcile =
+            Option.isSome(existing) &&
+            !existing.value.isDefault &&
+            existing.value.peerLinkId !== null &&
+            runnerSecret !== undefined;
+          if (!reconcile)
+            yield* repository
+              .createEnvironment(
+                nextEnvironment,
+                runnerSecret === undefined ? undefined : hashInviteToken(runnerSecret),
+              )
+              .pipe(
+                Effect.catchTags({
+                  TeamEnvironmentAlreadyAttachedError: (error) =>
+                    Effect.fail(
+                      new TeamOperationError({
+                        code: "environment_already_attached",
+                        message: error.message,
+                      }),
+                    ),
+                  TeamRepositoryError: (error) => Effect.fail(toInternalError(error)),
+                }),
+              );
+          if (runnerSecret !== undefined && runnerUrl !== undefined) {
+            const links = input.peerLinks;
+            const provisioned =
+              links === undefined
+                ? false
+                : yield* Effect.gen(function* () {
+                    const client = Option.isSome(httpClientOption)
+                      ? httpClientOption.value
+                      : yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+                    return yield* RunnerBinding.sendRunnerBinding(links, client, {
+                      teamId: activeTeam.id,
+                      environmentId,
+                      binding: {
+                        teamId: activeTeam.id,
+                        environmentId,
+                        teamServerUrl: runnerUrl,
+                        runnerSecret,
+                      },
+                    });
+                  }).pipe(Effect.orElseSucceed(() => false));
+            if (!provisioned) {
+              if (!reconcile) {
+                yield* repository
+                  .deleteEnvironment({ teamId: activeTeam.id, environmentId })
+                  .pipe(Effect.mapError(toInternalError));
+              }
+              return yield* new TeamOperationError({
+                code: "environment_unavailable",
+                message: "Could not provision the scheduled runner binding.",
+              });
+            }
+            if (reconcile) {
+              yield* repository
+                .setRunnerSecretHash({
+                  teamId: activeTeam.id,
+                  environmentId,
+                  hash: hashInviteToken(runnerSecret),
+                })
+                .pipe(Effect.mapError(toInternalError));
+            }
+          }
           // Clear any stale unlink_after_revoke flag from an earlier offline detach so background
           // revocation drain revokes old sessions without tearing down this re-attached environment.
           yield* repository
             .clearPendingRemoteRevocationUnlinkFlag({ teamId: activeTeam.id, environmentId })
             .pipe(Effect.mapError(toInternalError));
-          return nextEnvironment;
+          return reconcile ? existing.value : nextEnvironment;
         }),
       ),
     );
@@ -8367,6 +9080,12 @@ const make = Effect.gen(function* () {
       });
     }
     yield* ensureDefaultEnvironmentForTeam(team);
+    const runnerSecretHash = yield* repository
+      .getRunnerSecretHash({
+        teamId: team.id,
+        environmentId: input.payload.environmentId,
+      })
+      .pipe(Effect.mapError(toInternalError));
     const detached = yield* repository
       .deleteEnvironment({
         teamId: team.id,
@@ -8385,6 +9104,39 @@ const make = Effect.gen(function* () {
         }),
       );
     if (detached) {
+      const links = input.peerLinks;
+      if (runnerSecretHash !== null) {
+        yield* remoteEnvLifecycleLock.withPermits(1)(
+          Effect.gen(function* () {
+            const reattached = yield* repository.getEnvironmentByEnvironmentId({
+              teamId: team.id,
+              environmentId: input.payload.environmentId,
+            });
+            if (Option.isSome(reattached)) return;
+            const tasks = yield* repository.listScheduledTaskMetas(team.id);
+            for (const task of tasks) {
+              if (task.environmentId !== input.payload.environmentId) continue;
+              yield* repository.setRunnerTaskEnabled(task.taskId, false);
+              if (links !== undefined) {
+                yield* RunnerScheduledTasks.call(links, {
+                  teamId: team.id,
+                  environmentId: task.environmentId,
+                  command: { _tag: "setEnabled", input: { id: task.taskId, enabled: false } },
+                }).pipe(Effect.ignore);
+              }
+            }
+            if (links === undefined) return;
+            const client = Option.isSome(httpClientOption)
+              ? httpClientOption.value
+              : yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+            yield* RunnerBinding.sendRunnerBinding(links, client, {
+              teamId: team.id,
+              environmentId: input.payload.environmentId,
+              binding: null,
+            });
+          }).pipe(Effect.ignore),
+        );
+      }
       yield* notifyGitHubCredentialChanged({
         kind: "environment",
         teamId: team.id,
@@ -11059,6 +11811,106 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const requireScheduledMemberGitHub = Effect.fn("TeamService.requireScheduledMemberGitHub")(
+    function* (teamId: TeamId, memberId: TeamMemberId) {
+      const reconnect = teamPostAuthError("GitHub reconnect required");
+      if (Option.isNone(githubRepositoryOption)) {
+        return yield* teamPostAuthError(
+          "Could not verify the scheduled task creator's GitHub identity.",
+        );
+      }
+      const githubRepo = githubRepositoryOption.value;
+      const lookupCredential = githubRepo
+        .getMemberCredential(memberId)
+        .pipe(
+          Effect.mapError(() =>
+            teamPostAuthError("Could not verify the scheduled task creator's GitHub identity."),
+          ),
+        );
+      const record = yield* lookupCredential;
+      if (Option.isNone(record)) return;
+      if (record.value.teamId !== teamId || record.value.needsReconnect === true)
+        return yield* reconnect;
+      const { secrets, httpClient } = yield* requireGitHubDeps().pipe(
+        Effect.mapError(() => reconnect),
+      );
+      const onIdentityUpdated = (identity: TeamGitHubIdentity) =>
+        publishMemberGitHubIdentityUpdate({ memberId, identity });
+      const revoke = () => notifyGitHubCredentialChanged({ kind: "member", teamId, memberId });
+      const credential = yield* TeamGitHubOAuth.resolveFreshMemberGitHubCredential({
+        teamId,
+        memberId,
+        githubRepo,
+        secrets,
+        httpClient,
+        onIdentityUpdated,
+        onRefreshRevoked: revoke,
+      });
+      const latest = yield* lookupCredential;
+      if (
+        Option.isNone(latest) ||
+        latest.value.teamId !== teamId ||
+        latest.value.secretKey !== record.value.secretKey ||
+        latest.value.needsReconnect === true
+      ) {
+        return yield* reconnect;
+      }
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const expiresAt = latest.value.tokenExpiresAt;
+      const expired = expiresAt != null && Date.parse(expiresAt) <= now;
+      const unavailable = () =>
+        teamPostAuthError("Could not verify the scheduled task creator's GitHub credential.");
+      if ((credential === null || expired) && latest.value.hasRefreshToken) {
+        return yield* unavailable();
+      }
+      const verified =
+        credential === null || expired
+          ? null
+          : yield* Effect.result(
+              TeamGitHubRepository.verifyGitHubToken({
+                httpClient,
+                token: credential.token,
+                apiBaseUrl: credential.apiBaseUrl,
+                githubEmailOverride: credential.githubEmail,
+              }),
+            );
+      if (verified?._tag === "Success") return;
+      if (
+        verified?._tag === "Failure" &&
+        !verified.failure.message.startsWith("GitHub rejected the token.")
+      ) {
+        return yield* unavailable();
+      }
+      yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
+        teamId,
+        memberId,
+        Effect.gen(function* () {
+          const updated = yield* githubRepo
+            .updateMemberCredentialRefreshState({
+              memberId,
+              expectedSecretKey: latest.value.secretKey,
+              tokenExpiresAt: null,
+              hasRefreshToken: false,
+              needsReconnect: true,
+              reconnectReason: reconnect.message,
+            })
+            .pipe(Effect.mapError(() => reconnect));
+          if (Option.isSome(updated)) {
+            yield* revoke();
+            yield* TeamGitHubRepository.removeTeamGitHubSecret(
+              secrets,
+              latest.value.secretKey,
+            ).pipe(Effect.ignore);
+            yield* onIdentityUpdated(
+              TeamGitHubRepository.stripMemberGitHubSecretKey(updated.value),
+            );
+          }
+        }),
+      );
+      return yield* reconnect;
+    },
+  );
+
   const connectMyGitHub = Effect.fn("TeamService.connectMyGitHub")(function* (input: {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamConnectMyGitHubInput;
@@ -11976,6 +12828,7 @@ const make = Effect.gen(function* () {
     initializeTeam,
     leaveTeam,
     deleteTeam,
+    updateIcon,
     updateMyPseudo,
     updateMemberRole,
     updateMemberStatus,
@@ -12004,6 +12857,12 @@ const make = Effect.gen(function* () {
     assertCanCreateGuestShare,
     assertCanUseWorkflows,
     assertCanUseScheduledTasks,
+    authorizeScheduledMemberLease,
+    authorizeMemberScheduledRun,
+    prepareRunnerScheduledTurn,
+    loadRunnerProvider,
+    validateRunnerScheduledTurn,
+    recordScheduledTurn,
     getScheduledTaskMeta,
     filterReadableScheduledTasksForActor,
     filterReadableScheduledTasks,
@@ -12030,6 +12889,7 @@ const make = Effect.gen(function* () {
     shouldNotifyMemberForThread,
     listNotificationRecipientsForThread,
     shouldPublishRelayNotificationForThread,
+    shouldPublishGitHubReconnectNotification,
     shouldPublishRelayQueuedMessageNotification,
     bindRelayRecipientForSession,
     clearRelayRecipientBinding,

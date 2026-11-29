@@ -8,6 +8,7 @@ import {
   AuthSessionId,
   EnvironmentId,
   IsoDateTime,
+  ScheduledTaskId,
   ProviderSessionId,
   TeamEnvironmentRecordId,
   ThreadId,
@@ -1264,6 +1265,23 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
 
         mockGitHub.setNextExpiresIn(28_800);
 
+        const offlineTaskId = ScheduledTaskId.make("offline-alice-schedule");
+        yield* team.saveScheduledTaskMeta({
+          taskId: offlineTaskId,
+          teamId: init.team.id,
+          environmentId: remoteEnvId,
+          viewId: init.team.defaultViewId,
+          ownerKind: "member",
+          ownerMemberId: init.owner.id,
+          actorMemberId: init.owner.id,
+          locked: false,
+          mcpAccessLevel: "minimal",
+        });
+        expect(
+          yield* team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+        ).toBe(init.owner.id);
+        expect(mockGitHub.refreshHits()).toBe(1);
+
         const threadId = ThreadId.make("thread-concurrent-refresh");
         const issued = yield* broker.issueRemoteTurnLease({
           teamId: init.team.id,
@@ -1273,7 +1291,7 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
           authorKind: "member",
           authorMemberId: init.owner.id,
         });
-        // Proactively refreshed once on issueRemoteTurnLease!
+        // Issuance reuses the access token refreshed during offline schedule authorization.
         expect(issued.hasCredential).toBe(true);
         expect(mockGitHub.refreshHits()).toBe(1);
 
@@ -1357,6 +1375,26 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
             (yield* team.getState(aliceSession.sessionId)).myGitHubIdentity?.needsReconnect,
           ).toBeUndefined();
         }
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, credRecord.secretKey, {
+          ...beforeTransientSecret!,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMsTransient - 1)),
+        });
+        mockGitHub.setRefreshMode("rate_limit_403");
+        const offlineTransientFailure = yield* Effect.flip(
+          team.authorizeMemberScheduledRun({ taskId: offlineTaskId, threadId: null }),
+        );
+        expect(offlineTransientFailure.message).toContain("Could not verify");
+        expect(
+          (yield* TeamGitHubRepository.readTeamGitHubSecret(secrets, credRecord.secretKey))
+            ?.refreshToken,
+        ).toBe(beforeTransientSecret!.refreshToken);
+        expect(
+          (yield* team.getState(aliceSession.sessionId)).myGitHubIdentity?.needsReconnect,
+        ).toBeUndefined();
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, credRecord.secretKey, {
+          ...beforeTransientSecret!,
+          expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMsTransient + 90_000)),
+        });
         mockGitHub.setRefreshMode("normal");
 
         // Changing clientId on team config MUST NOT send the stored refresh_token to the mismatched client.
@@ -1405,6 +1443,27 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, credRecord.secretKey, {
           ...latestSecret!,
           expiresAt: pastIso,
+        });
+
+        const reconnectNotice = yield* team.subscribeNotificationEvents!().pipe(
+          Stream.filter((event) => event.type === "githubReconnectRequired"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const offlineRunFailure = yield* Effect.flip(
+          team.authorizeMemberScheduledRun({
+            taskId: offlineTaskId,
+            taskTitle: "Offline check",
+            threadId: null,
+          }),
+        );
+        expect(offlineRunFailure.message).toBe("GitHub reconnect required");
+        expect(Option.getOrThrow(yield* Fiber.join(reconnectNotice))).toMatchObject({
+          type: "githubReconnectRequired",
+          memberId: init.owner.id,
+          taskId: offlineTaskId,
+          taskTitle: "Offline check",
         });
 
         const failedResolve = yield* broker.resolveRemoteTurnLease({

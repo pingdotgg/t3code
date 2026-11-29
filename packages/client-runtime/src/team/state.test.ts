@@ -244,6 +244,20 @@ describe("team client-runtime state and presentation", () => {
         }),
       ),
     ).toBe("alice_core: Fix auth");
+    const scheduledState = applyTeamStreamEvent(state, {
+      version: 1,
+      type: "threadAttributed",
+      payload: { ...state.attributionByThreadId.get(aliceThreadId)!, isScheduled: true },
+    });
+    expect(
+      formatTeamThreadTitle(
+        "Fix auth",
+        resolveTeamThreadCreatorPseudo({
+          teamState: scheduledState,
+          threadId: aliceThreadId,
+        }),
+      ),
+    ).toBe("alice_core (scheduled): Fix auth");
   });
 
   it("syncs follow state, gates notifications, and filters followed threads", () => {
@@ -1580,6 +1594,8 @@ describe("team client-runtime state and presentation", () => {
         scheduledTaskMetas: [
           {
             taskId: taskMinId,
+            ownerKind: "member",
+            ownerMemberId: bobId,
             teamId,
             environmentId: envId,
             viewId: secondaryViewId,
@@ -1592,6 +1608,8 @@ describe("team client-runtime state and presentation", () => {
           },
           {
             taskId: taskElevId,
+            ownerKind: "team",
+            ownerMemberId: null,
             teamId,
             environmentId: envId,
             viewId,

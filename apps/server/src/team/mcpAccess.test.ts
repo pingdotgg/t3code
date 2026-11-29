@@ -379,11 +379,7 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           (yield* Effect.exit(withThreadCaller(bobCaller!, TeamMcpAccess.assertCanUseWorkflows())))
             ._tag,
         ).toBe("Failure");
-        expect(
-          (yield* Effect.exit(
-            withThreadCaller(bobCaller!, TeamMcpAccess.assertCanUseScheduledTasks()),
-          ))._tag,
-        ).toBe("Failure");
+        yield* withThreadCaller(bobCaller!, TeamMcpAccess.assertCanUseScheduledTasks());
 
         // 3. Immutable actingMemberId propagation to delegated/launched child threads:
         //    Bob's turn on Alice's thread spawns a child -> child creator is BOB (not Alice!),
@@ -877,6 +873,8 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         }
         const adminMinTaskId = ScheduledTaskId.make("task-m8-admin-min");
         yield* team.saveScheduledTaskMeta({
+          ownerKind: "team",
+          ownerMemberId: null,
           taskId: adminMinTaskId,
           teamId: init.team.id,
           environmentId: defaultEnvId,

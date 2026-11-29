@@ -1,3 +1,10 @@
+import {
+  TeamScheduledTaskOwnerBadge,
+  TeamScheduledTaskOwnerField,
+  teamScheduledTaskActions,
+} from "../team/TeamScheduledTaskControls";
+import { scheduledTaskEnvironment, taskRunsOnEnvironment } from "../team/scheduledTaskEnvironment";
+import { isTeamProviderInstanceIdForTeam, type TeamThreadOwnerKind } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -79,6 +86,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useTeamStatesByEnvironment } from "../../state/team";
 import {
   useEnvironment,
+  useConnectedEnvironmentIds,
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
@@ -421,6 +429,7 @@ export function ScheduledTasksSettings(target: {
   const setting = useSearchableSetting();
   const gt = useGT();
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
+  const teamStates = useTeamStatesByEnvironment();
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
@@ -430,15 +439,25 @@ export function ScheduledTasksSettings(target: {
   };
   const defaultEnvironment = environment ?? connectedEnvironments[0];
   const linkedEnvironmentId = target.environmentId ?? defaultEnvironment?.environmentId;
-  const linkedEnvironmentConnected = environments.some(
-    (entry) =>
-      entry.environmentId === linkedEnvironmentId &&
-      entry.connection.phase === "connected" &&
-      entry.serverConfig !== null,
-  );
+  const linkedRpcEnvironmentId =
+    linkedEnvironmentId === undefined
+      ? undefined
+      : scheduledTaskEnvironment(linkedEnvironmentId, teamStates).rpcEnvironmentId;
+  const connectedIds = useConnectedEnvironmentIds();
+  const linkedEnvironmentConnected =
+    linkedRpcEnvironmentId === linkedEnvironmentId
+      ? environments.some(
+          (entry) =>
+            entry.environmentId === linkedEnvironmentId &&
+            entry.connection.phase === "connected" &&
+            entry.serverConfig !== null,
+        )
+      : linkedRpcEnvironmentId !== undefined && connectedIds.includes(linkedRpcEnvironmentId);
   const linkedTasksQuery = useEnvironmentQuery(
-    target.taskId !== undefined && linkedEnvironmentId !== undefined && linkedEnvironmentConnected
-      ? serverEnvironment.scheduledTasksLive({ environmentId: linkedEnvironmentId, input: {} })
+    target.taskId !== undefined &&
+      linkedRpcEnvironmentId !== undefined &&
+      linkedEnvironmentConnected
+      ? serverEnvironment.scheduledTasksLive({ environmentId: linkedRpcEnvironmentId, input: {} })
       : null,
   );
   const linkedTask = linkedTasksQuery.data?.tasks.find(
@@ -468,10 +487,13 @@ export function ScheduledTasksSettings(target: {
       replace: true,
     });
   };
-  const teamStates = useTeamStatesByEnvironment();
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
-      environmentIdsKey(connectedEnvironments.map((entry) => entry.environmentId)),
+      environmentIdsKey(
+        connectedEnvironments.map(
+          (entry) => scheduledTaskEnvironment(entry.environmentId, teamStates).rpcEnvironmentId,
+        ),
+      ),
     ),
   );
   const permittedEnvironments = connectedEnvironments.filter(
@@ -479,7 +501,7 @@ export function ScheduledTasksSettings(target: {
       !isTeamHubOnlyServerConfig(entry.serverConfig) &&
       createPermissions[index] &&
       canCurrentMemberCreateTeamScheduledTask(
-        teamStates.get(entry.environmentId),
+        scheduledTaskEnvironment(entry.environmentId, teamStates).teamState,
         entry.environmentId,
       ),
   );
@@ -592,22 +614,37 @@ function ScheduledTaskEnvironmentList({
     effectiveFilterEnvId === "all"
       ? environments
       : environments.filter((entry) => entry.environmentId === effectiveFilterEnvId);
-  const connectedIds = filteredEnvironments.flatMap((environment) =>
-    environment.connection.phase === "connected" && environment.serverConfig !== null
-      ? [environment.environmentId]
-      : [],
-  );
+  const availableConnectedIds = useConnectedEnvironmentIds();
+  const connectedIds = [
+    ...new Set(
+      filteredEnvironments.flatMap((environment) => {
+        const { rpcEnvironmentId } = scheduledTaskEnvironment(
+          environment.environmentId,
+          teamStates,
+        );
+        const connected =
+          rpcEnvironmentId === environment.environmentId
+            ? environment.connection.phase === "connected" && environment.serverConfig !== null
+            : availableConnectedIds.includes(rpcEnvironmentId);
+        return connected ? [rpcEnvironmentId] : [];
+      }),
+    ),
+  ];
   const queries = useAtomValue(scheduledTasksListAtom(environmentIdsKey(connectedIds)));
   const states = filteredEnvironments.map((environment) => {
-    const index = connectedIds.indexOf(environment.environmentId);
+    const index = connectedIds.indexOf(
+      scheduledTaskEnvironment(environment.environmentId, teamStates).rpcEnvironmentId,
+    );
     const query = index < 0 ? null : queries[index]!;
     const data = query === null ? null : AsyncResult.getOrElse(query, () => null);
     return {
       environment,
       connected: index >= 0,
       timeZone: data?.timeZone,
-      tasks: data?.tasks.filter((task) =>
-        matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+      tasks: data?.tasks.filter(
+        (task) =>
+          taskRunsOnEnvironment(task, environment.environmentId, teamStates) &&
+          matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
       ),
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause, messages) : null,
     };
@@ -627,7 +664,8 @@ function ScheduledTaskEnvironmentList({
     "No tasks on": [],
   };
   for (const { environment, connected, tasks, error } of states) {
-    const envTeam = teamStates.get(environment.environmentId)?.team ?? null;
+    const envTeam =
+      scheduledTaskEnvironment(environment.environmentId, teamStates).teamState?.team ?? null;
     const baseLabel = settingsScopeEnvironmentLabel(environment, environments);
     const label = envTeam ? `${envTeam.name} · ${baseLabel}` : baseLabel;
     if (!connected) {
@@ -644,7 +682,8 @@ function ScheduledTaskEnvironmentList({
   }
 
   const filterOptionLabel = (entry: EnvironmentPresentation) => {
-    const envTeam = teamStates.get(entry.environmentId)?.team ?? null;
+    const envTeam =
+      scheduledTaskEnvironment(entry.environmentId, teamStates).teamState?.team ?? null;
     const baseLabel = settingsScopeEnvironmentLabel(entry, environments);
     return envTeam ? `${envTeam.name} · ${baseLabel}` : baseLabel;
   };
@@ -694,7 +733,8 @@ function ScheduledTaskEnvironmentList({
       <SettingsGroup>
         {populated.map(({ environment, tasks, timeZone }) => {
           const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-          const envTeam = teamStates.get(environment.environmentId)?.team ?? null;
+          const envTeam =
+            scheduledTaskEnvironment(environment.environmentId, teamStates).teamState?.team ?? null;
           return (
             <div key={environment.environmentId} className="divide-y divide-border/50">
               <EnvironmentRow
@@ -803,20 +843,26 @@ function ScheduledTaskEnvironmentSection({
   const gt = useGT();
   const { scope } = useSettingsScope();
   const teamStates = useTeamStatesByEnvironment();
-  const envTeam = teamStates.get(environment.environmentId)?.team ?? null;
+  const { rpcEnvironmentId, teamState } = scheduledTaskEnvironment(
+    environment.environmentId,
+    teamStates,
+  );
+  const envTeam = teamState?.team ?? null;
   const connected =
     environment.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
     connected
       ? serverEnvironment.scheduledTasksLive({
-          environmentId: environment.environmentId,
+          environmentId: rpcEnvironmentId,
           input: {},
         })
       : null,
     useMessages(),
   );
-  const tasks = tasksQuery.data?.tasks.filter((task) =>
-    matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
+  const tasks = tasksQuery.data?.tasks.filter(
+    (task) =>
+      taskRunsOnEnvironment(task, environment.environmentId, teamStates) &&
+      matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
   );
   const linkedTask = tasks?.find((task) => task.id === taskId);
   return (
@@ -920,7 +966,7 @@ function ScheduledTaskRow({
   const locale = useLocale();
   const gt = useGT();
   const teamStates = useTeamStatesByEnvironment();
-  const teamState = teamStates.get(environmentId);
+  const { rpcEnvironmentId, teamState } = scheduledTaskEnvironment(environmentId, teamStates);
   const isTeamEnv = teamState?.team != null;
   const taskMeta = resolveTeamScheduledTaskMeta(teamState, task.id);
   const taskView =
@@ -929,16 +975,14 @@ function ScheduledTaskRow({
         resolveTeamDefaultView(teamState))
       : null;
   const canOperate = useAtomValue(
-    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
+    serverEnvironment.upsertScheduledTask.permissionAtom(rpcEnvironmentId),
   );
-  const canMutate =
-    canOperate &&
-    canCurrentMemberMutateTeamScheduledTask({
-      teamState,
-      taskId: task.id,
-      environmentId,
-      boundThreadId: task.threadId,
-    });
+  const {
+    manage: canMutate,
+    run: canRun,
+    pause: canPause,
+    delete: canDelete,
+  } = teamScheduledTaskActions(teamState, environmentId, task, canOperate);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
@@ -953,7 +997,15 @@ function ScheduledTaskRow({
     label: "scheduled task delete",
   });
   const act = async (action: "toggle" | "run" | "delete") => {
-    if (busy || !canMutate || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    const allowed =
+      action === "delete"
+        ? canDelete
+        : action === "run"
+          ? canRun
+          : task.enabled
+            ? canPause
+            : canMutate;
+    if (busy || !allowed || !readEnvironmentScope(rpcEnvironmentId, AuthOrchestrationOperateScope))
       return;
     if (action === "delete") {
       const message = `${gt('Delete "{title}"?', { title: task.title })}\n${gt("This cannot be undone.")}`;
@@ -965,10 +1017,13 @@ function ScheduledTaskRow({
     setBusy(true);
     const result =
       action === "toggle"
-        ? await toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } })
+        ? await toggle({
+            environmentId: rpcEnvironmentId,
+            input: { id: task.id, enabled: !task.enabled },
+          })
         : action === "run"
-          ? await run({ environmentId, input: { id: task.id } })
-          : await remove({ environmentId, input: { id: task.id } });
+          ? await run({ environmentId: rpcEnvironmentId, input: { id: task.id } })
+          : await remove({ environmentId: rpcEnvironmentId, input: { id: task.id } });
     setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
@@ -1015,6 +1070,7 @@ function ScheduledTaskRow({
               {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
             </Badge>
           ) : null}
+          <TeamScheduledTaskOwnerBadge teamState={teamState} task={task} />
           {isTeamEnv && taskView ? (
             <Badge variant="outline" data-testid="scheduled-task-team-view-badge">
               {taskView.name}
@@ -1043,12 +1099,18 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          <Switch
-            checked={task.enabled}
-            disabled={busy || !canMutate}
-            aria-label={gt("Enable {title}", { title: task.title })}
-            onCheckedChange={() => void act("toggle")}
-          />
+          {!canMutate && canPause ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("toggle")}>
+              {gt("Pause")}
+            </Button>
+          ) : canMutate || !isTeamEnv ? (
+            <Switch
+              checked={task.enabled}
+              disabled={busy || !canMutate}
+              aria-label={gt("Enable {title}", { title: task.title })}
+              onCheckedChange={() => void act("toggle")}
+            />
+          ) : null}
           <Menu>
             <MenuTrigger
               render={
@@ -1074,13 +1136,13 @@ function ScheduledTaskRow({
                     <T>Deliveries</T>
                   </MenuItem>
                 ) : null
-              ) : canMutate ? (
+              ) : canRun ? (
                 <MenuItem onClick={() => void act("run")}>
                   <PlayIcon />
                   <T>Run now</T>
                 </MenuItem>
               ) : null}
-              {canMutate ? (
+              {canDelete ? (
                 <>
                   <MenuSeparator />
                   <MenuItem onClick={() => void act("delete")}>
@@ -1093,7 +1155,7 @@ function ScheduledTaskRow({
           </Menu>
           {deliveriesOpen ? (
             <WebhookDeliveriesDialog
-              environmentId={environmentId}
+              environmentId={rpcEnvironmentId}
               task={task}
               onClose={() => setDeliveriesOpen(false)}
             />
@@ -1324,17 +1386,19 @@ function DeliveryBlock({ title, children }: { title: string; children: ReactNode
 
 function WebhookEndpointField({
   environmentId,
+  rpcEnvironmentId,
   task,
   readOnly = false,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly rpcEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   readonly readOnly?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const canRotate = useAtomValue(
-    serverEnvironment.rotateScheduledTaskWebhookToken.permissionAtom(environmentId),
+    serverEnvironment.rotateScheduledTaskWebhookToken.permissionAtom(rpcEnvironmentId),
   );
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -1374,7 +1438,7 @@ function WebhookEndpointField({
       )) ?? window.confirm(gt("Rotate this webhook URL? The current URL stops working."));
     if (!confirmed) return;
     setRotating(true);
-    const result = await rotate({ environmentId, input: { id: task.id } });
+    const result = await rotate({ environmentId: rpcEnvironmentId, input: { id: task.id } });
     setRotating(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
@@ -1663,6 +1727,8 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
+  const teamStates = useTeamStatesByEnvironment();
+  const { rpcEnvironmentId, teamState } = scheduledTaskEnvironment(environmentId, teamStates);
   // Older servers reject one-time schedules, so offer Once only where it can save.
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
@@ -1672,7 +1738,9 @@ function ScheduledTaskEditorForm({
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
-    connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
+    connected
+      ? serverEnvironment.scheduledTasksLive({ environmentId: rpcEnvironmentId, input: {} })
+      : null,
     messages,
   );
   const allProjects = useProjects();
@@ -1682,17 +1750,16 @@ function ScheduledTaskEditorForm({
     );
   const scopedProjects = projectsOn(environmentId);
   const settings = useEnvironmentSettings(environmentId);
-  const teamStates = useTeamStatesByEnvironment();
-  const teamState = teamStates.get(environmentId);
   const isTeamEnv = teamState?.team != null;
   const accessibleTeamViews = listAccessibleTeamViews(teamState);
   const defaultTeamView = resolveTeamDefaultView(teamState);
   const isPrivilegedTeamRole = canCurrentMemberConfigurePrivilegedTeamScheduledTask(teamState);
+  const [newOwnerKind, setNewOwnerKind] = useState<TeamThreadOwnerKind>("member");
   const initialTaskMeta = task ? resolveTeamScheduledTaskMeta(teamState, task.id) : null;
   const allProviders =
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+    useAtomValue(serverEnvironment.providersValueAtom(rpcEnvironmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const canOperate = useAtomValue(
-    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
+    serverEnvironment.upsertScheduledTask.permissionAtom(rpcEnvironmentId),
   );
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
@@ -1714,6 +1781,17 @@ function ScheduledTaskEditorForm({
   const taskMeta = draft.editingId
     ? resolveTeamScheduledTaskMeta(teamState, draft.editingId as ScheduledTaskId)
     : null;
+  const taskOwnerPseudo =
+    (taskMeta?.ownerMemberId
+      ? teamState?.memberById.get(taskMeta.ownerMemberId)
+      : teamState?.currentMember
+    )?.pseudo ?? "me";
+  const ownerKind =
+    draft.editingId !== null
+      ? (taskMeta?.ownerKind ?? "team")
+      : isPrivilegedTeamRole
+        ? newOwnerKind
+        : "member";
   const canMutateThisTask =
     canOperate &&
     (draft.editingId === null
@@ -1727,13 +1805,20 @@ function ScheduledTaskEditorForm({
             : (task?.threadId ?? null),
         }));
   const readOnly = !canMutateThisTask;
+  const usesBoundThreadView = draft.threadId !== "";
+  const boundThreadViewId = usesBoundThreadView
+    ? teamState?.attributionByThreadId.get(draft.threadId as ThreadId)?.viewId
+    : undefined;
   const effectiveTeamViewId =
-    draft.teamViewId && accessibleTeamViews.some((view) => view.id === draft.teamViewId)
+    boundThreadViewId ??
+    (draft.teamViewId && accessibleTeamViews.some((view) => view.id === draft.teamViewId)
       ? draft.teamViewId
-      : (taskMeta?.viewId ?? defaultTeamView?.id ?? accessibleTeamViews[0]?.id ?? "");
+      : (taskMeta?.viewId ?? defaultTeamView?.id ?? accessibleTeamViews[0]?.id ?? ""));
   const effectiveTeamLocked = draft.teamLocked ?? taskMeta?.locked ?? false;
   const effectiveTeamMcpAccessLevel =
-    draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel ?? "minimal";
+    ownerKind === "member"
+      ? "minimal"
+      : (draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel ?? "minimal");
   const effectiveTeamView =
     teamState?.viewById.get(effectiveTeamViewId as TeamViewId) ??
     accessibleTeamViews.find((view) => view.id === effectiveTeamViewId) ??
@@ -1745,7 +1830,7 @@ function ScheduledTaskEditorForm({
           (entry) =>
             !isTeamHubOnlyServerConfig(entry.serverConfig) &&
             canCurrentMemberCreateTeamScheduledTask(
-              teamStates.get(entry.environmentId),
+              scheduledTaskEnvironment(entry.environmentId, teamStates).teamState,
               entry.environmentId,
             ),
         );
@@ -1772,10 +1857,14 @@ function ScheduledTaskEditorForm({
   const selectedTeamAssignment = selectedProject
     ? resolveProjectTeamAssignment({ project: selectedProject, teamStates })
     : null;
-  const providers = filterProviderEntriesForTeamProject({
-    entries: allProviders,
-    teamAssignment: selectedTeamAssignment,
-  });
+  const teamId = teamState?.team?.id;
+  const providers =
+    teamId && (ownerKind === "member" || rpcEnvironmentId !== environmentId)
+      ? allProviders.filter(({ instanceId }) => isTeamProviderInstanceIdForTeam(instanceId, teamId))
+      : filterProviderEntriesForTeamProject({
+          entries: allProviders,
+          teamAssignment: selectedTeamAssignment,
+        });
   const automaticBaseRef = draft.workspaceMode === "worktree" && !draft.baseRef.trim();
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
@@ -1837,7 +1926,7 @@ function ScheduledTaskEditorForm({
   const submit = async () => {
     if (
       readOnly ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !readEnvironmentScope(rpcEnvironmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
       saving ||
       editingTaskMissing ||
@@ -1934,6 +2023,7 @@ function ScheduledTaskEditorForm({
         ? {
             teamMeta: {
               environmentId,
+              ownerKind,
               ...((draft.editingId === null || taskMeta !== null || draft.teamViewId !== "") &&
               effectiveTeamViewId
                 ? { viewId: effectiveTeamViewId as TeamViewId }
@@ -1944,7 +2034,7 @@ function ScheduledTaskEditorForm({
                       ? { locked: draft.teamLocked ?? taskMeta!.locked }
                       : {}),
                     ...((draft.teamMcpAccessLevel ?? taskMeta?.mcpAccessLevel) !== undefined
-                      ? { mcpAccessLevel: draft.teamMcpAccessLevel ?? taskMeta!.mcpAccessLevel }
+                      ? { mcpAccessLevel: effectiveTeamMcpAccessLevel }
                       : {}),
                   }
                 : {}),
@@ -1955,7 +2045,7 @@ function ScheduledTaskEditorForm({
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
-    const result = await upsertTask({ environmentId, input });
+    const result = await upsertTask({ environmentId: rpcEnvironmentId, input });
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
@@ -1991,6 +2081,7 @@ function ScheduledTaskEditorForm({
           ) : null}
           {isTeamEnv &&
           !isPrivilegedTeamRole &&
+          readOnly &&
           taskMeta !== null &&
           (taskMeta.locked || taskMeta.mcpAccessLevel === "elevated") ? (
             <p
@@ -2010,9 +2101,13 @@ function ScheduledTaskEditorForm({
               onValueChange={(id) => {
                 const next = selectableEnvironments.find((entry) => entry.environmentId === id);
                 if (!next) return;
-                const nextTeamState = teamStates.get(next.environmentId);
+                const { teamState: nextTeamState } = scheduledTaskEnvironment(
+                  next.environmentId,
+                  teamStates,
+                );
                 const nextDefaultView = resolveTeamDefaultView(nextTeamState);
                 setEnvironmentId(next.environmentId);
+                setNewOwnerKind("member");
                 setDraft((current) => ({
                   ...unbindDraftFromThread(current),
                   projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
@@ -2045,7 +2140,9 @@ function ScheduledTaskEditorForm({
                     entry,
                     selectableEnvironments,
                   );
-                  const entryTeam = teamStates.get(entry.environmentId)?.team ?? null;
+                  const entryTeam =
+                    scheduledTaskEnvironment(entry.environmentId, teamStates).teamState?.team ??
+                    null;
                   const entryLabel = entryTeam ? `${entryTeam.name} · ${entry.label}` : entry.label;
                   return (
                     <SelectItem
@@ -2083,6 +2180,17 @@ function ScheduledTaskEditorForm({
               <T>This scheduled task no longer exists.</T>
             </p>
           ) : null}
+          {isTeamEnv ? (
+            <TeamScheduledTaskOwnerField
+              ownerKind={ownerKind}
+              pseudo={taskOwnerPseudo}
+              disabled={saving || readOnly}
+              {...(isPrivilegedTeamRole && draft.editingId === null
+                ? { onChange: setNewOwnerKind }
+                : {})}
+            />
+          ) : null}
+
           <Field label={gt("Name")} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
@@ -2353,6 +2461,7 @@ function ScheduledTaskEditorForm({
               <div className="space-y-4">
                 <WebhookEndpointField
                   environmentId={environmentId}
+                  rpcEnvironmentId={rpcEnvironmentId}
                   task={liveTask}
                   readOnly={readOnly}
                 />
@@ -2634,7 +2743,7 @@ function ScheduledTaskEditorForm({
               <Field label={gt("Target view")} htmlFor="scheduled-task-team-view">
                 <Select
                   value={effectiveTeamViewId}
-                  disabled={saving || readOnly}
+                  disabled={saving || readOnly || usesBoundThreadView}
                   onValueChange={(value) => {
                     if (typeof value === "string") {
                       setDraft((current) => ({ ...current, teamViewId: value }));
@@ -2678,40 +2787,42 @@ function ScheduledTaskEditorForm({
                       }
                     />
                   </div>
-                  <Field label={gt("MCP access level")} htmlFor="scheduled-task-team-mcp-access">
-                    <Select
-                      value={effectiveTeamMcpAccessLevel}
-                      disabled={saving || readOnly}
-                      onValueChange={(value) => {
-                        if (value === "minimal" || value === "elevated") {
-                          setDraft((current) => ({
-                            ...current,
-                            teamMcpAccessLevel: value as TeamScheduledTaskMcpAccessLevel,
-                          }));
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        id="scheduled-task-team-mcp-access"
-                        size="sm"
-                        data-testid="scheduled-task-team-mcp-access"
+                  {ownerKind === "team" ? (
+                    <Field label={gt("MCP access level")} htmlFor="scheduled-task-team-mcp-access">
+                      <Select
+                        value={effectiveTeamMcpAccessLevel}
+                        disabled={saving || readOnly}
+                        onValueChange={(value) => {
+                          if (value === "minimal" || value === "elevated") {
+                            setDraft((current) => ({
+                              ...current,
+                              teamMcpAccessLevel: value as TeamScheduledTaskMcpAccessLevel,
+                            }));
+                          }
+                        }}
                       >
-                        <SelectValue>
-                          {effectiveTeamMcpAccessLevel === "elevated"
-                            ? gt("Elevated (admin MCP access)")
-                            : gt("Minimal (scoped to view & project)")}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="minimal">
-                          <T>Minimal (scoped to view & project)</T>
-                        </SelectItem>
-                        <SelectItem value="elevated">
-                          <T>Elevated (admin MCP access)</T>
-                        </SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  </Field>
+                        <SelectTrigger
+                          id="scheduled-task-team-mcp-access"
+                          size="sm"
+                          data-testid="scheduled-task-team-mcp-access"
+                        >
+                          <SelectValue>
+                            {effectiveTeamMcpAccessLevel === "elevated"
+                              ? gt("Elevated (admin MCP access)")
+                              : gt("Minimal (scoped to view & project)")}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="minimal">
+                            <T>Minimal (scoped to view & project)</T>
+                          </SelectItem>
+                          <SelectItem value="elevated">
+                            <T>Elevated (admin MCP access)</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </Field>
+                  ) : null}
                 </>
               ) : null}
             </div>

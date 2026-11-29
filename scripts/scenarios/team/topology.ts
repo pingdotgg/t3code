@@ -151,6 +151,7 @@ export interface FakeGitHubHandle {
   readonly gitRequests: () => ReadonlyArray<RecordedFakeGitRequest>;
   readonly apiRequests: () => ReadonlyArray<RecordedFakeGitHubApiRequest>;
   readonly createdPullRequests: () => ReadonlyArray<RecordedFakePullRequest>;
+  readonly revokeToken: (token: string) => void;
   readonly reset: () => void;
 }
 
@@ -743,6 +744,9 @@ function startFakeGitHubServer(input: {
         repoUrl: `http://127.0.0.1:${input.port}/org/repo.git`,
         bareRepoPath,
         tokens,
+        revokeToken: (token) => {
+          delete usersByToken[token];
+        },
         oauth: {
           setNextAuthorizeUser: (user) => {
             nextAuthorizeUser = user;
@@ -937,6 +941,7 @@ export async function startTeamTopology(input: {
   readonly fakeGitHub?: boolean;
   readonly isolateMemberHome?: boolean;
   readonly teamServerSettingsPatch?: Readonly<Record<string, unknown>>;
+  readonly teamHubOnly?: boolean;
 }): Promise<TeamTopology> {
   const stack = new AsyncDisposableStack();
   try {
@@ -1004,6 +1009,7 @@ export async function startTeamTopology(input: {
       allowedOrigins: allMemberOrigins,
       devAuthToken: `${teamRawToken}${teamRawToken}`,
       environmentLabel: "Team Server",
+      ...(input.teamHubOnly === true ? { extraArgs: ["--team-hub-only"] } : {}),
       ...(fakeGitHub === undefined
         ? {}
         : { extraEnv: { T3_TEAM_GITHUB_ALLOWED_API_ORIGINS: fakeGitHub.origin } }),

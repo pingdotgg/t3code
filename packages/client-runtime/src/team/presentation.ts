@@ -1,7 +1,6 @@
 import {
   canChangeThreadTeamView,
   canManagePrivilegedTeamScheduledTasks,
-  canManageTeamScheduledTasks,
   canMemberAccessTeamEnvironment,
   canMemberCreateThreadInTeamView,
   canMemberInterruptTeamTurn,
@@ -39,6 +38,7 @@ import {
   type TeamProjectAssignment,
   type TeamProvider,
   type TeamScheduledTaskMeta,
+  type TeamScheduledTaskAction,
   type TeamThreadAttribution,
   type TeamThreadEnvironmentAccess,
   type TeamThreadNote,
@@ -67,14 +67,16 @@ export function resolveTeamThreadCreatorPseudo(
     "teamState" in input
       ? input.teamState
       : (resolveCorrelatedLocalSyncedTeamThread(input)?.teamState ??
-        input.teamStates.get(input.environmentId));
+        resolveOwningTeamEnvironment(input)?.teamState);
   if (!teamState || teamState.team === null) return null;
   const attribution = teamState.attributionByThreadId.get(input.threadId);
   if (!attribution) return null;
   if (isTeamOwnedThreadAttribution(attribution) || attribution.creatorMemberId === null) {
     return TEAM_SCHEDULED_THREAD_PREFIX;
   }
-  return teamState.memberById.get(attribution.creatorMemberId)?.pseudo ?? attribution.creatorPseudo;
+  const pseudo =
+    teamState.memberById.get(attribution.creatorMemberId)?.pseudo ?? attribution.creatorPseudo;
+  return pseudo && attribution.isScheduled ? `${pseudo} (scheduled)` : pseudo;
 }
 
 export function isTeamOwnedThread(input: {
@@ -220,10 +222,9 @@ export function shouldShowThreadInTeamFilter(input: {
   readonly showColleaguesThreads: boolean;
   readonly followedOnly?: boolean;
 }): boolean {
-  const direct = input.teamStates.get(input.environmentId);
-  const teamState = direct?.team
-    ? direct
-    : resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
+  const teamState =
+    resolveOwningTeamEnvironment(input)?.teamState ??
+    resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
     return !input.followedOnly;
   }
@@ -1027,7 +1028,7 @@ export function canCurrentMemberCreateTeamScheduledTask(
 ): boolean {
   if (!teamState || teamState.team === null) return true;
   const member = teamState.currentMember;
-  if (member === null || member.status !== "active" || !canManageTeamScheduledTasks(member.role)) {
+  if (member === null || member.status !== "active") {
     return false;
   }
   const targetEnv =
@@ -1044,6 +1045,7 @@ export function canCurrentMemberCreateTeamScheduledTask(
 
 export function canCurrentMemberMutateTeamScheduledTask(input: {
   readonly teamState: TeamEnvironmentState | null | undefined;
+  readonly action?: TeamScheduledTaskAction;
   readonly taskId: ScheduledTaskId;
   readonly environmentId?: EnvironmentId | null;
   readonly boundThreadId?: ThreadId | null;
@@ -1075,13 +1077,14 @@ export function canCurrentMemberMutateTeamScheduledTask(input: {
         member,
         environment: metaEnvironment,
         view,
-        existingMeta: { locked: meta.locked, mcpAccessLevel: meta.mcpAccessLevel },
+        existingMeta: meta,
+        ...(input.action ? { action: input.action } : {}),
       })
     ) {
       return false;
     }
   }
-  if (boundThreadId != null) {
+  if (boundThreadId != null && input.action !== "pause" && input.action !== "delete") {
     const attribution = teamState.attributionByThreadId.get(boundThreadId) ?? null;
     if (attribution === null) {
       return isTeamAdminRole(member.role);
@@ -1167,7 +1170,7 @@ export function resolveThreadTeamId(input: {
     | undefined;
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
 }): TeamId | null {
-  const direct = input.teamStates.get(input.environmentId);
+  const direct = resolveOwningTeamEnvironment(input)?.teamState;
   if (direct?.team != null) {
     return direct.attributionByThreadId.get(input.threadId)?.teamId ?? direct.team.id;
   }

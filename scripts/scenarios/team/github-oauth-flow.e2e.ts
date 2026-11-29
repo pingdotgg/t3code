@@ -1,3 +1,4 @@
+import { selectTeamWorkspace } from "./ui-helpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns git/gh probe ACP agent and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -216,6 +217,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await selectTeamWorkspace(invitee.page);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });

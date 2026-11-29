@@ -67,6 +67,8 @@ import {
   teamProviderSecretKey,
 } from "./TeamProviderLeaseService.ts";
 import * as TeamRepository from "./TeamRepository.ts";
+import { readRunnerBinding } from "./RunnerBinding.ts";
+import { loadRunnerProviders } from "./RunnerProviderCatalog.ts";
 
 /** Proactive pre-turn renewal threshold: refresh before starting a turn if < 15 minutes remain. */
 const TEAM_PRE_TURN_LEASE_RENEWAL_THRESHOLD_MS = 15 * 60 * 1000;
@@ -74,6 +76,16 @@ const TEAM_PRE_TURN_LEASE_RENEWAL_THRESHOLD_MS = 15 * 60 * 1000;
 const TEAM_BACKGROUND_LEASE_RENEWAL_LEAD_MS = 10 * 60 * 1000;
 /** Maximum remembered run IDs for one-shot active-turn auth auto-resume deduplication. */
 const MAX_AUTO_RESUMED_RUNS = 500;
+
+export function teamProxySessionEnvironment(token: string) {
+  return {
+    T3_TEAM_PROXY_TOKEN: token,
+    OPENAI_API_KEY: token,
+    ANTHROPIC_API_KEY: token,
+    GEMINI_API_KEY: token,
+    GOOGLE_API_KEY: token,
+  };
+}
 
 function isValidHttpUrl(raw: string): boolean {
   try {
@@ -293,15 +305,20 @@ export class TeamProviderManager extends Context.Service<
       readonly nativeThreadHasTurns: boolean;
       readonly providerSessionId?: ProviderSessionId;
       readonly actingMemberId?: TeamMemberId | null;
+      readonly verifiedRunnerTeam?: TeamId;
     }) => Effect.Effect<TeamTurnPreparationResult, TeamProviderTurnGuardError>;
     /** In-memory leased OAuth access token lookup used by CodexManagedTokenBroker (zero token on disk). */
     readonly getLeasedAccessToken: (
       virtualInstanceId: ProviderInstanceId,
-      options?: { readonly forceRefresh?: boolean },
+      options?: { readonly forceRefresh?: boolean; readonly actingMemberId?: TeamMemberId | null },
     ) => Effect.Effect<
       TeamProviderLeaseResponse,
       TeamProviderAccessRevokedError | TeamProviderLeaseFetchError
     >;
+    readonly installRunnerProviderLease: (
+      teamId: TeamId,
+      lease: TeamProviderLeaseResponse,
+    ) => Effect.Effect<void>;
     /** Purges transient on-disk ephemeral token files on idle/disconnect/team leave. */
     readonly purgeEphemeralTokensForInstance: (
       virtualInstanceId: ProviderInstanceId,
@@ -319,11 +336,16 @@ export class TeamProviderManager extends Context.Service<
       readonly virtualInstanceId: ProviderInstanceId;
       readonly providerSessionId: ProviderSessionId;
       readonly memberId: TeamMemberId | null;
+      readonly runnerAuthorization?: Effect.Effect<boolean>;
     }) => Effect.Effect<Readonly<Record<string, string>> | null>;
     /** Revokes a session's ephemeral loopback proxy token and clears its lease-generation tracker on session release. */
     readonly revokeInternalProxySessionToken: (
       providerSessionId: ProviderSessionId,
     ) => Effect.Effect<void>;
+    readonly revokeRunnerProxyToken: (
+      token: string,
+      providerSessionId: ProviderSessionId,
+    ) => Effect.Effect<boolean>;
     /** Verifies a per-session ephemeral Team Server loopback proxy token for a specific provider instance. */
     readonly verifyInternalProxyToken: (
       token: string,
@@ -333,6 +355,7 @@ export class TeamProviderManager extends Context.Service<
       readonly sourceInstanceId: ProviderInstanceId;
       readonly memberId: TeamMemberId | null;
       readonly isAutomation: boolean;
+      readonly isRunnerTurn?: boolean;
     } | null>;
     /**
      * Handles an auth/expiry error during an active turn on a `token-lease` virtual instance:
@@ -385,6 +408,7 @@ const make = Effect.gen(function* () {
     readonly memberId: TeamMemberId | null;
     readonly isAutomation: boolean;
     readonly providerSessionId: ProviderSessionId;
+    readonly runnerAuthorization?: Effect.Effect<boolean>;
   }
 
   const leasesRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, CachedLease>>(new Map());
@@ -655,6 +679,21 @@ const make = Effect.gen(function* () {
       return { lease, rotated };
     }
 
+    const runnerProvider = (yield* configuredRunnerProviders()).find(
+      ({ provider }) =>
+        provider.teamId === teamId &&
+        provider.providerInstanceId === sourceInstanceId &&
+        provider.deliveryStrategy === "token-lease",
+    );
+    if (runnerProvider !== undefined) {
+      if (cached !== undefined && cached.expiresAtMs > nowMs)
+        return { lease: cached.lease, rotated: false };
+      return yield* new TeamProviderLeaseFetchError({
+        teamId,
+        instanceId: virtualInstanceId,
+        detail: "The runner has no fresh team provider lease.",
+      });
+    }
     const bindingOpt = yield* assetsRepo.getLocalBinding(teamId).pipe(
       Effect.mapError(
         () =>
@@ -796,6 +835,7 @@ const make = Effect.gen(function* () {
     readonly provider: TeamProvider;
     readonly mode:
       | { readonly kind: "team-server"; readonly secretKey: string | null }
+      | { readonly kind: "attached-runner"; readonly teamServerUrl: string }
       | {
           readonly kind: "local-binding";
           readonly teamServerUrl: string;
@@ -872,6 +912,9 @@ const make = Effect.gen(function* () {
       if (input.mode.kind === "local-binding") {
         proxyBase = `${input.mode.teamServerUrl.replace(/\/+$/, "")}/api/team/provider-proxy/${encodeURIComponent(provider.providerInstanceId)}`;
         proxyToken = input.mode.memberToken ?? "";
+      } else if (input.mode.kind === "attached-runner") {
+        proxyBase = `${input.mode.teamServerUrl}/api/team/provider-proxy/${encodeURIComponent(provider.providerInstanceId)}`;
+        proxyToken = "team-server-session-token-pending";
       } else if (provider.upstreamBaseUrl) {
         // Route Team Server turns through the local Team Server proxy endpoint.
         // The non-secret placeholder here is replaced per-session at ProviderSessionManager.open()
@@ -977,7 +1020,31 @@ const make = Effect.gen(function* () {
         }
       }
 
+      for (const bundle of yield* configuredRunnerProviders()) {
+        const built = yield* buildVirtualConfigForProvider({
+          ...bundle,
+          teamId: bundle.provider.teamId,
+          mode: { kind: "attached-runner", teamServerUrl: bundle.teamServerUrl },
+        });
+        if (built !== null) result[built.virtualInstanceId] = built.config;
+      }
+
       return result as ProviderInstanceConfigMap;
+    },
+  );
+
+  const configuredRunnerProviders = Effect.fn("TeamProviderManager.configuredRunnerProviders")(
+    function* () {
+      const binding = yield* readRunnerBinding(secrets).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isNone(binding)) return [];
+      const bundles = yield* loadRunnerProviders(secrets).pipe(Effect.orElseSucceed(() => []));
+      return bundles
+        .filter(
+          (bundle) => bundle.provider.teamId === binding.value.teamId && bundle.provider.enabled,
+        )
+        .map((bundle) => ({ ...bundle, teamServerUrl: binding.value.teamServerUrl }));
     },
   );
 
@@ -1227,12 +1294,15 @@ const make = Effect.gen(function* () {
     readonly teamId: TeamId;
     readonly driver: ProviderDriverKind;
     readonly nativeThreadHasTurns: boolean;
+    readonly runnerPreprompts?: ReadonlyArray<TeamPreprompt>;
   }) {
     let preprompts: ReadonlyArray<TeamPreprompt> = [];
     const workspaceOpt = yield* teamRepo
       .getWorkspace()
       .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isSome(workspaceOpt)) {
+    if (input.runnerPreprompts !== undefined) {
+      preprompts = input.runnerPreprompts;
+    } else if (Option.isSome(workspaceOpt)) {
       preprompts = yield* assetsRepo
         .listPreprompts(input.teamId)
         .pipe(Effect.orElseSucceed(() => []));
@@ -1476,17 +1546,31 @@ const make = Effect.gen(function* () {
     assertProviderAllowedForProject,
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
-      yield* assertProviderAllowedForProject({
-        projectId: input.projectId,
-        ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
-        instanceId: input.instanceId,
-      });
+      const parsed = parseTeamProviderInstanceId(input.instanceId);
+      const runnerProvider =
+        input.verifiedRunnerTeam !== undefined && parsed?.teamId === input.verifiedRunnerTeam
+          ? (yield* configuredRunnerProviders()).find(
+              ({ provider }) =>
+                provider.teamId === parsed.teamId &&
+                provider.providerInstanceId === parsed.sourceInstanceId &&
+                provider.driver === input.driver,
+            )
+          : undefined;
+      if (runnerProvider === undefined) {
+        yield* assertProviderAllowedForProject({
+          projectId: input.projectId,
+          ...(input.repoIdentityKey !== undefined
+            ? { repoIdentityKey: input.repoIdentityKey }
+            : {}),
+          instanceId: input.instanceId,
+        });
+      }
 
       const teamIdOpt = yield* resolveTeamIdForProject({
         projectId: input.projectId,
         ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
       });
-      const effectiveTeamId = Option.isSome(teamIdOpt) ? teamIdOpt.value : null;
+      const effectiveTeamId = runnerProvider?.provider.teamId ?? Option.getOrNull(teamIdOpt);
 
       if (effectiveTeamId === null) {
         return {
@@ -1512,7 +1596,10 @@ const make = Effect.gen(function* () {
           .getWorkspace()
           .pipe(Effect.orElseSucceed(() => Option.none()));
         let tokenLeaseDriver: ProviderDriverKind | null = null;
-        if (Option.isSome(workspaceOpt)) {
+        if (runnerProvider?.provider.deliveryStrategy === "token-lease") {
+          tokenLeaseDriver = runnerProvider.provider.driver;
+          yield* requestFreshLease(input.instanceId);
+        } else if (Option.isSome(workspaceOpt)) {
           // Team Server workspace token-lease preparation (never reads local bindings).
           const serverProviderOpt = yield* assetsRepo
             .getProviderByInstanceId(effectiveTeamId, parsedVirtual.sourceInstanceId)
@@ -1592,6 +1679,7 @@ const make = Effect.gen(function* () {
           teamId: effectiveTeamId,
           driver: input.driver,
           nativeThreadHasTurns: input.nativeThreadHasTurns,
+          ...(runnerProvider === undefined ? {} : { runnerPreprompts: runnerProvider.preprompts }),
         });
 
       return {
@@ -1606,6 +1694,34 @@ const make = Effect.gen(function* () {
       function* (virtualInstanceId, options) {
         const { lease } = yield* requestFreshLease(virtualInstanceId, options);
         return lease;
+      },
+    ),
+
+    installRunnerProviderLease: Effect.fn("TeamProviderManager.installRunnerProviderLease")(
+      function* (teamId, lease) {
+        const instanceId = makeTeamProviderInstanceId(teamId, lease.providerInstanceId);
+        const nowMs = yield* Clock.currentTimeMillis;
+        const expiresAtMs = Date.parse(lease.expiresAt);
+        const cached = (yield* Ref.get(leasesRef)).get(instanceId);
+        if (expiresAtMs <= nowMs || cached?.lease.accessToken === lease.accessToken) return;
+        yield* materializeEphemeralLeaseToken({
+          stateDir: config.stateDir,
+          teamId,
+          virtualInstanceId: instanceId,
+          driver: lease.driver,
+          lease,
+        }).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.provideService(Path.Path, path),
+        );
+        yield* Ref.update(leasesRef, (current) =>
+          new Map(current).set(instanceId, {
+            lease,
+            expiresAtMs,
+            lastRefreshedAtMs: nowMs,
+          }),
+        );
+        yield* bumpLeaseGeneration(instanceId);
       },
     ),
 
@@ -1638,6 +1754,14 @@ const make = Effect.gen(function* () {
           ? bindingOpt.value.providers.find((p) => p.providerInstanceId === parsed.sourceInstanceId)
               ?.driver
           : undefined;
+        if (driver === undefined) {
+          const bundles = yield* loadRunnerProviders(secrets).pipe(Effect.orElseSucceed(() => []));
+          driver = bundles.find(
+            ({ provider }) =>
+              provider.teamId === parsed.teamId &&
+              provider.providerInstanceId === parsed.sourceInstanceId,
+          )?.provider.driver;
+        }
       }
       if (driver) {
         yield* purgeEphemeralLeaseTokens({
@@ -1707,16 +1831,13 @@ const make = Effect.gen(function* () {
             memberId: input.memberId,
             isAutomation: input.memberId === null,
             providerSessionId: input.providerSessionId,
+            ...(input.runnerAuthorization === undefined
+              ? {}
+              : { runnerAuthorization: input.runnerAuthorization }),
           });
           return next;
         });
-        return {
-          T3_TEAM_PROXY_TOKEN: token,
-          OPENAI_API_KEY: token,
-          ANTHROPIC_API_KEY: token,
-          GEMINI_API_KEY: token,
-          GOOGLE_API_KEY: token,
-        } as const;
+        return teamProxySessionEnvironment(token);
       },
     ),
 
@@ -1742,6 +1863,23 @@ const make = Effect.gen(function* () {
       });
     }),
 
+    revokeRunnerProxyToken: Effect.fn("TeamProviderManager.revokeRunnerProxyToken")(
+      function* (token, providerSessionId) {
+        return yield* Ref.modify(internalProxySessionTokensRef, (current) => {
+          const record = current.get(token);
+          if (
+            record?.runnerAuthorization === undefined ||
+            record.providerSessionId !== providerSessionId
+          ) {
+            return [false, current] as const;
+          }
+          const next = new Map(current);
+          next.delete(token);
+          return [true, next] as const;
+        });
+      },
+    ),
+
     verifyInternalProxyToken: Effect.fn("TeamProviderManager.verifyInternalProxyToken")(
       function* (token, providerInstanceId) {
         const tokens = yield* Ref.get(internalProxySessionTokensRef);
@@ -1758,11 +1896,20 @@ const make = Effect.gen(function* () {
             ) {
               return null;
             }
+            if (record.runnerAuthorization !== undefined && !(yield* record.runnerAuthorization)) {
+              yield* Ref.update(internalProxySessionTokensRef, (current) => {
+                const next = new Map(current);
+                next.delete(expected);
+                return next;
+              });
+              return null;
+            }
             return {
               teamId: record.teamId,
               sourceInstanceId: record.sourceInstanceId,
               memberId: record.memberId,
               isAutomation: record.isAutomation,
+              isRunnerTurn: record.runnerAuthorization !== undefined,
             };
           }
         }
