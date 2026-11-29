@@ -35,6 +35,18 @@ export function modelMatchesCatalogQuery(input: {
   ].some((value) => value.toLocaleLowerCase().includes(query));
 }
 
+export function favoriteCatalogModels(
+  providerGroups: ReadonlyArray<ProviderGroup>,
+  favoriteKeys: ReadonlySet<string>,
+): ReadonlyArray<ModelOption> {
+  if (favoriteKeys.size === 0) {
+    return [];
+  }
+  return providerGroups.flatMap((group) =>
+    group.models.filter((model) => favoriteKeys.has(model.key)),
+  );
+}
+
 export function visibleCatalogModels(input: {
   readonly models: ReadonlyArray<ModelOption>;
   readonly providerLabel: string;
