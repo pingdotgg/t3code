@@ -634,6 +634,7 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
+  settleWhenDoneSupported?: boolean;
   snoozeSupported: boolean;
   pinningSupported: boolean;
   isPinned: boolean;
@@ -672,6 +673,7 @@ type SidebarThreadRowProps = {
     source: ContextMenuSource,
   ) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
+  onCancelSettleWhenDone: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
     action: SidebarSweepAction,
@@ -760,6 +762,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
+    onCancelSettleWhenDone,
     onActionSweepStart,
     onSnooze,
     onStartRename,
@@ -1039,12 +1042,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleSettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    onSettle(threadRef);
+    if (thread.settleWhenDone != null) onCancelSettleWhenDone(threadRef);
+    else onSettle(threadRef);
   };
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    onActionSweepStart(threadRef, variantAction, event.nativeEvent);
+    if (thread.settleWhenDone == null || variantAction !== "settle")
+      onActionSweepStart(threadRef, variantAction, event.nativeEvent);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1762,6 +1767,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
+            {thread.settleWhenDone != null ? (
+              <span role="img" aria-label={gt("Settle when done")}>
+                <ClockIcon className="size-3 shrink-0 text-secondary-label" />
+              </span>
+            ) : null}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -1885,7 +1895,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     render={
                       <button
                         type="button"
-                        aria-label={gt("Settle thread")}
+                        aria-label={
+                          thread.settleWhenDone != null
+                            ? gt("Cancel settle when done")
+                            : thread.runtime?.activeRunId != null
+                              ? gt("Settle when done")
+                              : gt("Settle thread")
+                        }
+                        disabled={
+                          thread.runtime?.activeRunId != null && !props.settleWhenDoneSupported
+                        }
                         onClick={handleSettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
@@ -1896,7 +1915,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     }
                     label={
                       <>
-                        <T>Settle thread</T>
+                        {thread.settleWhenDone != null ? (
+                          <T>Cancel settle when done</T>
+                        ) : thread.runtime?.activeRunId != null ? (
+                          <T>Settle when done</T>
+                        ) : (
+                          <T>Settle thread</T>
+                        )}
                       </>
                     }
                   >
@@ -1975,6 +2000,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {thread.settleWhenDone != null ? (
+                <span role="img" aria-label={gt("Settle when done")}>
+                  <ClockIcon className="size-3 shrink-0 text-secondary-label" />
+                </span>
+              ) : null}
               {pinButton}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
@@ -2049,7 +2079,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         render={
                           <button
                             type="button"
-                            aria-label={gt("Settle thread")}
+                            aria-label={
+                              thread.settleWhenDone != null
+                                ? gt("Cancel settle when done")
+                                : thread.runtime?.activeRunId != null
+                                  ? gt("Settle when done")
+                                  : gt("Settle thread")
+                            }
+                            disabled={
+                              thread.runtime?.activeRunId != null && !props.settleWhenDoneSupported
+                            }
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
                             className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
@@ -2057,12 +2096,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                         label={
                           <>
-                            <T>Settle thread</T>
+                            {thread.settleWhenDone != null ? (
+                              <T>Cancel settle when done</T>
+                            ) : thread.runtime?.activeRunId != null ? (
+                              <T>Settle when done</T>
+                            ) : (
+                              <T>Settle thread</T>
+                            )}
                           </>
                         }
                       >
                         <CheckIcon className="size-3.5" />
-                        <T>Settle</T>
+                        {thread.settleWhenDone != null ? <T>Cancel</T> : <T>Settle</T>}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>

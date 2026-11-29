@@ -1,4 +1,7 @@
 import appCss from "../index.css?inline";
+import type { DndContext, DragEndEvent } from "@dnd-kit/core";
+import { memo } from "react";
+import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   scopedThreadKey,
@@ -31,6 +34,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import * as threadActions from "../hooks/useThreadActions";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
@@ -45,7 +49,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { sidebarMarkerId, THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 
@@ -58,6 +62,23 @@ vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock(import("../hooks/useThreadActions"), async (original) => {
+  const actual = await original();
+  return { ...actual, useThreadActions: vi.fn(actual.useThreadActions) };
+});
+const dndContextRender = vi.hoisted(() =>
+  vi.fn<(props: Parameters<typeof DndContext>[0]) => void>(),
+);
+vi.mock(import("@dnd-kit/core"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    DndContext: memo((props: Parameters<typeof actual.DndContext>[0]) => {
+      dndContextRender(props);
+      return <actual.DndContext {...props} />;
+    }),
+  };
+});
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
@@ -631,6 +652,82 @@ describe("sidebar selection menu", () => {
   });
 });
 
+describe("sidebar deferred settle drop", () => {
+  it.each([true, false])("releases the drag hold only when deferred=%s", async (deferred) => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const activeProject = project("active");
+    const thread = threadShell(activeProject.id, 0);
+    const other = threadShell(activeProject.id, 1);
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const threadKey = scopedThreadKey(threadRef);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread,
+      other,
+      makeThreadFixture({
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+        id: ThreadId.make("already-settled"),
+        title: "Already settled",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([thread.environmentId]);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          thread.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+            environment: { capabilities: { threadSettleWhenDone: true } },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    const settle = vi.fn(async () => AsyncResult.success({ sequence: 1, deferred }));
+    const originalActions = vi.mocked(threadActions.useThreadActions).getMockImplementation()!;
+    using _actions = vi.spyOn(threadActions, "useThreadActions").mockImplementation(() => ({
+      ...originalActions(),
+      settleThread: settle,
+    }));
+    await using _screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = () =>
+      vi
+        .mocked(SortableThreadRow)
+        .mock.calls.findLast(([props]) => props.thread.id === other.id)![0];
+    expect(row().sortableDisabled).toBe(false);
+    await act(() =>
+      dndContextRender.mock.lastCall![0].onDragEnd!({
+        active: { id: threadKey },
+        over: { id: sidebarMarkerId("settled-header") },
+      } as DragEndEvent),
+    );
+    expect(settle).toHaveBeenCalledOnce();
+    expect(row().sortableDisabled).toBe(!deferred);
+  });
+});
+
 describe("sidebar settled pagination", () => {
   it("keeps the viewport in place when showing more settled threads", async () => {
     using stack = new DisposableStack();
@@ -686,6 +783,7 @@ describe("sidebar settled pagination", () => {
           {
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
+            environment: { capabilities: { threadSettleWhenDone: true } },
           } as unknown as EnvironmentServerConfig,
         ],
       ]),
