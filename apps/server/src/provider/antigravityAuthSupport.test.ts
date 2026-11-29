@@ -236,6 +236,25 @@ describe("Antigravity sign-in settings", () => {
       }),
     ).not.toBeNull();
   });
+
+  it("flags an Agent Platform API key even with a GCP project and location", () => {
+    expect(
+      antigravityAuthConfigIssue({
+        authMethod: "agent-platform",
+        apiKey: "vertex-secret",
+        gcpProject: "proj",
+        gcpLocation: "global",
+      }),
+    ).not.toBeNull();
+    expect(
+      antigravityAuthConfigIssue({
+        authMethod: "agent-platform",
+        apiKey: "",
+        gcpProject: "proj",
+        gcpLocation: "global",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("Antigravity authorization URL", () => {

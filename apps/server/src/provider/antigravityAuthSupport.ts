@@ -134,9 +134,12 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
       return auth.apiKey ? null : "Enter a Gemini API key in the Antigravity provider settings.";
     // agy signs in to Agent Platform with Application Default Credentials only; it ignores API keys.
     case "agent-platform":
+      if (auth.apiKey) {
+        return "Agent Platform signs in with Application Default Credentials, not an API key. Remove the API key from the Antigravity provider settings.";
+      }
       return auth.gcpProject && auth.gcpLocation
         ? null
-        : "Agent Platform needs a GCP project and location in the Antigravity provider settings. It signs in with Application Default Credentials, not an API key.";
+        : "Agent Platform needs a GCP project and location in the Antigravity provider settings.";
   }
 }
 
