@@ -111,7 +111,7 @@ export function RunStatusCard(props: {
               const note =
                 line.note === "rate-limited"
                   ? gt(
-                      "Claude's usage window on {environment} is spent; it can't answer until it resets.",
+                      "Claude's usage window on {environment} is spent; the run can't answer until the window resets.",
                       { environment: environmentLabel },
                     )
                   : line.note === "offline"

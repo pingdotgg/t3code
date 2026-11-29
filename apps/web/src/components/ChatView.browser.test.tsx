@@ -1126,7 +1126,7 @@ it("a rate-limited run shows its banner in the composer", async () => {
   );
 
   await expect
-    .element(page.getByText(/Messages wait until the session accepts them\.$/))
+    .element(page.getByText(/the run can't act on them until the window resets\.$/))
     .toBeVisible();
   expect(runHeader()).not.toBeNull();
 });

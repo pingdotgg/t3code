@@ -75,7 +75,7 @@ export function useRunComposerBanner(input: {
         icon: <HourglassIcon />,
         title: statusLabel,
         description: gt(
-          "The {environment}'s usage window. Messages wait until the session accepts them.",
+          "Claude's usage window on {environment} is spent. Messages are still delivered, but the run can't act on them until the window resets.",
           { environment: environmentLabel },
         ),
       };
