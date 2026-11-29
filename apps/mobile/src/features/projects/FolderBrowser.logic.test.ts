@@ -11,6 +11,7 @@ import {
   projectRootsByRecency,
   rememberVisitedFolder,
   resolveActivePlaceId,
+  revealScrollOffset,
 } from "./FolderBrowser.logic";
 
 const macPlaces = [
@@ -121,6 +122,59 @@ describe("resolveActivePlaceId", () => {
     expect(resolveActivePlaceId({ directoryPath, homePath: "/Users/me", places: macPlaces })).toBe(
       id,
     );
+  });
+
+  it("keeps a rail place lit inside a recent folder, which the rail does not show", () => {
+    const railPlaces = macPlaces;
+    const places = [
+      ...railPlaces,
+      { id: "recent:/Users/me/Documents/app/", path: "/Users/me/Documents/app/" },
+    ];
+    const directoryPath = "/Users/me/Documents/app/";
+    expect(resolveActivePlaceId({ directoryPath, homePath: "/Users/me", places })).toBe(
+      "recent:/Users/me/Documents/app/",
+    );
+    expect(resolveActivePlaceId({ directoryPath, homePath: "/Users/me", places: railPlaces })).toBe(
+      "documents",
+    );
+  });
+});
+
+describe("revealScrollOffset", () => {
+  const rail = { viewportWidth: 300, contentWidth: 900, margin: 24 };
+  it.each([
+    { name: "leaves a visible chip alone", itemX: 100, itemWidth: 80, scrollX: 0, offset: null },
+    {
+      name: "brings a chip past the right edge in",
+      itemX: 400,
+      itemWidth: 80,
+      scrollX: 0,
+      offset: 204,
+    },
+    {
+      name: "brings a chip before the left edge in",
+      itemX: 100,
+      itemWidth: 80,
+      scrollX: 200,
+      offset: 76,
+    },
+    { name: "stops at the rail's start", itemX: 10, itemWidth: 80, scrollX: 100, offset: 0 },
+    { name: "stops at the rail's end", itemX: 850, itemWidth: 50, scrollX: 0, offset: 600 },
+    {
+      name: "starts a chip wider than the rail",
+      itemX: 400,
+      itemWidth: 400,
+      scrollX: 0,
+      offset: 376,
+    },
+  ])("$name", ({ itemX, itemWidth, scrollX, offset }) => {
+    expect(revealScrollOffset({ ...rail, itemX, itemWidth, scrollX })).toBe(offset);
+  });
+
+  it("waits for the rail to be measured", () => {
+    expect(
+      revealScrollOffset({ ...rail, viewportWidth: 0, itemX: 400, itemWidth: 80, scrollX: 0 }),
+    ).toBeNull();
   });
 });
 

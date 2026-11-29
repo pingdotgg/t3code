@@ -356,3 +356,31 @@ export function describeFolderSearch(input: {
     error: isCurrent && !input.isPending ? (input.error ?? null) : null,
   };
 }
+
+/**
+ * Where a horizontal rail should scroll so an item is in view with `margin` to spare, or null
+ * when it already is; an item wider than the rail lines up at its start.
+ */
+export function revealScrollOffset(input: {
+  readonly itemX: number;
+  readonly itemWidth: number;
+  readonly scrollX: number;
+  readonly viewportWidth: number;
+  readonly contentWidth: number;
+  readonly margin: number;
+}): number | null {
+  const { itemX, itemWidth, scrollX, viewportWidth, contentWidth, margin } = input;
+  if (viewportWidth <= 0) return null;
+  const maxScroll = Math.max(0, contentWidth - viewportWidth);
+  const start = itemX - margin;
+  const end = itemX + itemWidth + margin;
+  const target =
+    start < scrollX || end - start > viewportWidth
+      ? start
+      : end > scrollX + viewportWidth
+        ? end - viewportWidth
+        : null;
+  if (target === null) return null;
+  const clamped = Math.min(maxScroll, Math.max(0, target));
+  return Math.abs(clamped - scrollX) < 1 ? null : clamped;
+}

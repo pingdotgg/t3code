@@ -1,6 +1,6 @@
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -39,6 +39,7 @@ export function ProjectPathInput(props: FolderPathField & { readonly autoFocus: 
       autoCapitalize="none"
       autoCorrect={false}
       autoFocus={props.autoFocus}
+      disableFullscreenUI
       placeholder={props.placeholder ?? "~/projects/my-app"}
       returnKeyType="done"
       onSubmitEditing={props.onSubmit}
@@ -127,10 +128,11 @@ export function Crumb(props: {
       ) : null}
       <Text
         className={cn(
-          "max-w-[136px] text-xs",
+          "text-xs",
+          props.tone === "current" ? "max-w-[180px]" : "max-w-[136px]",
           props.tone === "current" && "font-t3-bold text-foreground",
           props.tone === "ancestor" && "font-t3-medium text-foreground-muted",
-          props.tone === "pending" && "text-foreground-tertiary",
+          props.tone === "pending" && "text-foreground-muted",
         )}
         numberOfLines={1}
       >
@@ -147,9 +149,9 @@ export function FolderSearchBar(props: {
 }) {
   const gt = useGT();
   return (
-    // The input's own surface and border, as the path field has: several themes paint subtle
-    // and grouped surfaces the same, which would leave the bar without an edge inside the card.
-    <View className="min-h-[38px] flex-row items-center gap-2 rounded-full border border-input-border bg-input px-3 android:min-h-[40px]">
+    // The input's own surface with the regular border: several themes paint subtle and grouped
+    // surfaces the same, and the input border is too faint in dark themes to give the bar an edge.
+    <View className="min-h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-input px-3 android:min-h-[40px]">
       <SymbolView
         name="magnifyingglass"
         size={14}
@@ -164,6 +166,7 @@ export function FolderSearchBar(props: {
         onChangeText={props.onChangeText}
         autoCapitalize="none"
         autoCorrect={false}
+        disableFullscreenUI
         returnKeyType="search"
       />
       {props.isSearching ? (
@@ -197,8 +200,10 @@ export function PlaceChip(props: {
   readonly tone: "idle" | "active" | "toggle";
   readonly expanded?: boolean;
   readonly onPress: () => void;
+  readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const active = props.tone === "active";
+  const toggle = props.tone === "toggle";
   return (
     <Pressable
       accessibilityRole="button"
@@ -208,24 +213,26 @@ export function PlaceChip(props: {
       }
       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
       onPress={props.onPress}
+      onLayout={props.onLayout}
       className="active:opacity-70"
     >
       <View
         className={cn(
           "min-h-8 flex-row items-center gap-1.5 rounded-full px-3 android:min-h-10",
-          active ? "bg-primary" : props.tone === "toggle" ? "bg-secondary" : "bg-grouped-card",
+          active
+            ? "bg-primary"
+            : toggle
+              ? // An edge of its own, as the toolbar buttons have, so it reads in dark themes too.
+                props.expanded
+                ? "border border-primary/40 bg-primary/12"
+                : "border border-border bg-subtle-strong"
+              : "bg-grouped-card",
         )}
       >
         <SymbolView
           name={props.icon}
           size={14}
-          tintColorClassName={
-            active
-              ? "accent-primary-foreground"
-              : props.tone === "toggle"
-                ? "accent-secondary-foreground"
-                : "accent-primary"
-          }
+          tintColorClassName={active ? "accent-primary-foreground" : "accent-primary"}
           type="monochrome"
         />
         <Text
@@ -233,8 +240,8 @@ export function PlaceChip(props: {
             "max-w-[160px] text-sm font-t3-medium",
             active
               ? "text-primary-foreground"
-              : props.tone === "toggle"
-                ? "text-secondary-foreground"
+              : toggle && !props.expanded
+                ? "text-primary-text"
                 : "text-foreground",
           )}
           numberOfLines={1}
@@ -245,7 +252,7 @@ export function PlaceChip(props: {
           <SymbolView
             name={props.trailingIcon}
             size={10}
-            tintColorClassName="accent-secondary-foreground"
+            tintColorClassName={active ? "accent-primary-foreground" : "accent-primary"}
             type="monochrome"
           />
         ) : null}
@@ -258,7 +265,10 @@ export function PlaceList(props: {
   readonly sections: ReadonlyArray<PlaceSection>;
   readonly activeId: string | null;
   readonly onSelect: (place: PlaceItem) => void;
+  /** Two keep a phone's expanded list short enough to leave search and folders in view. */
+  readonly columns?: 1 | 2;
 }) {
+  const grid = props.columns === 2;
   return (
     <View className="gap-3">
       {props.sections.map((section) => (
@@ -269,39 +279,42 @@ export function PlaceList(props: {
           >
             {section.title}
           </Text>
-          {section.places.map((place) => {
-            const active = place.id === props.activeId;
-            return (
-              <Pressable
-                key={place.id}
-                accessibilityRole="button"
-                accessibilityLabel={place.label}
-                accessibilityHint={place.path}
-                accessibilityState={{ selected: active }}
-                onPress={() => props.onSelect(place)}
-                className={cn(
-                  "min-h-[34px] flex-row items-center gap-2 rounded-lg px-2 py-1 active:opacity-70 android:min-h-[36px]",
-                  active && "bg-primary",
-                )}
-              >
-                <SymbolView
-                  name={place.icon}
-                  size={14}
-                  tintColorClassName={active ? "accent-primary-foreground" : "accent-primary"}
-                  type="monochrome"
-                />
-                <Text
+          <View className={grid ? "flex-row flex-wrap gap-y-0.5" : "gap-0.5"}>
+            {section.places.map((place) => {
+              const active = place.id === props.activeId;
+              return (
+                <Pressable
+                  key={place.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={place.label}
+                  accessibilityHint={place.path}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => props.onSelect(place)}
                   className={cn(
-                    "min-w-0 flex-1 text-[13px]",
-                    active ? "font-t3-medium text-primary-foreground" : "text-foreground",
+                    "min-h-[34px] flex-row items-center gap-2 rounded-lg px-2 py-1 active:opacity-70 android:min-h-[36px]",
+                    grid && "w-1/2",
+                    active && "bg-primary",
                   )}
-                  numberOfLines={1}
                 >
-                  {place.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <SymbolView
+                    name={place.icon}
+                    size={14}
+                    tintColorClassName={active ? "accent-primary-foreground" : "accent-primary"}
+                    type="monochrome"
+                  />
+                  <Text
+                    className={cn(
+                      "min-w-0 flex-1 text-[13px]",
+                      active ? "font-t3-medium text-primary-foreground" : "text-foreground",
+                    )}
+                    numberOfLines={1}
+                  >
+                    {place.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       ))}
     </View>
@@ -341,7 +354,12 @@ export function FolderRow(props: {
             {props.name}
           </Text>
           {props.subtitle ? (
-            <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
+            <Text
+              className="text-xs leading-snug text-foreground-muted"
+              numberOfLines={1}
+              // Deep matches keep their trailing folders, the part that tells them apart.
+              ellipsizeMode="head"
+            >
               {props.subtitle}
             </Text>
           ) : null}

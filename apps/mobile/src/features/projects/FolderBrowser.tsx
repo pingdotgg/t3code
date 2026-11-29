@@ -28,7 +28,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard, ScrollView, View, type ScrollViewInstance } from "react-native";
+import { Keyboard, Platform, ScrollView, View, type ScrollViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -37,6 +37,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { useProjects } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -73,6 +74,7 @@ import {
   projectRootsByRecency,
   rememberVisitedFolder,
   resolveActivePlaceId,
+  revealScrollOffset,
   type FolderCrumb,
 } from "./FolderBrowser.logic";
 
@@ -87,6 +89,41 @@ const SIDEBAR_WIDTH = 152;
 /** Below this the folder pane names New folder with its icon alone, leaving the title its room. */
 const LABELED_NEW_FOLDER_MIN_PANE_WIDTH = 400;
 const FOLDER_SEARCH_DEBOUNCE_MS = 250;
+/** Room kept beside a chip scrolled into view, past the rail's fading edge. */
+const CHIP_REVEAL_MARGIN = 24;
+/**
+ * Vertical room inside the horizontal rails, cancelled by a negative margin: a scroll view clips
+ * its children's hit slop, so without it their touch targets stop at the drawn controls.
+ */
+const RAIL_TOUCH_PADDING = 8;
+
+interface ChipRail {
+  scrollX: number;
+  viewportWidth: number;
+  contentWidth: number;
+  readonly chips: Map<string, { readonly x: number; readonly width: number }>;
+}
+
+function revealRailChip(
+  scrollView: ScrollViewInstance | null,
+  rail: ChipRail,
+  chipId: string | null,
+  animated: boolean,
+) {
+  const chip = chipId === null ? undefined : rail.chips.get(chipId);
+  if (chip === undefined) return;
+  const offset = revealScrollOffset({
+    itemX: chip.x,
+    itemWidth: chip.width,
+    scrollX: rail.scrollX,
+    viewportWidth: rail.viewportWidth,
+    contentWidth: rail.contentWidth,
+    margin: CHIP_REVEAL_MARGIN,
+  });
+  if (offset === null) return;
+  rail.scrollX = offset;
+  scrollView?.scrollTo({ x: offset, animated });
+}
 
 export interface FolderBrowserEnvironment {
   readonly environmentId: EnvironmentId;
@@ -449,6 +486,8 @@ export function FolderBrowser(props: {
   readonly missingFolderHint?: string | null;
   /** Lets the screen hold its submit while a folder is being created. */
   readonly onCreatingFolderChange?: (creating: boolean) => void;
+  /** Each folder the browser moves into, so the screen can bring its top back into view. */
+  readonly onFolderNavigated?: () => void;
 }) {
   const { browsePath, browseState, fileAccess, filterQuery, visibleEntries, finderMode } =
     props.browse;
@@ -483,6 +522,13 @@ export function FolderBrowser(props: {
     readonly directoryPath: string;
     readonly query: string;
   } | null>(null);
+  const chipScrollRef = useRef<ScrollViewInstance>(null);
+  const chipRailRef = useRef<ChipRail>({
+    scrollX: 0,
+    viewportWidth: 0,
+    contentWidth: 0,
+    chips: new Map(),
+  });
   const crumbScrollRef = useRef<ScrollViewInstance>(null);
   const crumbMetricsRef = useRef({ contentWidth: 0, viewportWidth: 0 });
   const scrollCrumbsToEnd = () => {
@@ -599,6 +645,15 @@ export function FolderBrowser(props: {
     homePath: placesResult?.homePath ?? null,
     places: placeSections.flatMap((section) => section.places),
   });
+  // The rail leaves Recent out, so a folder under one of its places lights that place instead.
+  const railPlaces = placeSections
+    .filter((section) => section.id !== "recent")
+    .flatMap((section) => section.places);
+  const activeChipId = resolveActivePlaceId({
+    directoryPath: browsePath.directoryPath,
+    homePath: placesResult?.homePath ?? null,
+    places: railPlaces,
+  });
   const hasPlaces = placeSections.length > 0;
   const isMeasured = containerWidth !== null;
   const split = hasPlaces && containerWidth !== null && containerWidth >= SPLIT_LAYOUT_MIN_WIDTH;
@@ -606,7 +661,10 @@ export function FolderBrowser(props: {
     containerWidth === null ? 0 : containerWidth - (split && sidebarOpen ? SIDEBAR_WIDTH : 0);
   // A phone's Finder drops the title row: the last crumb and the submit button already name it.
   const showsTitleRow = !finderMode || split;
-  const labelsNewFolder = !finderMode || (split && paneWidth >= LABELED_NEW_FOLDER_MIN_PANE_WIDTH);
+  // Android's button has no compact size, so its Finder keeps the round icon button.
+  const labelsNewFolder =
+    !finderMode ||
+    (Platform.OS !== "android" && split && paneWidth >= LABELED_NEW_FOLDER_MIN_PANE_WIDTH);
   // An error keeps the path field open, so Edit path cannot fold it away.
   const pathFieldForced = props.revealsPathField === true || browsePath.directoryPath.length === 0;
   const crumbs = props.browse.breadcrumbs;
@@ -615,6 +673,26 @@ export function FolderBrowser(props: {
     finderMode && currentCrumb !== undefined
       ? crumbLabel(currentCrumb, messages)
       : gt("Browse folders");
+  const closesPlaces = !split && placesOpen;
+  const closesPathField = finderMode && editingPath && !pathFieldForced;
+
+  // Back folds the open places list, then the path field, before it leaves the screen.
+  useHardwareBack(closesPlaces || closesPathField, () => {
+    if (closesPlaces) {
+      setPlacesOpen(false);
+      return true;
+    }
+    if (closesPathField) {
+      setEditingPath(false);
+      return true;
+    }
+    return false;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the chip rail to the place being browsed when it changes
+  useEffect(() => {
+    revealRailChip(chipScrollRef.current, chipRailRef.current, activeChipId, true);
+  }, [activeChipId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed host and folder so a finishing create can tell it is stale
   useLayoutEffect(() => {
@@ -640,6 +718,7 @@ export function FolderBrowser(props: {
   }) => {
     const committed = await props.navigateToBrowsePath(input);
     if (committed) {
+      props.onFolderNavigated?.();
       recordVisitedFolder(
         environmentId,
         input.selectedDirectoryName
@@ -805,36 +884,67 @@ export function FolderBrowser(props: {
       ) : null}
       {hasPlaces && !split ? (
         <>
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8 }}
-          >
+          <View className="flex-row items-center gap-2">
             <PlaceChip
               icon="sidebar.left"
               label={gt("Places")}
               trailingIcon={placesOpen ? "chevron.up" : "chevron.down"}
               tone="toggle"
               expanded={placesOpen}
-              onPress={() => setPlacesOpen((open) => !open)}
+              onPress={() => {
+                // The list opens over the keyboard's room, so search and folders stay in view.
+                if (!placesOpen) Keyboard.dismiss();
+                setPlacesOpen(!placesOpen);
+              }}
             />
-            {placeSections
-              .filter((section) => section.id !== "recent")
-              .flatMap((section) => section.places)
-              .map((place) => (
+            <ScrollView
+              ref={chipScrollRef}
+              horizontal
+              fadingEdgeLength={20}
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              className="min-w-0 flex-1"
+              style={{ marginVertical: -RAIL_TOUCH_PADDING }}
+              contentContainerStyle={{ gap: 8, paddingVertical: RAIL_TOUCH_PADDING }}
+              scrollEventThrottle={32}
+              onScroll={(event) => {
+                chipRailRef.current.scrollX = event.nativeEvent.contentOffset.x;
+              }}
+              onLayout={(event) => {
+                chipRailRef.current.viewportWidth = event.nativeEvent.layout.width;
+                revealRailChip(chipScrollRef.current, chipRailRef.current, activeChipId, false);
+              }}
+              onContentSizeChange={(contentWidth) => {
+                chipRailRef.current.contentWidth = contentWidth;
+                revealRailChip(chipScrollRef.current, chipRailRef.current, activeChipId, false);
+              }}
+            >
+              {railPlaces.map((place) => (
                 <PlaceChip
                   key={place.id}
                   icon={place.icon}
                   label={place.label}
-                  tone={place.id === activePlaceId ? "active" : "idle"}
+                  tone={place.id === activeChipId ? "active" : "idle"}
                   onPress={() => openPlace(place)}
+                  onLayout={(event) => {
+                    const { x, width } = event.nativeEvent.layout;
+                    chipRailRef.current.chips.set(place.id, { x, width });
+                    if (place.id === activeChipId) {
+                      revealRailChip(chipScrollRef.current, chipRailRef.current, place.id, false);
+                    }
+                  }}
                 />
               ))}
-          </ScrollView>
+            </ScrollView>
+          </View>
           {placesOpen ? (
             <View className="overflow-hidden rounded-[24px] bg-grouped-card px-2 py-3">
-              <PlaceList sections={placeSections} activeId={activePlaceId} onSelect={openPlace} />
+              <PlaceList
+                sections={placeSections}
+                activeId={activePlaceId}
+                onSelect={openPlace}
+                columns={2}
+              />
             </View>
           ) : null}
         </>
@@ -855,7 +965,12 @@ export function FolderBrowser(props: {
             keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             className="min-w-0 flex-1"
-            contentContainerStyle={{ alignItems: "center", paddingRight: 4 }}
+            style={{ marginVertical: -RAIL_TOUCH_PADDING }}
+            contentContainerStyle={{
+              alignItems: "center",
+              paddingRight: 4,
+              paddingVertical: RAIL_TOUCH_PADDING,
+            }}
             // Deep trails keep the folder being browsed in view; Android needs a frame after measure.
             onLayout={(event) => {
               crumbMetricsRef.current.viewportWidth = event.nativeEvent.layout.width;
@@ -917,7 +1032,10 @@ export function FolderBrowser(props: {
               onPress={() => setEditingPath((editing) => !editing)}
             />
           ) : null}
-          {showsTitleRow ? null : newFolderAction}
+          {/* Apart from Edit path, so neither round button crowds the other's touch target. */}
+          {showsTitleRow || newFolderAction === null ? null : (
+            <View className="ml-1">{newFolderAction}</View>
+          )}
         </View>
       ) : null}
       {showsPathField ? (
@@ -948,11 +1066,13 @@ export function FolderBrowser(props: {
       ) : null}
       {hasListRows ? (
         <View
-          className={
+          className={cn(
             split
               ? "overflow-hidden rounded-2xl border border-border-subtle"
-              : "overflow-hidden rounded-[24px] bg-grouped-card"
-          }
+              : "overflow-hidden rounded-[24px] bg-grouped-card",
+            // A slow host answers late; the tap still shows it landed.
+            props.isBrowseNavigating && "opacity-60",
+          )}
         >
           {isLoading ? (
             <View className="items-center py-5">
@@ -1009,18 +1129,19 @@ export function FolderBrowser(props: {
         setContainerWidth((current) => (current === width ? current : width));
       }}
     >
-      {split ? (
-        <View className="flex-row overflow-hidden rounded-[24px] bg-grouped-card">
-          {sidebarOpen ? (
-            <View className="w-[152px] border-r border-border bg-subtle-strong px-2 py-3">
-              <PlaceList sections={placeSections} activeId={activePlaceId} onSelect={openPlace} />
-            </View>
-          ) : null}
-          <View className="min-w-0 flex-1 gap-2.5 p-3.5">{pane}</View>
+      {/* One tree for both layouts: folding or unfolding keeps the fields, their focus and IME. */}
+      <View
+        className={split ? "flex-row overflow-hidden rounded-[24px] bg-grouped-card" : undefined}
+      >
+        {split && sidebarOpen ? (
+          <View className="w-[152px] border-r border-border bg-subtle-strong px-2 py-3">
+            <PlaceList sections={placeSections} activeId={activePlaceId} onSelect={openPlace} />
+          </View>
+        ) : null}
+        <View className={split ? "min-w-0 flex-1 gap-2.5 p-3.5" : "gap-2.5 android:gap-3"}>
+          {pane}
         </View>
-      ) : (
-        pane
-      )}
+      </View>
     </View>
   );
 }

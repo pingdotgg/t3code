@@ -58,8 +58,8 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, Pressable, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Keyboard, Platform, Pressable, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -171,13 +171,22 @@ function SectionTitle(props: {
   );
 }
 
-function AddProjectShell(props: { readonly children: ReactNode; readonly title: string }) {
+function AddProjectShell({
+  children,
+  title,
+  scrollRef,
+}: {
+  readonly children: ReactNode;
+  readonly title: string;
+  readonly scrollRef?: RefObject<ScrollViewInstance | null>;
+}) {
   const insets = useSafeAreaInsets();
 
   return (
     // A collapsible wrapper lets formSheet resizing mistake the full-height view for a header and collapse the ScrollView.
-    <SettingsScreen title={props.title}>
+    <SettingsScreen title={title}>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         // Dragging the list drops the keyboard, and the keyboard never covers search results.
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -190,10 +199,20 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
           gap: Platform.OS === "android" ? 16 : 10,
         }}
       >
-        {props.children}
+        {children}
       </ScrollView>
     </SettingsScreen>
   );
+}
+
+/**
+ * The screen's scroll view, and a way back to its top: a folder opened from deep in a long list
+ * starts at its breadcrumbs, with the screen's button in view.
+ */
+function useShellScroll() {
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollToTop = () => scrollRef.current?.scrollTo({ y: 0, animated: true });
+  return { scrollRef, scrollToTop };
 }
 
 function ListSection(props: { readonly children: ReactNode }) {
@@ -969,6 +988,7 @@ export function AddProjectRepositoryScreen(props: {
 }
 
 export function AddProjectNewScreen(props: { readonly environmentId?: string | string[] }) {
+  const shellScroll = useShellScroll();
   const openNewTaskDraft = useOpenNewTaskDraft();
   const navigation = useNavigation();
   const environmentOptions = useEnvironmentOptions().filter(
@@ -1192,7 +1212,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   };
 
   return (
-    <AddProjectShell title={gt("New project")}>
+    <AddProjectShell title={gt("New project")} scrollRef={shellScroll.scrollRef}>
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
@@ -1366,6 +1386,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
               readBrowseInteractionGeneration={readBrowseInteractionGeneration}
               isBrowseNavigating={isBrowseNavigating}
               onCreatingFolderChange={setIsCreatingFolder}
+              onFolderNavigated={shellScroll.scrollToTop}
               missingFolderHint={
                 customLocationMissing
                   ? gt("This folder does not exist yet. Create it with New folder first.")
@@ -1407,6 +1428,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
 }
 
 export function AddProjectLocalFolderScreen(props: { readonly environmentId?: string | string[] }) {
+  const shellScroll = useShellScroll();
   const environment = useEnvironmentFromParam(props.environmentId);
   const canCreateProject = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -1457,7 +1479,7 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
   };
 
   return (
-    <AddProjectShell title={gt("Local folder")}>
+    <AddProjectShell title={gt("Local folder")} scrollRef={shellScroll.scrollRef}>
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
@@ -1486,6 +1508,7 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
             readBrowseInteractionGeneration={readBrowseInteractionGeneration}
             isBrowseNavigating={isBrowseNavigating}
             onCreatingFolderChange={setIsCreatingFolder}
+            onFolderNavigated={shellScroll.scrollToTop}
             missingFolderHint={
               browse.willCreateFolder
                 ? gt("This folder does not exist yet. Adding the project creates it.")
@@ -1507,6 +1530,7 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
 }) {
+  const shellScroll = useShellScroll();
   const openNewTaskDraft = useOpenNewTaskDraft();
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
@@ -1643,7 +1667,7 @@ export function AddProjectDestinationScreen(props: {
   };
 
   return (
-    <AddProjectShell title={gt("Clone destination")}>
+    <AddProjectShell title={gt("Clone destination")} scrollRef={shellScroll.scrollRef}>
       {error ? <ErrorBanner message={error} /> : null}
       {repositoryTitle ? (
         <View className="rounded-[24px] bg-grouped-card px-4 py-3">
@@ -1690,6 +1714,7 @@ export function AddProjectDestinationScreen(props: {
             readBrowseInteractionGeneration={readBrowseInteractionGeneration}
             isBrowseNavigating={isBrowseNavigating}
             onCreatingFolderChange={setIsCreatingFolder}
+            onFolderNavigated={shellScroll.scrollToTop}
             missingFolderHint={
               remoteUrl && isMissingBrowsePathFailure(browse.browseState.failure)
                 ? gt("This folder does not exist yet. Cloning creates it.")

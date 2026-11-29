@@ -50,6 +50,8 @@ const state = vi.hoisted(() => ({
   dispatch: vi.fn(),
   alert: vi.fn(),
   dismissKeyboard: vi.fn(),
+  /** What Android's Back does while the browser has something to fold away. */
+  hardwareBack: null as (() => boolean) | null,
   navigationState: undefined as NavigationState | undefined,
   environments: [{ environmentId: "environment", environmentLabel: "Environment" }],
   /** Capabilities every mocked host advertises. */
@@ -157,6 +159,11 @@ vi.mock("@react-navigation/native", () => ({
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+  },
+}));
+vi.mock("../../lib/backHandler", () => ({
+  useHardwareBack: (active: boolean, onBack: () => boolean) => {
+    state.hardwareBack = active ? onBack : null;
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -1838,6 +1845,42 @@ describe("Finder folder browser", () => {
     await screen.pressControl("app");
     expect(screen.button("Add “app”")).toBeDefined();
     expect(screen.text()).not.toContain("Favorites");
+  });
+
+  it("keeps a place chip lit inside a recent folder under it", async () => {
+    const screen = await finder();
+    // Its own folder: visited folders outlive a test, and Clients is the sidebar test's.
+    state.browse["/home/tester/Documents/"] = ["Clients", "Drafts"];
+    state.browse["/home/tester/Documents/Drafts/"] = [];
+    await screen.pressControl("Documents");
+    await screen.pressRow("Drafts");
+
+    expect(screen.button("Add “Drafts”")).toBeDefined();
+    expect(screen.control("Documents")?.accessibilityState?.selected).toBe(true);
+  });
+
+  it("opens Places with the keyboard down, and folds it, then the path field, on Back", async () => {
+    const screen = await finder();
+    expect(state.hardwareBack).toBeNull();
+    state.dismissKeyboard.mockReset();
+
+    await screen.pressControl("Places");
+    expect(state.dismissKeyboard).toHaveBeenCalledTimes(1);
+    await screen.pressControl("Edit path");
+    expect(screen.text()).toContain("Favorites");
+    expect(screen.control("Edit path")?.accessibilityState?.selected).toBe(true);
+
+    await act(async () => {
+      expect(state.hardwareBack?.()).toBe(true);
+    });
+    expect(screen.text()).not.toContain("Favorites");
+    expect(screen.control("Edit path")?.accessibilityState?.selected).toBe(true);
+
+    await act(async () => {
+      expect(state.hardwareBack?.()).toBe(true);
+    });
+    expect(screen.control("Edit path")?.accessibilityState?.selected).toBe(false);
+    expect(state.hardwareBack).toBeNull();
   });
 
   it("splits into a sidebar when the browser is wide, and folds it away", async () => {
