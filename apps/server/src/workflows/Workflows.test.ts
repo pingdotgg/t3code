@@ -1084,6 +1084,46 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
+it.effect("a paused run with an infinite retry delay stays readable and resumable", () =>
+  Effect.gen(function* () {
+    const paused = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runPaused: (runId, ...rest) =>
+            Effect.tap(real.runPaused(runId, ...rest), () => Deferred.succeed(paused, undefined)),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    const definition = workflow(
+      "pause-infinity",
+      { version: 1, payload: Schema.Struct({}), resumeAfter: ["Infinity"] },
+      () => step("fail", { returns: Schema.Void, ...once }, Effect.fail("synthetic failure")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("pause-infinity", {}, { idempotencyKey: "one" });
+        yield* Deferred.await(paused);
+
+        const listed = yield* workflows.list({ status: "paused" });
+        assert.lengthOf(listed, 1);
+        assert.include(listed[0], { runId, status: "paused", resumesAt: null });
+        assert.include((yield* workflows.get(runId)).run, { status: "paused", resumesAt: null });
+        assert.isNull((yield* workflows.waitFor(runId, status("paused"))).resumesAt);
+
+        yield* workflows.resume(runId);
+        const pausedAgain = yield* workflows.waitFor(runId, (run) => run.pauses === 2);
+        assert.equal(pausedAgain.status, "paused");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>
