@@ -1,7 +1,7 @@
 import "vite-plus/test/config";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
-import { defineConfig, mergeConfig } from "vite-plus";
+import { defineConfig, mergeConfig, parseSync, type ESTree } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -80,6 +80,32 @@ const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {}
 // Workspace cache configuration is invalid on a package config.
 const { run: _rootRunConfig, ...basePackageConfig } = baseConfig;
 
+const generatedSchemaPaths = new Set(
+  [
+    "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
+    "packages/effect-acp/src/_generated/schema.gen.ts",
+    "packages/effect-acp/src/_generated/schema-v1.gen.ts",
+  ].map((path) => NodePath.resolve(import.meta.dirname, "../..", path)),
+);
+const schemaValues = new Set(["Boolean", "Finite", "Json", "Never", "Null", "Number", "String"]);
+const schemaCalls = new Set([
+  "Array",
+  "Literal",
+  "Literals",
+  "Record",
+  "Struct",
+  "StructWithRest",
+  "Union",
+  "isFinite",
+  "isGreaterThanOrEqualTo",
+  "isInt",
+  "isLessThanOrEqualTo",
+  "isMinLength",
+  "isPattern",
+  "optionalKey",
+  "suspend",
+]);
+
 export default mergeConfig(
   { ...basePackageConfig, test: baseTestConfig },
   defineConfig({
@@ -98,7 +124,150 @@ export default mergeConfig(
       },
     },
     pack: {
+      // Rolldown's native edits retain character-level mappings without another build dependency.
+      inputOptions: { experimental: { nativeMagicString: true } },
       plugins: [
+        {
+          name: "t3code:generated-schema-purity",
+          transform(code, id, { magicString }) {
+            if (!generatedSchemaPaths.has(NodePath.resolve(id))) return;
+            const { program, errors } = parseSync(id, code);
+            if (errors.length > 0 || magicString === undefined) {
+              this.error(`Cannot safely annotate generated schema: ${id}`);
+            }
+            const declarations = program.body.flatMap((statement) =>
+              statement.type === "ExportNamedDeclaration" &&
+              statement.declaration?.type === "VariableDeclaration" &&
+              statement.declaration.kind === "const"
+                ? statement.declaration.declarations
+                : [],
+            );
+            const names = new Set(
+              declarations.flatMap(({ id }) => (id.type === "Identifier" ? [id.name] : [])),
+            );
+            const calls: number[] = [];
+            const schema = (node: ESTree.Expression): boolean =>
+              (node.type === "Identifier" && names.has(node.name)) ||
+              (node.type === "MemberExpression" &&
+                !node.computed &&
+                !node.optional &&
+                node.object.type === "Identifier" &&
+                node.object.name === "Schema" &&
+                node.property.type === "Identifier" &&
+                schemaValues.has(node.property.name)) ||
+              (node.type === "CallExpression" && pure(node));
+            const pure = (node: ESTree.Expression): boolean => {
+              switch (node.type) {
+                case "Literal":
+                  return true;
+                case "Identifier":
+                case "MemberExpression":
+                  return schema(node);
+                case "ArrayExpression":
+                  return node.elements.every(
+                    (item) => item !== null && item.type !== "SpreadElement" && pure(item),
+                  );
+                case "ObjectExpression":
+                  return node.properties.every(
+                    (property) =>
+                      property.type === "Property" &&
+                      property.kind === "init" &&
+                      !property.computed &&
+                      !property.method &&
+                      pure(property.value),
+                  );
+                case "UnaryExpression":
+                  return (
+                    node.operator === "-" &&
+                    node.argument.type === "Literal" &&
+                    typeof node.argument.value === "number"
+                  );
+                case "ArrowFunctionExpression":
+                  return (
+                    !node.async &&
+                    node.params.length === 0 &&
+                    node.body.type !== "BlockStatement" &&
+                    schema(node.body)
+                  );
+                case "NewExpression":
+                  return (
+                    ((node.callee.type === "Identifier" && node.callee.name === "RegExp") ||
+                      (node.callee.type === "MemberExpression" &&
+                        !node.callee.computed &&
+                        !node.callee.optional &&
+                        node.callee.object.type === "Identifier" &&
+                        node.callee.object.name === "globalThis" &&
+                        node.callee.property.type === "Identifier" &&
+                        node.callee.property.name === "RegExp")) &&
+                    node.arguments.length >= 1 &&
+                    node.arguments.length <= 2 &&
+                    node.arguments.every(
+                      (argument) =>
+                        argument.type === "Literal" && typeof argument.value === "string",
+                    )
+                  );
+                case "CallExpression": {
+                  const callee = node.callee;
+                  if (
+                    node.optional ||
+                    callee.type !== "MemberExpression" ||
+                    callee.computed ||
+                    callee.optional ||
+                    callee.property.type !== "Identifier"
+                  )
+                    return false;
+                  const valid =
+                    callee.object.type === "Identifier" && callee.object.name === "Schema"
+                      ? schemaCalls.has(callee.property.name)
+                      : ["annotate", "check", "pipe"].includes(callee.property.name) &&
+                        schema(callee.object);
+                  if (
+                    !valid ||
+                    !node.arguments.every(
+                      (argument) => argument.type !== "SpreadElement" && pure(argument),
+                    )
+                  )
+                    return false;
+                  calls.push(node.start);
+                  return true;
+                }
+                default:
+                  return false;
+              }
+            };
+            const valid = program.body.every((statement) => {
+              if (statement.type === "ImportDeclaration") {
+                return (
+                  statement.source.value === "effect/Schema" &&
+                  statement.specifiers.length === 1 &&
+                  statement.specifiers[0]?.type === "ImportNamespaceSpecifier" &&
+                  statement.specifiers[0].local.name === "Schema"
+                );
+              }
+              if (statement.type !== "ExportNamedDeclaration") return false;
+              if (statement.declaration?.type === "TSTypeAliasDeclaration") return true;
+              return (
+                statement.declaration?.type === "VariableDeclaration" &&
+                statement.declaration.kind === "const" &&
+                statement.declaration.declarations.every(
+                  ({ id, init }) => id.type === "Identifier" && init !== null && schema(init),
+                )
+              );
+            });
+            if (!valid) this.error(`Unfamiliar generated schema expression: ${id}`);
+            for (const start of new Set(calls)) magicString.prependLeft(start, "/*#__PURE__*/");
+            return {
+              code: magicString.toString(),
+              map: {
+                version: 3,
+                sources: [id],
+                sourcesContent: [code],
+                names: [],
+                mappings: magicString.generateMap({ hires: true, source: id }).mappings,
+              },
+            };
+          },
+        },
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",
@@ -119,9 +288,14 @@ export default mergeConfig(
           : ["src/bin.ts", "src/claude-history-worker.ts"],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
+      minify: true,
       clean: true,
       // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
-      ...(packBootstrap ? { outputOptions: { codeSplitting: false } } : {}),
+      outputOptions: {
+        charset: "ascii",
+        keepNames: true,
+        ...(packBootstrap ? { codeSplitting: false } : {}),
+      },
       ...(packMode === "1"
         ? {
             exe: {
